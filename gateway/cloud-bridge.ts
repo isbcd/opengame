@@ -186,6 +186,7 @@ export type CloudBridge = {
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
   serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
+  readModelFile: import('../src/routes/games/model-preview.ts').ReadModelFile;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
@@ -599,6 +600,31 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
       const store = await storeFor(owner);
       return serveCloudTrailerMedia(games.gameProjectsFor(store.directory), gameId, request);
+    },
+    async readModelFile(owner, file, limit) {
+      if (closing || !isCloudDataOwner(owner)) throw new CloudError('FORBIDDEN', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const agent = superAgent.superAgentConversations(store);
+      if ('upload' in file) {
+        const meta = await agent.uploadMeta(file.upload);
+        if (!meta || meta.sizeBytes > limit) return;
+        return (await agent.readUploadedFile(file.upload)).buffer;
+      }
+      const { resolveAuthorizedWorkspaceRoots, openTaskWorkspaceFile, superAgentFileRootsFor } =
+        await import('./super-agent-workspace.ts');
+      const storeDir = (store.workspaceStore ?? store).directory;
+      const chat = file.chatId ? await agent.get(file.chatId) : undefined;
+      const { roots } = await resolveAuthorizedWorkspaceRoots({
+        storeDir, chatId: file.chatId, chat, rootId: file.rootId,
+        registry: superAgentFileRootsFor(storeDir), requireScope: true, allowCustomRoots: false,
+      });
+      const opened = await openTaskWorkspaceFile(roots, file.rootKey, file.path, { storeDir });
+      try {
+        if (opened.sizeBytes > limit) return;
+        return await opened.handle.readFile();
+      } finally {
+        await opened.handle.close();
+      }
     },
     async previewDesignFile(owner, projectId, filePath, params) {
       if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');

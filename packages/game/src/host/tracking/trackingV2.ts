@@ -4,29 +4,31 @@ import {
   type V2SearchFinishedProps, type V2WorkLoadFinishedProps,
 } from "../../../../../tracking/v2/contract.ts";
 import { getGameHost } from "../binding.ts";
-import { activeTracking, type gameEvents } from "./index.ts";
+import { gamePage, relativeGamePath } from "../router/routes.ts";
+import { activeTracking, dispatch, type gameEvents } from "./index.ts";
+import { isLegacyMirror } from "./routes.ts";
 
 type Event = typeof gameEvents.v2[number];
 type Context = { viewKey?: string; traceId?: string; studio?: string; workType?: string };
 
-export const isTrackingV2Protocol = () => activeTracking()?.protocol === "v2";
+export const isTrackingV2Protocol = () => Boolean(activeTracking());
 
 export function getV2ActivePageContext() {
   if (!isTrackingV2Protocol()) return null;
   const { route, basePath } = getGameHost();
   const url = route.current();
-  if (url.pathname !== basePath && !url.pathname.startsWith(basePath + "/")) return null;
-  const query = url.searchParams;
+  const path = relativeGamePath(url.pathname, basePath);
+  if (path === null) return null;
+  const page = gamePage(url, path);
   const game = { studio: "game", workType: "game" } as const;
-  if (query.get("chat")) return { ...game, page: "chat", scene: "game" } as const;
-  if (sanitizeV2EntityId(query.get("game") || query.get("id"))) return { ...game, page: "work_detail", scene: "game" } as const;
-  const view = query.get("view");
-  return { ...game, page: "studio", scene: view === "news" ? "community" : view === "templates" ? "templates" : "game" } as const;
+  if (page.chatId) return { ...game, page: "chat", scene: "game" } as const;
+  if (sanitizeV2EntityId(page.requestedGameId)) return { ...game, page: "work_detail", scene: "game" } as const;
+  return { ...game, page: "studio", scene: page.browseGameNews ? "community" : page.browseGameTemplates ? "templates" : "game" } as const;
 }
 
 export function readV2ShareReferral(): { refShareId?: string } {
   const active = activeTracking();
-  if (active?.protocol !== "v2") return {};
+  if (!active) return {};
   try {
     // Business requests bypass tracking@1. Require current permission even for URL referrals.
     const attribution = active.readAttribution?.();
@@ -56,13 +58,14 @@ function cleanField(rule: V2FieldSpec, value: unknown) {
 
 function record(event: Event, props: object, context?: Context) {
   const active = activeTracking();
-  if (active?.protocol !== "v2") return "disabled";
+  if (!active) return "disabled";
   const fields: Record<string, string | boolean | number> = { studio: "game", work_type: "game" };
   for (const [key, rule] of Object.entries(V2_EVENT_SPECS[event].fields)) {
     const value = cleanField(rule, (props as Record<string, unknown>)[key]);
     if (value !== undefined) fields[key] = value;
     else if (rule.required) return "invalid";
   }
+  if (isLegacyMirror(event, fields)) return "disabled";
   if (fields.page && !fields.scene) {
     const page = getV2ActivePageContext();
     if (page && page.page === fields.page) fields.scene = page.scene;
@@ -86,16 +89,7 @@ function record(event: Event, props: object, context?: Context) {
     event, fields.page, fields.scene, fields.area, fields.element, fields.hook_id,
     fields.work_id, fields.template_id, fields.share_id, sanitizeSnakeEnum(context?.viewKey?.replaceAll(":", "_")),
   ]);
-  // Reserve synchronously, then release on opt-out or failed admission. Clicks can repeat.
-  const { seen, tracking } = active;
-  if (key && seen.has(key)) return "duplicate";
-  if (key) seen.add(key);
-  void tracking.track(event, fields).then(receipt => {
-    if (key && receipt !== "queued" && receipt !== "duplicate") seen.delete(key);
-  }, () => {
-    if (key) seen.delete(key);
-  });
-  return "queued";
+  return dispatch(active, event, fields, key);
 }
 
 const duration = (value: number) => Math.max(0, Math.min(86_400_000, Math.round(value)));

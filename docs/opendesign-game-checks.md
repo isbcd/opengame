@@ -1,6 +1,23 @@
 # Game 0.1.0-alpha.2 verification
 
-This branch alone fails registration and both size targets for a cold mount. It excludes the separate media, locale, isolated preview and style changes. The [build and measurement instructions](opendesign-game-product.md#pack-and-audit-the-platform-product) reproduce these checks locally.
+## Candidate on `pilot/mfe` at `85fdf4071`
+
+Registration passed with both CLIs on the same extracted archive. The [build and measurement instructions](opendesign-game-product.md#pack-and-audit-the-platform-product) reproduce the checks. Node 26.11.1 packed 468 audited source files and a 3,319,842-byte tarball. The distribution budget covers `dist/` excluding source maps.
+
+| Measurement | Gzip bytes | Limit | Result |
+| --- | ---: | ---: | --- |
+| Static entry graph | 38,982 | 102,400 | Pass |
+| Cold Game mount | 963,815 | 196,608 | Over the temporary allowance |
+| Entire distribution | 1,442,485 | 2,000,000 | Pass |
+
+All three local Chromium runs measured the same cold total. The first visible composer still needs the workspace JavaScript (843,559 bytes), its CSS (80,989 bytes) and a runtime helper (285 bytes). The [separate composer split](opendesign-game-cold-start.md) is outside this candidate. The checker uses the registered 196,608-byte allowance on the static graph.
+
+- The pinned dev-runtime 0.1.0-alpha.2 passed schema, source boundary, CSS and both static budgets. L2 exited 1. Home and explore reported listener and timer cleanup failures. Editor and play reported `Game host is not mounted` during teardown. The deep-link cancellation fix belongs to #1128.
+- The CLI built from [od-platform `af2111c59`](https://github.com/nexu-io/od-platform/tree/af2111c596e267647fa8c148e7e166cb9c97cb50) passed L2 on all four routes with one first-mount Lexical warning per route. Its deterministic network responses do not exercise the same late fallback as the published worker. Both CLIs permitted loading with optional `models@1` missing and degraded `session@1` and `billing@1`.
+
+## Historical candidate before the integration
+
+The following measurements and raw reports apply to `4ccaef35c`, before the media, locale, isolated preview and style changes.
 
 | Measurement | Gzip bytes | Limit | Result |
 | --- | ---: | ---: | --- |
@@ -10,7 +27,7 @@ This branch alone fails registration and both size targets for a cold mount. It 
 
 Three independent Chromium launches returned the same cold total. Each used the unpacked release, a fake platform bridge, shared peers and local HTTP gzip level 9. The probe counted Game response bodies requested through the first visible composer and two animation frames. It included the workspace dynamic import, its CSS and the community briefs. It excluded shell peers, HTTP headers, external services and backend data. This measures the product locally. Repeat on the signed composition before acceptance.
 
-## Unpacked CLI results
+### Earlier unpacked CLI results
 
 The published `@opendesignai/dev-runtime@0.1.0-alpha.2` accepts `od_origin=opengame` alongside `sourceProduct=opengame`. **Both commands still exit 1.** After merging #1136 from `pilot/mfe` at `9e0c98fc1`, the checker accepts both shared packages at `0.1.0-alpha.4`. Two stylesheets fail product scoping and the distribution exceeds its hard cap by 10,895,134 bytes. No source boundary or identity conflict was reported.
 

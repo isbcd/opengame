@@ -1,4 +1,6 @@
 import { auditPackage } from "./build/audit.ts";
+import { gameMedia, gameMediaCss } from "./build/media.ts";
+import { omitStudioSamples } from "./build/samples.ts";
 import { Features } from "lightningcss";
 import tailwindcss from "@tailwindcss/vite";
 import { hostedGame } from "./build/hosted.ts";
@@ -54,7 +56,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     publicDir: false,
     css: {
-      postcss: { plugins: [productCss()] },
+      postcss: { plugins: [gameMediaCss(), productCss()] },
       modules: { generateScopedName: "game-[local]-[hash:base64:6]" },
       // The shell owns color-scheme. Keep light-dark() native as it does.
       lightningcss: { exclude: Features.LightDark },
@@ -63,23 +65,11 @@ export default defineConfig(({ mode }) => {
     resolve: gameResolve,
     plugins: [
       auditPackage(hosted, assets),
-      {
-        name: "game:disable-remote-lottie",
-        enforce: "pre",
-        transform(code, id) {
-          if (!normalizePath(id).endsWith("/@google/model-viewer/dist/model-viewer.js")) return;
-          const loader = "import(/* webpackIgnore: true */ this.lottieLoaderUrl)";
-          if (!code.includes(loader)) this.error("Review the model-viewer Lottie loader");
-          // Game never requests Lottie textures. The upstream fallback executes a configurable CDN module.
-          return code.replace(loader, 'Promise.reject(new Error("Lottie textures are unavailable in Game"))');
-        },
-      },
-      tailwindcss(), gameLocalePlugin(),
+      tailwindcss(), gameLocalePlugin(), omitStudioSamples(), gameMedia(),
       resolveHost(), gamePackageGraph(assets), hosted ? hostedGame() : gameCssImports(),
       {
         name: "game:artwork-notices",
-        generateBundle(_options, bundle) {
-          if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
+        generateBundle() {
           for (const name of [
             "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
             "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",

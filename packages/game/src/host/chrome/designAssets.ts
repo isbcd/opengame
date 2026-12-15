@@ -1,12 +1,12 @@
 export { brand, platformIcons, providerIcons, modelBrandId } from "../../../../design-system/index.js";
 
-// Keep dynamically selected platform and provider marks on the same release
-// as the mounted product. The standalone /design-system route is not present.
+// The build inlines masks and the WebGL wordmark. The development
+// shell serves the same source files locally without a CDN dependency.
 const artwork = import.meta.glob<string>([
   "../../../../design-system/{providers,platforms,brand}/*.svg",
   "../../../../design-system/providers/models/*.svg",
 ], {
-  query: "?url&no-inline", import: "default", eager: true,
+  query: "?url", import: "default", eager: true,
 });
 
 export function designSystemAsset(name: string): string {

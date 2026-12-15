@@ -1,8 +1,9 @@
 import { modelId, slug, validProperties } from "../../../../../tracking/core.ts";
 import { studioEvents } from "../../../../../tracking/events.ts";
 import { sanitizeSearchQuery } from "../../../../../tracking/v2/contract.ts";
+import { legacyPayload, legacyKey } from "./routes.ts";
 import { getGameHost } from "../binding.ts";
-import { activeTracking, gameEvents } from "./index.ts";
+import { activeTracking, dispatch, gameEvents } from "./index.ts";
 
 export const newTrackingId = () => crypto.randomUUID();
 export const searchKeyword = sanitizeSearchQuery;
@@ -25,15 +26,13 @@ type Event = typeof gameEvents.legacy[number];
 
 export function send(event: Event, properties: Record<string, unknown>) {
   const active = activeTracking();
-  if (active?.protocol !== "legacy" || !gameEvents.legacy.includes(event)) return;
+  if (!active || !gameEvents.legacy.includes(event)) return;
   const fields = Object.fromEntries(Object.entries(properties).filter(([, value]) => value !== undefined));
   const spec = studioEvents[event].fields;
   if ("studio_id" in spec) fields.studio_id = "game";
   if ("signed_in" in spec) fields.signed_in ??= Boolean(active.owner);
   if (typeof fields.search_keyword === "string") fields.search_keyword = searchKeyword(fields.search_keyword);
   if (!validProperties(studioEvents, event, fields)) return;
-  // Use the SDK's async method so even a malformed bridge receipt stays off the product path.
-  void active.tracking.track(event, fields).catch(() => {
-    // fail-open: Reporting is best effort.
-  });
+  const payload = legacyPayload(event, fields);
+  if (payload) dispatch(active, event, payload, legacyKey(event, fields));
 }
