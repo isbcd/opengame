@@ -805,18 +805,19 @@ test("the Game build imports the styles emitted for its entry and lazy chunks", 
   assert.equal((await load()).lazy, 1);
 });
 
+const stylesheetFixturePeers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"]
+  .map((peer) => `import "${peer}";`).join("\n");
+
 test("the artifact scan checks stylesheet references and the product CSS scope", async (t) => {
   const directory = temporaryDirectory(t);
   const app = join(directory, "App.js");
   const stylesheet = join(directory, "App.css");
-  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"]
-    .map((peer) => `import "${peer}";`).join("\n");
   const scoped = '[data-od-product="game"] .home { display: block; }';
   writeFileSync(stylesheet, scoped);
-  writeFileSync(app, peers);
+  writeFileSync(app, stylesheetFixturePeers);
   await assert.rejects(async () => checkDist(directory), /Unreferenced stylesheet.*App\.css/);
 
-  writeFileSync(app, 'import "./App.css";\n' + peers);
+  writeFileSync(app, 'import "./App.css";\n' + stylesheetFixturePeers);
   for (const css of [':is([data-od-product="game"] .a, [data-od-product="game"] .b) { display: none; }',
     "body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
     '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }']) {
@@ -827,6 +828,33 @@ test("the artifact scan checks stylesheet references and the product CSS scope",
   assert.equal(await checkDist(directory), 2);
   rmSync(stylesheet);
   await assert.rejects(async () => checkDist(directory), /Missing stylesheet.*App\.css/);
+});
+
+test("the artifact scan requires an outer Game root on every selector in lazy CSS", async (t) => {
+  const directory = temporaryDirectory(t);
+  const assets = join(directory, "assets");
+  mkdirSync(assets);
+  const root = ":where([data-od-product=game])";
+  writeFileSync(join(directory, "App.js"), stylesheetFixturePeers + '\nimport "./App.css"; import("./assets/feed.js");');
+  writeFileSync(join(directory, "App.css"), `${root} .home{display:block}`);
+  writeFileSync(join(assets, "feed.js"), 'import "./feed.css"; import "./panel.CSS";');
+  const panel = join(assets, "panel.CSS");
+  const feed = join(assets, "feed.css");
+  writeFileSync(panel, `${root} .panel{display:block}`);
+  for (const selector of [
+    ".global",
+    "[data-od-product=other] .item",
+    ":where([data-od-product=game], .outside) .item",
+    `${root} + .outside`,
+    `:is(${root} .rail,${root} .stage)`,
+  ]) {
+    writeFileSync(feed, `@media (width < 600px){${root} .item,${selector}{display:none}}`);
+    await assert.rejects(checkDist(directory), /feed\.css .*needs an outer Game anchor/);
+  }
+  writeFileSync(feed, `${root} :is(.rail,.stage){display:none}@keyframes game-fade{to{opacity:0}}`);
+  assert.equal(await checkDist(directory), 5);
+  writeFileSync(panel, ".outside{display:block}");
+  await assert.rejects(checkDist(directory), /panel\.CSS .*needs an outer Game anchor/);
 });
 
 test("the Game graph rejects CSS imports that bypass the module loader", async (t) => {
