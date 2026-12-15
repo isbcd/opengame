@@ -186,6 +186,10 @@ test("SWR is memory-only, invalidates private entries on account changes and exp
   const f = fixture(t);
   const first = await f.mount();
   const epoch = cache.getPrivateCacheEpoch();
+  const storageEpoch = cache.getPrivateStorageEpoch();
+  const invalidated = t.mock.fn();
+  t.after(cache.subscribePrivateStorageInvalidation(invalidated));
+  assert.ok(cache.isCurrentPrivateStorageEpoch(storageEpoch));
   const before = f.calls.length;
   const owners = [];
   const off = cache.subscribePrivateAccountChanged(() => owners.push(cache.getPrivateSwrIdentity()));
@@ -196,10 +200,14 @@ test("SWR is memory-only, invalidates private entries on account changes and exp
   f.switchTo(null);
   off();
   assert.deepEqual(owners, [null]);
+  assert.equal(invalidated.mock.callCount(), 1);
+  assert.equal(cache.isCurrentPrivateStorageEpoch(storageEpoch), false);
   assert.ok(cache.getPrivateCacheEpoch() > epoch);
   assert.equal(cache.readSwrCache("private", "catalogue"), null);
   assert.equal(cache.readSwrCache("public", "gallery"), "public");
+  const guestEpoch = cache.getPrivateStorageEpoch();
   first.close();
+  assert.equal(cache.isCurrentPrivateStorageEpoch(guestEpoch), false);
   await f.mount();
   assert.equal(cache.readSwrCache("public", "gallery"), null);
   assert.equal(f.calls.some(([op]) => op !== "get"), false);

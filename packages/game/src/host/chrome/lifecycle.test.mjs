@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { bindGameHost } from "../binding.ts";
 import { lazyWithChunkReload, preloadableLazyWithChunkReload } from "./chunks.ts";
-import { readRepositoryStars, useSkillPreview } from "./media.ts";
+import { peekRepositoryStars, readRepositoryStars, useSkillPreview } from "./media.ts";
 import repository from "./repository.json" with { type: "json" };
 
 function bind(t, request) {
@@ -36,9 +36,12 @@ test("star reads deduplicate, cancel on unmount and retry independently on remou
   assert.equal(await first, repository.snapshot);
   const next = t.mock.fn(async () => Response.json({ stargazers_count: 77 }));
   bind(t, next);
+  assert.equal(peekRepositoryStars(), null);
   assert.equal(await readRepositoryStars(), 77);
   assert.equal(await readRepositoryStars(), 77);
   assert.equal(next.mock.callCount(), 1);
+  assert.equal(peekRepositoryStars(), 77);
+  assert.equal(next.mock.calls[0].arguments[0], "https://api.github.com/repos/nexu-io/open-design");
   assert.equal(next.mock.calls[0].arguments[1].headers.Accept, "application/vnd.github+json");
 });
 

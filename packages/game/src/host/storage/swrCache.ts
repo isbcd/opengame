@@ -38,6 +38,10 @@ export function installCache(account: GameHost["account"], signal: AbortSignal) 
 }
 
 export const getPrivateCacheEpoch = () => epoch;
+// Mounted cache invalidation only happens on owner changes and mount boundaries.
+export const getPrivateStorageEpoch = getPrivateCacheEpoch;
+export const isCurrentPrivateStorageEpoch = (captured: number) => captured === epoch;
+export const subscribePrivateStorageInvalidation = subscribePrivateCacheInvalidation;
 export const getPrivateSwrIdentity = () => storageOwner(getGameHost().account);
 export const subscribePrivateAccountChanged = (listener: () => void) => getGameHost().account.subscribe(listener);
 

@@ -1,5 +1,8 @@
 import type { MotionSelectionSnapshot } from "../../../../../studio/src/motion/superAgentMotionBridge";
 
+// Game opens Motion projects in their own Studio and has no embedded layout controls.
+export const motionLayoutPresets = [] as const;
+
 export function formatTimeShort(seconds: number): string {
   return (Number.isFinite(seconds) && seconds >= 0 ? seconds : 0).toFixed(1) + "s";
 }

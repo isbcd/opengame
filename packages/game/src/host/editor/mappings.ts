@@ -12,7 +12,7 @@ export default [
   {
     from: "studio/src/motion/superAgentMotionBridge.ts",
     to: "./selection.ts",
-    exports: ["formatTimeShort", "formatMotionSelectionLabel", "hasRichMotionSelection"],
+    exports: ["motionLayoutPresets", "formatTimeShort", "formatMotionSelectionLabel", "hasRichMotionSelection"],
   },
   { from: "studio/src/player/lib/previewLease.ts", to: "./preview.ts", exports: ["isolatedPreviewOrigin"] },
   { from: "shared/composition-canvas.ts", to: "./ratios.ts", exports: ["canvasPresets"] },

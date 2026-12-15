@@ -3,8 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { getGameHost } from "../binding.ts";
 import type { BoundGameHost } from "../types.ts";
 
-export const GAME_GITHUB_REPOSITORY = `https://github.com/${repository.slug}`;
-const stars = new WeakMap<BoundGameHost, { until: number; value: Promise<number> }>();
+export const OPENDESIGN_GITHUB_REPOSITORY = `https://github.com/${repository.slug}`;
+export const STARS_REFRESH_MS = 5 * 60 * 1000;
+type StarsEntry = { until: number; value: Promise<number>; count?: number };
+const stars = new WeakMap<BoundGameHost, StarsEntry>();
+
+export function peekRepositoryStars() {
+  return stars.get(getGameHost())?.count ?? null;
+}
 
 export function readRepositoryStars() {
   const host = getGameHost();
@@ -22,7 +28,8 @@ export function readRepositoryStars() {
     const count = (await response.json()).stargazers_count;
     signal.throwIfAborted();
     if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid star count");
-    entry.until = Date.now() + 300_000;
+    entry.until = Date.now() + STARS_REFRESH_MS;
+    entry.count = count;
     return count as number;
   }).catch(() => {
     if (host.signal.aborted) stars.delete(host);
@@ -32,7 +39,7 @@ export function readRepositoryStars() {
     cancelTimeout();
     host.signal.removeEventListener("abort", cancelTimeout);
   });
-  const entry = { until: Infinity, value };
+  const entry: StarsEntry = { until: Infinity, value, count: cached?.count };
   stars.set(host, entry);
   return value;
 }

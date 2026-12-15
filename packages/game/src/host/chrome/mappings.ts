@@ -7,7 +7,7 @@ export default [
   { from: "studio/src/utils/chunkReload.ts", to: "./chunks.ts", exports: ["lazyWithChunkReload", "preloadableLazyWithChunkReload"] },
   { from: "studio/src/components/StudioToastLayer.tsx", to: "./feedback.tsx", exports: ["StudioToastLayer"] },
   { from: "studio/src/motion/AssetCreationVisuals.tsx", to: "./feedback.tsx", exports: ["WorkingIndicator"] },
-  { from: "studio/src/motion/githubRepository.ts", to: "./media.ts", exports: ["GAME_GITHUB_REPOSITORY", "readRepositoryStars"] },
+  { from: "studio/src/motion/githubRepository.ts", to: "./media.ts", exports: ["OPENDESIGN_GITHUB_REPOSITORY", "peekRepositoryStars", "readRepositoryStars", "STARS_REFRESH_MS"] },
   { from: "studio/src/motion/useSkillPreview.ts", to: "./media.ts", exports: ["useSkillPreview"] },
   { from: "studio/src/utils/platformHost.ts", to: "./platformHost.ts", exports: ["isDesktopApp", "getDesktopBridge"] },
   { from: "studio/src/motion/WorkspaceChromeContext.ts", to: "./workspace.tsx", exports: ["useOptionalWorkspaceChrome"] },

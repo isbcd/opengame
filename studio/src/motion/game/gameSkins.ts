@@ -384,7 +384,12 @@ function refreshScope() {
   }
   return state;
 }
-subscribePrivateStorageInvalidation(() => { hydrated.clear(); refreshScope(); emit(); });
+subscribePrivateStorageInvalidation(() => {
+  if (lifetime?.aborted) return;
+  hydrated.clear();
+  refreshScope();
+  emit();
+});
 export const useRemixState = () => useSyncExternalStore(subscribe, refreshScope, () => state);
 export const getRemixState = refreshScope;
 

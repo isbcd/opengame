@@ -3,6 +3,8 @@ import { sha256Bytes } from "../../../../../tracking/v2/sha256.ts";
 import type { Area, GameHost } from "../types.ts";
 import manifest from "./manifest.json" with { type: "json" };
 
+export const READ_TASK_RESULT_PREFIX = "motion.super-agent.read-result.";
+
 export const gameStorageConfig = {
   schemaVersion: manifest.schemaVersion,
   legacyKeys: (["local", "session"] as const).flatMap(area =>
