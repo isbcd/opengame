@@ -241,3 +241,35 @@ test('a late checkout acknowledgement cannot replace the newer recovery', async 
   await settle();
   assert.deepEqual(calls, ['new']);
 });
+
+test('post-login gates use the first loaded summary even when recovery overtakes dialog acknowledgement', async t => {
+  for (const [reason, method, recovered] of [
+    ['insufficient_balance', 'openCheckout', { available: true, plan: 'go', balance: '12' }],
+    ['plan_not_included', 'openUpgrade', { available: true, plan: 'plus', balance: '0' }],
+  ]) {
+    const { host, state, abort } = await mount(t);
+    const first = Promise.withResolvers();
+    const dialog = Promise.withResolvers();
+    const resume = t.mock.fn();
+    host.billing.getSummary = () => first.promise;
+    host.billing[method] = t.mock.fn(() => dialog.promise);
+    state.change(signedIn());
+    openBalanceGate({ reason, onRecovered: resume });
+    await settle();
+    assert.equal(host.billing[method].mock.callCount(), 0);
+    first.resolve(ok({ available: true, plan: 'go', balance: '0' }));
+    await settle();
+    assert.equal(host.billing[method].mock.callCount(), 1);
+    state.update(recovered);
+    await settle();
+    assert.equal(resume.mock.callCount(), 0);
+    dialog.resolve(ok({ opened: true }));
+    await settle();
+    assert.equal(resume.mock.callCount(), 1);
+    assert.equal(host.billing[method].mock.calls[0].arguments[0].attribution.userPlan, 'go');
+    state.update(recovered);
+    await settle();
+    assert.equal(resume.mock.callCount(), 1);
+    abort();
+  }
+});

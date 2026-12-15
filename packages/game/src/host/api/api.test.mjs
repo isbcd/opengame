@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { bindGameHost } from '../binding.ts';
 import { gameFetch, getGameFetch, gamePageHideHandler, gameResourceUrl, onGameApiDispose } from './boundary.ts';
+import { flushForLeave } from './writes.ts';
 import { createGameApi } from './index.ts';
 import { apiRelativePath, apiUrl } from './paths.ts';
 import { assetMediaUrl } from '../../../../../shared/asset-library.ts';
@@ -217,4 +218,22 @@ test('leave drains uploads and chat mutations, skips polling and releases stale 
   assert.equal(api.writes.pending(), false);
   sends[4].resolve(new Response());
   await assert.rejects(stale, { name: 'AbortError' });
+});
+
+test('leave withholds confirmation for a running turn and only reports genuine save failures', async t => {
+  const { api } = mount(t);
+  const storage = { hasChanges: () => false };
+  const host = { api, storage, signal: new AbortController().signal };
+  const flush = t.mock.fn(async () => {});
+  const notify = t.mock.fn();
+  await assert.rejects(flushForLeave(host, flush, true, notify), /in progress/);
+  assert.equal(flush.mock.callCount(), 1);
+  assert.equal(notify.mock.callCount(), 0);
+
+  storage.hasChanges = () => true;
+  await assert.rejects(flushForLeave(host, flush, true, notify), /still pending/);
+  assert.equal(notify.mock.callCount(), 1);
+  storage.hasChanges = () => false;
+  await flushForLeave(host, flush, false, notify);
+  assert.equal(notify.mock.callCount(), 1);
 });

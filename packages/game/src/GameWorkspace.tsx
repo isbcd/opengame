@@ -14,6 +14,7 @@ import type { BoundGameHost } from "./host/types";
 import { workspaceLegacyProps } from "./host/chrome/workspaceLegacyProps";
 import { EditorFeedback } from "./host/editor/feedback";
 import { GameChromeProvider } from "./host/chrome/workspace";
+import { flushForLeave } from "./host/api/writes";
 import { gameAccount } from "./host/account";
 import { resumeGameInteraction } from "./host/account/prompt";
 import { gamePage, updateGamePage, navigateShell } from "./host/router/routes";
@@ -39,10 +40,7 @@ export async function flushWorkspace(host: BoundGameHost) {
 
 function WorkspaceGuard({ showToast }: Pick<ReturnType<typeof useToast>, "showToast">) {
   const host = useGameHost();
-  const { signal } = host;
   const { t } = useI18n();
-  // The SDK confirms once all leave handlers resolve. Reject on a failed
-  // flush so navigation stays blocked while the recovery notice is visible.
   const { writes } = host.api;
   const subscribe = useCallback((notify: () => void) => {
     // A fresh composer can initialize preferences during render. Notify the
@@ -60,19 +58,9 @@ function WorkspaceGuard({ showToast }: Pick<ReturnType<typeof useToast>, "showTo
   const dirty = useSyncExternalStore(subscribe, () => writes.pending() || host.storage.hasChanges());
   const running = useOptionalAgentTasks()?.conversations.some(isTaskInProgress);
   useLeaveGuard(dirty || running ? t("Saving…") : null, {
-    async onLeave() {
-      try {
-        await writes.drain();
-        await flushWorkspace(host);
-        await writes.drain();
-        signal.throwIfAborted();
-      } catch (error) {
-        if (!signal.aborted) showToast(t("Could not save. Try again."), "error", "feedback");
-        throw error;
-      }
-      // Let the shell offer its leave prompt for a turn still in progress.
-      if (running || host.storage.hasChanges()) throw new Error("Game work is still in progress");
-    },
+    onLeave: () => flushForLeave(host, flushWorkspace, Boolean(running), () => {
+      showToast(t("Could not save. Try again."), "error", "feedback");
+    }),
   });
 
   return null;

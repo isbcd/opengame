@@ -82,17 +82,24 @@ export function createBilling(host: BillingHost, changed: () => void) {
     return result;
   }
 
-  async function open(request: UpgradeRequest | CheckoutRequest, onOpened?: () => void) {
+  async function open(request: UpgradeRequest | CheckoutRequest, onRecovered?: () => unknown) {
     const opening = ++dialog;
     recover = undefined;
     signal.throwIfAborted();
     if (firstRead) await forAccount(firstRead);
     if (!summary.available) throw new Error('Billing unavailable');
+    // A post-login gate may precede the first read, and summaryChanged can
+    // overtake the dialog acknowledgement. Snapshot between those boundaries.
+    const before = summary;
+    const attribution = request.attribution;
+    if (attribution?.gateReason && attribution.userPlan === undefined) {
+      request = { ...request, attribution: { ...attribution, userPlan: before.plan } };
+    }
     const result = await forAccount('mode' in request
       ? billing.openUpgrade(request)
       : billing.openCheckout(request));
     if (!result.ok || !result.data.opened) throw new Error('Could not open billing');
-    if (opening === dialog) onOpened?.();
+    if (opening === dialog && onRecovered) watchRecovery(before, attribution?.gateReason, onRecovered);
   }
 
   async function resolutionCap(modelId?: string) {
@@ -102,5 +109,5 @@ export function createBilling(host: BillingHost, changed: () => void) {
     return result.data.cap;
   }
 
-  return { reset, refresh, open, resolutionCap, watchRecovery, loading: () => firstRead, read: () => summary };
+  return { reset, refresh, open, resolutionCap, loading: () => firstRead, read: () => summary };
 }
