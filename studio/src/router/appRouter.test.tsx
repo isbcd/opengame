@@ -756,6 +756,17 @@ describe('Motion lane navigation', () => {
     expect(container.textContent).toBe('/explore');
   });
 
+  it('does not refresh a Motion page repeatedly if the gateway returns the Game shell', async () => {
+    const replace = vi.fn();
+    const path = '/motion?returnTo=%2Fexplore';
+    vi.stubGlobal('location', Object.assign(new URL(path, 'https://opengame-ogsd.powerformer.net'), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
+  });
+
   it('replaces the legacy bookmark before mounting the workspace', async () => {
     const replace = vi.fn();
     const href = 'https://opengame-ogsd.powerformer.net/?page=motion&returnTo=%2Fassets#demo';

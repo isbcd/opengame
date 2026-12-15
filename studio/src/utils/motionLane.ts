@@ -11,7 +11,7 @@ function entry(url: URL): boolean {
   const page = url.pathname === '/' ? url.searchParams.get('page') : null;
   return mounted(url.pathname) || page === 'motion' ||
     ((/^\/agent\/?$/.test(url.pathname) || page === 'agent') &&
-      url.searchParams.get('mode') === 'motion' && !url.searchParams.has('chat'));
+      url.searchParams.get('mode') === 'motion' && !url.searchParams.get('chat')?.trim());
 }
 
 function relative(url: URL): string {
@@ -19,7 +19,7 @@ function relative(url: URL): string {
 }
 
 function safeReturn(value: string | null, origin: string): string | null {
-  if (!value || !/^\/(?!\/)/.test(value) || /[\\\u0000-\u001f]/.test(value)) return null;
+  if (!value || !/^\/(?!\/)/.test(value) || /[\\\u0000-\u001f\u007f]/.test(value)) return null;
   const url = new URL(value, origin);
   if (url.origin !== origin || url.pathname.startsWith('//') || entry(url)) return null;
   return relative(url);
@@ -48,4 +48,27 @@ export function motionLaneTarget(target: URL, current: URL): string | null {
 export function newMotionTarget(): string | null {
   if (!motionLaneEnabled()) return null;
   return motionLaneTarget(new URL('/motion', location.origin), new URL(location.href));
+}
+
+const confirmedLogout = 'motion:confirmed-logout';
+
+/** A retained composer can still have unsent input while Account settings is open. */
+export function guardLaneDraft() {
+  if (!motionLaneEnabled()) return;
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const remove = () => {
+    window.removeEventListener('beforeunload', warn);
+    window.removeEventListener(confirmedLogout, remove);
+  };
+  window.addEventListener('beforeunload', warn);
+  window.addEventListener(confirmedLogout, remove);
+  return remove;
+}
+
+export function redirectAfterLogout(): void {
+  if (motionLaneEnabled()) window.dispatchEvent(new Event(confirmedLogout));
+  window.location.replace('/');
 }

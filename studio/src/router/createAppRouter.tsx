@@ -139,7 +139,7 @@ function ShellSlot() {
     : null;
   useLayoutEffect(() => {
     // Replace direct bookmarks so Back cannot bounce between the alias and the shell.
-    if (target) location.replace(target);
+    if (target && target !== location.pathname + location.search + location.hash) location.replace(target);
   }, [target]);
   if (target) return null;
   return (

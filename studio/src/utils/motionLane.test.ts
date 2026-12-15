@@ -18,7 +18,7 @@ it.each(['https://app.example', lane + '.example', lane.replace('://', '://sub.'
   },
 );
 
-it.each(['/agent?mode=motion', '/?page=motion', '/motion', '/?page=agent&mode=motion'])(
+it.each(['/agent?mode=motion', '/agent?mode=motion&chat=', '/agent?mode=motion&chat=%20', '/?page=motion', '/motion', '/?page=agent&mode=motion'])(
   'hands off %s with query, fragment and return address', path => {
     const href = resolve(path + (path.includes('?') ? '&' : '?') + 'x=1&x=2#demo');
     const url = new URL(href!, lane);
@@ -41,7 +41,7 @@ it('keeps old project identifiers in the return path only', () => {
   expect(resolve('/motion/editor/new#demo')).toBe('/motion/editor/new?returnTo=%2Fexplore%3Ftab%3Da%23start#demo');
 });
 
-it.each(['//evil.example', 'https://evil.example', '/\\evil.example', '/..//evil.example', '/agent?mode=motion', '/motion'])(
+it.each(['/assets\u007f', '//evil.example', 'https://evil.example', '/\\evil.example', '/..//evil.example', '/agent?mode=motion', '/motion'])(
   'rejects invalid or recursive bookmark return paths %s', back => {
     const path = '/?page=motion&returnTo=' + encodeURIComponent(back);
     expect(resolve(path, path)).toBe('/motion?returnTo=%2Fexplore');
