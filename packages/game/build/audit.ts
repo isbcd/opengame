@@ -33,6 +33,7 @@ export function auditPackage(hosted: boolean, assets: Set<string>): Plugin {
       const src = resolve(root, "src");
       rmSync(src, { recursive: true, force: true });
       const sources: Record<string, string> = {};
+      const media: Record<string, string> = {};
       const dependencies: Record<string, string> = {};
       function save(name: string, bytes: Buffer | string) {
         const target = resolve(src, name);
@@ -42,10 +43,11 @@ export function auditPackage(hosted: boolean, assets: Set<string>): Plugin {
       }
       function capture(path: string) {
         const name = repoPath(path);
-        if (sources[name] || dependencies[name]) return;
+        if (sources[name] || media[name] || dependencies[name]) return;
         repoPath(realpathSync(path));
         const bytes = readFileSync(path);
         if (name.split("/").includes("node_modules")) dependencies[name] = digest(bytes);
+        else if (/\.(?:avif|webp|svg|m4a)$/i.test(name)) media[name] = digest(bytes);
         else {
           save(name, bytes);
           // Tailwind expands these before Vite reports the stylesheet graph.
@@ -80,7 +82,7 @@ export function auditPackage(hosted: boolean, assets: Set<string>): Plugin {
       const locks = Object.fromEntries(["package-lock.json", "packages/game/package-lock.json"]
         .map(file => [file, digest(readFileSync(resolve(repo, file)))]));
       const json = (file: string, value: unknown) => writeFileSync(resolve(root, file), JSON.stringify(value, null, 2) + "\n");
-      json("sources.json", { sources, dependencies, locks, graph, chunks });
+      json("sources.json", { sources, media, dependencies, locks, graph, chunks });
       json("package.json", {
         name: pkg.name, version: pkg.version, private: pkg.private, type: pkg.type,
         exports: pkg.exports, peerDependencies: pkg.peerDependencies,

@@ -21,7 +21,7 @@ test("the packed Game includes the exact distribution and its resolved source gr
   assert.deepEqual(packed.exports, pkg.exports);
   assert.deepEqual(packed.peerDependencies, pkg.peerDependencies);
   assert.deepEqual(read("open-design.json"), readFileSync("open-design.json"));
-  const { sources, graph, dependencies, chunks } = JSON.parse(read("sources.json"));
+  const { sources, media, graph, dependencies, chunks } = JSON.parse(read("sources.json"));
   const entry = "packages/game/src/App.tsx";
   const workspace = "packages/game/src/GameWorkspace.tsx";
   const agent = "studio/src/super-agent/SuperAgentWorkspace.tsx";
@@ -31,8 +31,12 @@ test("the packed Game includes the exact distribution and its resolved source gr
   assert.ok(sources[agent]);
   assert.ok(sources["packages/game/src/game.css"]);
   for (const [id, { source, imports, lazy }] of Object.entries(graph)) {
-    if (source) assert.ok(sources[source] || dependencies[source], id);
+    if (source) assert.ok(sources[source] || media[source] || dependencies[source], id);
     for (const edge of [...imports, ...lazy]) assert.ok(graph[edge], edge);
+  }
+  for (const [name, hash] of Object.entries(media)) {
+    assert.match(name, /\.(?:avif|webp|svg|m4a)$/i);
+    assert.equal(createHash("sha256").update(readFileSync(join("../..", name))).digest("hex"), hash, name);
   }
   for (const [name, hash] of Object.entries(sources)) {
     const bytes = read("src/" + name);
