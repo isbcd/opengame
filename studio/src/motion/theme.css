@@ -242,7 +242,8 @@ button, input, select, textarea { font-family: inherit; }
 :root[data-motion-ui] .hf-od-floating-surface.motion-speed-menu { background: var(--motion-floating-surface); border: 0; outline: none; box-shadow: var(--motion-shadow-sm); }
 
 :root[data-motion-ui] .hf-od-floating-surface.motion-preview-zoom-menu {
-  width: 96px;
+  width: max-content;
+  max-width: var(--available-width);
   min-width: 96px;
   background: var(--motion-floating-surface);
   -webkit-backdrop-filter: none;
