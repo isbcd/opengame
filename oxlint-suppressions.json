@@ -4323,7 +4323,7 @@
       "count": 2
     },
     "od/no-api-path-literal": {
-      "count": 14
+      "count": 8
     },
     "od/no-process-env": {
       "count": 3
@@ -8571,7 +8571,7 @@
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 9
+      "count": 8
     }
   },
   "studio/src/motion/game/GameEarningsNews.tsx": {
@@ -12940,7 +12940,7 @@
   },
   "tests/ci-scope.test.mjs": {
     "od/no-process-env": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/cloud-attachments.test.ts": {

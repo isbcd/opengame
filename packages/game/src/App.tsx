@@ -102,7 +102,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     });
     const storage = await createGameStorage(sdk, account, signal, doc.defaultView ?? undefined);
     const tracking = sdk.available("tracking@1") ? createGameTracking(ctx, signal) : { flush: async () => "disabled" as const };
-    const api = createGameApi({ sdk, signal, account, origin: doc.location.origin });
+    const api = createGameApi({ sdk, signal, account, origin: doc.location.origin, standalone: import.meta.env.MODE === "hosted" });
     const route = createGameRoute({
       root, basePath, chrome, signal,
       async navigate(relative, config) {
@@ -126,6 +126,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     feedback.selectProject = project.select;
     cleanups.push(bindGameHost(host));
     workspace = await import("./GameWorkspace");
+    signal.throwIfAborted();
     const { GameWorkspace } = workspace;
     const missing = <MissingPage />;
     function WorkspaceRoute() {

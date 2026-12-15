@@ -1,9 +1,8 @@
 import { gameOptionsDifferFrom } from './gameRemixOptions';
-import { prepareCommunityRemix } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
-import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -101,7 +100,7 @@ import {
   toGameArtifact,
   toGameResourceAttachment,
 } from '../motion/game/gameSuperAgent';
-import { isExternalEmbedRemixBlocked } from '../motion/game/externalPlayableGames';
+import { prepareRemixTemplate } from '../motion/game/prepareRemixTemplate';
 import { reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { openGameShareFromRemix } from './GameShareGuide';
 import { gatewayRequest } from '../motion/gatewayClient';
@@ -358,7 +357,6 @@ export type AgentSelection = {
   reasoning: string;
 };
 
-/** True when composer game parameters differ from a game's own genre, style, setting or layout. */
 /**
  * True when the selected Agent runtime/engine is ready enough to pre-scaffold a workspace project
  * before starting Turn 1. When an engine is offline, uninstalled, or known signed-out, skip
@@ -2215,18 +2213,13 @@ export function ConversationStream({
 
       // Other attached games stay as references when a replaced copy is remixed again from its template.
       const freshRemixOfCopy = Boolean(attachedCopy && copyNeedsFreshRemix);
-      const pickedGameTemplate = activeModeOptions.gameTemplate ?? copyTemplate;
-      const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
-        ? pickedGameTemplate
-        : null;
-      if (canScaffoldGame && selectedGameTemplate?.external && prepareCommunityRemix) {
-        try {
-          await prepareCommunityRemix();
-        } catch (error) {
-          if (!(error instanceof Error && error.name === 'AbortError')) onError(t('Failed to load templates'));
-          return;
-        }
+      const { selectedGameTemplate, briefs } = prepareRemixTemplate(activeModeOptions.gameTemplate ?? copyTemplate, canScaffoldGame);
+      if (briefs) {
+        const scope = captureStorageScope();
+        await briefs;
+        if (scope && !scope.current()) return;
       }
+      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
