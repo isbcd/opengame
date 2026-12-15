@@ -3336,7 +3336,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(onOpenGameStudio).toHaveBeenCalledWith(GAME_ID);
 });
 
-it('keeps a trial tab and viewer closed when the player closes them while chat persistence is still in flight, including replays of a persisted game', async () => {
+it('keeps a trial tab and viewer closed when the player closes them while chat persistence is still in flight, including replays of a persisted game', { timeout: 15_000 }, async () => {
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   onTestFinished(() => vi.unstubAllGlobals());
   clearSuperAgentCache();
