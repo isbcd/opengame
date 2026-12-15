@@ -14,10 +14,10 @@
   "tier": "L2",
   "pin": {
     "repo": "nexu-io/opengame",
-    "commit": "4cfdee5453025069e11f4c315295f1a5d872dccb",
+    "commit": "c7cfc740e3ef022e4346a1987ee37c52f3e07056",
     "package": "@opendesignai/game",
     "version": "0.1.0",
-    "integrity": "sha512-ECOgEm/r4pZCi8jUiOFwsrLWSdKprG80eRTCLD9QbI0fsYusSkFvoRlhk2Fya5vjenRETUQCK107IX+j5d8Bcg=="
+    "integrity": "sha512-5wAEOERTH+eG/BK9p1D1wWHs73R6CykfSYiOron8TMO0PggZyt1nP8Szv+h4M7Ps6L18QbfaJpMrQHtffGsfhw=="
   },
   "delivery": "import-map",
   "env": {},
