@@ -3,6 +3,16 @@ name: Harness
 on:
   pull_request:
     branches: [main, pilot/mfe]
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Keep source, config, instruction files and mixed diffs in scope.
+    paths-ignore:
+      - 'README.md'
+      - 'README.zh-CN.md'
+      - 'README.REVERSE-ENGINEERING.md'
+      - 'docs/README.md'
+      - 'docs/README.zh-CN.md'
+      - 'docs/README.ja.md'
+      - 'templates/games/**/cover.webp'
 
 permissions:
   contents: read
@@ -13,6 +23,7 @@ concurrency:
 
 jobs:
   harness-gates:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
