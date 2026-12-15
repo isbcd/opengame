@@ -1,3 +1,4 @@
+import "./game.css";
 import { useLeaveGuard, useRouteDocumentTitle } from "@opendesignai/shell-sdk/react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore, type ComponentProps } from "react";
 import { useLocation } from "react-router";

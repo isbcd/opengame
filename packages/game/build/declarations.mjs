@@ -12,7 +12,7 @@ const result = ts.transpileDeclaration(readFileSync(fileName, "utf8"), {
   transformers: {
     afterDeclarations: [() => (source) => ts.factory.updateSourceFile(source,
       source.statements.filter(statement => !(ts.isImportDeclaration(statement) &&
-        !statement.importClause && statement.moduleSpecifier.text === "./game.css")))],
+        !statement.importClause && statement.moduleSpecifier.text.endsWith(".css"))))],
   },
   reportDiagnostics: true,
 });

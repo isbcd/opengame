@@ -13,6 +13,7 @@ import { gameTrackingConfig } from "./src/host/tracking/index.ts";
 import { hostErr, hostOk, storageKey, productApiPrefix, productBasePath, validateManifest } from "@opendesignai/contracts";
 import { assertContract, checkProduct, createFakeHost, formatReport, requestFakeLeave } from "@opendesignai/contracts/testing";
 import { PropertySymbol, Window } from "happy-dom";
+import postcss from "postcss";
 import { createHash } from "node:crypto";
 import { act } from "react";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,6 +26,12 @@ const entry = pkg.name + manifest.od.app.mount.expose.slice(1);
 const release = await serveRelease();
 after(() => release.close());
 checkAvailability({ browser, entry, manifest });
+
+function builtStyle(name) {
+  const expose = pkg.exports["./App"];
+  const app = new URL(typeof expose === "string" ? expose : expose.import, import.meta.url);
+  return readFileSync(new URL(name, app), "utf8");
+}
 
 function stubCssImports(directory) {
   return registerHooks({
@@ -195,6 +202,61 @@ test("five workspace mounts reuse one Lexical textInput capture listener", async
     assert.equal(element.childElementCount, 0);
     assert.deepEqual(listeners(), [timestampListener]);
   }
+});
+
+test("Game follows the nearest theme and only moves portals into its own fullscreen stage", async t => {
+  const { document, Event } = browser(t);
+  const element = document.body.appendChild(document.createElement("main"));
+  element.dataset.odProduct = "game";
+  const other = document.body.appendChild(document.createElement("aside"));
+  document.documentElement.dataset.theme = "light";
+  element.dataset.theme = "dark";
+  const host = createFakeHost({ product: manifest.name });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  const root = element.querySelector("[data-game-root]");
+  const portal = root.querySelector("[data-game-portals]");
+  const container = root.querySelector("[data-game-viewport]").appendChild(document.createElement("div"));
+  container.className = "om-gf-container";
+  const stage = container.appendChild(document.createElement("div"));
+  other.className = stage.className = "om-gf-viewport";
+  function fullscreen(target) {
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, value: target });
+    document.dispatchEvent(new Event("fullscreenchange"));
+  }
+  try {
+    assert.equal(root.dataset.theme, "dark");
+    await act(async () => {
+      delete element.dataset.theme;
+      await delay(10);
+    });
+    assert.equal(root.dataset.theme, "paper");
+    // Apply the emitted fallback rules to the real mount, without a native fullscreen event.
+    container.dataset.fallbackFullscreen = "true";
+    const style = document.head.appendChild(document.createElement("style"));
+    for (const file of ["GameWorkspace.css", "ArtifactBrowserPane.css"]) {
+      postcss.parse(builtStyle(file)).walkRules(/data-fallback-fullscreen/, rule => {
+        style.textContent += rule.toString();
+      });
+    }
+    const level = node => Number(document.defaultView.getComputedStyle(node).zIndex);
+    assert.ok(level(container) > 0 && level(portal) > level(container));
+    delete container.dataset.fallbackFullscreen;
+    await act(async () => fullscreen(stage));
+    assert.equal(portal.parentNode, stage);
+    await act(async () => fullscreen(other));
+    assert.equal(portal.parentNode, root);
+    assert.equal(other.childElementCount, 0);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  document.documentElement.dataset.theme = "dark";
+  fullscreen(stage);
+  await delay(10);
+  assert.equal(root.dataset.theme, "paper");
+  assert.equal(portal.parentNode, root);
+  assert.equal(element.childElementCount, 0);
 });
 
 test("a concurrent mount cannot replace the active workspace or mutate another product root", async (t) => {
@@ -680,6 +742,41 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
   }
 });
 
+test("only the lazy workspace ships Game controls and neither bundle resets the shell", () => {
+  const mount = builtStyle("App.css");
+  const workspace = builtStyle("GameWorkspace.css");
+  assert.match(mount, /data-game-root/);
+  assert.doesNotMatch(mount, /@layer utilities|om-select-popup|hf-toast-viewport/);
+  assert.match(workspace, /@layer utilities/);
+  assert.match(workspace, /om-select-popup/);
+  assert.match(workspace, /hf-toast-viewport/);
+  assert.match(workspace, /var\(--motion-yearend-arcade-violet,/);
+  assert.match(workspace, /light-dark\(/);
+  for (const css of [mount, workspace]) {
+    assert.doesNotMatch(css, /@layer properties|--timeline-|--motion-bg:|color-scheme:|--om-desktop-titlebar-height:/);
+    assert.doesNotMatch(css, /\[data-od-product=game\]\) \*(?:,|\{)/);
+  }
+});
+
+test("Game emits shared control durations, reduced motion and the reference theme defaults", () => {
+  const css = builtStyle("GameWorkspace.css");
+  const sheet = postcss.parse(css);
+  const durations = ["open", "hover", "press", "focus", "tooltip"];
+  for (const name of durations) {
+    const values = [];
+    sheet.walkRules(new RegExp(`\\.duration-${name}$`), rule => {
+      rule.walkDecls("transition-duration", decl => values.push([rule.parent.params, decl.value]));
+    });
+    assert.deepEqual(values, [["utilities", `var(--duration-${name})`], ["(prefers-reduced-motion:reduce)", "0s"]]);
+    assert.ok(css.includes(`--duration-${name}:`));
+  }
+  assert.ok(css.includes("--color-emerald-500:"), "Direct Studio token references still resolve");
+  assert.ok(css.includes("var(--default-transition-duration,.15s)"));
+  assert.ok(css.includes("var(--default-transition-timing-function,cubic-bezier("));
+  assert.ok(css.includes("var(--animate-spin,game-spin 1s linear infinite)"));
+  assert.ok(css.includes("@keyframes game-spin"));
+});
+
 test("the Game build imports the styles emitted for its entry and lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);
   const probe = join(directory, "probe.js");
@@ -710,19 +807,21 @@ test("the Game build imports the styles emitted for its entry and lazy chunks", 
   assert.equal((await load()).lazy, 1);
 });
 
+const stylesheetFixturePeers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"]
+  .map((peer) => `import "${peer}";`).join("\n");
+
 test("the artifact scan checks stylesheet references and the product CSS scope", async (t) => {
   const directory = temporaryDirectory(t);
   const app = join(directory, "App.js");
   const stylesheet = join(directory, "App.css");
-  const peers = ["react", "react/jsx-runtime", "react-dom/client", "react-router", "@opendesignai/shell-sdk"]
-    .map((peer) => `import "${peer}";`).join("\n");
   const scoped = '[data-od-product="game"] .home { display: block; }';
   writeFileSync(stylesheet, scoped);
-  writeFileSync(app, peers);
+  writeFileSync(app, stylesheetFixturePeers);
   await assert.rejects(async () => checkDist(directory), /Unreferenced stylesheet.*App\.css/);
 
-  writeFileSync(app, 'import "./App.css";\n' + peers);
-  for (const css of ["body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
+  writeFileSync(app, 'import "./App.css";\n' + stylesheetFixturePeers);
+  for (const css of [':is([data-od-product="game"] .a, [data-od-product="game"] .b) { display: none; }',
+    "body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
     '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }']) {
     writeFileSync(stylesheet, css);
     await assert.rejects(async () => checkDist(directory), /globals\.styles.*App\.css/s);
@@ -731,6 +830,33 @@ test("the artifact scan checks stylesheet references and the product CSS scope",
   assert.equal(await checkDist(directory), 2);
   rmSync(stylesheet);
   await assert.rejects(async () => checkDist(directory), /Missing stylesheet.*App\.css/);
+});
+
+test("the artifact scan requires an outer Game root on every selector in lazy CSS", async (t) => {
+  const directory = temporaryDirectory(t);
+  const assets = join(directory, "assets");
+  mkdirSync(assets);
+  const root = ":where([data-od-product=game])";
+  writeFileSync(join(directory, "App.js"), stylesheetFixturePeers + '\nimport "./App.css"; import("./assets/feed.js");');
+  writeFileSync(join(directory, "App.css"), `${root} .home{display:block}`);
+  writeFileSync(join(assets, "feed.js"), 'import "./feed.css"; import "./panel.CSS";');
+  const panel = join(assets, "panel.CSS");
+  const feed = join(assets, "feed.css");
+  writeFileSync(panel, `${root} .panel{display:block}`);
+  for (const selector of [
+    ".global",
+    "[data-od-product=other] .item",
+    ":where([data-od-product=game], .outside) .item",
+    `${root} + .outside`,
+    `:is(${root} .rail,${root} .stage)`,
+  ]) {
+    writeFileSync(feed, `@media (width < 600px){${root} .item,${selector}{display:none}}`);
+    await assert.rejects(checkDist(directory), /feed\.css .*needs an outer Game anchor/);
+  }
+  writeFileSync(feed, `${root} :is(.rail,.stage){display:none}@keyframes game-fade{to{opacity:0}}`);
+  assert.equal(await checkDist(directory), 5);
+  writeFileSync(panel, ".outside{display:block}");
+  await assert.rejects(checkDist(directory), /panel\.CSS .*needs an outer Game anchor/);
 });
 
 test("the Game graph rejects CSS imports that bypass the module loader", async (t) => {
