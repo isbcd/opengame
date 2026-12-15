@@ -172,7 +172,7 @@ it.each(['zh-CN', 'en', 'ja'] as const)('links the FAQ and footer to the README 
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(info)));
   await mount(locale);
   const readme = locale === 'zh-CN' ? chineseReadme : englishReadme;
-  const channel = 'Discord';
+  const channel = locale === 'zh-CN' ? '飞书群' : 'Discord';
   for (const selector of ['.om-mcp-contact', 'footer.om-capability-index']) {
     const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(`${selector} a`)).find(
       item => item.textContent?.includes(channel) || item.getAttribute('aria-label') === channel,
