@@ -61,7 +61,10 @@ export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBro
       const active = () => client.eval("return redis.call('get', KEYS[1]) == ARGV[1] and 1 or 0",
         1, queue.toKey(id + ':lock'), lease);
       if (await active() !== 1) return reject();
-      const task = await broker.channel(delivery, attempt, action);
+      const announce = async (state: 'completed' | 'failed') => {
+        await events.publish(gameTrailerRecordChannel(runId), { state }).catch(() => {});
+      };
+      const task = await broker.channel(delivery, attempt, action, () => announce('failed'));
       if (action === 'claim') return Response.json({ gameId: task.gameId, mode: task.mode, files: task.files }, { headers });
       if (action === 'read') {
         const name = decodeURIComponent(request.headers.get('x-file') ?? '');
@@ -74,7 +77,7 @@ export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBro
           return output;
         });
       }
-      await events.publish(gameTrailerRecordChannel(runId), { state: action === 'submit' ? 'completed' : 'failed' }).catch(() => {});
+      await announce(action === 'submit' ? 'completed' : 'failed');
       return new Response(null, { status: 204, headers });
     } catch {
       return reject();

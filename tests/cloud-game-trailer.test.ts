@@ -452,8 +452,9 @@ async function scopedFixture(t: import('node:test').TestContext, loseDispatch = 
   const redis = { async eval(_script: string, count: number, key: string, lease: string) {
     return Number(count === 1 && key === id + ':lock' && lease === 'synthetic');
   } };
+  const bus = { async publish(_channel: string, _event: unknown): Promise<number> { throw new Error('offline'); } };
   const runtime = live ? createTrailerDispatch(broker, live.queues, live.events, live.redis)
-    : createTrailerDispatch(broker, queues as never, { async publish() { throw new Error('offline'); } }, redis as never);
+    : createTrailerDispatch(broker, queues as never, bus, redis as never);
   const gateway = setup({ scopedRecording: runtime.scoped }, shared);
   const { runner, calls } = gateway;
   const { root, dir } = await gameDir();
@@ -493,7 +494,7 @@ async function scopedFixture(t: import('node:test').TestContext, loseDispatch = 
   const fetchImpl: typeof fetch = async (url, init) => app.fetch(new Request(url, init));
   const consume = (overrides: { record?: RecordGameTrailerFn; fetchImpl?: typeof fetch } = {}, data = delivery, lease = 'synthetic') =>
     consumeScopedTrailer(data, gameTrailerRecordJobId(data.runId), lease, 'https://api.invalid', { record, fetchImpl, ...overrides });
-  return { gateway, broker, staging, delivery, row, objects, prefix, consume, fetchImpl, advance(ms: number) { now += ms; } };
+  return { gateway, broker, staging, delivery, row, journal, bus, objects, prefix, consume, fetchImpl, advance(ms: number) { now += ms; } };
 }
 
 test('scoped dispatch survives lost enqueue acknowledgement, rejects mismatches and consumes once', async t => {
@@ -558,6 +559,84 @@ test('scoped expiry and replacement reject late recording and clean only termina
     assert.equal((await f.broker.sweep()).cleaned, 1);
     assert.equal(f.row.state, 'failed');
     assert.equal(f.objects.size, 0);
+  }
+});
+
+async function noticeFixture(t: import('node:test').TestContext) {
+  const f = await scopedFixture(t);
+  const notices: unknown[] = [];
+  const channel = gameTrailerRecordChannel(f.delivery.runId);
+  assert.ok(f.gateway.listeners.has(channel));
+  f.bus.publish = async (key, event) => {
+    notices.push([key, event, f.row.status, f.row.terminal, f.row.stage?.phase]);
+    f.gateway.listeners.get(key)?.(event);
+    return 1;
+  };
+  return { ...f, notices, channel };
+}
+
+for (const target of ['list', '.mp4', 'cover.png', 'recording.json']) {
+  test('confirmed failure wakes the follower once despite replay at ' + target, async t => {
+    const f = await noticeFixture(t);
+    const put = f.staging.putObject;
+    const list = f.staging.listKeys;
+    if (target === 'list') f.staging.listKeys = async prefix => {
+      if (prefix === f.prefix + 'game/') throw new Error('list failed');
+      return list(prefix);
+    };
+    else f.staging.putObject = async (...args) => {
+      if (args[0].endsWith(target)) throw new Error('write failed');
+      await put(...args);
+    };
+    const replies: Response[] = [];
+    await assert.rejects(f.consume({ fetchImpl: async (url, init) => {
+      const request = new Request(url, init);
+      if (!request.url.endsWith(target === 'list' ? '/claim' : '/submit')) return f.fetchImpl(request);
+      replies.push(await f.fetchImpl(request.clone()), await f.fetchImpl(request));
+      return replies[0];
+    } }), /rejected/);
+    assert.equal(replies.length, 2);
+    for (const reply of replies) {
+      assert.equal(reply.status, 403);
+      assert.equal(reply.headers.get('cache-control'), 'no-store');
+      assert.equal(await reply.text(), '');
+    }
+    assert.equal(f.row.status, 'failed');
+    assert.deepEqual(f.notices, [[f.channel, { state: 'failed' }, 'failed', true, 'closed']], target);
+    await f.gateway.runner.idle();
+    assert.equal(f.gateway.listeners.has(f.channel), false);
+    f.advance(110);
+    assert.equal((await f.broker.sweep()).cleaned, 1);
+    assert.equal(f.objects.size, 0);
+    assert.equal(f.notices.length, 1);
+  });
+}
+
+test('confirmed failure notifications exclude unauthorized, invalid and unconfirmed submissions', async t => {
+  for (const fault of ['unauthorized', 'attempt', 'duplicate', 'truncated', 'failed', 'composing']) {
+    const f = await noticeFixture(t);
+    const update = f.journal.update;
+    f.journal.update = async (run, decide) => {
+      const result = await update(run, decide);
+      if (f.row.status === fault) throw new Error('lost commit acknowledgment');
+      return result;
+    };
+    if (fault === 'failed') f.staging.putObject = async () => { throw new Error('write failed'); };
+    await assert.rejects(f.consume({ fetchImpl: async (url, init) => {
+      if (!String(url).endsWith('/submit')) return f.fetchImpl(url, init);
+      const headers = new Headers(init?.headers);
+      if (fault === 'unauthorized') headers.delete('authorization');
+      if (fault === 'attempt') headers.set('x-attempt', randomUUID());
+      if (fault === 'duplicate') {
+        const layout = JSON.parse(headers.get('x-recording')!);
+        layout.clips[1].index = layout.clips[0].index;
+        headers.set('x-recording', JSON.stringify(layout));
+      }
+      return f.fetchImpl(url, { ...init, headers, body: fault === 'truncated' ? new Uint8Array([1]) : init?.body });
+    } }), /rejected/);
+    assert.equal(f.row.status, ['unauthorized', 'attempt'].includes(fault) ? 'recording' :
+      fault === 'composing' ? 'composing' : 'failed', fault);
+    assert.deepEqual(f.notices, [], fault);
   }
 });
 
