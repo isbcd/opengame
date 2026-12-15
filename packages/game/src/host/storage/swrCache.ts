@@ -6,14 +6,14 @@ type Scope = "public" | "private";
 type Cache = Map<string, { expires: number; data: unknown }>;
 const caches = new WeakMap<GameHost["account"], Record<Scope, Cache>>();
 // The catalogue and Super Agent subscribe once at module evaluation, across remounts.
-const listeners = new Set<() => void>();
+const listeners = new Set<(leavingAccount: boolean) => void>();
 let epoch = 0;
 
-function notifyInvalidation() {
+function notifyInvalidation(leavingAccount = false) {
   epoch++;
   const snapshot = Array.from(listeners);
   for (const listener of snapshot) {
-    try { listener(); }
+    try { listener(leavingAccount); }
     catch (error) { console.error("Game cache invalidation listener failed", error); }
   }
 }
@@ -24,10 +24,12 @@ export function installCache(account: GameHost["account"], signal: AbortSignal) 
   notifyInvalidation();
   let owner = account.owner();
   const invalidate = () => {
-    if (owner === account.owner()) return;
-    owner = account.owner();
+    const next = account.owner();
+    if (owner === next) return;
+    const leavingAccount = owner !== null;
+    owner = next;
     cache.private.clear();
-    notifyInvalidation();
+    notifyInvalidation(leavingAccount);
   };
   const off = account.subscribe(invalidate);
   signal.addEventListener("abort", () => {
@@ -41,11 +43,14 @@ export const getPrivateCacheEpoch = () => epoch;
 // Mounted cache invalidation only happens on owner changes and mount boundaries.
 export const getPrivateStorageEpoch = getPrivateCacheEpoch;
 export const isCurrentPrivateStorageEpoch = (captured: number) => captured === epoch;
-export const subscribePrivateStorageInvalidation = subscribePrivateCacheInvalidation;
 export const getPrivateSwrIdentity = () => storageOwner(getGameHost().account);
 export const subscribePrivateAccountChanged = (listener: () => void) => getGameHost().account.subscribe(listener);
 
 export function subscribePrivateCacheInvalidation(listener: () => void) {
+  return subscribePrivateStorageInvalidation(() => listener());
+}
+
+export function subscribePrivateStorageInvalidation(listener: (leavingAccount: boolean) => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
