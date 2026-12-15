@@ -72,6 +72,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     root.dataset.motionStudio = "";
     root.dataset.gameRoot = "";
     viewport.dataset.gameViewport = "";
+    portalRoot.dataset.gamePortals = "";
     root.append(viewport, portalRoot);
     el.append(root);
     // Native fullscreen hides siblings of the active viewport, including

@@ -12,6 +12,7 @@ import { gameTrackingConfig } from "./src/host/tracking/index.ts";
 import { hostErr, hostOk, storageKey, productApiPrefix, productBasePath, validateManifest } from "@opendesignai/contracts";
 import { assertContract, checkProduct, createFakeHost, formatReport, requestFakeLeave } from "@opendesignai/contracts/testing";
 import { PropertySymbol, Window } from "happy-dom";
+import postcss from "postcss";
 import { createHash } from "node:crypto";
 import { act } from "react";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,6 +24,12 @@ import { checkDist } from "./check-dist.mjs";
 const entry = pkg.name + manifest.od.app.mount.expose.slice(1);
 const release = await serveRelease();
 after(() => release.close());
+
+function builtStyle(name) {
+  const expose = pkg.exports["./App"];
+  const app = new URL(typeof expose === "string" ? expose : expose.import, import.meta.url);
+  return readFileSync(new URL(name, app), "utf8");
+}
 
 function stubCssImports(directory) {
   return registerHooks({
@@ -198,6 +205,7 @@ test("five workspace mounts reuse one Lexical textInput capture listener", async
 test("Game follows the nearest theme and only moves portals into its own fullscreen stage", async t => {
   const { document, Event } = browser(t);
   const element = document.body.appendChild(document.createElement("main"));
+  element.dataset.odProduct = "game";
   const other = document.body.appendChild(document.createElement("aside"));
   document.documentElement.dataset.theme = "light";
   element.dataset.theme = "dark";
@@ -206,8 +214,10 @@ test("Game follows the nearest theme and only moves portals into its own fullscr
   let handle;
   await act(async () => { handle = await mount(element, host.context()); });
   const root = element.querySelector("[data-game-root]");
-  const portal = root.lastElementChild;
-  const stage = root.querySelector("[data-game-viewport]").appendChild(document.createElement("div"));
+  const portal = root.querySelector("[data-game-portals]");
+  const container = root.querySelector("[data-game-viewport]").appendChild(document.createElement("div"));
+  container.className = "om-gf-container";
+  const stage = container.appendChild(document.createElement("div"));
   other.className = stage.className = "om-gf-viewport";
   function fullscreen(target) {
     Object.defineProperty(document, "fullscreenElement", { configurable: true, value: target });
@@ -220,6 +230,17 @@ test("Game follows the nearest theme and only moves portals into its own fullscr
       await delay(10);
     });
     assert.equal(root.dataset.theme, "paper");
+    // Apply the emitted fallback rules to the real mount, without a native fullscreen event.
+    container.dataset.fallbackFullscreen = "true";
+    const style = document.head.appendChild(document.createElement("style"));
+    for (const file of ["GameWorkspace.css", "ArtifactBrowserPane.css"]) {
+      postcss.parse(builtStyle(file)).walkRules(/data-fallback-fullscreen/, rule => {
+        style.textContent += rule.toString();
+      });
+    }
+    const level = node => Number(document.defaultView.getComputedStyle(node).zIndex);
+    assert.ok(level(container) > 0 && level(portal) > level(container));
+    delete container.dataset.fallbackFullscreen;
     await act(async () => fullscreen(stage));
     assert.equal(portal.parentNode, stage);
     await act(async () => fullscreen(other));
@@ -720,11 +741,8 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
 });
 
 test("only the lazy workspace ships Game controls and neither bundle resets the shell", () => {
-  const expose = pkg.exports["./App"];
-  const directory = new URL("./", new URL(typeof expose === "string" ? expose : expose.import, import.meta.url));
-  const source = name => readFileSync(new URL(name, directory), "utf8");
-  const mount = source("App.css");
-  const workspace = source("GameWorkspace.css");
+  const mount = builtStyle("App.css");
+  const workspace = builtStyle("GameWorkspace.css");
   assert.match(mount, /data-game-root/);
   assert.doesNotMatch(mount, /@layer utilities|om-select-popup|hf-toast-viewport/);
   assert.match(workspace, /@layer utilities/);
@@ -736,6 +754,25 @@ test("only the lazy workspace ships Game controls and neither bundle resets the 
     assert.doesNotMatch(css, /@layer properties|--timeline-|--motion-bg:|color-scheme:|--om-desktop-titlebar-height:/);
     assert.doesNotMatch(css, /\[data-od-product=game\]\) \*(?:,|\{)/);
   }
+});
+
+test("Game emits shared control durations, reduced motion and the reference theme defaults", () => {
+  const css = builtStyle("GameWorkspace.css");
+  const sheet = postcss.parse(css);
+  const durations = ["open", "hover", "press", "focus", "tooltip"];
+  for (const name of durations) {
+    const values = [];
+    sheet.walkRules(new RegExp(`\\.duration-${name}$`), rule => {
+      rule.walkDecls("transition-duration", decl => values.push([rule.parent.params, decl.value]));
+    });
+    assert.deepEqual(values, [["utilities", `var(--duration-${name})`], ["(prefers-reduced-motion:reduce)", "0s"]]);
+    assert.ok(css.includes(`--duration-${name}:`));
+  }
+  assert.ok(css.includes("--color-emerald-500:"), "Direct Studio token references still resolve");
+  assert.ok(css.includes("var(--default-transition-duration,.15s)"));
+  assert.ok(css.includes("var(--default-transition-timing-function,cubic-bezier("));
+  assert.ok(css.includes("var(--animate-spin,game-spin 1s linear infinite)"));
+  assert.ok(css.includes("@keyframes game-spin"));
 });
 
 test("the Game build imports the styles emitted for its entry and lazy chunks", async (t) => {
