@@ -138,7 +138,7 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
     assert(stepBody(jobBody(ci, 'policy'), name).includes(`run: &${anchor} node .github/scripts/motion-scan.mjs`));
   }
   for (const name of ['Require every validation lane', 'Checkout CI timing and policy files',
-    'Write workflow timing summary and enforce PR critical-path budget']) {
+    'Report workflow timing and warn on PR budget overruns']) {
     assert(stepBody(gate, name).includes('github.event.pull_request.draft != true'));
   }
 });
@@ -296,7 +296,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
-  // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).
+  // Leave time for the advisory summary before the hard job timeout.
   assert(policy.includes('timeout-minutes: 7'));
   assert(policy.includes("PR_BUDGET_SECONDS: '300'"));
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
@@ -313,7 +313,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(!distribution.includes('docker build'), 'distribution runtime keeps docker smoke in checks');
 });
 
-test('CI timing budget fails pull_request jobs over 10 minutes and stays informational on push', () => {
+test('CI timing flags pull_request jobs over 10 minutes and stays informational on push', () => {
   const within = evaluateBudget({ jobLabel: 'Studio regression (1/2)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1600, prBudgetSeconds: 600 });
   assert.equal(within.exceeded, false);
   assert.equal(within.elapsedSeconds, 600);
@@ -333,7 +333,50 @@ test('CI timing budget fails pull_request jobs over 10 minutes and stays informa
   assert.equal(missing.exceeded, false);
 });
 
-test('workflow critical-path budget excludes runner queue wait and enforces PR ceilings', async () => {
+test('timing CLI annotates slow PRs without failing jobs or standalone', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'ci-timing-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const summary = path.join(directory, 'summary.md');
+  const timing = fileURLToPath(new URL('../.github/scripts/ci-timing.mjs', import.meta.url));
+  const run = (args, env) => {
+    const result = spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      env: { GITHUB_EVENT_NAME: 'pull_request', GITHUB_STEP_SUMMARY: summary, ...env },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /::error::/);
+    return result.stderr;
+  };
+
+  for (const [label, budget] of [['Source policy checks', 300], ['Source checks', 600]]) {
+    const warnings = run([timing], {
+      JOB_LABEL: label,
+      JOB_START_EPOCH: String(Math.floor(Date.now() / 1000) - budget - 1),
+      PR_BUDGET_SECONDS: String(budget),
+    });
+    assert(warnings.includes(`::warning::PR CI budget exceeded for "${label}"`));
+  }
+
+  const fixture = path.join(directory, 'jobs.mjs');
+  const jobs = [105, 571, 550, 550, 550, 550].map((seconds, i) => ({
+    name: i === 0 ? 'Source policy checks' : `Lane ${i}`,
+    status: 'completed', conclusion: 'success',
+    started_at: new Date(0).toISOString(), completed_at: new Date(seconds * 1000).toISOString(),
+  }));
+  await writeFile(fixture, `globalThis.fetch = async () => Response.json(${JSON.stringify({ jobs })});`);
+  const warnings = run(['--import', fixture, timing, '--workflow-budget'], {
+    GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '1', GITHUB_TOKEN: 'fixture',
+  });
+  assert.match(warnings, /::warning::PR CI critical-path .*676s > 600s/);
+  assert.match(warnings, /::warning::PR CI total runner .*2876s > 2700s/);
+  const markdown = await readFile(summary, 'utf8');
+  assert.match(markdown, /Source policy checks.*EXCEEDED/);
+  assert.match(markdown, /Source checks.*EXCEEDED/);
+  assert.match(markdown, /Critical path.*676s.*EXCEEDED/);
+  assert.match(markdown, /Total runner execution.*2876s.*EXCEEDED/);
+});
+
+test('workflow critical-path budget excludes runner queue wait and flags PR overruns', async () => {
   const mkJob = (name, createdAt, startedAt, completedAt, conclusion = 'success', status = 'completed') => ({
     name,
     status,
@@ -365,7 +408,7 @@ test('workflow critical-path budget excludes runner queue wait and enforces PR c
   assert(queuedButFast.summaryMarkdown.includes('within budget'));
   assert(queuedButFast.summaryMarkdown.includes('6m 0s (360s)'));
 
-  // Critical path exceeds 600s (120s policy + 481s runtime = 601s) -> must fail pull_request.
+  // Critical path exceeds 600s (120s policy + 481s runtime = 601s).
   const slowCriticalPath = evaluateWorkflowBudget({
     eventName: 'pull_request',
     criticalPathBudgetSeconds: 600,
@@ -393,7 +436,7 @@ test('workflow critical-path budget excludes runner queue wait and enforces PR c
   assert.equal(serialWindows.totalRunnerSeconds, 601);
   assert.equal(serialWindows.criticalPathExceeded, true);
 
-  // Many parallel lanes keep critical path under 600s (100s + 300s = 400s), but total runner time exceeds 2700s -> must fail pull_request.
+  // Many parallel lanes keep critical path under 600s (100s + 300s = 400s), but total runner time exceeds 2700s.
   const runnerBloat = evaluateWorkflowBudget({
     eventName: 'pull_request',
     criticalPathBudgetSeconds: 600,

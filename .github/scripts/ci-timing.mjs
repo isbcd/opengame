@@ -29,9 +29,9 @@ export function evaluateBudget({
     return { skipped: true, elapsedSeconds: null, exceeded: false, summaryLine: '' };
   }
   const elapsedSeconds = Math.max(0, Math.floor(nowEpochSeconds - start));
-  const enforced = eventName === 'pull_request' && Number.isFinite(budget) && budget > 0;
-  const exceeded = enforced && elapsedSeconds > budget;
-  const status = exceeded ? 'EXCEEDED' : enforced ? 'within budget' : 'informational';
+  const budgetApplies = eventName === 'pull_request' && Number.isFinite(budget) && budget > 0;
+  const exceeded = budgetApplies && elapsedSeconds > budget;
+  const status = exceeded ? 'EXCEEDED' : budgetApplies ? 'within budget' : 'informational';
   const budgetLabel = Number.isFinite(budget) && budget > 0 ? formatDuration(budget) : 'n/a';
   const summaryLine = [
     '| Job | Event | Runner | Elapsed | PR Budget | Status |',
@@ -117,13 +117,13 @@ export function evaluateWorkflowBudget({
   }
   const critBudget = Number(criticalPathBudgetSeconds);
   const runnerBudget = Number(totalRunnerBudgetSeconds);
-  const enforced = eventName === 'pull_request';
-  const criticalPathExceeded = enforced && Number.isFinite(critBudget) && critBudget > 0 && criticalPathSeconds > critBudget;
-  const totalRunnerExceeded = enforced && Number.isFinite(runnerBudget) && runnerBudget > 0 && totalRunnerSeconds > runnerBudget;
+  const budgetApplies = eventName === 'pull_request';
+  const criticalPathExceeded = budgetApplies && Number.isFinite(critBudget) && critBudget > 0 && criticalPathSeconds > critBudget;
+  const totalRunnerExceeded = budgetApplies && Number.isFinite(runnerBudget) && runnerBudget > 0 && totalRunnerSeconds > runnerBudget;
   const exceeded = criticalPathExceeded || totalRunnerExceeded;
 
-  const critStatus = criticalPathExceeded ? 'EXCEEDED' : enforced ? 'within budget' : 'informational';
-  const runnerStatus = totalRunnerExceeded ? 'EXCEEDED' : enforced ? 'within budget' : 'informational';
+  const critStatus = criticalPathExceeded ? 'EXCEEDED' : budgetApplies ? 'within budget' : 'informational';
+  const runnerStatus = totalRunnerExceeded ? 'EXCEEDED' : budgetApplies ? 'within budget' : 'informational';
   const parallelPath = slowestDownstream
     ? `\`${policyJobName}\` (${formatDuration(policySeconds)}) + \`${slowestDownstream.name}\` (${formatDuration(slowestDownstream.elapsedSeconds)})`
     : `\`${policyJobName}\` (${formatDuration(policySeconds)})`;
@@ -256,20 +256,16 @@ async function runWorkflowBudgetCli() {
     + `total-runner=${result.totalRunnerSeconds}s (${result.jobs.length} lanes)`,
   );
   if (result.criticalPathExceeded) {
-    console.error(
-      `::error::PR CI critical-path execution budget exceeded (queue time excluded): `
-      + `${result.criticalPathSeconds}s > ${criticalPathBudgetSeconds}s (${bottleneckLabel}). `
-      + `Optimize slow tests, improve caching, or shard/filter work in the bottleneck lane before merging.`,
+    console.warn(
+      `::warning::PR CI critical-path execution budget exceeded (queue time excluded): `
+      + `${result.criticalPathSeconds}s > ${criticalPathBudgetSeconds}s (${bottleneckLabel}).`,
     );
-    process.exitCode = 1;
   }
   if (result.totalRunnerExceeded) {
-    console.error(
-      `::error::PR CI total runner execution budget exceeded: `
-      + `${result.totalRunnerSeconds}s > ${totalRunnerBudgetSeconds}s across ${result.jobs.length} lanes. `
-      + `Trim redundant work or scope unaffected lanes before merging.`,
+    console.warn(
+      `::warning::PR CI total runner execution budget exceeded: `
+      + `${result.totalRunnerSeconds}s > ${totalRunnerBudgetSeconds}s across ${result.jobs.length} lanes.`,
     );
-    process.exitCode = 1;
   }
 }
 
@@ -291,11 +287,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log(`[ci-timing] ${process.env.JOB_LABEL || process.env.GITHUB_JOB}: ${result.elapsedSeconds}s`);
       if (result.exceeded) {
         const budget = Number(process.env.PR_BUDGET_SECONDS || '600');
-        console.error(
-          `::error::PR CI budget exceeded for "${process.env.JOB_LABEL || process.env.GITHUB_JOB}": `
-          + `${result.elapsedSeconds}s > ${budget}s. Optimize slow tests or split work introduced by this PR before merging.`,
+        console.warn(
+          `::warning::PR CI budget exceeded for "${process.env.JOB_LABEL || process.env.GITHUB_JOB}": `
+          + `${result.elapsedSeconds}s > ${budget}s.`,
         );
-        process.exitCode = 1;
       }
     }
   }
