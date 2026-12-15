@@ -1,4 +1,4 @@
-import { createTrailerDispatch } from '../services/trailer-dispatch.ts';
+import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
 import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
 import { pgTrailerJournal } from '../services/trailer-journal.ts';
 import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
@@ -6853,25 +6853,14 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     logger.info('Cloud bridge enabled', { dataDir: cloudDataRoot(config) });
   }
 
-  // During drain keep servicing outstanding deliveries and cleanup, but issue no new ones.
+  // Cleanup outlives rollback. Only scoped and drain mount the handler, and only scoped issues jobs.
+  const broker = createTrailerBroker(pgTrailerJournal(dbHandle.db), storage, {
+    lifetimeMs: 30 * 60_000, drainMs: 120_000,
+  });
+  startTrailerCleanup(broker, shutdown);
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
-    ? createTrailerDispatch(createTrailerBroker(pgTrailerJournal(dbHandle.db), storage, {
-        lifetimeMs: 30 * 60_000, drainMs: 120_000,
-      }), queues, eventBus, redisCmd)
+    ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  if (trailerRuntime) {
-    let cursor: string | undefined;
-    let pending: Promise<void> | undefined;
-    const timer = setInterval(() => {
-      if (pending) return;
-      pending = trailerRuntime.sweep(cursor).then(page => {
-        cursor = page.next;
-        if (page.errors) console.warn('[game-trailers] Cleanup pending retry', { count: page.errors });
-      }).catch(() => console.warn('[game-trailers] Cleanup scan failed')).finally(() => { pending = undefined; });
-    }, 30_000);
-    timer.unref();
-    shutdown.register('trailer-cleanup', async () => { clearInterval(timer); await pending; });
-  }
   const { app, services, cloudTracking, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,

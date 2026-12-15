@@ -149,7 +149,7 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
         for (const key of files) if (key.startsWith(prefix)) files.delete(key);
         return before - files.size;
       },
-    }, { lifetimeMs: 60_000, drainMs: 1 });
+    }, { lifetimeMs: 60_000, drainMs: 5_000 });
     const begin = async () => {
       const runId = randomUUID();
       await store.begin(gameId, { runId, status: 'recording', updatedAt: new Date().toISOString() });
@@ -181,13 +181,57 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
       assert.equal((await store.read(gameId))?.status, 'failed');
       await store.remove(gameId);
       assert.equal(await store.read(gameId), null);
-      assert.ok((await journal.scan()).some(item => item.run.runId === next.runId));
+      assert.ok((await journal.scan()).runs.some(item => item.runId === next.runId));
       await expire(next.runId);
       await broker.sweep();
       assert.equal(files.size, 0);
       await assert.rejects(journal.resolve(owner.workspaceId, next.runId));
     } finally {
       await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]);
+      await handle.close();
+    }
+  });
+
+test('review: bounded cleanup crosses sparse pages and skips active and cleaned rows',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
+    const handle = createDbHandle({ connectionString: process.env.OPENMOTION_TEST_DATABASE_URL!, max: 1 });
+    try {
+      // Shadow jobs on this connection only. No application data or schema changes.
+      await handle.pool.query(`CREATE TEMP TABLE jobs (id uuid PRIMARY KEY, workspace_id uuid, kind text, state text,
+        request_id text, input_payload jsonb, result_json jsonb, terminal_at timestamptz)`);
+      await handle.pool.query(`INSERT INTO jobs (id, kind)
+        SELECT lpad(to_hex(n),32,'0')::uuid,'export_render' FROM generate_series(1,5000) n`);
+      const workspace = randomUUID();
+      const insert = async (phase: string, status: string, expires: number, terminal: boolean) => {
+        const runId = randomUUID();
+        await handle.pool.query(`INSERT INTO jobs VALUES(gen_random_uuid(),$1,'game_trailer',$2,$3,$4,$5,$6)`,
+          [workspace, terminal ? 'failed' : 'running', runId,
+            { userId: 'test', gameId: 'test', trailerStage: { phase, expires } }, { runId, status }, terminal ? new Date() : null]);
+        return runId;
+      };
+      await insert('claimed', 'recording', Date.now() + 3600000, false);
+      await insert('closed', 'composing', 0, false);
+      await insert('cleaned', 'failed', 0, true);
+      const expired = await insert('issued', 'recording', 0, false);
+      const failed = await insert('closed', 'failed', Date.now() + 3600000, true);
+      const journal = pgTrailerJournal(handle.db);
+      const first = await journal.scan();
+      assert.deepEqual(first.runs, []);
+      assert.ok(first.next);
+      const second = await journal.scan(first.next);
+      assert.deepEqual(second.runs.map(r => r.runId).sort(), [expired, failed].sort());
+      assert.equal(second.next, undefined);
+      const expected = [expired, failed];
+      for (let i = 0; i < 63; i++) expected.push(await insert('closed', 'failed', 0, true));
+      const full = await journal.scan(first.next);
+      assert.equal(full.runs.length, 64);
+      assert.ok(full.next);
+      const tail = await journal.scan(full.next);
+      assert.equal(tail.next, undefined);
+      assert.deepEqual([...full.runs, ...tail.runs].map(r => r.runId).sort(), expected.sort());
+    } finally {
       await handle.close();
     }
   });

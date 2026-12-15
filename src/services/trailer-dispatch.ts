@@ -1,13 +1,14 @@
 import { z } from 'zod';
-import { MAX_TRAILER_FILE, type TrailerDelivery } from '../contracts/trailer-recording.ts';
+import { MAX_TRAILER_FILE, TRAILER_COVER_EXTENSIONS, type TrailerDelivery } from '../contracts/trailer-recording.ts';
 import { gameTrailerRecordJobId, validateRenderExportPayload, type QueueService } from '../infra/queues.ts';
 import { gameTrailerRecordChannel, type RedisEventBus } from '../infra/redis.ts';
+import type { ShutdownCoordinator } from '../infra/shutdown.ts';
 import type { createTrailerBroker } from './trailer-broker.ts';
 
 const size = z.number().int().positive().max(MAX_TRAILER_FILE);
 const layout = z.object({
   clips: z.array(z.object({ index: z.number().int().min(1).max(3), size }).strict()).min(1).max(3),
-  cover: z.object({ extension: z.enum(['', '.jpg', '.jpeg', '.webp', '.png']), size }).strict(),
+  cover: z.object({ extension: z.enum(TRAILER_COVER_EXTENSIONS), size }).strict(),
   hasAudio: z.boolean(),
 }).strict();
 
@@ -83,5 +84,20 @@ export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBro
       return reject();
     }
   }
-  return { scoped: { prepare: broker.prepare, dispatch }, handle, sweep: broker.sweep };
+  return { scoped: { prepare: broker.prepare, dispatch }, handle };
+}
+
+export function startTrailerCleanup(broker: Pick<ReturnType<typeof createTrailerBroker>, 'sweep'>,
+  shutdown: Pick<ShutdownCoordinator, 'register'>) {
+  let cursor: string | undefined;
+  let pending: Promise<void> | undefined;
+  const timer = setInterval(() => {
+    if (pending) return;
+    pending = broker.sweep(cursor).then(page => {
+      cursor = page.next;
+      if (page.errors) console.warn('[game-trailers] Cleanup pending retry', { count: page.errors });
+    }).catch(() => console.warn('[game-trailers] Cleanup scan failed')).finally(() => { pending = undefined; });
+  }, 30_000);
+  timer.unref();
+  shutdown.register('trailer-cleanup', async () => { clearInterval(timer); await pending; });
 }

@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -31,14 +31,14 @@ export interface TrailerJournal {
   // Serialize decisions on one authoritative job. Never perform object I/O inside a decision.
   update<T>(run: TrailerRun, decide: (row: TrailerRow, now: number) => T): Promise<T>;
   resolve(workspaceId: string, runId: string): Promise<TrailerRun>;
-  scan(after?: string): Promise<{ id: string; run: TrailerRun }[]>;
+  scan(after?: string): Promise<{ runs: TrailerRun[]; next?: string }>;
 }
 
 export function sameRun(a: TrailerRun, b: TrailerRun): boolean {
   return a.workspaceId === b.workspaceId && a.runId === b.runId && a.userId === b.userId && a.gameId === b.gameId;
 }
 
-function identity(row: typeof jobs.$inferSelect): TrailerRun {
+function identity(row: Pick<typeof jobs.$inferSelect, 'workspaceId' | 'requestId' | 'inputPayload' | 'resultJson'>): TrailerRun {
   const { userId, gameId } = row.inputPayload;
   if (!isUuid(row.requestId) || !isUuid(row.workspaceId) || typeof userId !== 'string' || !userId ||
       typeof gameId !== 'string' || !gameId || row.resultJson?.runId !== row.requestId) {
@@ -46,6 +46,9 @@ function identity(row: typeof jobs.$inferSelect): TrailerRun {
   }
   return { workspaceId: row.workspaceId, runId: row.requestId, userId, gameId };
 }
+
+const JOB_WINDOW = 4096;
+const SWEEP_BATCH = 64;
 
 export function pgTrailerJournal(db: Database): TrailerJournal {
   return {
@@ -96,12 +99,24 @@ export function pgTrailerJournal(db: Database): TrailerJournal {
       return identity(rows[0]);
     },
     async scan(after) {
-      const rows = await db.select().from(jobs).where(and(
+      // All secondary jobs indexes lead with workspace. Bound the global walk by the primary key
+      // even when no jobs match, and advance through empty windows without locking active runs.
+      const start = after ? gt(jobs.id, after) : undefined;
+      const [end] = await db.select({ id: jobs.id }).from(jobs).where(start)
+        .orderBy(jobs.id).offset(JOB_WINDOW - 1).limit(1);
+      const rows = await db.select({
+        id: jobs.id, workspaceId: jobs.workspaceId, requestId: jobs.requestId,
+        inputPayload: jobs.inputPayload, resultJson: jobs.resultJson,
+      }).from(jobs).where(and(
+        start, end ? lte(jobs.id, end.id) : undefined,
         eq(jobs.kind, 'game_trailer'),
         sql`${jobs.inputPayload}->'trailerStage'->>'phase' <> 'cleaned'`,
-        after ? gt(jobs.id, after) : undefined,
-      )).orderBy(jobs.id).limit(64);
-      return rows.map(row => ({ id: row.id, run: identity(row) }));
+        sql`(${jobs.terminalAt} is not null or (
+          ${jobs.state} = 'running' and ${jobs.resultJson}->>'status' = 'recording'
+          and ${jobs.inputPayload}->'trailerStage'->'expires' <= to_jsonb(extract(epoch from now()) * 1000)
+        ))`,
+      )).orderBy(jobs.id).limit(SWEEP_BATCH);
+      return { runs: rows.map(identity), next: rows.length === SWEEP_BATCH ? rows.at(-1)?.id : end?.id };
     },
   };
 }

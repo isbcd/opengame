@@ -429,7 +429,7 @@ async function scopedFixture(t: import('node:test').TestContext, loseDispatch = 
       }
       return answer;
     },
-    async scan() { return [{ id: runId, run }]; },
+    async scan() { return { runs: [run] }; },
   };
   const staging = { ...storage, listKeys: storage.listKeys! };
   const broker = createTrailerBroker(journal, staging, { lifetimeMs: 100, drainMs: 10 });
@@ -486,7 +486,8 @@ async function scopedFixture(t: import('node:test').TestContext, loseDispatch = 
     await mkdir(path.join(root, 'trailer/clips'), { recursive: true });
     for (const clip of clips) await writeFile(path.join(root, clip), clip);
     const file = path.join(root, 'cover.png');
-    await writeFile(file, 'cover');
+    const { default: sharp } = await import('sharp');
+    await writeFile(file, await sharp({ create: { width: 1, height: 1, channels: 3, background: 'blue' } }).png().toBuffer());
     return { clips, root, hasAudio: false, cover: { file, path: 'assets/cover.png' }, async dispose() {} };
   };
   const app = new Hono();
@@ -494,7 +495,7 @@ async function scopedFixture(t: import('node:test').TestContext, loseDispatch = 
   const fetchImpl: typeof fetch = async (url, init) => app.fetch(new Request(url, init));
   const consume = (overrides: { record?: RecordGameTrailerFn; fetchImpl?: typeof fetch } = {}, data = delivery, lease = 'synthetic') =>
     consumeScopedTrailer(data, gameTrailerRecordJobId(data.runId), lease, 'https://api.invalid', { record, fetchImpl, ...overrides });
-  return { gateway, broker, staging, delivery, row, journal, bus, objects, prefix, consume, fetchImpl, advance(ms: number) { now += ms; } };
+  return { gateway, broker, staging, delivery, row, journal, bus, record, objects, prefix, consume, fetchImpl, advance(ms: number) { now += ms; } };
 }
 
 test('scoped dispatch survives lost enqueue acknowledgement, rejects mismatches and consumes once', async t => {
@@ -509,7 +510,7 @@ test('scoped dispatch survives lost enqueue acknowledgement, rejects mismatches 
   assert.equal(f.row.status, 'composing');
   const manifest = JSON.parse(f.objects.get(f.prefix + 'recording.json')!.toString());
   assert.deepEqual(manifest.clips, [1, 2, 3].map(n => 'trailer/clips/' + f.delivery.runId + '-' + n + '.mp4'));
-  assert.equal(f.objects.get(f.prefix + 'cover.png')!.toString(), 'cover');
+  assert.equal(f.objects.get(f.prefix + 'cover.png')!.toString('ascii', 1, 4), 'PNG');
   await assert.rejects(f.consume(), /rejected/);
   f.advance(111);
   assert.equal((await f.broker.sweep()).cleaned, 0);
@@ -527,7 +528,7 @@ test('scoped recording refuses traversal, API cleans failure after drain and lea
     throw new Error('synthetic failure');
   } }), /synthetic failure/);
   assert.equal(f.row.status, 'failed');
-  f.advance(109);
+  f.advance(9);
   assert.equal((await f.broker.sweep()).cleaned, 0);
   f.advance(1);
   assert.equal((await f.broker.sweep()).cleaned, 1);
@@ -638,6 +639,100 @@ test('confirmed failure notifications exclude unauthorized, invalid and unconfir
       fault === 'composing' ? 'composing' : 'failed', fault);
     assert.deepEqual(f.notices, [], fault);
   }
+});
+
+for (const ext of ['.jpg', '.jpeg', '.webp', '.png', '.avif', '.gif', '.svg', '.ico']) {
+  test('review: scoped cover ' + ext + ' yields a matching raster MIME', async t => {
+    const f = await scopedFixture(t);
+    const poster = ext === '.ico' || ext === '.svg';
+    f.objects.set(f.prefix + 'game/game.json', Buffer.from(JSON.stringify({ cover: 'art' + ext })));
+    const { default: sharp } = await import('sharp');
+    const image = sharp({ create: { width: 2, height: 2, channels: 3, background: 'green' } });
+    const bytes = await image.toFormat(poster ? 'png' : ext.slice(1) as 'png' | 'jpeg' | 'webp' | 'avif' | 'gif').toBuffer();
+    const put = f.staging.putObject;
+    let mime: string | undefined;
+    f.staging.putObject = async (...args) => {
+      if (args[0].startsWith(f.prefix + 'cover.')) mime = args[2];
+      return put(...args);
+    };
+    await f.consume({ record: async input => {
+      if (poster) assert.equal(input.metadata.cover, null);
+      const result = await f.record(input);
+      const file = path.join(result.root, 'art' + (poster ? '.png' : ext.toUpperCase()));
+      await writeFile(file, bytes);
+      return { ...result, cover: { file, path: 'assets/cover' + path.extname(file) } };
+    } });
+    const output = poster || ext === '.gif' || ext === '.avif' ? '.png' : ext;
+    const manifest = JSON.parse(f.objects.get(f.prefix + 'recording.json')!.toString());
+    assert.deepEqual(manifest.cover, { name: 'cover' + output, path: 'assets/cover' + output });
+    assert.equal(mime, output.startsWith('.jp') ? 'image/jpeg' : 'image/' + output.slice(1));
+    assert.equal((await sharp(f.objects.get(f.prefix + manifest.cover.name)).metadata()).format, mime!.slice(6));
+  });
+}
+
+test('review: disguised and extensionless uploads do not reach storage or publish', async t => {
+  for (const extension of ['.png', '', '.svg', '.ico', '.gif', '.avif', '.jpg', '.webp']) {
+    const f = await noticeFixture(t);
+    await assert.rejects(f.consume({ fetchImpl: (url, init) => {
+      if (!String(url).endsWith('/submit')) return f.fetchImpl(url, init);
+      const headers = new Headers(init?.headers);
+      const meta = JSON.parse(headers.get('x-recording')!);
+      meta.cover.extension = extension;
+      headers.set('x-recording', JSON.stringify(meta));
+      const body = Buffer.from(init!.body as Buffer);
+      body.fill(0, body.length - meta.cover.size);
+      return f.fetchImpl(url, { ...init, headers, body });
+    } }), /rejected/);
+    assert.equal(f.row.status, 'failed');
+    assert.deepEqual(f.notices, []);
+    assert.ok(![...f.objects.keys()].some(k => k.endsWith('.mp4') || k.endsWith('recording.json')));
+  }
+});
+
+test('review: early failure waits only for drain and replacement cannot race a pending write', async t => {
+  for (const replace of [false, true]) {
+    const f = await scopedFixture(t);
+    f.advance(15);
+    if (replace) {
+      const put = f.staging.putObject;
+      f.staging.putObject = async (...args) => {
+        Object.assign(f.row, { terminal: true, state: 'cancelled' });
+        assert.equal((await f.broker.sweep()).cleaned, 0);
+        await put(...args);
+      };
+      await assert.rejects(f.consume(), /rejected/);
+    } else {
+      await assert.rejects(f.consume({ record: async () => { throw new Error('early'); } }), /early/);
+    }
+    f.advance(9);
+    assert.equal((await f.broker.sweep()).cleaned, 0);
+    assert.ok(f.objects.size);
+    f.advance(1);
+    assert.equal((await f.broker.sweep()).cleaned, 1);
+    assert.equal(f.objects.size, 0);
+  }
+});
+
+test('review: a delayed write admission cannot start storage after drain', async t => {
+  const f = await scopedFixture(t);
+  const update = f.journal.update;
+  let delayed = false;
+  f.journal.update = async (run, decide) => {
+    const writing = f.row.stage?.phase === 'submitting';
+    const result = await update(run, decide);
+    if (writing && !delayed) {
+      delayed = true;
+      Object.assign(f.row, { state: 'cancelled', terminal: true });
+      assert.equal((await f.broker.sweep()).cleaned, 0);
+      f.advance(10);
+      assert.equal((await f.broker.sweep()).cleaned, 1);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return result;
+  };
+  await assert.rejects(f.consume(), /rejected/);
+  assert.ok(delayed);
+  assert.equal(f.objects.size, 0);
 });
 
 test('scoped partial upload fails closed and API retries a partial delete', async t => {

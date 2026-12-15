@@ -126,7 +126,7 @@ async function playableFilesUnder(dir: string, base = dir): Promise<string[]> {
   return out;
 }
 
-const mimeFor = (name: string) => ({ '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml' } as Record<string, string>)[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+const mimeFor = (name: string) => ({ '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.ico': 'image/x-icon', '.svg': 'image/svg+xml' } as Record<string, string>)[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
 
 /**
  * Runs a person's game trailers in the cloud (OPEND-6533). The api stages the game revision in object storage and

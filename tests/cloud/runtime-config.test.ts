@@ -9,7 +9,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 
 const runtimeRoot = fileURLToPath(new URL('../../', import.meta.url));
 
-function createApp(previewOrigin?: string, mode?: 'scoped' | 'drain',
+function createApp(previewOrigin?: string, mode?: 'legacy' | 'scoped' | 'drain',
   trailerRuntime?: Parameters<typeof createApiApp>[0]['trailerRuntime']) {
   const config = parseConfig({
     NODE_ENV: 'test',
@@ -83,4 +83,32 @@ it('only mounts the private recording handler in scoped and drain modes', async 
   assert.equal(calls, 0);
   for (const mode of ['scoped', 'drain'] as const) assert.equal((await request(mode)).status, 403);
   assert.equal(calls, 2);
+});
+
+it('review: legacy rollback never exposes the cleanup runtime as a worker endpoint', async () => {
+  let calls = 0;
+  const runtime = {
+    async handle() { calls++; return new Response(null, { status: 204 }); },
+  } as unknown as NonNullable<Parameters<typeof createApiApp>[0]['trailerRuntime']>;
+  const response = await createApp(undefined, 'legacy', runtime)
+    .request('/internal/trailer-recording/submit', { method: 'POST' });
+  assert.equal(calls, 0);
+  assert.notEqual(response.status, 204);
+});
+
+it('review: cleanup runs without dispatch, follows empty windows and stops on shutdown', async t => {
+  const { startTrailerCleanup } = await import('../../src/services/trailer-dispatch.ts');
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let close!: () => void | Promise<void>;
+  const seen: (string | undefined)[] = [];
+  startTrailerCleanup({ async sweep(cursor) {
+    seen.push(cursor);
+    return { cleaned: 0, errors: 0, next: 'next' };
+  } }, { register(_name, stop) { close = stop; } });
+  t.mock.timers.tick(30_000);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  await close();
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(seen, [undefined, 'next']);
 });

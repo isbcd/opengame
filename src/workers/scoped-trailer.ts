@@ -24,6 +24,8 @@ export async function recordScopedTrailer(
   let submitted = false;
   try {
     const metadata = JSON.parse((await task.read('game.json')).toString('utf8'));
+    // Active SVG and icon containers never become project assets. Let the recorder use its clip poster.
+    if (typeof metadata.cover === 'string' && /\.(svg|ico)$/i.test(metadata.cover)) metadata.cover = null;
     recorded = await (options.record ?? recordGameTrailerWithGameProjects)({
       gameId: task.gameId, runId: task.runId, mode: task.mode, metadata,
       files: task.files.filter(name => name !== 'game.json').map(path => ({ path })),
@@ -39,6 +41,18 @@ export async function recordScopedTrailer(
       extension: path.extname(recorded.cover.file).toLowerCase(),
       bytes: await localOutput(recorded.root, recorded.cover.file),
     };
+    // Keep the private upload format raster-only and compatible with older APIs.
+    if (cover.extension === '.gif' || cover.extension === '.avif') {
+      const signature = cover.bytes.toString('latin1', 0, 12);
+      if (cover.extension === '.gif' ? !/^GIF8[79]a/.test(signature) : !/^ftypavi[fs]$/.test(signature.slice(4))) {
+        throw new Error('Invalid trailer cover');
+      }
+      const { default: sharp } = await import('sharp');
+      cover.bytes = await sharp(cover.bytes, { limitInputPixels: 4096 * 4096, pages: 1 })
+        .timeout({ seconds: 5 }).png().toBuffer();
+      if (cover.bytes.length > MAX_TRAILER_FILE) throw new Error('Invalid trailer cover size');
+      cover.extension = '.png';
+    }
     submitted = true;
     await task.submit({ clips, cover, hasAudio: recorded.hasAudio });
     return { clips: clips.length };
