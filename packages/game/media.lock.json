@@ -1148,7 +1148,7 @@
       "contentType": "image/webp",
       "width": 384,
       "height": 382,
-      "license": "LICENSE and studio/src/motion/game/art/SOURCES.md",
+      "license": "LICENSE (repository default)",
       "url": "https://releases.open-design.ai/open-game/media/sha256/50df006fef6dd4f3342bb85251271e8dd58482ed4896f820169bc48e5eb3d4ea.webp"
     },
     {
@@ -1188,7 +1188,7 @@
       "contentType": "image/webp",
       "width": 377,
       "height": 384,
-      "license": "LICENSE and studio/src/motion/game/art/SOURCES.md",
+      "license": "LICENSE (repository default)",
       "url": "https://releases.open-design.ai/open-game/media/sha256/dd431878f6adb729948b075477fec890180556f186d040e7d1af02d748faa5f5.webp"
     },
     {
@@ -1198,7 +1198,7 @@
       "contentType": "image/webp",
       "width": 383,
       "height": 384,
-      "license": "LICENSE and studio/src/motion/game/art/SOURCES.md",
+      "license": "LICENSE (repository default)",
       "url": "https://releases.open-design.ai/open-game/media/sha256/17be866ff7b9e583c223a21324de33aa56348fcf6897ace10c4219881d04c818.webp"
     },
     {
@@ -2148,7 +2148,7 @@
       "contentType": "image/webp",
       "width": 56,
       "height": 56,
-      "license": "LICENSE (repository default)",
+      "license": "Starter thumbnail, see template cover in templates/games/apex-drift-3d/provenance.json",
       "url": "https://releases.open-design.ai/open-game/media/sha256/6ab289fda34c996c3677b78ec796a3da16346ce327faced887944098fc824b67.webp"
     },
     {
@@ -2158,7 +2158,7 @@
       "contentType": "image/webp",
       "width": 56,
       "height": 56,
-      "license": "LICENSE (repository default)",
+      "license": "Starter thumbnail, see template cover in templates/games/archero-bow-legend/provenance.json",
       "url": "https://releases.open-design.ai/open-game/media/sha256/3499aac56258ebff2b1f8e56cac2fc17cf558c93ba70ca639b0b17204d2cb174.webp"
     },
     {
@@ -2168,7 +2168,7 @@
       "contentType": "image/webp",
       "width": 56,
       "height": 56,
-      "license": "LICENSE (repository default)",
+      "license": "Starter thumbnail, see template cover in templates/games/ninja-parkour-run/provenance.json",
       "url": "https://releases.open-design.ai/open-game/media/sha256/37bb303c9414fe984def55d9ffe0e45fa48545ef0859d9eda100c1327587bef9.webp"
     },
     {
@@ -2178,7 +2178,7 @@
       "contentType": "image/webp",
       "width": 56,
       "height": 56,
-      "license": "LICENSE (repository default)",
+      "license": "Starter thumbnail, see template cover in templates/games/watermelon-merge-3d/provenance.json",
       "url": "https://releases.open-design.ai/open-game/media/sha256/f55ec659305ac9b75ea2e72558d3574a7d400b9f34c78027f64c930675156c98.webp"
     },
     {

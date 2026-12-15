@@ -17,6 +17,10 @@ const sources = [
 ];
 
 function licenseSource(path, sha256) {
+  if (path.includes("/starter-thumbs/")) {
+    const id = basename(path, ".webp");
+    return "Starter thumbnail, see template cover in templates/games/" + id + "/provenance.json";
+  }
   if (path.startsWith("templates/")) {
     const source = path.replace("cover.webp", "provenance.json");
     const { files } = JSON.parse(readFileSync(resolve(root, source), "utf8"));
@@ -33,7 +37,9 @@ function licenseSource(path, sha256) {
     return creator ? "Creator credit only: " + creator.author + " " + creator.postUrl : null;
   }
   if (path.includes("/hero-art/")) return "Game showcase artwork, no separate license recorded";
-  if (path.includes("/genre-figure-")) return "LICENSE and studio/src/motion/game/art/SOURCES.md";
+  if (/genre-figure-(horror|platformer|racing|strategy)\.webp$/.test(path)) {
+    return "LICENSE and studio/src/motion/game/art/SOURCES.md";
+  }
   return "LICENSE (repository default)";
 }
 
