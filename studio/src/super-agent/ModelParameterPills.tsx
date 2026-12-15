@@ -3,6 +3,7 @@ import { Slider } from 'open-design-ui/slider';
 import { useEffect, useState } from 'react';
 import type { Modality, Model } from '../../../shared/gateway';
 import { compatibleImageResolutions, formatResolutionLabel, type GenerationOption } from '../../../shared/generation-options';
+import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -35,6 +36,7 @@ export function ModelParameterPills({
   hasInputImage = false,
   audioType,
   inlineParameters,
+  popoverClassName = 'om-sa-ssot-popover',
   openMenu,
   disabled,
   onOpenMenuChange,
@@ -46,6 +48,7 @@ export function ModelParameterPills({
   hasInputImage?: boolean;
   audioType?: 'music' | 'voiceover' | 'sfx';
   inlineParameters?: ReturnType<typeof resolveSubmittedMediaParameters>;
+  popoverClassName?: string;
   openMenu: string | null;
   disabled?: boolean;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
@@ -148,7 +151,7 @@ export function ModelParameterPills({
         <div key={field.key} className="om-sa-mode-field">
           {renderHeader}
           <div
-            className={isRatioTiles ? 'om-sa-popover-pills om-sa-ratio-pills' : 'om-sa-popover-pills'}
+            className={cn('om-sa-popover-pills om-parameter-choices', isRatioTiles && 'om-sa-ratio-pills')}
             role={inline ? 'group' : undefined}
             aria-label={inline ? t(field.label) : undefined}
           >
@@ -209,7 +212,7 @@ export function ModelParameterPills({
       return (
         <div key={field.key} className="om-sa-mode-field">
           {renderHeader}
-          <div className="om-sa-popover-pills">
+          <div className="om-sa-popover-pills om-parameter-choices" role={inline ? 'group' : undefined} aria-label={inline ? t(field.label) : undefined}>
             {([true, false] as const).map(flag => (
               <Button
                 key={String(flag)}
@@ -342,7 +345,7 @@ export function ModelParameterPills({
         align="start"
         initialFocus={field.kind === 'text' ? undefined : false}
         aria-label={t(field.label)}
-        className="om-sa-mode-popover om-sa-ssot-popover"
+        className={cn('om-sa-mode-popover', popoverClassName)}
         trigger={
           <Button
             variant="plain"
@@ -465,7 +468,7 @@ export function ModelParameterPills({
           align="start"
           initialFocus={false}
           aria-label={t('Parameters')}
-          className="om-sa-mode-popover om-sa-ssot-popover om-sa-params-popover"
+          className={cn('om-sa-mode-popover om-sa-params-popover', popoverClassName)}
           trigger={
             <Button
               variant="plain"

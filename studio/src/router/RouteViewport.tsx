@@ -10,6 +10,7 @@ import type { AssetDraft } from '../motion/AssetComposer';
 import type { LibraryAssetTab } from '../motion/AssetsPage';
 import { mediaEditorDestination, motionStudio, type StudioDestination } from '../motion/studioDestinations';
 import { reportCreativeClick } from '../motion/exploreTracking';
+import { useExploreClarity } from '../motion/exploreClarity';
 import type { McpClient } from '../motion/mcpClients';
 import type { McpEntry } from '../motion/pageTracking';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
@@ -165,6 +166,11 @@ export function RouteViewport({
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
+  const exploreClarityActive = Boolean(page.explore && !templatesPage && !page.settings && !connectionsOpen);
+  useExploreClarity(exploreClarityActive, {
+    locale,
+    pathname: typeof window !== 'undefined' ? window.location.pathname : undefined,
+  });
   // The Explore hero sits inside the `<Activity mode="hidden">` keep-alive boundary, so this viewport (mounted
   // across route switches) owns its checkout-return listener and stays reachable after the user leaves Explore.
   const markHeroCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_hero');

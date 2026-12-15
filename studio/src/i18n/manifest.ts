@@ -67,6 +67,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/template-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/template-search-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/settings-ui.json', namespace: 'settings' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/feedback-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/auth-recovery-ui.json', namespace: 'core' },
   { kind: 'per-locale-dir', dir: 'studio/src/i18n/mcp-ui', namespace: 'mcp' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/mcp-tools-ui.json', namespace: 'mcp' },
@@ -126,6 +127,8 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  // The top-bar feedback dialog shares these labels with lazy feature modules.
+  'Bilibili', 'Sending…',
   'Check account & plan',
   'Connect MCP',
   'Copy link',

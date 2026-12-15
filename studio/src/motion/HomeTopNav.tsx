@@ -13,6 +13,7 @@ import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
+import { FeedbackPopover } from './FeedbackPopover';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
 import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
@@ -361,6 +362,7 @@ export function HomeTopNav({
           onOpenScenarioHub={onOpenScenarioHub}
           onNotify={onNotify}
         />
+        <FeedbackPopover />
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />

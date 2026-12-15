@@ -11,6 +11,8 @@ import {
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  isClarityDisabledValue,
+  parseClarityProjectId,
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
@@ -90,6 +92,11 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  // Optional outbound feedback delivery. Supply only to media workers.
+  FEISHU_APP_ID: optionalNonEmptyString,
+  FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
+  FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['development', 'test', 'production']).default('development'),
@@ -169,6 +176,7 @@ const rawConfigSchema = z.object({
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
   OPENDESIGN_CONSOLE_URL: z.string().url().default('https://open-design.ai/cloud'),
   OPENDESIGN_PRICING_URL: optionalUrl,
+  OPENDESIGN_BILLING_RETURN_ENABLED: booleanEnv.default(false),
   OPENDESIGN_ONE_TAP_INTERNAL_URL: optionalUrl,
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,
   OPENDESIGN_INTERNAL_API_TOKEN: optionalNonEmptyString,
@@ -207,6 +215,7 @@ const rawConfigSchema = z.object({
   // Cloud web analytics (Tracert spmA injected into Studio HTML at runtime; empty = disabled)
   APP_TRACERT_SPM_A: optionalNonEmptyString,
   APP_TRACERT_ENDPOINT: optionalNonEmptyString,
+  PUBLIC_CLARITY_PROJECT_ID: optionalNonEmptyString,
 
   // OpenDesign Tracking v2 governance & environment leak gates
   APP_TRACKING_ENV: optionalNonEmptyString,
@@ -411,6 +420,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  if (
+    config.PUBLIC_CLARITY_PROJECT_ID &&
+    !isClarityDisabledValue(config.PUBLIC_CLARITY_PROJECT_ID) &&
+    parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID) === null
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: PUBLIC_CLARITY_PROJECT_ID must be 6-32 ASCII alphanumeric characters (or "off" to disable).',
+    );
+  }
+
   // Tracking v2 Gate 1 & Gate 2: strict 3-state env, container fail-fast, key isolation.
   const runtimeVars = new RuntimeEnv(env);
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
@@ -418,7 +437,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
   const posthogRequested =
     !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
-  const hasTrackingSink = !trackingLockedOff && (Boolean(config.APP_TRACERT_SPM_A) || posthogRequested);
+  const explicitClarityConfigured = Boolean(parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID));
+  const hasTrackingSink =
+    !trackingLockedOff &&
+    (Boolean(config.APP_TRACERT_SPM_A) || explicitClarityConfigured || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,

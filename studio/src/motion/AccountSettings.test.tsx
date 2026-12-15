@@ -16,7 +16,9 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { trackMotion } from './tracking';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
-import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { consumeBillingReturn } from './billingReturn';
+import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearUpgradeIntent, peekUpgradeIntent, resetUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { setPrivateSwrIdentity } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
@@ -1337,5 +1339,53 @@ it('coalesces external motion:account-changed across multiple mounted hooks and 
     resetAgentRuntimesCacheForTest();
     setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
+  }
+});
+
+it('refreshes billing on a Studio return and keeps previously armed drafts manual on replay', async () => {
+  const original = window.location.href;
+  const instruction = 'First line\nSecond line';
+  const page = '/studios/game?game=project-a';
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  try {
+    saveAuthPendingDraft({ action: 'start_session', returnTo: page, instruction, autoResume: true });
+    expect(readAuthPendingDraft()?.autoResume).toBe(true);
+    armGuestStudioAutoSubmit('game');
+    saveUpgradeIntent({ hookId: 'agent_media_gate', entryId: 'saved' }, 'agent_media_sign_in');
+    const Subscriber = () => {
+      const { account } = useAccountSummary();
+      return <div>{account?.plan} {account?.balance}</div>;
+    };
+    const container = document.createElement('div');
+    for (const outcome of ['success', 'cancel']) {
+      window.history.replaceState({}, '', page + '&billingReturn=1&outcome=' + outcome);
+      consumeBillingReturn(clearUpgradeIntent);
+      expect(window.location.search).toBe('?game=project-a&outcome=' + outcome);
+      expect(readAuthPendingDraft()?.instruction).toBe(instruction);
+      expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+      expect(hasPendingGuestStudioAutoSubmit('game')).toBe(false);
+      expect(peekUpgradeIntent()).toBeNull();
+      hooks.request.mockImplementation(async (route: string) => ({
+        authenticated: true, user: { id: 'user' },
+        billing: route === 'account/summary?refresh=true' ? { plan: 'plus', balanceUsd: 12.18 } : { plan: 'free', balanceUsd: 20 },
+      }));
+      root = createRoot(container);
+      await act(async () => root!.render(<Subscriber />));
+      expect(container.textContent).toBe('plus 12.18');
+      expect(hooks.request.mock.calls.every(([route, method]) => route === 'account/summary?refresh=true' && !method)).toBe(true);
+      act(() => root!.unmount());
+      root = undefined;
+      resetAccountSummaryCacheForTest();
+    }
+  } finally {
+    clearAuthPendingDraft();
+    resetUpgradeIntent();
+    setPrivateSwrIdentity(null);
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState({}, '', original);
+    vi.unstubAllGlobals();
   }
 });

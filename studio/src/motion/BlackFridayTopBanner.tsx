@@ -146,7 +146,10 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
 
   if (isUltra) return null;
 
-  const pricingHref = campaignPricingUrl(locale, productCampaignSource('bf_banner'), entryId, { studioId: 'header', modality: 'all' });
+  // Hosted web builds open Pricing through this deployment's upgrade handoff (bound to the account and workspace).
+  const bannerHref = (id: string, persistAuthContext?: boolean) =>
+    campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', account, ...(persistAuthContext ? { persistAuthContext } : {}) });
+  const pricingHref = bannerHref(entryId);
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryIdRef.current;
@@ -161,11 +164,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       entry_id: clickedEntryId,
     });
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click under v1.
-    event.currentTarget.href = campaignPricingUrl(locale, productCampaignSource('bf_banner'), clickedEntryId, {
-      studioId: 'header',
-      modality: 'all',
-      persistAuthContext: true,
-    });
+    event.currentTarget.href = bannerHref(clickedEntryId, true);
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('bf_banner'), clickedEntryId, { context: { studioId: 'header', modality: 'all' }, report });

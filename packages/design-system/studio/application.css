@@ -495,6 +495,42 @@
 [data-motion-studio] .om-option-tile:focus-visible { outline: 1px solid var(--motion-focus); outline-offset: 1px; }
 [data-motion-studio] .om-ratio-outline { display: block; border: 1.5px solid currentColor; border-radius: var(--motion-radius-xs); }
 [data-motion-studio] .om-generation-field + .om-generation-field { border-top: 1px solid var(--motion-border-subtle); padding-top: var(--motion-space-12); }
+
+/* Shared by video settings and Design Studio's parameter popovers. */
+:root[data-motion-ui][data-motion-studio] .hf-od-floating-surface.om-parameter-popover {
+  border-color: var(--color-border-input);
+  border-radius: var(--motion-radius-lg);
+  background-color: light-dark(var(--motion-floating-surface), var(--motion-dark-card-bg));
+}
+[data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) {
+  padding: var(--motion-space-4);
+  gap: var(--motion-space-4);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+}
+.om-parameter-popover .om-parameter-choices > button {
+  flex: 1;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-6);
+  min-height: var(--motion-control-sm);
+  padding: var(--motion-space-4);
+  font-size: var(--motion-text-sm);
+  text-transform: none;
+}
+[data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button {
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: transparent;
+  color: var(--motion-muted);
+}
+[data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button:is([aria-pressed="true"], [aria-selected="true"], :hover:enabled, :focus-visible:enabled) {
+  background: var(--motion-hover);
+  color: var(--motion-strong);
+}
+
 [data-motion-studio] .om-pane-resizer { cursor: col-resize; touch-action: none; outline: none; }
 [data-motion-studio] .om-pane-resizer span { display: block; width: var(--motion-space-2); height: var(--motion-space-32); border-radius: var(--motion-radius-full); background: var(--motion-border); transition: background var(--motion-duration-fast); }
 [data-motion-studio] .om-pane-resizer:hover span, [data-motion-studio] .om-pane-resizer:focus-visible span, [data-motion-studio] [data-resizing="true"] > .om-pane-resizer span { background: var(--motion-selected); }

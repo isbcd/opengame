@@ -241,4 +241,12 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /seedream-5\.0/i);
     assert.match(l2, /elevenlabs-music-v2/i);
   });
+
+  it('guides models to submit dryRun=false for native approval cards when paidGenerationPolicy="ask" (OPEND-6604)', () => {
+    const l2 = buildCloudHostEnvironment();
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 30);
+    assert.match(l2, /paidGenerationPolicy="ask"/);
+    assert.match(l2, /opendesign_capability_run\(dryRun=false\)/);
+    assert.match(l2, /native user approval card/i);
+  });
 });

@@ -236,9 +236,11 @@ export function StudioCommunityShowcase({
   const hosted = cloudWeb && !isDesktopApp();
   const offerHref = (persistAuthContext = false) => hosted && account.account?.authMode !== 'dev'
     ? campaignPricingHref(locale, source, entryId, true, {
-        requireAuth: true, expectedAppUserId: account.account?.appUserId, persistAuthContext, studioId,
+        requireAuth: true, expectedAppUserId: account.account?.appUserId,
+        expectedExternalWorkspaceId: account.account?.activeWorkspace?.externalWorkspaceId,
+        persistAuthContext, studioId,
       })
-    : campaignPricingUrl(locale, source, entryId, { persistAuthContext, studioId, modality });
+    : campaignPricingUrl(locale, source, entryId, { persistAuthContext, studioId, modality, account: account.account });
   const reportOffer = (destination?: 'amr_plans' | 'landing_pricing' | 'sign_in') => {
     if (!selectedHub) return;
     reportHubClick(selectedHub.id, 'hub_header', 'claim_offer', {

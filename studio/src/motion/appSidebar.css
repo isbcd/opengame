@@ -119,6 +119,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-head-actions :is(.motion-icon-button, .om-header-icon),
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-head-workspace .om-app-sidebar-back-explore,
 :root[data-motion-ui][data-motion-studio] .om-app-collapsed-bar :is(.motion-icon-button, .om-header-icon) {
   width: var(--motion-control-sm);
   height: var(--motion-control-sm);
@@ -136,29 +137,35 @@
 }
 
 .om-app-sidebar-head-workspace {
-  padding: 0 var(--motion-space-8) 0 var(--motion-space-8);
+  padding: 0 var(--motion-space-8);
 }
 
 .om-app-sidebar-workspace-brand {
   display: flex;
   align-items: center;
-  gap: var(--motion-space-4);
+  gap: var(--motion-space-8);
   flex: 1 1 auto;
   min-width: 0;
 }
 
-:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore {
-  width: var(--motion-control-sm);
-  height: var(--motion-control-sm);
-  min-width: var(--motion-control-sm);
-  min-height: var(--motion-control-sm);
-  padding: 0;
-  justify-content: center;
-  border-radius: var(--motion-radius-md);
-  color: var(--motion-muted);
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-head-workspace :is(.om-app-sidebar-back-explore, .om-app-sidebar-head-actions .motion-icon-button, .om-app-sidebar-head-actions .om-header-icon) {
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background-color: transparent;
+
+  &:not(:disabled, [aria-disabled='true'], [data-disabled]):hover {
+    background-color: var(--motion-hover);
+  }
 }
 
-:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore:hover {
+.om-app-sidebar-head-workspace :is(.om-app-sidebar-back-explore, .om-app-sidebar-head-actions :is(.om-header-icon, .motion-icon-button)) > svg,
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item-icon > svg {
+  width: var(--motion-space-18);
+  height: var(--motion-space-18);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore {
+  align-items: center;
   color: var(--motion-strong);
 }
 
@@ -173,22 +180,26 @@
   color: var(--motion-strong);
 }
 
+.om-app-sidebar[data-workspace-only='true'] {
+  --workspace-sidebar-row-height: calc(var(--motion-text-md) * 1.5 + 2 * var(--motion-space-8));
+}
+
 .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-primary {
   padding-top: var(--motion-space-4);
 }
 
 /* Scrollable nav + tasks body */
 .om-app-sidebar-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-4);
   padding: 0 var(--motion-space-8) var(--motion-space-12);
-  scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
 
@@ -211,6 +222,15 @@
 
 .om-app-sidebar-scroll[data-scrolling='true']::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--motion-text) 28%, transparent);
+}
+
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-scroll {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .om-app-sidebar-scroll[data-fade-bottom='true'] {
@@ -247,6 +267,19 @@
   font-weight: var(--motion-weight-medium);
   color: var(--motion-muted);
   letter-spacing: 0.01em;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(
+  .om-app-sidebar-section-title,
+  .om-app-sidebar-task-title,
+  .om-sa-chat-row:not([data-active='true']) .om-sa-chat-title
+) {
+  color: light-dark(var(--motion-muted), var(--motion-neutral-n6));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-section-title, .om-app-sidebar-task-title) {
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-regular);
 }
 
 .om-app-sidebar-divider {
@@ -291,6 +324,15 @@
   font-weight: var(--motion-weight-medium);
 }
 
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-item, .om-sa-chat-row, .om-sa-chat-skeleton-row) {
+  height: var(--workspace-sidebar-row-height);
+  min-height: var(--workspace-sidebar-row-height);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item {
+  padding-block: var(--motion-space-8);
+}
+
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:focus-visible,
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-scroll .om-sa-chat-row-btn:focus-visible {
   outline: none;
@@ -300,6 +342,17 @@
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task {
   font-weight: var(--motion-weight-medium);
   background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+}
+
+.om-app-sidebar-hover-icon > [data-variant='fill'] {
+  display: none;
+}
+
+.om-app-sidebar-hover-icon[data-filled='true'],
+.om-app-sidebar-new-task:hover .om-app-sidebar-hover-icon,
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item:hover .om-app-sidebar-hover-icon {
+  & > [data-variant='line'] { display: none; }
+  & > [data-variant='fill'] { display: block; }
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task:hover {
@@ -865,6 +918,19 @@
   background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
 }
 
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-item, .om-sa-chat-row) {
+  border-radius: var(--motion-radius-xl);
+  background-color: transparent;
+
+  &:not([data-active='true']):is(:hover, :has(> .om-sa-chat-more[data-popup-open])) {
+    background-color: var(--motion-hover);
+  }
+
+  &[data-active='true'] {
+    background-color: light-dark(var(--motion-hover), var(--motion-chrome-active));
+  }
+}
+
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row-btn {
   flex: 1 1 auto;
   min-width: 0;
@@ -883,6 +949,10 @@
   font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-regular);
   cursor: pointer;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] .om-sa-chat-row-btn {
+  border-radius: inherit;
 }
 
 .om-app-sidebar .om-sa-chat-row-btn:hover,

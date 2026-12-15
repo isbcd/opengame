@@ -2322,33 +2322,14 @@ video.om-hero-model-art {
   align-items: center;
   gap: var(--motion-space-4);
 }
-:root[data-motion-ui][data-motion-studio] .om-video-settings-popover {
-  border-radius: var(--motion-radius-lg);
-  background-color: light-dark(var(--motion-floating-surface), var(--motion-dark-card-bg));
+.om-video-settings-popover .om-generation-field .om-label {
+  font-size: var(--motion-text-sm);
 }
-.om-video-settings-popover :is(.om-generation-ratios, .om-option-pills) {
-  padding: var(--motion-space-4);
-  gap: var(--motion-space-4);
-  border-radius: var(--motion-radius-lg);
-  background: var(--motion-inset);
+.om-video-settings-popover .om-duration-header > .om-label {
+  margin-inline-end: auto;
 }
-[data-motion-studio] .om-video-settings-popover :is(.om-option-tile, .om-option-pill) {
-  flex: 1;
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: var(--motion-space-6);
-  min-height: var(--motion-control-sm);
-  padding: var(--motion-space-4);
-  border: 0;
-  border-radius: var(--motion-radius-md);
-  background: transparent;
-  color: var(--motion-muted);
-}
-[data-motion-studio] .om-video-settings-popover :is(.om-option-tile, .om-option-pill):is([aria-pressed="true"], :hover:enabled) {
-  background: var(--motion-hover);
-  color: var(--motion-strong);
+.om-video-settings-popover .om-duration-input {
+  flex-shrink: 0;
 }
 .om-video-batch-row {
   display: flex;

@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { ModelSelection, SessionSettings, SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
-import type { PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
+import { createPilotClient, type PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import {
@@ -730,6 +730,46 @@ for (const ended of ['completed', 'cancelled'] as const) {
     assert.deepEqual(chat.remote?.cursor, { sessionId: 's-1', value: '4' });
   });
 }
+
+function cancelledTurnWithCursor() {
+  const record = { ...earlierRecord(), stopRequested: true };
+  const turn = turnSetup(chatRecord({ remote: { activeInput: record, cursor: { sessionId: 's-1', value: '1' } } }));
+  turn.pilot.finish(record.requestId, 'cancelled');
+  return turn;
+}
+
+for (const legacy of [false, true]) {
+  test(`pilot history: a cancelled turn records the last cursor on ${legacy ? 'an empty legacy page' : 'hasMore=false'}`, async t => {
+    const { chat, pilot, deps } = cancelledTurnWithCursor();
+    // Exercise the installed SDK's JSON handling, including fields absent from its Page type.
+    const sdk = createPilotClient({ PILOT_URLS: 'https://pilot.test', PILOT_TICKET: 'test' }, { maxAttempts: 1 })!;
+    t.mock.method(pilot, 'readHistory', sdk.readHistory.bind(sdk));
+    const requests: URLSearchParams[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const { searchParams } = new URL(url);
+      requests.push(searchParams);
+      const after = searchParams.get('after');
+      const next = after === '1' ? '2' : '3';
+      const items = after === '3' ? [] : [reply(next, 'Previous turn')];
+      return Response.json({ items, next, hasMore: legacy ? undefined : next === '2' });
+    });
+    assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'cancelled' });
+    assert.deepEqual(requests.map(query => query.get('after')), legacy ? ['1', '2', '3'] : ['1', '2']);
+    assert.ok(requests.every(query => query.get('limit') === '50'));
+    assert.deepEqual(chat.remote?.cursor, { sessionId: 's-1', value: '3' });
+  });
+}
+
+test('pilot history: an unfinished scan stops at 100 pages without saving a partial cursor', async t => {
+  const { chat, pilot, deps } = cancelledTurnWithCursor();
+  const read = t.mock.method(pilot, 'readHistory', async (_id, { after }) => {
+    const next = String(Number(after) + 1);
+    return { items: [reply(next, 'Previous turn')], next, hasMore: true };
+  });
+  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'cancelled' });
+  assert.equal(read.mock.callCount(), 100);
+  assert.equal(chat.remote?.cursor?.value, '1');
+});
 
 test('pilot turn: when the history cannot be read after an earlier input was cancelled, the recorded cursor stays (OPEND-6671)', async t => {
   const earlier = earlierRecord();

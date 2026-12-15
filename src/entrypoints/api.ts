@@ -240,6 +240,7 @@ import {
 import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
+import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
   GameInteractionService,
@@ -475,12 +476,22 @@ export function buildStudioDocumentSecurityHeaders(
     extraFrameOrigins?: string | readonly string[] | null;
     enforce?: boolean;
     allowSameOriginEmbed?: boolean;
+    clarityEnabled?: boolean;
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
+  const scriptSrc = uniqueSources([
+    "'self'",
+    "'unsafe-inline'",
+    "'wasm-unsafe-eval'",
+    'https://accounts.google.com/gsi/client',
+    'https://static.cloudflareinsights.com/beacon.min.js',
+    'https://static.cloudflareinsights.com/beacon.min.js/',
+    ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
+  ]);
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
@@ -513,7 +524,7 @@ export function buildStudioDocumentSecurityHeaders(
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
       // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
       // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
-      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
+      `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
@@ -3629,6 +3640,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ...(deps.trackingEnv ?? process.env),
     ...(config.APP_TRACERT_SPM_A ? { APP_TRACERT_SPM_A: config.APP_TRACERT_SPM_A } : {}),
     ...(config.APP_TRACERT_ENDPOINT ? { APP_TRACERT_ENDPOINT: config.APP_TRACERT_ENDPOINT } : {}),
+    ...(config.PUBLIC_CLARITY_PROJECT_ID
+      ? { PUBLIC_CLARITY_PROJECT_ID: config.PUBLIC_CLARITY_PROJECT_ID }
+      : {}),
     ...(config.APP_TRACKING_INTERNAL_ACCOUNTS
       ? { APP_TRACKING_INTERNAL_ACCOUNTS: config.APP_TRACKING_INTERNAL_ACCOUNTS }
       : {}),
@@ -4421,6 +4435,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     enforce: config.STUDIO_CSP_ENFORCE,
+    clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
   const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
@@ -5338,6 +5353,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return c.json({ accepted }, 202);
     });
   }
+
+  app.route('/motion-api/user-feedback', createUserFeedbackRoutes({
+    authenticate: authMiddleware,
+    authStore,
+    amrIdentity,
+    limiter: requestRateLimiter,
+    trustProxyHops: config.TRUST_PROXY_HOPS,
+    save: createFeedbackStore(db),
+  }));
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.

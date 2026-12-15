@@ -618,6 +618,14 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   expect(settings().textContent).toContain('720p');
   expect(container.querySelectorAll('.om-video-param-card button[aria-haspopup]')).toHaveLength(1);
   await act(async () => settings().click());
+  expect(panel().textContent).not.toContain(seedance.label);
+  expect(panel().classList.contains('om-parameter-popover')).toBe(true);
+  expect(panel().querySelectorAll('.om-parameter-choices[role="group"]')).toHaveLength(2);
+  const header = panel().querySelector<HTMLElement>('.om-duration-header')!;
+  const durationInput = header.querySelector<HTMLInputElement>('input[type="number"]')!;
+  expect(header.querySelector<HTMLLabelElement>('label.om-label')?.htmlFor).toBe(durationInput.id);
+  expect(durationInput.value).toBe('5');
+  expect(panel().querySelector('.om-duration-readout')).toBeNull();
   expect(panel().querySelector('[role="group"][aria-label="Aspect ratio"]')).not.toBeNull();
   expect(panel().querySelector('[role="switch"]')).toBeNull();
   const audio = container.querySelector<HTMLButtonElement>('.om-video-param-row [role="switch"]')!;
@@ -625,6 +633,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   const ticks = [...panel().querySelectorAll<HTMLButtonElement>('.om-duration-tick')];
   expect(ticks.map(node => node.textContent?.trim())).toEqual(['4', '10', '15', '20', '30']);
   await act(async () => ticks.find(node => node.textContent?.trim() === '15')!.click());
+  expect(durationInput.value).toBe('15');
   expect(settings().textContent).toContain('15s');
   await act(async () => settings().click());
   await act(async () => audio.click());
@@ -3873,7 +3882,7 @@ it('falls back cleanly with an inline notice when a paid user opens Nano Banana 
   expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Seedance 2.5');
   expect(translate).toHaveBeenCalledWith(
     '{requested} is not currently available for this workspace. Using {fallback} instead.',
-    { requested: 'Happywan', fallback: 'Seedance 2.5' },
+    { requested: 'HappyWan', fallback: 'Seedance 2.5' },
   );
 });
 
