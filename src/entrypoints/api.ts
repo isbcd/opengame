@@ -239,6 +239,7 @@ import {
 import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
+import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
   GameInteractionService,
@@ -5345,6 +5346,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return c.json({ accepted }, 202);
     });
   }
+
+  app.route('/motion-api/user-feedback', createUserFeedbackRoutes({
+    authenticate: authMiddleware,
+    authStore,
+    amrIdentity,
+    limiter: requestRateLimiter,
+    trustProxyHops: config.TRUST_PROXY_HOPS,
+    save: createFeedbackStore(db),
+  }));
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.

@@ -172,6 +172,7 @@ export function DurationControl({
   field,
   currentValue,
   inputId,
+  inlineLabel,
   showInput = true,
   boxed = false,
   onCommit,
@@ -179,6 +180,7 @@ export function DurationControl({
   field: GenerationOption;
   currentValue: number | undefined;
   inputId?: string;
+  inlineLabel?: ReactNode;
   showInput?: boolean;
   boxed?: boolean;
   onCommit: (next: number | undefined) => void;
@@ -190,7 +192,7 @@ export function DurationControl({
 
   if (field.kind === 'choice') {
     return (
-      <div className="om-option-pills" role="group" aria-label={t(field.label)}>
+      <div className="om-option-pills om-parameter-choices" role="group" aria-label={t(field.label)}>
         {field.choices?.map(option => (
           <Button
             variant="plain"
@@ -216,7 +218,7 @@ export function DurationControl({
   return (
     <div className="om-duration-control">
       <div className="om-creation-row om-duration-header">
-        <span className="om-duration-readout">{displayValue !== undefined ? seconds.format(displayValue) : t('Auto')}</span>
+        {inlineLabel ?? <span className="om-duration-readout">{displayValue !== undefined ? seconds.format(displayValue) : t('Auto')}</span>}
         {showInput && <label className="om-field om-duration-input" data-form-field={boxed ? 'compact' : undefined}>
           <input
             data-form-control={boxed ? 'embedded' : undefined}
@@ -411,7 +413,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   }, [popoverMounted]);
 
   const renderRatioTiles = (field: GenerationOption, closeOnPick = false) => (
-    <div className="om-generation-ratios" role="group" aria-label={t(field.label)}>
+    <div className="om-generation-ratios om-parameter-choices" role="group" aria-label={t(field.label)}>
       {field.choices?.map(option => {
         const match = option.label.match(/(\d+):(\d+)/);
         return (
@@ -502,7 +504,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const options = choicesFor(field);
     return (
       <>
-        <div className="om-option-pills" role="group" aria-label={t(field.label)}>
+        <div className="om-option-pills om-parameter-choices" role="group" aria-label={t(field.label)}>
           {field.key === 'background' && !options.some(option => option.value === 'auto') && (
             <Button variant="plain" className="om-option-pill" aria-pressed={value(field) === undefined}
               onClick={() => set(field, undefined)}>{t('Auto')}</Button>
@@ -615,13 +617,20 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         <RemixIcon name="equalizer-line" size={17} /><span>{settingsSummary}</span><RemixIcon name="arrow-down-s-line" size={15} />
       </Button>;
 
-  const settingsFields = <>
-    {inputImageRatio && <p className="om-muted">{t('Aspect ratio follows the first frame.')}</p>}
-    {activeOptions?.delivery === 'prompt' && <p className="om-muted">{t('Creative preferences sent to Codex. The Agent chooses the final output settings.')}</p>}
-    {popoverFields.length > 0 && <div className="om-generation-fields">{popoverFields.map(field => <div className="om-generation-field" key={field.key}>
-      <div className="om-creation-row"><label className="om-label" htmlFor={`generation-${field.key}`}>{t(field.label)}{field.required ? ' *' : ''}</label>{Object.hasOwn(draft.values, field.key) && <IconButton variant="plain" className="om-nav-item" aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)} icon={<RemixIcon name="refresh-line" size={14} />} />}</div>
+  const renderSettingsField = (field: GenerationOption) => {
+    const inlineDuration = isVideoStrip && field.key === 'duration' && field.kind === 'number';
+    const heading = <>
+      <label className="om-label" htmlFor={`generation-${field.key}`}>{t(field.label)}{field.required ? ' *' : ''}</label>
+      {Object.hasOwn(draft.values, field.key) && <IconButton variant="plain" className="om-nav-item"
+        aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)}
+        icon={<RemixIcon name="refresh-line" size={14} />} />}
+    </>;
+    return <div className="om-generation-field" key={field.key}>
+      {!inlineDuration && <div className="om-creation-row">{heading}</div>}
       {field.key === 'duration' && (field.kind === 'number' || (field.kind === 'choice' && (isVideoStrip || (field.choices?.length ?? 0) <= 6)))
-        ? <DurationControl field={field} boxed={boxed} currentValue={typeof value(field) === 'number' ? value(field) as number : undefined} inputId={`generation-${field.key}`} onCommit={v => set(field, v)} />
+        ? <DurationControl field={field} boxed={boxed} inlineLabel={inlineDuration ? heading : undefined}
+            currentValue={typeof value(field) === 'number' ? value(field) as number : undefined}
+            inputId={`generation-${field.key}`} onCommit={v => set(field, v)} />
         : <>
             {field.kind === 'choice' && ((field.presentation === 'ratio' || (isVideoStrip && field === ratioField)) ? renderRatioTiles(field) : isVideo && field.key === 'resolution' && (isVideoStrip || (field.choices?.length ?? 0) <= 4) ? renderChoicePills(field) : fieldSelect(field))}
             {field.kind === 'boolean' && <button className="om-switch" role="switch" aria-label={t(field.label)} aria-checked={Boolean(value(field))} onClick={() => set(field, !value(field))}><span /></button>}
@@ -631,12 +640,20 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 aria-label={t(field.label)} value={String(value(field) ?? '')} onChange={e => set(field, e.target.value || undefined)} />
             </label>}
           </>}
-    </div>)}</div>}
+    </div>;
+  };
+  const settingsFields = <>
+    {inputImageRatio && <p className="om-muted">{t('Aspect ratio follows the first frame.')}</p>}
+    {activeOptions?.delivery === 'prompt' && <p className="om-muted">{t('Creative preferences sent to Codex. The Agent chooses the final output settings.')}</p>}
+    {popoverFields.length > 0 && <div className="om-generation-fields">{popoverFields.map(renderSettingsField)}</div>}
   </>;
-  const settingsPopoverNode = !isImageDock && showSettingsPopover && <Popover side="top" align="start" aria-label={settingsLabel} className={cn('om-generation-popover', isVideoStrip && 'om-video-settings-popover', popupClassName)}
+  const settingsPopoverNode = !isImageDock && showSettingsPopover && <Popover side="top" align="start" aria-label={settingsLabel} className={cn('om-generation-popover', isVideoStrip && 'om-video-settings-popover om-parameter-popover', popupClassName)}
     open={openPopover === 'settings'} onOpenChange={popoverOpenChange('settings')} trigger={settingsTrigger}>
-    <div className="om-creation-row"><strong>{t('Generation settings')}</strong><Button variant="plain" className="om-nav-item" onClick={() => onChange(emptyParameters)}>{t('Reset')}</Button></div>
-    <p className="om-eyebrow">{model.label}</p>
+    <div className="om-creation-row">
+      <strong className={isVideoStrip ? 'om-subtitle' : undefined}>{settingsLabel}</strong>
+      <Button variant="plain" className="om-nav-item" onClick={() => onChange(emptyParameters)}>{t('Reset')}</Button>
+    </div>
+    {!isVideoStrip && <p className="om-eyebrow">{model.label}</p>}
     {settingsFields}
   </Popover>;
 

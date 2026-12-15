@@ -80,6 +80,7 @@ import { agentGuide, containerIntegration, integrationConfig, integrationHost, t
 import { validateInstruction } from './shared/conversation.ts';
 import { creationMode, creationModes, artifactViewers, availableSession, type CreativeSession, type CreationMode } from './shared/session.ts';
 import { gatewayFor } from './gateway/service.ts';
+import { forwardUserFeedback } from './gateway/user-feedback.ts';
 import { providerDirectory, setDefaultModel, syncProvider } from './gateway/settings.ts';
 import { isMediaProvider, registeredProvider } from './shared/provider-registry.ts';
 import { closeLocalAgentsFor, localAgentsFor } from './gateway/local-agents.ts';
@@ -781,6 +782,20 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
     }
+    if (deploymentMode() !== 'cloud' && originalUrl.pathname === '/motion-api/user-feedback' && req.method === 'POST') {
+      const account = gatewayFor(store, context.tracking).account;
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const result = await forwardUserFeedback(await input(req, 32 * 1024), {
+        accountId: () => account.feedbackAccountId(),
+        verify: req.headers['x-feedback-verify'] === '1',
+        trackingDirectory: req.headers.dnt !== '1' && req.headers['sec-gpc'] !== '1' && context.tracking?.enabled()
+          ? (store.workspaceStore ?? store).directory : undefined,
+        version: VERSION,
+        signal: controller.signal,
+      });
+      return json(res, result.status, result.body);
+    }
     if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
       const stars = await readGithubStars();
       if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
@@ -1268,6 +1283,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const workingDir = url.searchParams.get('workingDir')?.trim() || undefined;
         const query = url.searchParams.get('query') ?? undefined;
         const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+        const effectiveLimit = Number.isFinite(Number(limit))
+          ? Math.max(1, Math.min(200, Math.floor(Number(limit))))
+          : 80;
         const chat = chatId ? await superAgent.get(chatId).catch(() => null) : null;
         const { roots } = await resolveAuthorizedWorkspaceRoots({
           storeDir: authorityDir,
@@ -1278,9 +1296,19 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           registry: superAgentFileRootsFor(authorityDir),
           requireScope: false,
         });
-        return json(res, 200, {
-          items: roots.length ? await listTaskWorkspaceEntries(roots, { query, limit, storeDir: authorityDir }) : [],
-        });
+        const [uploadedItems, workspaceItems] = await Promise.all([
+          chatId && chat ? superAgent.listUploadedFiles(chatId, { query, limit: effectiveLimit, chat }) : Promise.resolve([]),
+          roots.length ? listTaskWorkspaceEntries(roots, { query, limit: effectiveLimit, storeDir: authorityDir }) : Promise.resolve([]),
+        ]);
+        const items = uploadedItems.length + workspaceItems.length <= effectiveLimit
+          ? [...uploadedItems, ...workspaceItems]
+          : (() => {
+            const uploadCap = workspaceItems.length
+              ? Math.min(uploadedItems.length, Math.max(Math.ceil(effectiveLimit / 2), effectiveLimit - workspaceItems.length))
+              : effectiveLimit;
+            return [...uploadedItems.slice(0, uploadCap), ...workspaceItems.slice(0, effectiveLimit - uploadCap)];
+          })();
+        return json(res, 200, { items });
       }
       if (url.pathname === '/api/super-agent/file-content' && (req.method === 'GET' || (req.method === 'HEAD' && url.searchParams.get('raw') === '1'))) {
         const authorityDir = (store.workspaceStore ?? store).directory;

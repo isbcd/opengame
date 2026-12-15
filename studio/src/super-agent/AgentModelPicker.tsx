@@ -909,16 +909,16 @@ export function AgentModelPicker({
         {campaign && !isUltra && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
           const yearEndHref = yearEndHandoff
             ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
           const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
             const clickedId = campaignEntryId;
             const method = interactionMethod(event);
             event.currentTarget.href = yearEndHandoff
               ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
             if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
             else markYearEndCheckoutReturn(clickedId);
