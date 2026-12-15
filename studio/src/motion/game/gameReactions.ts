@@ -1,6 +1,6 @@
 import type { GameCard } from '../../../../shared/game-contract';
 import { readStorage, storageKeys, writeStorage } from '../../gameHostBoundary/storage';
-import { getPrivateSwrIdentity } from '../swrCache';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from '../swrCache';
 
 export type GameReactionKind = 'like' | 'dislike';
 export type GameReactionValue = GameReactionKind | null;
@@ -126,6 +126,8 @@ export function writeStoredGameReaction(
 ): void {
   const key = gameId.trim();
   if (!key || !storage) return;
+  if (scopeOverride !== undefined && scopeOverride !== getGameReactionUserScope()) return;
+  if (!isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) return;
   try {
     const map = readAllStoredGameReactions(storage, scopeOverride);
     delete map[key];

@@ -290,7 +290,7 @@ import {
   type PilotDeliveryEvidence,
 } from './cloud/pilot/saved-delivery.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
-import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
+import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
@@ -538,6 +538,7 @@ interface ActiveSuperAgentChat {
   v2Actor?: CloudTrackingBridgeActor;
   pilotDelivery?: PilotDeliveryEvidence;
   v2EmittedGenerationCallIds?: Set<string>;
+  v2PilotJobModels?: Map<string, string>;
   /** Resolved interaction track (`direct` vs `creative-align`) for this turn. */
   interactionTrack?: SuperAgentInteractionTrack;
   /** Whether this turn's client supports rendering an interactive Choice Card. */
@@ -6297,6 +6298,7 @@ export class SuperAgentConversations {
       active.mutatedDesignIds = new Set();
       active.touchedMotionIds = new Set();
       active.v2EmittedGenerationCallIds = new Set();
+      active.v2PilotJobModels = new Map();
       this.syncProjectDir(chat);
       chat.interactionTrack = resolvedTrack.interactionTrack;
       chat.supportsChoiceCard = resolvedTrack.supportsChoiceCard;
@@ -9370,6 +9372,13 @@ export class SuperAgentConversations {
           isPilotBuiltinMediaTool(ev.tool) &&
           (active.runtimeId === PILOT_RUNTIME_ID || active.chat.runtimeId === PILOT_RUNTIME_ID)
         ) {
+          const pilotJobModels = (active.v2PilotJobModels ??= new Map());
+          recordPilotMediaJobModels({
+            tool: ev.tool,
+            args: toolArgs,
+            output: ev.output,
+            map: pilotJobModels,
+          });
           const mediaBridge = getCloudTrackingBridge(this.store.directory);
           const mediaActor = active.v2Actor ?? mediaBridge?.actor;
           if (mediaBridge?.hooks.onGenerationFinished && mediaActor) {
@@ -9413,6 +9422,7 @@ export class SuperAgentConversations {
               touchedGameIds: active.touchedGameIds,
               touchedMotionIds: active.touchedMotionIds,
               touchedDesignIds: active.touchedDesignIds,
+              knownModelsByJobId: pilotJobModels,
             });
             const emittedIds = (active.v2EmittedGenerationCallIds ??= new Set());
             for (const genEvent of genEvents) {
@@ -13180,6 +13190,11 @@ export class SuperAgentConversations {
           v2FailureStage = 'model';
           v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
           v2FailureCategory = 'user';
+        } else if (options?.pilotFailure?.code === 'model_not_entitled') {
+          // Pilot can reject the plan before the first progress event advances the stage.
+          v2FailureStage = 'model';
+          v2FailureCode = 'entitlement_required';
+          v2FailureCategory = 'user';
         } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
           v2FailureStage = 'runtime_start';
           v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
@@ -13188,7 +13203,7 @@ export class SuperAgentConversations {
           v2FailureStage = 'timeout';
           v2FailureCode = 'timeout';
           v2FailureCategory = 'infra';
-        } else if (options?.pilotFailure?.code === 'model_not_entitled' || rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
+        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
           v2FailureCategory = 'user';

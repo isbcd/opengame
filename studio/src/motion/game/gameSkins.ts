@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
 // Prebuilt looks and tunable numbers for game templates.
 // A template declares them in its card (`remix` in templates/games/<id>/game.json) and ships the looks
 // inside its own bundle under skins/<id>/, so a remix copy carries every look with it. The player swaps
@@ -341,6 +342,7 @@ function writeThemes(themes: Record<string, AiTheme>): Set<string> {
   }
 }
 const setState = (next: RemixState) => {
+  if (!isCurrentPrivateStorageEpoch(getPrivateStorageEpoch()) || activeScope !== remixScope()) return;
   const themesChanged = next.aiThemes !== state.aiThemes;
   state = next;
   if (typeof window !== 'undefined') {
@@ -382,6 +384,7 @@ function refreshScope() {
   }
   return state;
 }
+subscribePrivateStorageInvalidation(() => { hydrated.clear(); refreshScope(); emit(); });
 export const useRemixState = () => useSyncExternalStore(subscribe, refreshScope, () => state);
 export const getRemixState = refreshScope;
 

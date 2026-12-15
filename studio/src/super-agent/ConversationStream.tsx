@@ -41,6 +41,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
@@ -794,7 +795,6 @@ export function ConversationStream({
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [active, chat?.id, chat?.externalHandoff, chat?.messages.length]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [headerModelMenuOpen, setHeaderModelMenuOpen] = useState(false);
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const [browsingEngine, setBrowsingEngine] = useState<SuperAgentEngine>(selection.engine);
   const [inspectingEngine, setInspectingEngine] = useState<SuperAgentEngine | null>(null);
@@ -847,9 +847,11 @@ export function ConversationStream({
   };
   const headerIntentMeta = superAgentIntentMeta(headerPresentation.intent, headerPresentation);
   const isGameHeader = headerPresentation.intent === 'game';
-  const isDesignHeader = activeMode?.id === 'design' || headerPresentation.intent === 'design';
   const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
-  const showHeaderModelPicker = !isGameHeader && !isDesignHeader && !isMotionHeader && !isExternalMirrorView;
+  const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
+  const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
+    <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
+  );
   const headerIntentIcon = !isGameHeader && (
     <span
       className="om-sa-stream-title-icon"
@@ -1057,7 +1059,6 @@ export function ConversationStream({
   }, [effectiveScopeKey, invalidatePendingUploads, onAttachmentsChange]);
 
   useEffect(() => {
-    if (!active || !showHeaderModelPicker) setHeaderModelMenuOpen(false);
     if (!active) {
       invalidatePendingUploads();
       setMentionMenuOpen(false);
@@ -1065,7 +1066,7 @@ export function ConversationStream({
       setApprovalMenuOpen(false);
       setPreviewingChipKey(null);
     }
-  }, [active, invalidatePendingUploads, showHeaderModelPicker]);
+  }, [active, invalidatePendingUploads]);
 
   useEffect(() => {
     if (previewingChipKey && !attachments.some(att => resourceKey(att) === previewingChipKey)) {
@@ -1572,7 +1573,7 @@ export function ConversationStream({
   }, [active, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, engineChoices]);
 
   useEffect(() => {
-    if (!modelMenuOpen && !headerModelMenuOpen) return;
+    if (!modelMenuOpen) return;
     if (activeRuntime?.kind === 'remote-service') return;
     if (activeRuntime?.kind === 'local-bridge' && activeRuntime.status !== 'online') return;
     const target = browsingChoice?.agent;
@@ -1594,7 +1595,7 @@ export function ConversationStream({
     return () => {
       cancelled = true;
     };
-  }, [modelMenuOpen, headerModelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
+  }, [modelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
 
   useEffect(() => {
     if (!active) return;
@@ -2528,7 +2529,12 @@ export function ConversationStream({
           att.kind === 'asset' && att.modality === 'image' && Boolean(att.versionId))
         .map(att => ({ assetId: att.id, versionId: att.versionId }));
       const hasInputImage = attachedImageReferences.length > 0
-        || cappedAttachments.some(att => att.kind === 'asset' && att.modality === 'image');
+        || cappedAttachments.some(att =>
+          (att.kind === 'asset' && att.modality === 'image')
+          || (att.kind === 'file' && (
+            att.mimeType?.startsWith('image/')
+            || /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(att.filePath ?? att.title ?? '')
+          )));
       const mediaExtra: MediaPromptExtra = {
         routes: mediaRoutesRef.current,
         providers: mediaProvidersRef.current,
@@ -3157,8 +3163,10 @@ export function ConversationStream({
         </div>
       )}
 
+      {hideGameLandingHeader && sidebarTriggerHost}
       {!hideGameLandingHeader && <header className="om-sa-stream-head">
         <div className="om-sa-stream-head-left">
+          {sidebarTriggerHost}
           {onBack && <WorkspaceBack inline fallback={onBack} />}
           {!sidebarOpen && (
             <Tooltip label={t('Open sidebar')}>
@@ -3170,33 +3178,6 @@ export function ConversationStream({
                 icon={<RemixIcon name="side-bar-line" size={16} />}
               />
             </Tooltip>
-          )}
-          {showHeaderModelPicker && (
-            <>
-              <AgentModelPicker
-                open={headerModelMenuOpen}
-                onOpenChange={setHeaderModelMenuOpen}
-                side="bottom"
-                disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                selection={selection}
-                activeAgent={activeAgent}
-                activeRuntime={activeRuntime}
-                runtimes={runtimes}
-                runtimeOnline={runtimeOnline}
-                runtimesLoading={runtimesLoading}
-                onRefreshRuntimes={onRefreshRuntimes}
-                engineChoices={engineChoices}
-                noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                browsingEngine={browsingEngine}
-                inspectingEngine={inspectingEngine}
-                onBrowseEngine={setBrowsingEngine}
-                onChangeSelection={onChangeSelection}
-                onOpenRuntimeSettings={onOpenRuntimeSettings}
-                onOpenAgentSettings={onOpenAgentSettings}
-                mediaToolsExpected={!codingConversation}
-              />
-              {chat && <span className="om-app-agent-header-sep" aria-hidden="true" />}
-            </>
           )}
           {chat && renaming ? (
             <form
@@ -3293,7 +3274,6 @@ export function ConversationStream({
               className="om-sa-head-icon-btn om-sa-viewer-toggle"
               aria-label={t('Artifact Viewer')}
               aria-pressed={viewerOpen}
-              data-active={viewerOpen || undefined}
               onClick={onToggleViewer}
               icon={<RemixIcon name="layout-column-line" size={16} />}
             />

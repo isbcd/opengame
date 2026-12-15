@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
@@ -53,11 +54,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import {
-  formatMotionSelectionLabel,
-  hasRichMotionSelection,
-  type MotionSelectionSnapshot,
-} from '../motion/superAgentMotionBridge';
+import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
   bundledGames,
@@ -3089,6 +3086,10 @@ export function ArtifactBrowserPane({
   const [consoleEntriesByArtifact, setConsoleEntriesByArtifact] = useState<Record<string, PreviewConsoleLog>>({});
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const [compactToolbar, setCompactToolbar] = useState(false);
+  const [motionToolbarHost, setMotionToolbarHost] = useState<MotionToolbarHost | null>(null);
+  const [designPanelHost, setDesignPanelHost] = useState<HTMLDivElement | null>(null);
+  const [designToolsHost, setDesignToolsHost] = useState<HTMLDivElement | null>(null);
+  const [compactDesignTools, setCompactDesignTools] = useState(false);
   const viewerRef = useRef<HTMLElement>(null);
   const [webTabTitles, setWebTabTitles] = useState<Record<string, string>>({});
   const [requestedCodeFile, setRequestedCodeFile] = useState<{ artifactId: string; path: string; seq: number } | null>(null);
@@ -3179,7 +3180,10 @@ export function ArtifactBrowserPane({
     if (!viewer) return;
     const measure = () => {
       const width = viewer.getBoundingClientRect().width;
-      if (width > 0) setCompactToolbar(width <= COMPACT_VIEWER_TOOLBAR_WIDTH);
+      if (width > 0) {
+        setCompactToolbar(width <= COMPACT_VIEWER_TOOLBAR_WIDTH);
+        setCompactDesignTools(width < 760);
+      }
     };
     measure();
     if (typeof ResizeObserver !== 'function') return;
@@ -3976,6 +3980,7 @@ export function ArtifactBrowserPane({
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
   const isGameStudio = studioMode === 'game';
+  const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
@@ -4301,7 +4306,7 @@ export function ArtifactBrowserPane({
       filePath={activeArtifact.kind === 'game-project' ? gameCloudTarget?.filePath : activeArtifact.entry}
       title={activeArtifact.title}
       triggerClassName={hasTrialActionRail ? 'om-gf-action-btn' : 'om-sa-share-trigger'}
-      triggerIcon={isGameStudio && !hasTrialActionRail ? null : undefined}
+      triggerIcon={activeArtifact.kind === 'motion-project' || (isGameStudio && !hasTrialActionRail) ? null : undefined}
       showTriggerTitle={!isGameStudio}
       iconOnly={hasTrialActionRail}
       side={hasTrialActionRail ? 'left' : undefined}
@@ -4439,6 +4444,7 @@ export function ArtifactBrowserPane({
     }
   };
 
+  const compactMotionTools = Boolean(motionToolbarHost && compactToolbar && !isGameStudio && activeArtifact?.kind === 'motion-project');
   const browserMenuPopoverNode = activeArtifact ? (
     <Popover
       open={browserMenuOpen}
@@ -4474,6 +4480,21 @@ export function ArtifactBrowserPane({
           >
             <RemixIcon name="film-line" size={14} />
             <span>{t('Trailer')}</span>
+          </Button>
+        )}
+        {compactMotionTools && (
+          <Button
+            variant="plain"
+            type="button"
+            role="menuitem"
+            className="om-sa-browser-menu-item"
+            onClick={() => {
+              setBrowserMenuOpen(false);
+              handleReload();
+            }}
+          >
+            <RemixIcon name="refresh-line" size={14} />
+            <span>{t('Reload')}</span>
           </Button>
         )}
         {activeArtifact.kind === 'web' && (
@@ -4616,42 +4637,27 @@ export function ArtifactBrowserPane({
             )}
 
             {activeArtifact.kind === 'motion-project' && activeArtifact.projectId && (
-              <>
-                <Button
-                  variant="plain"
-                  type="button"
-                  role="menuitem"
-                  className="om-sa-browser-menu-item"
-                  onClick={() => {
-                    setBrowserMenuOpen(false);
-                    motionViewRef.current?.attachSelection(false);
-                  }}
-                >
-                  <RemixIcon name="focus-3-line" size={14} />
-                  <span>{t('Attach selection')}</span>
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  role="menuitem"
-                  className="om-sa-browser-menu-item"
-                  disabled={capturingMotionFrame}
-                  onClick={() => {
-                    setBrowserMenuOpen(false);
-                    void (async () => {
-                      setCapturingMotionFrame(true);
-                      try {
-                        await motionViewRef.current?.captureFrame();
-                      } finally {
-                        setCapturingMotionFrame(false);
-                      }
-                    })();
-                  }}
-                >
-                  <RemixIcon name="camera-line" size={14} />
-                  <span>{t('Capture frame')}</span>
-                </Button>
-              </>
+              <Button
+                variant="plain"
+                type="button"
+                role="menuitem"
+                className="om-sa-browser-menu-item"
+                disabled={capturingMotionFrame}
+                onClick={() => {
+                  setBrowserMenuOpen(false);
+                  void (async () => {
+                    setCapturingMotionFrame(true);
+                    try {
+                      await motionViewRef.current?.captureFrame();
+                    } finally {
+                      setCapturingMotionFrame(false);
+                    }
+                  })();
+                }}
+              >
+                <RemixIcon name="camera-line" size={14} />
+                <span>{t('Capture frame')}</span>
+              </Button>
             )}
 
             {activeArtifact.kind === 'design-project' && activeArtifact.projectId && (
@@ -4668,6 +4674,32 @@ export function ArtifactBrowserPane({
                 <RemixIcon name="layout-line" size={14} />
                 <span>{t('Open in Design Studio')}</span>
               </Button>
+            )}
+
+            {activeArtifact.kind === 'motion-project' && motionToolbarHost && (
+              <>
+                <div role="separator" />
+                <div className="motion-menu-label">{t('Panels and layout')}</div>
+                {motionLayoutPresets.map(([preset, label]) => (
+                  <Button
+                    key={preset}
+                    variant="plain"
+                    type="button"
+                    role="menuitemradio"
+                    className="om-sa-browser-menu-item"
+                    disabled={motionToolbarHost.layout.disabled}
+                    aria-checked={motionToolbarHost.layout.selectedPreset === preset}
+                    onClick={() => {
+                      setBrowserMenuOpen(false);
+                      motionToolbarHost.layout.selectPreset(preset);
+                    }}
+                  >
+                    <span>{t(label)}</span>
+                    {motionToolbarHost.layout.selectedPreset === preset && <RemixIcon name="check-line" size={14} />}
+                  </Button>
+                ))}
+                <div role="separator" />
+              </>
             )}
 
             {activeArtifact.kind === 'motion-project' && activeArtifact.projectId && (
@@ -4846,22 +4878,59 @@ export function ArtifactBrowserPane({
         ? activeArtifact.title
         : artifactAddressDisplay(activeArtifact);
 
+  const viewerNavigation = (
+    <div className="om-sa-nav-btns">
+      {returnCatalog && (
+        <Tooltip label={t('Back to asset catalog')}>
+          <IconButton
+            variant="ghost"
+            className="motion-icon-button"
+            aria-label={t('Back to asset catalog')}
+            onClick={() => onSelectTab(returnCatalog.id)}
+            icon={<RemixIcon name="arrow-left-line" size={15} />}
+          />
+        </Tooltip>
+      )}
+      {(activeArtifact?.kind === 'web' || showNewTab) && (
+        <>
+          <Tooltip label={t('Back')}>
+            <IconButton
+              variant="ghost"
+              className="motion-icon-button"
+              aria-label={t('Back')}
+              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
+              onClick={handleBack}
+              icon={<RemixIcon name="arrow-left-line" size={15} />}
+            />
+          </Tooltip>
+          <Tooltip label={t('Forward')}>
+            <IconButton
+              variant="ghost"
+              className="motion-icon-button"
+              aria-label={t('Forward')}
+              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
+              onClick={handleForward}
+              icon={<RemixIcon name="arrow-right-line" size={15} />}
+            />
+          </Tooltip>
+        </>
+      )}
+      {!compactMotionTools && <Tooltip label={t('Reload')}>
+        <IconButton
+          variant="ghost"
+          className="motion-icon-button"
+          aria-label={t('Reload')}
+          disabled={!activeArtifact}
+          onClick={handleReload}
+          icon={<RemixIcon name="refresh-line" size={15} />}
+        />
+      </Tooltip>}
+    </div>
+  );
+
   const motionToolsNode = !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
-      <Tooltip label={t('Attach current Motion selection to chat')}>
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-toolbar-btn om-sa-motion-attach-btn"
-          data-has-selection={hasRichMotionSelection(motionSnapshot) || undefined}
-          aria-label={t('Attach selection')}
-          onClick={() => motionViewRef.current?.attachSelection(false)}
-        >
-          <RemixIcon name="add-line" size={14} />
-          <span>{motionSnapshot ? formatMotionSelectionLabel(motionSnapshot) : t('Attach selection')}</span>
-        </Button>
-      </Tooltip>
-      <Tooltip label={t('Capture frame')}>
+      {!compactMotionTools && <Tooltip label={t('Capture frame')}>
         <IconButton
           variant="ghost"
           className="motion-icon-button"
@@ -4878,7 +4947,7 @@ export function ArtifactBrowserPane({
           }}
           icon={<RemixIcon name={capturingMotionFrame ? 'loader-4-line' : 'camera-line'} size={15} />}
         />
-      </Tooltip>
+      </Tooltip>}
       {(motionSnapshot?.consoleErrors.length ?? 0) > 0 && (
         <Tooltip label={t('Console & errors')}>
           <Button
@@ -5084,7 +5153,7 @@ export function ArtifactBrowserPane({
               <Tooltip label={t('Close viewer')}>
                 <IconButton
                   variant="ghost"
-                  className="motion-icon-button"
+                  className="motion-icon-button om-sa-close-viewer"
                   aria-label={t('Close viewer')}
                   onClick={onClosePane}
                   icon={<RemixIcon name="close-line" size={16} />}
@@ -5093,161 +5162,124 @@ export function ArtifactBrowserPane({
             </div>
           </div>
 
-          <div className="om-sa-viewer-toolbar">
-            <div className="om-sa-nav-btns">
-              {returnCatalog && (
-                <Tooltip label={t('Back to asset catalog')}>
-                  <IconButton
-                    variant="ghost"
-                    className="motion-icon-button"
-                    aria-label={t('Back to asset catalog')}
-                    onClick={() => onSelectTab(returnCatalog.id)}
-                    icon={<RemixIcon name="arrow-left-line" size={15} />}
-                  />
-                </Tooltip>
-              )}
-              {(activeArtifact?.kind === 'web' || showNewTab) && (
-                <>
-                  <Tooltip label={t('Back')}>
-                    <IconButton
-                      variant="ghost"
-                      className="motion-icon-button"
-                      aria-label={t('Back')}
-                      disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
-                      onClick={handleBack}
-                      icon={<RemixIcon name="arrow-left-line" size={15} />}
-                    />
-                  </Tooltip>
-                  <Tooltip label={t('Forward')}>
-                    <IconButton
-                      variant="ghost"
-                      className="motion-icon-button"
-                      aria-label={t('Forward')}
-                      disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
-                      onClick={handleForward}
-                      icon={<RemixIcon name="arrow-right-line" size={15} />}
-                    />
-                  </Tooltip>
-                </>
-              )}
-              <Tooltip label={t('Reload')}>
-                <IconButton
-                  variant="ghost"
-                  className="motion-icon-button"
-                  aria-label={t('Reload')}
-                  disabled={!activeArtifact}
-                  onClick={handleReload}
-                  icon={<RemixIcon name="refresh-line" size={15} />}
-                />
-              </Tooltip>
-            </div>
-
-            <div className="om-sa-address-wrap">
-              <form
-                className="om-sa-address-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  submitAddress(addressDraft);
-                }}
-              >
-                <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
-                <input
-                  ref={addressInputRef}
-                  value={addressDraft}
-                  placeholder={t('Search web, artifacts, or enter a URL')}
-                  aria-label={t('Artifact address bar')}
-                  onFocus={event => {
-                    setAddressEditing(true);
-                    event.currentTarget.select();
+          {motionToolsNode && motionToolbarHost ? createPortal(
+            <>
+              <div className="motion-viewer-navigation">{viewerNavigation}{motionToolsNode}</div>
+              <div className="motion-viewer-actions">{sharePopoverNode}{browserMenuPopoverNode}</div>
+            </>,
+            motionToolbarHost.slot,
+          ) : <div className="om-sa-viewer-toolbar" data-design-toolbar={mergeDesignTools || undefined}>
+            {mergeDesignTools && <div ref={setDesignPanelHost} className="om-sa-design-panel-slot" />}
+            {viewerNavigation}
+            {motionToolsNode}
+            {!motionToolsNode && !mergeDesignTools && (
+              <div className="om-sa-address-wrap">
+                <form
+                  className="om-sa-address-form"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    submitAddress(addressDraft);
                   }}
-                  onBlur={() => setAddressEditing(false)}
-                  onChange={event => setAddressDraft(event.target.value)}
-                />
-              </form>
+                >
+                  <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
+                  <input
+                    ref={addressInputRef}
+                    value={addressDraft}
+                    placeholder={t('Search web, artifacts, or enter a URL')}
+                    aria-label={t('Artifact address bar')}
+                    onFocus={event => {
+                      setAddressEditing(true);
+                      event.currentTarget.select();
+                    }}
+                    onBlur={() => setAddressEditing(false)}
+                    onChange={event => setAddressDraft(event.target.value)}
+                  />
+                </form>
 
-              {addressEditing
-                && addressDraft.trim()
-                && !(activeArtifact && activeArtifact.kind !== 'web' && addressDraft.trim() === (catalogAddress || artifactAddressDisplay(activeArtifact)))
-                && !INTERNAL_ARTIFACT_ADDRESS.test(addressDraft.trim())
-                && (() => {
-                const trimmed = addressDraft.trim();
-                const normalized = normalizeBrowserAddress(trimmed);
-                const q = trimmed.toLowerCase();
-                const localMatches = quickOpenItems.filter(item =>
-                  `${item.title} ${searchableSubtitle(item)}`.toLowerCase().includes(q),
-                );
-                const matchedResources = (() => {
-                  if (!cloudAddressGameSuggestions.length) return localMatches.slice(0, 3);
-                  const merged: SuperAgentResourceAttachment[] = [];
-                  const seen = new Set<string>();
-                  const pushUnique = (item: SuperAgentResourceAttachment) => {
-                    const key = `${item.kind}:${item.id}`;
-                    if (seen.has(key)) return;
-                    seen.add(key);
-                    merged.push(item);
-                  };
-                  for (const item of cloudAddressGameSuggestions.filter(entry => entry.tags?.includes('mine'))) pushUnique(item);
-                  for (const item of localMatches) pushUnique(item);
-                  for (const item of cloudAddressGameSuggestions.filter(entry => !entry.tags?.includes('mine'))) pushUnique(item);
-                  return merged.slice(0, 5);
-                })();
-                return (
-                  <div className="om-sa-address-suggest" role="listbox" aria-label={t('Suggestions')}>
-                    {normalized ? (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          navigateWeb(normalized);
-                        }}
-                      >
-                        <RemixIcon name="global-line" size={15} />
-                        <span className="om-sa-suggest-query">{normalized}</span>
-                        <small>{t('Open URL')}</small>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          navigateWeb(searchWebUrl(trimmed));
-                        }}
-                      >
-                        <RemixIcon name="search-line" size={15} />
-                        <span className="om-sa-suggest-query">{trimmed}</span>
-                        <small>{t('Search the web')}</small>
-                      </Button>
-                    )}
-                    {matchedResources.map(item => (
-                      <Button
-                        key={`suggest:${item.kind}:${item.id}`}
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          onOpenResource(item);
-                        }}
-                      >
-                        <RemixIcon name={resourceIcon(item)} size={15} />
-                        <span className="om-sa-suggest-query">{item.title}</span>
-                        <small>{displaySubtitle(item) || item.kind}</small>
-                      </Button>
-                    ))}
-                  </div>
-                );
-              })()}
-            </div>
+                {addressEditing
+                  && addressDraft.trim()
+                  && !(activeArtifact && activeArtifact.kind !== 'web' && addressDraft.trim() === (catalogAddress || artifactAddressDisplay(activeArtifact)))
+                  && !INTERNAL_ARTIFACT_ADDRESS.test(addressDraft.trim())
+                  && (() => {
+                  const trimmed = addressDraft.trim();
+                  const normalized = normalizeBrowserAddress(trimmed);
+                  const q = trimmed.toLowerCase();
+                  const localMatches = quickOpenItems.filter(item =>
+                    `${item.title} ${searchableSubtitle(item)}`.toLowerCase().includes(q),
+                  );
+                  const matchedResources = (() => {
+                    if (!cloudAddressGameSuggestions.length) return localMatches.slice(0, 3);
+                    const merged: SuperAgentResourceAttachment[] = [];
+                    const seen = new Set<string>();
+                    const pushUnique = (item: SuperAgentResourceAttachment) => {
+                      const key = `${item.kind}:${item.id}`;
+                      if (seen.has(key)) return;
+                      seen.add(key);
+                      merged.push(item);
+                    };
+                    for (const item of cloudAddressGameSuggestions.filter(entry => entry.tags?.includes('mine'))) pushUnique(item);
+                    for (const item of localMatches) pushUnique(item);
+                    for (const item of cloudAddressGameSuggestions.filter(entry => !entry.tags?.includes('mine'))) pushUnique(item);
+                    return merged.slice(0, 5);
+                  })();
+                  return (
+                    <div className="om-sa-address-suggest" role="listbox" aria-label={t('Suggestions')}>
+                      {normalized ? (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            navigateWeb(normalized);
+                          }}
+                        >
+                          <RemixIcon name="global-line" size={15} />
+                          <span className="om-sa-suggest-query">{normalized}</span>
+                          <small>{t('Open URL')}</small>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            navigateWeb(searchWebUrl(trimmed));
+                          }}
+                        >
+                          <RemixIcon name="search-line" size={15} />
+                          <span className="om-sa-suggest-query">{trimmed}</span>
+                          <small>{t('Search the web')}</small>
+                        </Button>
+                      )}
+                      {matchedResources.map(item => (
+                        <Button
+                          key={`suggest:${item.kind}:${item.id}`}
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            onOpenResource(item);
+                          }}
+                        >
+                          <RemixIcon name={resourceIcon(item)} size={15} />
+                          <span className="om-sa-suggest-query">{item.title}</span>
+                          <small>{displaySubtitle(item) || item.kind}</small>
+                        </Button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             <div className="om-sa-context-actions">
               {hasModeSwitch && (
@@ -5310,12 +5342,14 @@ export function ArtifactBrowserPane({
 
               {showViewportMenu && (
                 <div className="om-sa-tool-group">
-                  {annotateButtonNode}
+                  {!mergeDesignTools && annotateButtonNode}
                   {viewportPopoverNode}
                   {!compactToolbar && screenshotButtonNode}
                   {consoleButtonNode}
                 </div>
               )}
+
+              {mergeDesignTools && <div ref={setDesignToolsHost} className="om-sa-design-tools-slot" />}
 
               {remixButtonNode && (
                 <>
@@ -5328,9 +5362,8 @@ export function ArtifactBrowserPane({
 
               {gameBuildStatusNode}
               {tuningTriggerNode}
-              {motionToolsNode}
 
-              {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode) || (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))) && (
+              {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode)) && (
                 <span className="om-sa-toolbar-divider" aria-hidden="true" />
               )}
 
@@ -5339,7 +5372,7 @@ export function ArtifactBrowserPane({
               {browserMenuPopoverNode}
             </div>
             {viewerProgressLoading && <div className="om-sa-viewer-progress" role="progressbar" aria-label={t('Loading…')} />}
-          </div>
+          </div>}
         </>
       )}
 
@@ -5563,6 +5596,7 @@ export function ArtifactBrowserPane({
               projectId={activeArtifact.projectId}
               onBack={onClosePane}
               embedded
+              toolbar={mergeDesignTools ? { panel: designPanelHost, actions: designToolsHost, compact: compactDesignTools } : undefined}
               chatId={chatId}
               artifactId={activeArtifact.id}
               externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? ''}`}
@@ -5612,6 +5646,7 @@ export function ArtifactBrowserPane({
             generating={Boolean(chatRunning)}
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
+            onToolbarHostChange={isGameStudio ? undefined : setMotionToolbarHost}
             onSnapshotChange={setMotionSnapshot}
             onAttachAnnotation={onAttachBrowserAnnotation
               ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
