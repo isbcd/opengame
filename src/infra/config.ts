@@ -84,6 +84,11 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  // Optional outbound feedback delivery. Supply only to media workers.
+  FEISHU_APP_ID: optionalNonEmptyString,
+  FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
+  FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['development', 'test', 'production']).default('development'),
@@ -163,6 +168,7 @@ const rawConfigSchema = z.object({
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
   OPENDESIGN_CONSOLE_URL: z.string().url().default('https://open-design.ai/cloud'),
   OPENDESIGN_PRICING_URL: optionalUrl,
+  OPENDESIGN_BILLING_RETURN_ENABLED: booleanEnv.default(false),
   OPENDESIGN_ONE_TAP_INTERNAL_URL: optionalUrl,
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,
   OPENDESIGN_INTERNAL_API_TOKEN: optionalNonEmptyString,

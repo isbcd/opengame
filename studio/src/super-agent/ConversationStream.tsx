@@ -41,6 +41,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
@@ -103,6 +104,7 @@ import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
 import { AgentModelPicker } from './AgentModelPicker';
+import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
 import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
@@ -153,6 +155,7 @@ import {
   buildModeContextTags,
   buildModeHiddenDirective,
   DEFAULT_MODE_COMPOSER_OPTIONS,
+  designReferenceUrl,
   designScenarioOptionsPatch,
   formatModePromptPrefix,
   getModeComposerPlaceholder,
@@ -173,6 +176,7 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
@@ -285,6 +289,58 @@ export function resolveCreationModeEntry(
   return { modeId: mode };
 }
 
+type HomeStarter = {
+  label: string;
+  modeId: 'game' | 'motion' | 'design';
+  options: ModeComposerOptions;
+  attachment?: SuperAgentResourceAttachment;
+};
+
+// A Design project starts from one template. Keep independent files and references in order.
+function keepLatestDesignTemplate(items: SuperAgentResourceAttachment[]) {
+  const latest = items.findLastIndex(item => item.kind === 'design-template');
+  if (latest <= 0) return items;
+  return items.filter((item, index) => item.kind !== 'design-template' || index === latest);
+}
+
+function gameStarterOptions(card: StudioPromptStarter) {
+  if (!card.gameTemplateId) return null;
+  const game = bundledGames.find(item => item.id === card.gameTemplateId && !item.multiplayer);
+  if (!game) return null;
+  return {
+    gameTemplate: { ...game, cover: card.coverUrl || game.cover },
+    gameGenre: game.genre,
+    gameOrientation: game.orientation ?? 'portrait',
+  } satisfies Partial<ModeComposerOptions>;
+}
+
+// A home example supplies a self-contained submission, independent of previously visited studios.
+function resolveHomeStarter(card: StudioPromptStarter): HomeStarter | null {
+  const game = gameStarterOptions(card);
+  if (game) {
+    return { label: card.label, modeId: 'game', options: { ...DEFAULT_MODE_COMPOSER_OPTIONS, ...game } };
+  }
+  const preview = { title: card.label, previewUrl: card.coverUrl };
+  if (card.motionTemplateId) {
+    return {
+      label: card.label,
+      modeId: 'motion',
+      options: DEFAULT_MODE_COMPOSER_OPTIONS,
+      attachment: { ...preview, kind: 'motion-template', id: card.motionTemplateId },
+    };
+  }
+  if (card.designTemplate) {
+    const { id, scenario } = card.designTemplate;
+    return {
+      label: card.label,
+      modeId: 'design',
+      options: { ...DEFAULT_MODE_COMPOSER_OPTIONS, ...resolveCreationModeEntry('design', scenario).optionsPatch },
+      attachment: { ...preview, kind: 'design-template', id, scenario, subtitle: scenario },
+    };
+  }
+  return null;
+}
+
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
   .filter(mode => mode !== null);
@@ -306,6 +362,14 @@ type MinimalFsEntry = {
 
 /** A file to upload with its path inside the picked or dropped folder (its name when it was not in one). */
 type PendingUpload = { file: File; path: string };
+type UploadBatchItemStatus = 'uploaded' | 'failed' | 'skipped';
+type UploadBatchItem = {
+  key: string;
+  name: string;
+  status: UploadBatchItemStatus;
+  reason?: string;
+  upload?: PendingUpload;
+};
 
 /** Files a turn can carry at most; the server refuses more. */
 const MAX_TURN_ATTACHMENTS = 30;
@@ -321,10 +385,10 @@ function pendingUploads(input: File[] | FileList): PendingUpload[] {
 
 /**
  * The files of a drop, folders walked recursively, keeping each file's folder path. Only the first
- * `MAX_TURN_ATTACHMENTS` are read; `skipped` counts the rest so the user can be told.
+ * `MAX_TURN_ATTACHMENTS` are read; `skipped` and `skippedNames` record the rest so the user can be told.
  */
-async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{ uploads: PendingUpload[]; skipped: number }> {
-  if (!dataTransfer) return { uploads: [], skipped: 0 };
+async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{ uploads: PendingUpload[]; skipped: number; skippedNames: string[] }> {
+  if (!dataTransfer) return { uploads: [], skipped: 0, skippedNames: [] };
   const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
   const entryGetters = items
     .map(item => (typeof (item as unknown as { webkitGetAsEntry?: () => MinimalFsEntry | null }).webkitGetAsEntry === 'function'
@@ -334,6 +398,7 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
 
   if (entryGetters.length > 0) {
     const collected: PendingUpload[] = [];
+    const skippedNames: string[] = [];
     let skipped = 0;
     let scanned = 0;
     const readEntry = async (entry: MinimalFsEntry, prefix = ''): Promise<void> => {
@@ -342,6 +407,7 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
       if (entry.isFile && typeof entry.file === 'function') {
         if (collected.length >= MAX_TURN_ATTACHMENTS) {
           skipped += 1;
+          skippedNames.push(prefix ? `${prefix}/${entry.name}` : entry.name);
           return;
         }
         const file = await new Promise<File | null>(resolve => {
@@ -363,11 +429,16 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
       }
     };
     for (const entry of entryGetters) await readEntry(entry);
-    if (collected.length > 0) return { uploads: collected, skipped };
+    if (collected.length > 0 || skipped > 0) return { uploads: collected, skipped, skippedNames };
   }
 
   const files = dataTransfer.files ? pendingUploads(dataTransfer.files) : [];
-  return { uploads: files.slice(0, MAX_TURN_ATTACHMENTS), skipped: Math.max(0, files.length - MAX_TURN_ATTACHMENTS) };
+  const overflow = files.slice(MAX_TURN_ATTACHMENTS);
+  return {
+    uploads: files.slice(0, MAX_TURN_ATTACHMENTS),
+    skipped: overflow.length,
+    skippedNames: overflow.map(item => item.path),
+  };
 }
 
 /** True when composer game parameters differ from a game's own genre, style, setting or layout. */
@@ -510,7 +581,6 @@ export function ConversationStream({
   onOpenInMotionStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onStartMotionScenario,
   onOpenInAssets,
   onOpenInBrandKit,
   onOpenAgentSettings,
@@ -645,9 +715,8 @@ export function ConversationStream({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenMotionEditor?: () => void;
+  onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
-  onStartMotionScenario?: () => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -700,6 +769,9 @@ export function ConversationStream({
   const [inlineMentions, setInlineMentions] = useState<SuperAgentResourceAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadBatchItems, setUploadBatchItems] = useState<UploadBatchItem[]>([]);
+  const uploadBatchItemsRef = useRef<UploadBatchItem[]>([]);
+  uploadBatchItemsRef.current = uploadBatchItems;
   const mountedRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -741,7 +813,6 @@ export function ConversationStream({
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [active, chat?.id, chat?.externalHandoff, chat?.messages.length]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [headerModelMenuOpen, setHeaderModelMenuOpen] = useState(false);
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const [browsingEngine, setBrowsingEngine] = useState<SuperAgentEngine>(selection.engine);
   const [inspectingEngine, setInspectingEngine] = useState<SuperAgentEngine | null>(null);
@@ -794,9 +865,11 @@ export function ConversationStream({
   };
   const headerIntentMeta = superAgentIntentMeta(headerPresentation.intent, headerPresentation);
   const isGameHeader = headerPresentation.intent === 'game';
-  const isDesignHeader = activeMode?.id === 'design' || headerPresentation.intent === 'design';
   const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
-  const showHeaderModelPicker = !isGameHeader && !isDesignHeader && !isMotionHeader && !isExternalMirrorView;
+  const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
+  const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
+    <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
+  );
   const headerIntentIcon = !isGameHeader && (
     <span
       className="om-sa-stream-title-icon"
@@ -810,8 +883,10 @@ export function ConversationStream({
   const modeOptionsRef = useRef<ModeComposerOptions>(modeOptions);
   modeOptionsRef.current = modeOptions;
   const appliedMoneyDefaultPortraitRef = useRef(false);
-  const gameExampleDraftRef = useRef<string | null>(null);
   const selectedRemix = useRef<ReturnType<typeof gameRemixIntent> | null>(null);
+  // A studio switch keeps the draft and the provenance of the last inserted prompt.
+  const exampleDraftRef = useRef<ComposerExample | null>(null);
+  const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
   const [templateRevision, setTemplateRevision] = useState(0);
   const [remixBorderGlow, setRemixBorderGlow] = useState(false);
   const ignoreRemixFocusUntilRef = useRef(0);
@@ -927,6 +1002,7 @@ export function ConversationStream({
     pendingSampleUploadRef.current = null;
     activeUploadIdRef.current = null;
     setUploading(false);
+    setUploadBatchItems([]);
     if (uploadInputRef.current) uploadInputRef.current.value = '';
     if (folderInputRef.current) folderInputRef.current.value = '';
   }, []);
@@ -952,6 +1028,8 @@ export function ConversationStream({
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
+    exampleDraftRef.current = null;
+    setSelectedStarterId(null);
     setText(draftSeed.text);
     setSegments([]);
     setInlineMentions([]);
@@ -1000,7 +1078,6 @@ export function ConversationStream({
   }, [effectiveScopeKey, invalidatePendingUploads, onAttachmentsChange]);
 
   useEffect(() => {
-    if (!active || !showHeaderModelPicker) setHeaderModelMenuOpen(false);
     if (!active) {
       invalidatePendingUploads();
       setMentionMenuOpen(false);
@@ -1008,7 +1085,7 @@ export function ConversationStream({
       setApprovalMenuOpen(false);
       setPreviewingChipKey(null);
     }
-  }, [active, invalidatePendingUploads, showHeaderModelPicker]);
+  }, [active, invalidatePendingUploads]);
 
   useEffect(() => {
     if (previewingChipKey && !attachments.some(att => resourceKey(att) === previewingChipKey)) {
@@ -1037,17 +1114,73 @@ export function ConversationStream({
     else focusEditor();
   }, [focusEditor]);
   const composerShellRef = useRef<HTMLDivElement>(null);
+  const attachmentTriggerRef = useRef<HTMLButtonElement>(null);
   const getGameRemixPrompt = useCallback((game: GameCard) => (
     t('Make a game based on {title}.', { title: localizedGameTitle(game, locale) })
   ), [locale, t]);
+  const fillExampleDraft = useCallback((next: string, source: 'game' | 'suggestion' = 'suggestion') => {
+    exampleDraftRef.current = next ? { text: next, source } : null;
+    setText(next);
+    composerRef.current?.setPlainText(next);
+  }, []);
   const setGameExampleDraft = useCallback((next: string) => {
     const draft = composerRef.current?.getSnapshot();
     const current = draft?.text || text;
-    if (draft?.mentions.length || (current.trim() && current !== gameExampleDraftRef.current) || current === next) return;
-    gameExampleDraftRef.current = next || null;
-    setText(next);
-    composerRef.current?.setPlainText(next);
-  }, [text]);
+    const example = exampleDraftRef.current;
+    if (draft?.mentions.length || current === next) return;
+    if (current.trim() && !(example?.source === 'game' && current === example.text)) return;
+    fillExampleDraft(next, 'game');
+  }, [fillExampleDraft, text]);
+
+  const applyDraftExample = useCallback((next: string, action: 'append' | 'remove' | 'remix' = 'append') => {
+    const editor = composerRef.current;
+    if (!editor) return '';
+    const draft = editor.getSnapshot();
+    const manual = manualDraft(draft, exampleDraftRef.current);
+    if (action === 'remove' && manual === draft) return draft.text;
+    if (!manual.text.trim() && !manual.mentions.length) {
+      fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
+      return next;
+    }
+    // A normal game remix keeps the user's draft as-is. Home and studio examples add a line.
+    const append = action === 'append';
+    if (!append && manual === draft) return draft.text;
+    const addedBreak = !manual.text.endsWith('\n');
+    const suffix = append ? (addedBreak ? '\n' : '') + next : '';
+    const combined = manual.text + suffix;
+    exampleDraftRef.current = append ? { source: 'appended', text: next, addedBreak } : null;
+    setText(combined);
+    editor.setStructuredContent(combined, [
+      ...manual.segments,
+      ...(suffix ? [{ type: 'text' as const, text: suffix }] : []),
+    ], manual.mentions);
+    return combined;
+  }, [fillExampleDraft]);
+
+  const clearExampleContext = useCallback(() => {
+    pendingHiddenInstructionsRef.current = undefined;
+    pendingContextTagsRef.current = undefined;
+    // A late sample upload must not attach itself to a different example.
+    sampleAttachSeqRef.current += 1;
+    pendingSampleUploadRef.current = null;
+    const sample = autoSampleKeyRef.current;
+    autoSampleKeyRef.current = null;
+    if (!sample || composerRef.current?.getSnapshot().mentions.some(item => resourceKey(item) === sample)) return;
+    const current = attachmentsRef.current;
+    const remaining = current.filter(att => resourceKey(att) !== sample);
+    if (remaining.length !== current.length) {
+      attachmentsRef.current = remaining;
+      onAttachmentsChange(remaining);
+    }
+  }, [onAttachmentsChange]);
+
+  const prepareGameRemix = useCallback((game: GameCard) => {
+    // A draft handed off with the template may not have reached the editor snapshot yet.
+    if (!seededThisCommitRef.current) clearExampleContext();
+    if (seededThisCommitRef.current && draftSeed?.text.trim()) return;
+    applyDraftExample(getGameRemixPrompt(game), 'remix');
+    setSelectedStarterId(null);
+  }, [applyDraftExample, clearExampleContext, draftSeed, getGameRemixPrompt]);
 
   useEffect(() => {
     if (folderInputRef.current) {
@@ -1141,14 +1274,19 @@ export function ConversationStream({
   );
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(-1);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
-  const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
+  const isHomeComposer = !chat && starterStudio === 'default';
+  const homeStarter = useMemo(() => {
+    const card = isHomeComposer && promptStarters.find(item => item.id === selectedStarterId);
+    return card ? resolveHomeStarter(card) : null;
+  }, [isHomeComposer, promptStarters, selectedStarterId]);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate && starterStudio !== 'design';
+  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
+    && (isHomeComposer || starterStudio === 'motion' || !modeOptions.gameTemplate) && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(-1);
     setSelectedStarterId(null);
     lastRandomPromptRef.current = null;
-  }, [starterStudio]);
+  }, [starterStudio, chat?.id, homeVisit]);
   useEffect(() => {
     if (!active || !showPromptStarters || starterHandDismissed) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -1180,6 +1318,20 @@ export function ConversationStream({
       { viewKey: `onboarding_prompt_starters:${starterStudio}`, studio: routeCtx.studio },
     );
   }, [active, showPromptStarters, promptStarters.length, starterStudio, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
+  const preserveStudioDraft = activeMode?.id === 'motion' || activeMode?.id === 'design';
+  const cancelHomeStarter = useCallback(() => {
+    setSelectedStarterId(null);
+    applyDraftExample('', 'remove');
+    focusEditor();
+  }, [applyDraftExample, focusEditor]);
+
+  const applyHomeExample = useCallback((next: string, starterId: string | null) => {
+    clearExampleContext();
+    setSelectedStarterId(starterId);
+    applyDraftExample(next);
+    focusEditor();
+  }, [applyDraftExample, clearExampleContext, focusEditor]);
+
   const applyStarterPrompt = useCallback((starter: StudioPromptStarter, position?: number) => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     trackV2ElementClicked({
@@ -1192,66 +1344,27 @@ export function ConversationStream({
     }, { studio: routeCtx.studio });
 
     setStarterHandDismissed(true);
+    if (isHomeComposer) {
+      if (selectedStarterId === starter.id) cancelHomeStarter();
+      else applyHomeExample(starter.prompt, starter.id);
+      return;
+    }
     setSelectedStarterId(starter.id);
-    if (starter.gameTemplateId) {
-      const matched = bundledGames.find(game => game.id === starter.gameTemplateId);
-      if (matched && !matched.multiplayer) {
-        const templateWithCover = starter.coverUrl ? { ...matched, cover: starter.coverUrl } : matched;
-        if (activeMode?.id !== 'game') {
-          setActiveModeId('game');
-        }
-        updateModeOptions({
-          gameTemplate: templateWithCover,
-          gameGenre: matched.genre,
-          gameOrientation: matched.orientation ?? 'portrait',
-        }, ['gameTemplate']);
-        setGameExampleDraft(starter.prompt);
-        triggerRemixAttention();
-        requestAnimationFrame(focusModeComposer);
-        return;
-      }
-    }
-    if (starter.motionTemplateId) {
-      enterMode('motion');
-      const nextAttachment: SuperAgentResourceAttachment = {
-        id: starter.motionTemplateId,
-        kind: 'motion-template',
-        title: starter.label,
-        previewUrl: starter.coverUrl,
-      };
-      const remaining = attachmentsRef.current.filter(
-        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
-      );
-      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
-      setText(starter.prompt);
-      composerRef.current?.setPlainText(starter.prompt);
+    const game = gameStarterOptions(starter);
+    if (game) {
+      updateModeOptions(game, ['gameTemplate']);
+      clearExampleContext();
+      applyDraftExample(starter.prompt, 'remix');
+      triggerRemixAttention();
       requestAnimationFrame(focusModeComposer);
       return;
     }
-    if (starter.designTemplate) {
-      enterMode('design', starter.designTemplate.scenario);
-      const nextAttachment: SuperAgentResourceAttachment = {
-        id: starter.designTemplate.id,
-        kind: 'design-template',
-        title: starter.label,
-        subtitle: starter.designTemplate.scenario,
-        scenario: starter.designTemplate.scenario,
-        previewUrl: starter.coverUrl,
-      };
-      const remaining = attachmentsRef.current.filter(
-        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
-      );
-      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
-      setText(starter.prompt);
-      composerRef.current?.setPlainText(starter.prompt);
-      requestAnimationFrame(focusModeComposer);
-      return;
-    }
-    gameExampleDraftRef.current = starterStudio === 'game' ? starter.prompt : null;
-    setText(starter.prompt);
-    composerRef.current?.setPlainText(starter.prompt);
+    if (starter.motionOptions) updateModeOptions(starter.motionOptions);
+    if (preserveStudioDraft) applyDraftExample(starter.prompt);
+    else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
-  }, [activeMode?.id, enterMode, focusModeComposer, onAttachmentsChange, routeCtx.page, routeCtx.scene, routeCtx.studio, sending, scaffoldingGame, setGameExampleDraft, starterStudio, triggerRemixAttention, updateModeOptions]);
+  }, [applyDraftExample, applyHomeExample, cancelHomeStarter, clearExampleContext, fillExampleDraft, focusModeComposer,
+    isHomeComposer, preserveStudioDraft, routeCtx.page, routeCtx.scene, routeCtx.studio, sending, scaffoldingGame, selectedStarterId, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -1267,13 +1380,16 @@ export function ConversationStream({
       { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
     );
     setStarterHandDismissed(true);
-    setSelectedStarterId(null);
     lastRandomPromptRef.current = picked;
-    gameExampleDraftRef.current = starterStudio === 'game' ? picked : null;
-    setText(picked);
-    composerRef.current?.setPlainText(picked);
+    if (isHomeComposer) {
+      applyHomeExample(picked, null);
+      return;
+    }
+    setSelectedStarterId(null);
+    if (preserveStudioDraft) applyDraftExample(picked);
+    else fillExampleDraft(picked);
     composerRef.current?.focus();
-  }, [randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame, starterStudio, activeMode?.id]);
+  }, [applyDraftExample, applyHomeExample, fillExampleDraft, isHomeComposer, preserveStudioDraft, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1303,21 +1419,24 @@ export function ConversationStream({
     && attachments.some(att => att.kind === 'game-project' && att.id === latestRemixedGame.id)
     && (modeOptions.gameTemplate || gameOptionsDifferFrom(modeOptions, latestRemixedGame)),
   );
-  const hasGameStudioBrief = activeMode?.id === 'game' && (!hasAttachedGameProject || copyReplacedByOptions) && Boolean(modeOptions.gameTemplate || gameBrief);
+  const gameTemplate = activeMode?.id === 'game' ? modeOptions.gameTemplate : homeStarter?.options.gameTemplate;
+  const hasGameStudioBrief = Boolean(gameTemplate)
+    || (activeMode?.id === 'game' && (!hasAttachedGameProject || copyReplacedByOptions) && Boolean(gameBrief));
   const hasInlineMentions = inlineMentions.length > 0;
   // Local machine only: a Bridge or hosted runtime is not fixed by going back to the launching app.
   // The copied prompt asks for a game, so other creation modes keep the plain setup notice.
   const showHostHandoff = !cloud && Boolean(hostAppLabel(launchHostAgent))
     && (activeMode ? activeMode.id === 'game' : !chat?.messages.length || chat.intent === 'game')
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
-  const hasDraft = Boolean(text.trim()) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
+  const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
+  const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = cloudGuest && !editingQueuedId;
   const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id]);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   async function startSignInToSend() {
@@ -1351,7 +1470,7 @@ export function ConversationStream({
     );
     const draft: GuestSendDraft = {
       text,
-      example: Boolean(text.trim()) && text === gameExampleDraftRef.current,
+      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate: activeMode?.id === 'game' ? modeOptions.gameTemplate : null,
       modeId: activeMode?.id ?? null,
       ...(activeMode ? { modeOptions } : {}),
@@ -1359,7 +1478,7 @@ export function ConversationStream({
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate);
+    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
@@ -1473,7 +1592,7 @@ export function ConversationStream({
   }, [active, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, engineChoices]);
 
   useEffect(() => {
-    if (!modelMenuOpen && !headerModelMenuOpen) return;
+    if (!modelMenuOpen) return;
     if (activeRuntime?.kind === 'remote-service') return;
     if (activeRuntime?.kind === 'local-bridge' && activeRuntime.status !== 'online') return;
     const target = browsingChoice?.agent;
@@ -1495,7 +1614,7 @@ export function ConversationStream({
     return () => {
       cancelled = true;
     };
-  }, [modelMenuOpen, headerModelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
+  }, [modelMenuOpen, activeRuntime?.id, activeRuntime?.kind, activeRuntime?.status, browsingChoice?.id, browsingChoice?.agent]);
 
   useEffect(() => {
     if (!active) return;
@@ -1563,7 +1682,7 @@ export function ConversationStream({
     clearedForCopyRef.current = latestRemixedGame.id;
     if (!modeOptionsRef.current.gameTemplate) return;
     updateModeOptions({ gameTemplate: null });
-    // Its prefilled "make a game based on …" goes too, unless the player has written their own words.
+    // Clear the template prompt only if the player has left it untouched.
     setGameExampleDraft('');
     dismissRemixGlow();
   }, [dismissRemixGlow, latestRemixedGame, setGameExampleDraft, updateModeOptions]);
@@ -1580,13 +1699,13 @@ export function ConversationStream({
       firstSendRef.current = null;
       selectedRemix.current = gameRemixIntent(picked);
     }
-    if (!seededThisCommitRef.current) setGameExampleDraft(getGameRemixPrompt(picked));
+    prepareGameRemix(picked);
     triggerRemixAttention();
     requestAnimationFrame(() => {
       focusModeComposer();
       if (!dockRef.current) composerShellRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
-  }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
+  }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, prepareGameRemix, triggerRemixAttention, updateModeOptions]);
   useEffect(() => { seededThisCommitRef.current = false; });
 
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
@@ -1638,10 +1757,27 @@ export function ConversationStream({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- restore only when the originating composer is active
   }, [active]);
 
+  const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
+    // Replace before enforcing the limit so a full tray can still switch templates.
+    const selected = activeModeId === 'design' ? keepLatestDesignTemplate(items) : items;
+    const next = selected.slice(0, 30);
+    if (activeModeId === 'design') {
+      // An old inline template would otherwise be added back by the editor on Send.
+      for (const mention of composerRef.current?.getSnapshot().mentions ?? []) {
+        if (mention.kind === 'design-template' && !next.some(item => resourceKey(item) === resourceKey(mention))) {
+          composerRef.current?.removeMentionByKey(resourceKey(mention));
+        }
+      }
+    }
+    attachmentsRef.current = next;
+    onAttachmentsChange(next);
+    return next;
+  }, [activeModeId, onAttachmentsChange]);
+
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
-      if (snap.text !== gameExampleDraftRef.current || snap.mentions.length > 0) {
-        gameExampleDraftRef.current = null;
+      if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
+        exampleDraftRef.current = null;
       }
       setText(snap.text);
       setSegments(snap.segments);
@@ -1659,10 +1795,10 @@ export function ConversationStream({
       const added = snap.mentions.filter(item => !existingKeys.has(resourceKey(item)));
       if (removed.size > 0 || added.length > 0) {
         const filtered = currentAtts.filter(item => !removed.has(resourceKey(item)));
-        onAttachmentsChange([...filtered, ...added].slice(0, 30));
+        updatePickedResources([...filtered, ...added]);
       }
     },
-    [onAttachmentsChange],
+    [updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -1687,7 +1823,7 @@ export function ConversationStream({
       composerRef.current?.insertMention(item, { replaceTrigger });
       const key = resourceKey(item);
       if (!attachmentsRef.current.some(existing => resourceKey(existing) === key)) {
-        onAttachmentsChange([...attachmentsRef.current, item].slice(0, 30));
+        updatePickedResources([...attachmentsRef.current, item]);
       }
       if (item.kind === 'motion-template') {
         if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
@@ -1697,7 +1833,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [onAttachmentsChange, activeModeId, updateModeOptions],
+    [updatePickedResources, activeModeId, updateModeOptions],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -1712,13 +1848,13 @@ export function ConversationStream({
 
   const toggleResourceAttachment = (item: SuperAgentResourceAttachment) => {
     const key = resourceKey(item);
-    const exists = attachments.some(existing => resourceKey(existing) === key);
+    const current = attachmentsRef.current;
+    const exists = current.some(existing => resourceKey(existing) === key);
     if (exists) {
-      onAttachmentsChange(attachments.filter(existing => resourceKey(existing) !== key));
+      updatePickedResources(current.filter(existing => resourceKey(existing) !== key));
       return false;
     }
-    if (attachments.length >= 30) return false;
-    onAttachmentsChange([...attachments, item]);
+    if (!updatePickedResources([...current, item]).includes(item)) return false;
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -1945,6 +2081,7 @@ export function ConversationStream({
     prevInlineKeysRef.current = new Set();
     composerRef.current?.clear();
     setMentionMenuOpen(false);
+    setSelectedStarterId(null);
     autoSampleKeyRef.current = null;
     pendingHiddenInstructionsRef.current = undefined;
     pendingContextTagsRef.current = undefined;
@@ -1970,6 +2107,9 @@ export function ConversationStream({
     modeOptions: ModeComposerOptions;
     appliedMoneyDefaultPortrait: boolean;
     editedKeys: string[];
+    gameTemplate: ModeComposerOptions['gameTemplate'];
+    starterId: string | null;
+    example: typeof exampleDraftRef.current;
     editingQueuedId?: string | null;
   }) => {
     if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
@@ -1985,6 +2125,8 @@ export function ConversationStream({
     if (snapshot.editingQueuedId !== undefined) {
       setEditingQueuedId(snapshot.editingQueuedId);
     }
+    setSelectedStarterId(snapshot.starterId);
+    exampleDraftRef.current = snapshot.example;
     setText(snapshot.text);
     setSegments(snapshot.segments);
     setInlineMentions(snapshot.mentions);
@@ -2013,7 +2155,8 @@ export function ConversationStream({
         await pendingSampleUploadRef.current;
         if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
-      const activeModeOptions = modeOptionsRef.current;
+      const submitMode = findSuperAgentMode(homeStarter?.modeId ?? activeModeId);
+      const activeModeOptions = homeStarter?.options ?? modeOptionsRef.current;
       const gameFormatLabel = canChoosePlayableAd(activeModeOptions)
         ? t(activeModeOptions.gamePlayableAd ? 'Ad-revenue game' : 'Viral game')
         : undefined;
@@ -2030,7 +2173,8 @@ export function ConversationStream({
           mergedAttachments.push(m);
         }
       }
-      let cappedAttachments = mergedAttachments.slice(0, 30);
+      const resources = activeModeId === 'design' ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
+      let cappedAttachments = resources.slice(0, 30);
       const draftSnapshot = {
         scopeKey: scopeAtStart,
         text: snap.text || text,
@@ -2043,11 +2187,22 @@ export function ConversationStream({
         modeOptions: activeModeOptions,
         appliedMoneyDefaultPortrait: appliedMoneyDefaultPortraitRef.current,
         editedKeys: [...editedOptionKeys.current],
+        gameTemplate: modeOptionsRef.current.gameTemplate,
+        starterId: selectedStarterId,
+        example: exampleDraftRef.current,
       };
+      // Keep the preset separate from user attachments until Send, including across failed sends.
+      if (homeStarter?.attachment) {
+        cappedAttachments = [homeStarter.attachment, ...cappedAttachments];
+      }
+      if (cappedAttachments.length > 30) {
+        onError(t('Remove an attachment to make room for the template.'));
+        return;
+      }
 
       // A one-click remix copy is attached to the composer: the next prompt edits that playable copy in place
       // instead of scaffolding a new game, and the copy stays open in the preview while the Agent works.
-      const attachedCopy = !editingQueuedId && activeMode?.id === 'game' && latestRemixedGame && !latestRemixedGame.multiplayer
+      const attachedCopy = !editingQueuedId && submitMode?.id === 'game' && latestRemixedGame && !latestRemixedGame.multiplayer
         && cappedAttachments.some(att => att.kind === 'game-project' && att.id === latestRemixedGame.id)
         ? latestRemixedGame
         : null;
@@ -2060,7 +2215,7 @@ export function ConversationStream({
         agents: effectiveAgents,
         engine: selection.engine,
       });
-      const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length;
+      const canScaffoldGame = !editingQueuedId && submitMode?.id === 'game' && !chat?.messages.length;
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
       const copyPlan = planRemixCopySend({
         hasCopy: Boolean(attachedCopy),
@@ -2159,6 +2314,7 @@ export function ConversationStream({
       const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
         ? pickedGameTemplate
         : null;
+      const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
       const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
@@ -2177,6 +2333,11 @@ export function ConversationStream({
           : selectedGameTemplate && (engineReadyForScaffold || isLocalTemplateRemix))
         && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))
       ) {
+        // The new game project also occupies an attachment slot.
+        if (cappedAttachments.length === 30) {
+          onError(t('Remove an attachment to make room for the template.'));
+          return;
+        }
         const selectedTemplate = selectedGameTemplate;
         const firstSendId = gameFirstSendId!;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate
@@ -2255,10 +2416,7 @@ export function ConversationStream({
           if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           const displayTitle = localizedGameTitle(created.game, locale);
           const ready = created.game.status === 'ready' || created.game.status === 'published' || isPlayableRemixDraft(created.game);
-          const userVisiblePrompt = snapText.trim()
-            || (selectedTemplate
-              ? t('Remix · {title}', { title: localizedGameTitle(selectedTemplate, locale) })
-              : buildGameUserPrompt(created.game, locale));
+          const userVisiblePrompt = snapText.trim() || templatePrompt || buildGameUserPrompt(created.game, locale);
           const remixOverrideParts = selectedTemplate && !selectedTemplate.external
             ? [
                 activeModeOptions.gameGenre && activeModeOptions.gameGenre !== selectedTemplate.genre
@@ -2280,7 +2438,7 @@ export function ConversationStream({
           );
           const trimmedInput = snapText.trim();
           const hasCustomInputText = Boolean(trimmedInput)
-            && !(selectedTemplate && (trimmedInput === getGameRemixPrompt(selectedTemplate)
+            && !(selectedTemplate && (trimmedInput === templatePrompt
               || matchesDefaultGameDescription(selectedTemplate, trimmedInput)));
           const remixUserNotes = [
             remixOverrideParts.length > 0 ? `Requested remix overrides: ${remixOverrideParts.join(', ')}.` : '',
@@ -2390,7 +2548,12 @@ export function ConversationStream({
           att.kind === 'asset' && att.modality === 'image' && Boolean(att.versionId))
         .map(att => ({ assetId: att.id, versionId: att.versionId }));
       const hasInputImage = attachedImageReferences.length > 0
-        || cappedAttachments.some(att => att.kind === 'asset' && att.modality === 'image');
+        || cappedAttachments.some(att =>
+          (att.kind === 'asset' && att.modality === 'image')
+          || (att.kind === 'file' && (
+            att.mimeType?.startsWith('image/')
+            || /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(att.filePath ?? att.title ?? '')
+          )));
       const mediaExtra: MediaPromptExtra = {
         routes: mediaRoutesRef.current,
         providers: mediaProvidersRef.current,
@@ -2398,13 +2561,13 @@ export function ConversationStream({
         attachedImageReferences,
       };
       // The default-on playable ad only shapes a brand-new game; edits keep the attached game's format.
-      const startsNewGame = activeMode?.id === 'game' && !chat?.messages.length && !cappedAttachments.some(att => att.kind === 'game-project');
+      const startsNewGame = submitMode?.id === 'game' && !chat?.messages.length && !cappedAttachments.some(att => att.kind === 'game-project');
       const promptModeOptions = startsNewGame ? activeModeOptions : withoutImplicitPlayableAd(activeModeOptions);
-      const prefix = activeMode
-        ? formatModePromptPrefix(activeMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
+      const prefix = submitMode
+        ? formatModePromptPrefix(submitMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : '';
-      const modeDirective = activeMode
-        ? buildModeHiddenDirective(activeMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
+      const modeDirective = submitMode
+        ? buildModeHiddenDirective(submitMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : undefined;
       const annotationSummary = cappedAttachments
         .filter(att => att.kind === 'browser-annotation')
@@ -2418,7 +2581,7 @@ export function ConversationStream({
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
       const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
-        || annotationSummary || (activeMode?.id === 'game' ? gameBrief : '')
+        || annotationSummary || cloneUrl || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
         || snap.mentions.map(item => `@${item.title}`).join(' ');
       const bodySegments = outgoingSegments && communityRemix
         ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${communityRemix}` }]
@@ -2434,11 +2597,11 @@ export function ConversationStream({
       };
 
       const scaffoldDesignScenario =
-        activeMode?.id === 'design' && activeModeOptions.designFormat === 'html'
+        submitMode?.id === 'design' && activeModeOptions.designFormat === 'html'
           ? activeModeOptions.designScenario
-          : activeMode?.id === 'research'
+          : submitMode?.id === 'research'
             ? researchDesignScenario(activeModeOptions.researchFormat)
-            : activeMode?.id === 'visualization'
+            : submitMode?.id === 'visualization'
               ? visualizationDesignScenario(activeModeOptions.vizType)
               : null;
 
@@ -2499,8 +2662,8 @@ export function ConversationStream({
         && !isExplicitNoCreateAdvisoryPrompt(snapText)
         // The cloud Agent creates the Motion project from the attached template itself.
         && !getCachedCloudDisklessMode()
-        && ((activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model')
-          || (activeMode?.id === 'media' && activeModeOptions.mediaSubMode === 'motion'))
+        && ((submitMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model')
+          || (submitMode?.id === 'media' && activeModeOptions.mediaSubMode === 'motion'))
         && selectedMotionTemplate
         && !cappedAttachments.some(att => att.kind === 'motion-project')
       ) {
@@ -2567,8 +2730,8 @@ export function ConversationStream({
         ].filter(Boolean).join('\n'),
         pendingHiddenInstructionsRef.current,
       ].filter(Boolean).join('\n\n') || undefined;
-      const builtTags = activeMode
-        ? buildModeContextTags(activeMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
+      const builtTags = submitMode
+        ? buildModeContextTags(submitMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
         : [];
       const contextTags = mergeSeededOptionTags(pendingContextTagsRef.current, builtTags, editedOptionKeys.current, Boolean(editingQueuedId));
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
@@ -2580,8 +2743,8 @@ export function ConversationStream({
           attachments: outgoingAttachments,
           contextTags: contextTags ?? [],
           hiddenInstructions: hiddenInstructions ?? '',
-          mode: activeMode?.id ?? null,
-          ...(activeMode?.id === 'coding' ? { workingDir: activeModeOptions.codingWorkdir.trim() } : {}),
+          mode: submitMode?.id ?? null,
+          ...(submitMode?.id === 'coding' ? { workingDir: activeModeOptions.codingWorkdir.trim() } : {}),
         };
         setEditingQueuedId(null);
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
@@ -2597,14 +2760,14 @@ export function ConversationStream({
         && !chat?.externalHandoff
         && !(chat?.artifacts?.length);
       const isBlankDesignMode =
-        activeMode?.id === 'design'
-        || activeMode?.id === 'website'
-        || activeMode?.id === 'deck'
-        || activeMode?.id === 'document';
-      const isBlankGameMode = activeMode?.id === 'game' && !activeModeOptions.gameTemplate && !communityRemix;
-      const isBlankMotionMode = activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model';
+        submitMode?.id === 'design'
+        || submitMode?.id === 'website'
+        || submitMode?.id === 'deck'
+        || submitMode?.id === 'document';
+      const isBlankGameMode = submitMode?.id === 'game' && !activeModeOptions.gameTemplate && !communityRemix;
+      const isBlankMotionMode = submitMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model';
       const isEligibleCreativeAlignMode =
-        isBlankGameMode || isBlankDesignMode || isBlankMotionMode || activeMode === null;
+        isBlankGameMode || isBlankDesignMode || isBlankMotionMode || submitMode === null;
       const enableCreativeAlign =
         isFirstTurnBlankChat
         && outgoingAttachments.length === 0
@@ -2627,7 +2790,7 @@ export function ConversationStream({
       );
       let outgoingBody = rawBody;
       let mergedChoiceCardResponse: SuperAgentChoiceCardResponse | undefined;
-      let effectiveModeId = activeMode?.id;
+      let effectiveModeId = submitMode?.id;
       let effectiveContextTags = contextTags;
       let effectiveHiddenInstructions = hiddenInstructions;
       if (canMergeChoiceCardDraft && activeCardDraft) {
@@ -2679,7 +2842,7 @@ export function ConversationStream({
           ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
           ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
           ...(effectiveModeId ? { mode: effectiveModeId } : {}),
-          ...(activeMode?.id === 'coding' && activeModeOptions.codingWorkdir.trim()
+          ...(submitMode?.id === 'coding' && activeModeOptions.codingWorkdir.trim()
             ? { workingDir: activeModeOptions.codingWorkdir.trim() }
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
@@ -2730,11 +2893,14 @@ export function ConversationStream({
 
   /**
    * Uploads picked or dropped files. Only as many as still fit the message are added, and one failed file does
-   * not stop the others; the user is told which files were left out.
+   * not stop the others; the user is shown every omitted or failed file and can retry failures in place.
    */
-  const handleFilesUpload = async (input: File[] | FileList | null, dropped?: { uploads: PendingUpload[]; skipped: number }) => {
+  const handleFilesUpload = async (
+    input: File[] | FileList | null,
+    dropped?: { uploads: PendingUpload[]; skipped: number; skippedNames?: string[] },
+  ) => {
     const all = dropped?.uploads ?? (input ? pendingUploads(input) : []);
-    if (!all.length || activeUploadIdRef.current !== null) return;
+    if ((!all.length && !(dropped?.skipped)) || activeUploadIdRef.current !== null) return;
     const sessionAtStart = uploadSessionRef.current;
     const uploadChatId = activeUploadChatIdRef.current;
     const uploadId = ++uploadSeqRef.current;
@@ -2743,14 +2909,24 @@ export function ConversationStream({
     activeUploadIdRef.current = uploadId;
     const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
     const batch = all.slice(0, room);
-    const notAdded = all.length - batch.length + (dropped?.skipped ?? 0);
+    const omittedFromBatch = all.slice(room);
+    const droppedSkippedNames = dropped?.skippedNames ?? [];
+    const omittedNames = [
+      ...omittedFromBatch.map(item => item.path),
+      ...droppedSkippedNames,
+    ];
+    const notAdded = omittedFromBatch.length + (dropped?.skipped ?? 0);
     const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
     setUploading(true);
     try {
       const added: SuperAgentResourceAttachment[] = [];
       const failed: { name: string; reason: string }[] = [];
+      const uploadedItems: UploadBatchItem[] = [];
+      const failedItems: UploadBatchItem[] = [];
       let uploadedMedia = false;
-      for (const { file, path } of batch) {
+      for (let idx = 0; idx < batch.length; idx += 1) {
+        const entry = batch[idx];
+        const { file, path } = entry;
         if (uploadSessionRef.current !== sessionAtStart) break;
         try {
           const attachment = await uploadSuperAgentFile(file, path, {
@@ -2760,10 +2936,23 @@ export function ConversationStream({
           if (attachment.kind === 'asset') uploadedMedia = true;
           if (uploadSessionRef.current !== sessionAtStart) break;
           added.push(attachment);
+          uploadedItems.push({
+            key: `${uploadId}-ok-${idx}-${path}`,
+            name: path,
+            status: 'uploaded',
+          });
           composerRef.current?.insertMention(attachment, { replaceTrigger: false });
         } catch (error) {
           if (uploadSessionRef.current !== sessionAtStart) break;
-          failed.push({ name: path, reason: t(error instanceof Error && error.message ? error.message : 'Could not upload file') });
+          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
+          failed.push({ name: path, reason });
+          failedItems.push({
+            key: `${uploadId}-fail-${idx}-${path}`,
+            name: path,
+            status: 'failed',
+            reason,
+            upload: entry,
+          });
         }
       }
       if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
@@ -2775,16 +2964,31 @@ export function ConversationStream({
         }
       }
       if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      const skippedReason = t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS });
+      const skippedItems: UploadBatchItem[] = omittedNames.map((name, idx) => ({
+        key: `${uploadId}-skip-${idx}-${name}`,
+        name,
+        status: 'skipped',
+        reason: skippedReason,
+      }));
+      if (failedItems.length > 0 || skippedItems.length > 0) {
+        setUploadBatchItems([...failedItems, ...skippedItems, ...uploadedItems]);
+      } else {
+        setUploadBatchItems([]);
+      }
       // These name the user's own files, so they go through the authored-feedback toast; the toast translates
       // the sentence and keeps the file names (see studio/src/i18n/systemMessages.ts).
       if (failed.length) {
-        const shown = failed.slice(0, 3).map(item => `${item.name} (${item.reason})`).join('; ');
-        notify(failed.length > 3
-          ? `${failed.length} files were not uploaded: ${shown}, and more`
-          : `${failed.length} files were not uploaded: ${shown}`, 'error');
+        const shown = failed.map(item => `${item.name} (${item.reason})`).join('; ');
+        notify(`${failed.length} files were not uploaded: ${shown}`, 'error');
       }
       if (notAdded > 0) {
-        notify(`A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added`, 'error');
+        notify(
+          omittedNames.length > 0
+            ? `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added: ${omittedNames.join(', ')}`
+            : `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added`,
+          'error',
+        );
       }
       if (added.length) {
         setMentionMenuOpen(false);
@@ -2797,6 +3001,95 @@ export function ConversationStream({
         setUploading(false);
         if (uploadInputRef.current) uploadInputRef.current.value = '';
         if (folderInputRef.current) folderInputRef.current.value = '';
+      }
+    }
+  };
+
+  /** Retries all failed uploads in the current batch report, or one specific item by key. */
+  const handleRetryFailedUploads = async (targetKey?: string) => {
+    if (activeUploadIdRef.current !== null) return;
+    const targets = uploadBatchItemsRef.current.filter(
+      item => item.status === 'failed' && item.upload && (!targetKey || item.key === targetKey),
+    );
+    if (!targets.length) return;
+    const sessionAtStart = uploadSessionRef.current;
+    const uploadChatId = activeUploadChatIdRef.current;
+    const uploadId = ++uploadSeqRef.current;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    activeUploadIdRef.current = uploadId;
+    const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
+    const toRetry = targets.slice(0, room);
+    const overflow = targets.slice(room);
+    const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
+    setUploading(true);
+    try {
+      const added: SuperAgentResourceAttachment[] = [];
+      const succeededKeys = new Set<string>();
+      const failedReasons = new Map<string, string>();
+      const stillFailed: { name: string; reason: string }[] = [];
+      let uploadedMedia = false;
+      for (const item of toRetry) {
+        if (uploadSessionRef.current !== sessionAtStart) break;
+        const pending = item.upload!;
+        try {
+          const attachment = await uploadSuperAgentFile(pending.file, pending.path, {
+            chatId: uploadChatId,
+            signal: controller.signal,
+          });
+          if (attachment.kind === 'asset') uploadedMedia = true;
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          added.push(attachment);
+          succeededKeys.add(item.key);
+          composerRef.current?.insertMention(attachment, { replaceTrigger: false });
+        } catch (error) {
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
+          failedReasons.set(item.key, reason);
+          stillFailed.push({ name: pending.path, reason });
+        }
+      }
+      if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
+      if (uploadSessionRef.current !== sessionAtStart) return;
+      const next = [...attachmentsRef.current];
+      for (const item of added) {
+        if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
+          next.push(item);
+        }
+      }
+      if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      setUploadBatchItems(prev => {
+        const updated = prev.map((item): UploadBatchItem => {
+          if (succeededKeys.has(item.key)) {
+            return { key: item.key, name: item.name, status: 'uploaded' };
+          }
+          const nextReason = failedReasons.get(item.key);
+          if (nextReason !== undefined) {
+            return { ...item, status: 'failed', reason: nextReason };
+          }
+          return item;
+        });
+        return updated.some(item => item.status !== 'uploaded') ? updated : [];
+      });
+      if (stillFailed.length) {
+        const shown = stillFailed.map(item => `${item.name} (${item.reason})`).join('; ');
+        notify(`${stillFailed.length} files were not uploaded: ${shown}`, 'error');
+      }
+      if (overflow.length) {
+        const overflowNames = overflow.map(item => item.name).join(', ');
+        notify(
+          `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${overflow.length} more were not added: ${overflowNames}`,
+          'error',
+        );
+      }
+      if (added.length) {
+        requestAnimationFrame(() => composerRef.current?.focus());
+      }
+    } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
+      if (activeUploadIdRef.current === uploadId) {
+        activeUploadIdRef.current = null;
+        setUploading(false);
       }
     }
   };
@@ -2832,11 +3125,15 @@ export function ConversationStream({
   const changeLandingOptions = (patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = Object.keys(patch)) => {
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
     updateModeOptions(patch, explicitKeys);
-    if (patch.gameTemplate !== undefined) {
+    if (patch.gameTemplate) {
       firstSendRef.current = null;
-      selectedRemix.current = patch.gameTemplate ? gameRemixIntent(patch.gameTemplate) : null;
-      setGameExampleDraft(patch.gameTemplate ? getGameRemixPrompt(patch.gameTemplate) : '');
-      if (!patch.gameTemplate) dismissRemixGlow();
+      selectedRemix.current = gameRemixIntent(patch.gameTemplate);
+      prepareGameRemix(patch.gameTemplate);
+    } else if (patch.gameTemplate === null && hasRemix) {
+      firstSendRef.current = null;
+      selectedRemix.current = null;
+      setGameExampleDraft('');
+      dismissRemixGlow();
     } else if (hasGameLanding && !hasRemix && patch.gameGenre !== undefined) {
       setGameExampleDraft(patch.gameGenre ? t(genrePlaceholders[patch.gameGenre]) : '');
     }
@@ -2882,6 +3179,8 @@ export function ConversationStream({
   const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !pendingSubmission && !isExternalHandoffReady;
   const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady;
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
+  const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
+  const compactAgentPicker = integratedComposer || isGameStudioRoute;
   // Inside a Game Studio conversation the composer stays plain (attach, agent, send): the game's options
   // were picked on the landing page and still travel with each message.
   const gameConversation = activeMode?.id === 'game' && !gameHeroOnScreen;
@@ -2902,7 +3201,7 @@ export function ConversationStream({
         options={modeOptions}
         attachments={attachments}
         disabled={sending || hasPendingApproval}
-        // The Game Studio hero owns the money-making game switch while it is on screen.
+        // New briefs use the default game format on the landing screen.
         showPlayableAdSwitch={!gameHeroOnScreen}
         onChange={changeLandingOptions}
         onCatalogChange={handleCatalogChange}
@@ -2910,7 +3209,7 @@ export function ConversationStream({
         onOpenModelSettings={openTopBarModelSettings}
       />
   ) : null;
-  const designHeaderBar = designIntegratedComposer ? (
+  const designHeaderBar = designIntegratedComposer && !hasModeLanding ? (
     <ModeComposerTopBar
       active={active}
       modeId="design"
@@ -2923,6 +3222,42 @@ export function ConversationStream({
       onOpenModelSettings={openTopBarModelSettings}
     />
   ) : null;
+  const randomInspiration = !chat && promptStarters.length > 0 && (
+    <Button
+      type="button"
+      variant="plain"
+      className="om-sa-inspire-btn"
+      disabled={loading || sending || scaffoldingGame || hasPendingApproval}
+      onClick={handlePickRandomStarter}
+    >
+      <RemixIcon name="sparkling-line" size={14} />
+      <span>{t('Random inspiration')}</span>
+    </Button>
+  );
+  const agentModelPicker = (
+    <AgentModelPicker
+      open={modelMenuOpen}
+      onOpenChange={setModelMenuOpen}
+      disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
+      selection={selection}
+      compact={compactAgentPicker}
+      activeAgent={activeAgent}
+      activeRuntime={activeRuntime}
+      runtimes={runtimes}
+      runtimeOnline={runtimeOnline}
+      runtimesLoading={runtimesLoading}
+      onRefreshRuntimes={onRefreshRuntimes}
+      engineChoices={engineChoices}
+      noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
+      browsingEngine={browsingEngine}
+      inspectingEngine={inspectingEngine}
+      onBrowseEngine={setBrowsingEngine}
+      onChangeSelection={onChangeSelection}
+      onOpenRuntimeSettings={onOpenRuntimeSettings}
+      onOpenAgentSettings={onOpenAgentSettings}
+      mediaToolsExpected={!codingConversation}
+    />
+  );
   const designFooterControls = designIntegratedComposer ? (
     <ModeComposerTopBar
       active={active}
@@ -2977,8 +3312,10 @@ export function ConversationStream({
         </div>
       )}
 
+      {hideGameLandingHeader && sidebarTriggerHost}
       {!hideGameLandingHeader && <header className="om-sa-stream-head">
         <div className="om-sa-stream-head-left">
+          {sidebarTriggerHost}
           {onBack && <WorkspaceBack inline fallback={onBack} />}
           {!sidebarOpen && (
             <Tooltip label={t('Open sidebar')}>
@@ -2990,33 +3327,6 @@ export function ConversationStream({
                 icon={<RemixIcon name="side-bar-line" size={16} />}
               />
             </Tooltip>
-          )}
-          {showHeaderModelPicker && (
-            <>
-              <AgentModelPicker
-                open={headerModelMenuOpen}
-                onOpenChange={setHeaderModelMenuOpen}
-                side="bottom"
-                disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                selection={selection}
-                activeAgent={activeAgent}
-                activeRuntime={activeRuntime}
-                runtimes={runtimes}
-                runtimeOnline={runtimeOnline}
-                runtimesLoading={runtimesLoading}
-                onRefreshRuntimes={onRefreshRuntimes}
-                engineChoices={engineChoices}
-                noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                browsingEngine={browsingEngine}
-                inspectingEngine={inspectingEngine}
-                onBrowseEngine={setBrowsingEngine}
-                onChangeSelection={onChangeSelection}
-                onOpenRuntimeSettings={onOpenRuntimeSettings}
-                onOpenAgentSettings={onOpenAgentSettings}
-                mediaToolsExpected={!codingConversation}
-              />
-              {chat && <span className="om-app-agent-header-sep" aria-hidden="true" />}
-            </>
           )}
           {chat && renaming ? (
             <form
@@ -3113,7 +3423,6 @@ export function ConversationStream({
               className="om-sa-head-icon-btn om-sa-viewer-toggle"
               aria-label={t('Artifact Viewer')}
               aria-pressed={viewerOpen}
-              data-active={viewerOpen || undefined}
               onClick={onToggleViewer}
               icon={<RemixIcon name="layout-column-line" size={16} />}
             />
@@ -3211,8 +3520,7 @@ export function ConversationStream({
                   handoff={displayChat.externalHandoff}
                   onPickPrompt={prompt => {
                     if (sending || scaffoldingGame || submittingRef.current) return;
-                    setText(prompt);
-                    composerRef.current?.setPlainText(prompt);
+                    fillExampleDraft(prompt);
                     focusEditor();
                   }}
                 />
@@ -3240,7 +3548,7 @@ export function ConversationStream({
               browseGameNews={browseGameNews}
               mode={activeMode}
               attachments={attachments}
-              composerText={text}
+              composerText={exampleDraftRef.current?.source === 'appended' ? exampleDraftRef.current.text : text}
               modeOptions={modeOptions}
               playingGameId={playingGameId}
               onChangeModeOptions={changeLandingOptions}
@@ -3260,12 +3568,16 @@ export function ConversationStream({
                     onComposerFocusCapture={handleComposerFocusCapture}
                     preview={text.trim() || getModeComposerPlaceholder(activeMode, modeOptions, t)}
                     action={sendAction} />}
+              designInspiration={designIntegratedComposer ? randomInspiration : null}
               onApplyTemplate={handleApplyTemplate}
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
-                setText(prompt);
-                composerRef.current?.setPlainText(prompt);
+                if (preserveStudioDraft) {
+                  applyDraftExample(prompt);
+                } else {
+                  fillExampleDraft(prompt);
+                }
                 focusModeComposer();
                 applyPickedPromptMeta(meta);
                 if (meta?.autoSend && !busy) {
@@ -3282,8 +3594,6 @@ export function ConversationStream({
               onOpenGameStudio={onOpenGameStudio}
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
-              onStartMotionScenario={onStartMotionScenario}
-              onClose={exitActiveMode}
             />
           ) : (
             <CreationHome
@@ -3597,7 +3907,7 @@ export function ConversationStream({
           </div>
         )}
 
-        {activeMode?.id !== 'game' && !designIntegratedComposer && !motionIntegratedComposer && modeTopBar}
+        {!integratedComposer && modeTopBar}
 
         <div
           ref={composerShellRef}
@@ -3652,29 +3962,28 @@ export function ConversationStream({
           {(() => {
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));
-            const hasGameTemplateChip = activeMode?.id === 'game' && Boolean(modeOptions.gameTemplate);
-            const totalTrayCount = trayAttachments.length + (hasGameTemplateChip ? 1 : 0);
+            const template = gameTemplate ?? homeStarter?.attachment;
+            const totalTrayCount = trayAttachments.length + (template ? 1 : 0);
             if (totalTrayCount === 0) {
               return null;
             }
             return (
               <div className="om-sa-composer-chips">
-                {hasGameTemplateChip && modeOptions.gameTemplate && (() => {
-                  const tpl = modeOptions.gameTemplate;
-                  const tplTitle = localizedGameTitle(tpl, locale);
+                {template && (() => {
+                  const tplTitle = homeStarter?.label ?? (gameTemplate ? localizedGameTitle(gameTemplate, locale) : template.title);
                   return (
-                    <span className="om-sa-attachment-chip om-sa-game-remix-chip">
+                    <span className={gameTemplate ? 'om-sa-attachment-chip om-sa-game-remix-chip' : 'om-sa-attachment-chip'}>
                       <ResourceThumbImage
                         className="om-sa-attachment-thumb"
-                        src={coverUrl(tpl)}
-                        fallback={<RemixIcon name="gamepad-line" size={13} />}
+                        src={gameTemplate ? coverUrl(gameTemplate) : homeStarter?.attachment?.previewUrl}
+                        fallback={<RemixIcon name={homeStarter?.attachment ? resourceIcon(homeStarter.attachment) : 'gamepad-line'} size={13} />}
                       />
-                      <span>{t('Remix · {title}', { title: tplTitle })}</span>
+                      <span>{gameTemplate ? t('Remix · {title}', { title: tplTitle }) : tplTitle}</span>
                       <IconButton
                         variant="plain"
                         className="om-sa-chip-remove"
                         aria-label={t('Remove {title}', { title: tplTitle })}
-                        onClick={() => changeLandingOptions({ gameTemplate: null })}
+                        onClick={homeStarter ? cancelHomeStarter : () => changeLandingOptions({ gameTemplate: null })}
                         icon={<RemixIcon name="close-line" size={12} />}
                       />
                     </span>
@@ -3821,7 +4130,8 @@ export function ConversationStream({
                       composerRef.current?.removeMentionByKey(resourceKey(item));
                     }
                     onAttachmentsChange([]);
-                    updateModeOptions({ gameTemplate: null });
+                    if (homeStarter) cancelHomeStarter();
+                    else if (gameTemplate) changeLandingOptions({ gameTemplate: null });
                   }}
                 >
                   {t('Clear')}
@@ -3835,7 +4145,7 @@ export function ConversationStream({
             ref={mentionMenuRef}
             open={mentionMenuOpen && !hasPendingApproval}
             source={mentionMenuSource}
-            anchorRef={composerShellRef}
+            anchorRef={mentionMenuSource === 'design-attachments' ? attachmentTriggerRef : composerShellRef}
             query={mentionQuery}
             category={mentionCategory}
             currentChatId={chat?.id}
@@ -3888,6 +4198,85 @@ export function ConversationStream({
               if (refocus) requestAnimationFrame(() => composerRef.current?.focus());
             }}
           />
+
+          {uploadBatchItems.length > 0 && !hasPendingApproval && (() => {
+            const failedCount = uploadBatchItems.filter(item => item.status === 'failed').length;
+            const skippedCount = uploadBatchItems.filter(item => item.status === 'skipped').length;
+            const uploadedCount = uploadBatchItems.filter(item => item.status === 'uploaded').length;
+            const retryableCount = uploadBatchItems.filter(item => item.status === 'failed' && item.upload).length;
+            const summaryParts = [
+              uploadedCount > 0 ? `${t('Added')}: ${uploadedCount}` : null,
+              failedCount > 0 ? `${t('Failed')}: ${failedCount}` : null,
+              skippedCount > 0 ? `${t('Not added')}: ${skippedCount}` : null,
+            ].filter(Boolean);
+            return (
+              <div className="om-sa-upload-status" role="status" aria-live="polite">
+                <div className="om-sa-upload-status-head">
+                  <div className="om-sa-upload-status-summary">
+                    <strong>{t('Upload status')}</strong>
+                    <span>{summaryParts.join(' · ')}</span>
+                  </div>
+                  <div className="om-sa-upload-status-actions">
+                    {retryableCount > 0 && (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-sa-upload-status-retry"
+                        disabled={uploading}
+                        onClick={() => void handleRetryFailedUploads()}
+                      >
+                        <RemixIcon name="refresh-line" size={12} />
+                        <span>{t('Retry failed')}</span>
+                      </Button>
+                    )}
+                    <IconButton
+                      variant="plain"
+                      className="om-sa-upload-status-dismiss"
+                      aria-label={t('Dismiss')}
+                      onClick={() => setUploadBatchItems([])}
+                      icon={<RemixIcon name="close-line" size={12} />}
+                    />
+                  </div>
+                </div>
+                <ul className="om-sa-upload-status-list">
+                  {uploadBatchItems.map(item => (
+                    <li
+                      key={item.key}
+                      className="om-sa-upload-status-item"
+                      data-status={item.status}
+                    >
+                      <span className="om-sa-upload-status-badge">
+                        {item.status === 'uploaded'
+                          ? t('Added')
+                          : item.status === 'failed'
+                            ? t('Failed')
+                            : t('Not added')}
+                      </span>
+                      <span className="om-sa-upload-status-name" title={item.name}>
+                        {item.name}
+                      </span>
+                      {item.reason && (
+                        <span className="om-sa-upload-status-reason" title={item.reason}>
+                          {item.reason}
+                        </span>
+                      )}
+                      {item.status === 'failed' && item.upload && (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-upload-status-item-retry"
+                          disabled={uploading}
+                          onClick={() => void handleRetryFailedUploads(item.key)}
+                        >
+                          {t('Retry')}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
 
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
@@ -3949,7 +4338,7 @@ export function ConversationStream({
                   next.push(item);
                 }
               }
-              onAttachmentsChange(next.slice(0, 30));
+              updatePickedResources(next);
             }}
             onOpenMention={item => onPreviewAttachment(item)}
           />
@@ -3974,6 +4363,7 @@ export function ConversationStream({
               <IconButton
                 variant="plain"
                 className="om-sa-composer-icon-btn"
+                ref={attachmentTriggerRef}
                 data-mention-trigger="plus"
                 data-active={mentionMenuOpen || undefined}
                 aria-label={t('Attach workspace resources')}
@@ -3983,7 +4373,9 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
-                    setMentionMenuSource(isGameStudioRoute ? 'attachments' : 'plus');
+                    setMentionMenuSource(motionIntegratedComposer ? 'motion-attachments'
+                      : isGameStudioRoute ? 'attachments'
+                      : designIntegratedComposer ? 'design-attachments' : 'plus');
                     setMentionQuery('');
                     setMentionCategory('all');
                     setMentionMenuOpen(true);
@@ -3992,20 +4384,10 @@ export function ConversationStream({
                 icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={18} />}
               />
 
-              {!chat && promptStarters.length > 0 && (
-                <Button
-                  type="button"
-                  variant="plain"
-                  className="om-sa-inspire-btn"
-                  disabled={loading || sending || scaffoldingGame || hasPendingApproval}
-                  onClick={handlePickRandomStarter}
-                >
-                  <RemixIcon name="sparkling-line" size={14} />
-                  <span>{t('Random inspiration')}</span>
-                </Button>
-              )}
+              {!integratedComposer && randomInspiration}
 
-              {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
+              {active && activeMode && !isGameStudioRoute && !gameConversation
+                && activeMode.id !== 'game' && activeMode.id !== 'design' && activeMode.id !== 'motion' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
                   <Select
                     appearance="boxed"
@@ -4042,59 +4424,12 @@ export function ConversationStream({
                 />
               )}
 
-              {!(designIntegratedComposer && modeOptions.designFormat === 'image') && (
-                <AgentModelPicker
-                  open={modelMenuOpen}
-                  onOpenChange={setModelMenuOpen}
-                  disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                  selection={selection}
-                  activeAgent={activeAgent}
-                  activeRuntime={activeRuntime}
-                  runtimes={runtimes}
-                  runtimeOnline={runtimeOnline}
-                  runtimesLoading={runtimesLoading}
-                  onRefreshRuntimes={onRefreshRuntimes}
-                  engineChoices={engineChoices}
-                  noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                  browsingEngine={browsingEngine}
-                  inspectingEngine={inspectingEngine}
-                  onBrowseEngine={setBrowsingEngine}
-                  onChangeSelection={onChangeSelection}
-                  onOpenRuntimeSettings={onOpenRuntimeSettings}
-                  onOpenAgentSettings={onOpenAgentSettings}
-                  mediaToolsExpected={!codingConversation}
-                />
-              )}
-
+              {!compactAgentPicker && agentModelPicker}
               {designFooterControls}
             </div>
 
-            <div className="om-sa-composer-send">
-              {designIntegratedComposer && modeOptions.designFormat === 'image' && (
-                <span className="om-sa-design-agent-compact">
-                  <AgentModelPicker
-                    open={modelMenuOpen}
-                    onOpenChange={setModelMenuOpen}
-                    disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
-                    selection={selection}
-                    activeAgent={activeAgent}
-                    activeRuntime={activeRuntime}
-                    runtimes={runtimes}
-                    runtimeOnline={runtimeOnline}
-                    runtimesLoading={runtimesLoading}
-                    onRefreshRuntimes={onRefreshRuntimes}
-                    engineChoices={engineChoices}
-                    noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
-                    browsingEngine={browsingEngine}
-                    inspectingEngine={inspectingEngine}
-                    onBrowseEngine={setBrowsingEngine}
-                    onChangeSelection={onChangeSelection}
-                    onOpenRuntimeSettings={onOpenRuntimeSettings}
-                    onOpenAgentSettings={onOpenAgentSettings}
-                    mediaToolsExpected={!codingConversation}
-                  />
-                </span>
-              )}
+            <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
+              {compactAgentPicker && agentModelPicker}
               <Popover
                 open={approvalMenuOpen}
                 onOpenChange={setApprovalMenuOpen}
@@ -4194,32 +4529,52 @@ export function ConversationStream({
         </div>
         {showPromptStarters && promptStarters.length > 0 && (
           <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')}>
-            {promptStarters.slice(0, 4).map((starter, index) => (
-              <Button
-                key={starter.id}
-                type="button"
-                variant="plain"
-                className="om-sa-prompt-starter-card"
-                title={starter.hint}
-                data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
-                onClick={() => applyStarterPrompt(starter, index + 1)}
-              >
-                <img
-                  className="om-sa-prompt-starter-thumb"
-                  src={starter.coverUrl}
-                  alt=""
-                  width={28}
-                  height={28}
-                  decoding="async"
-                />
-                <span className="om-sa-prompt-starter-title">{starter.label}</span>
-                {index === 0 && !starterHandDismissed && (
-                  <span className="om-sa-starter-guide-hand" aria-hidden="true">
-                    <img src={guideHandUrl} alt="" />
+            {promptStarters.slice(0, 4).map((starter, index) => {
+              const isStarterActive = selectedStarterId === starter.id
+                && (isHomeComposer || exampleDraftRef.current?.text === starter.prompt || text.trim() === starter.prompt.trim());
+              const starterRunReady = signInToSend ? !startingSignIn : canSubmit;
+              const triggerStarterRun = (event: React.MouseEvent | React.KeyboardEvent) => {
+                if (!isStarterActive || !starterRunReady) return;
+                event.stopPropagation();
+                event.preventDefault();
+                void (signInToSend ? startSignInToSend() : handleSubmit());
+              };
+              return (
+                <PromptStarterCard
+                  key={starter.id}
+                  coverUrl={starter.coverUrl}
+                  title={starter.hint}
+                  aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
+                  data-active={isStarterActive ? 'true' : undefined}
+                  onClick={() => applyStarterPrompt(starter, index + 1)}
+                >
+                  <span className="om-sa-prompt-starter-title">{starter.label}</span>
+                  <span
+                    className="om-sa-prompt-starter-go"
+                    data-ready={isStarterActive && starterRunReady ? 'true' : undefined}
+                    data-disabled={isStarterActive && !starterRunReady ? 'true' : undefined}
+                    role={isStarterActive && starterRunReady ? 'button' : undefined}
+                    tabIndex={isStarterActive && starterRunReady ? 0 : undefined}
+                    aria-label={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                    aria-hidden={!isStarterActive || !starterRunReady ? true : undefined}
+                    title={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                    onClick={triggerStarterRun}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') triggerStarterRun(event);
+                    }}
+                  >
+                    {isStarterActive && <span>{t('Run')}</span>}
+                    <RemixIcon name="arrow-up-line" size={13} />
                   </span>
-                )}
-              </Button>
-            ))}
+                  {index === 0 && !starterHandDismissed && (
+                    <span className="om-sa-starter-guide-hand" aria-hidden="true">
+                      <img src={guideHandUrl} alt="" />
+                    </span>
+                  )}
+                </PromptStarterCard>
+              );
+            })}
+            {integratedComposer && randomInspiration}
           </div>
         )}
       </div>, composerHost)}

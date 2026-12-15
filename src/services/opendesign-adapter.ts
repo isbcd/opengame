@@ -13,6 +13,7 @@ import {
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
+import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
   generationOptions,
   musicWireParameters,
@@ -429,7 +430,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         if (typeof row.model !== 'string' || !VALID_MODEL_ID_REGEX.test(row.model)) continue;
         if (
           typeof row.kind !== 'string' ||
-          !['image', 'video', 'audio', 'audio_speech', 'audio_music'].includes(row.kind)
+          !['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects'].includes(row.kind)
         ) {
           continue;
         }
@@ -441,11 +442,19 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           ? 'audio'
           : (row.kind as 'image' | 'video');
         const mode =
-          row.kind === 'audio_music'
+          row.kind === 'audio_music' || row.kind === 'audio_sound_effects'
             ? 'text-to-audio'
             : row.kind.startsWith('audio')
               ? 'text-to-speech'
               : `text-to-${row.kind}`;
+        const audioKind =
+          row.kind === 'audio_sound_effects'
+            ? ('sfx' as const)
+            : row.kind === 'audio_music'
+              ? ('music' as const)
+              : row.kind === 'audio_speech'
+                ? ('speech' as const)
+                : undefined;
 
         const rawDisplayName =
           typeof row.display_name === 'string' && row.display_name.trim()
@@ -461,6 +470,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           label: rawDisplayName,
           modality,
           mode,
+          ...(audioKind ? { audioKind } : {}),
           source: 'live',
           ...normalizeCapabilities(row),
         };
@@ -678,6 +688,29 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     );
   }
 
+  private async hydrateAudioModel(
+    ctx: GatewayCallContext,
+    modelId: string,
+    mode: 'text-to-audio' | 'text-to-speech',
+  ): Promise<Model | undefined> {
+    ctx.signal?.throwIfAborted();
+    const findMatch = (models: readonly Model[]): Model | undefined =>
+      models.find((m) => m.modelId === modelId && m.modality === 'audio' && m.mode === mode);
+    try {
+      const initial = await this.listMediaModels(ctx);
+      const match = findMatch(initial);
+      if (match) return match;
+      if (!this.liveCatalogSnapshots.has(initial)) {
+        const refreshed = await this.listMediaModels(ctx, { refresh: true });
+        return findMatch(refreshed);
+      }
+      return undefined;
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      return undefined;
+    }
+  }
+
   /**
    * Submit a paid generation task with stable `Idempotency-Key`.
    * NEVER wrapped in automatic retry to prevent silent double-billing.
@@ -690,7 +723,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       input.model ??
       (input.modality === 'image'
         ? await this.hydrateImageModel(ctx, input.modelId)
-        : {
+        : (input.modality === 'audio' && input.mode === 'text-to-audio'
+            ? await this.hydrateAudioModel(ctx, input.modelId, input.mode)
+            : undefined) ?? {
             id: `opendesign:${input.modelId}`,
             provider: 'opendesign',
             modelId: input.modelId,
@@ -742,6 +777,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           model: input.modelId,
           voice,
           parameters: { ...speechOptions, text: input.prompt },
+        };
+      } else if (isSfxModel(modelForValidation)) {
+        const { voice: _ignoredVoice, ...sfxOptions } = resolved;
+        endpoint = '/audio/sound-effects';
+        payload = {
+          model: input.modelId,
+          parameters: { ...sfxOptions, text: input.prompt },
         };
       } else {
         endpoint = '/audio/music';

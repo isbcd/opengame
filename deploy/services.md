@@ -220,3 +220,38 @@ Configure `SHELF_BASE_URL` and either `SHELF_SERVICE_TOKEN_FILE` or `SHELF_SERVI
 The pinned Shelf HTTP client (`@powerformer-internal/shelf-sdk@0.1.0-test.4`) sends small files inline. For a file of at least 1 MiB, or a batch totaling at least 4 MiB, it uploads missing content-addressed blobs and sends their hashes in the create request. The integration service accepts up to 2,000 files, 64 MiB per file, and 256 MiB per project. The OpenGame ZIP export limit is 64 MiB. Pilot must accept the Shelf project binding on session creation and return the same binding on session lookup.
 
 For upgrades from the original cloud first-send implementation, check for existing games whose `game.json` only records a `shelfProjectId`. Such a record lacks the workspace creation receipt used to authorize Shelf access. Verify the workspace-to-project mapping against Shelf's durable create records before migrating these games. A missing receipt causes a binding conflict. Local games with no Shelf binding and games with intact workspace receipts can be opened directly.
+
+## Studio feedback delivery
+
+Apply the additive database migration before rolling out the API. Both Studio
+clients use `POST /motion-api/user-feedback`. A successful response means that
+PostgreSQL accepted the submission. A retry of the same payload with the same
+request UUID returns the original receipt. Changing the payload requires a new
+UUID. The existing rating endpoint is independent.
+
+Configure the media worker through the environment's secret store. Set
+`FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `FEISHU_FEEDBACK_APP_TOKEN` and
+`FEISHU_FEEDBACK_TABLE_ID` together. Grant the application permission to create
+records in the intended table. Verify this as the application since personal
+access does not establish worker access. Keep test and production destinations
+separate. Without these settings the API still accepts feedback. Enabling
+delivery also drains the existing backlog, so check the destination and the
+pending records' environment before enabling it.
+
+The worker claims one due row at a time with a two-minute lease. It passes the
+feedback UUID as the Bitable create token and stores the returned record ID.
+It never edits follow-up status or notes after creation. Check delivery health
+without logging user content or contact details.
+
+```sql
+SELECT sync_status, count(*), min(created_at) AS oldest
+FROM user_feedback
+WHERE sync_status <> 'synced'
+GROUP BY sync_status;
+```
+
+After five attempts, inspect the worker's error code and feedback ID. For
+`unknown`, reconcile the destination before retrying because a previous create
+may have succeeded. For `failed`, correct the configuration or field mapping
+before replaying a verified missing record. To pause delivery, remove the four
+settings and roll the media workers. Keep the table during a rollback.
