@@ -13,6 +13,7 @@ export type LibraryIndexInput = {
   revision: string;
   files: readonly ShelfFileEntry[];
   checkJobId?: string;
+  checkPath?: string;
   /**
    * `game` for files of a game's project; `upload` for files a user attached in a conversation; `generated` for what
    * the Agent made in a conversation's outputs project (OPEND-6755).

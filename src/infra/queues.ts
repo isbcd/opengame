@@ -545,6 +545,13 @@ export class QueueService {
     return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
   }
 
+  async shelfIndexPayload(jobId: string): Promise<MediaIngestPayloadMap['shelf_index'] | undefined> {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (job?.name !== 'shelf_index') return undefined;
+    const parsed = mediaIngestJobSchemas.shelf_index.safeParse(extractTraceCarrier(job.data).payload);
+    return parsed.success ? parsed.data : undefined;
+  }
+
   /** Inspect a retained index job without waiting, clearing it, or exposing worker errors. */
   async shelfIndexState(jobId: string): Promise<'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined> {
     const job = await this.mediaIngest.getJob(jobId);
@@ -553,7 +560,7 @@ export class QueueService {
     if (state === 'failed') return 'worker_failed';
     if (state === 'completed' && job.returnvalue?.status === 'skipped') {
       const reason = job.returnvalue.reason;
-      if (reason === 'superseded') return 'version_unavailable';
+      if (reason === 'superseded' || reason === 'same_content') return 'version_unavailable';
       if (reason === 'not_media' || reason === 'deleted') return reason;
     }
     // Even a completed job is not proof of an active library version.

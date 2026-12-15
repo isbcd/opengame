@@ -4685,7 +4685,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     }
   }
 
-  it('requires a completed skipped result before treating a retained superseded job as unavailable', async () => {
+  it('requires a completed skipped result before treating a superseded or duplicate-content job as unavailable', async () => {
     const skipped = { status: 'skipped', reason: 'superseded' };
     for (const [state, returnvalue, expected] of [
       ['waiting', undefined, 'pending'],
@@ -4694,6 +4694,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       ['completed', { status: 'indexed' }, 'pending'],
       ['completed', { status: 'skipped', reason: 'unknown' }, 'pending'],
       ['completed', skipped, 'version_unavailable'],
+      ['completed', { status: 'skipped', reason: 'same_content' }, 'version_unavailable'],
     ] as const) {
       const queue = Object.assign(Object.create(QueueService.prototype), {
         mediaIngest: { getJob: async () => ({ name: 'shelf_index', getState: async () => state, returnvalue }) },

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
-import { buildShelfIndexJobId } from '../../src/infra/queues.ts';
+import { buildShelfIndexJobId, QueueService } from '../../src/infra/queues.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type { JobProgressEvent } from '../../src/contracts/events.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -1418,6 +1418,62 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(repaired.status, 200);
     assert.match(repaired.headers.get('content-disposition') ?? '', new RegExp(`filename\\*=UTF-8''hero${encodeURIComponent('\uFFFD')}\\.png$`));
     await repaired.arrayBuffer();
+  });
+
+  it('checks retained index jobs against their original payload and current mount before reading the library', async () => {
+    const original = {
+      workspaceId: WID_A, projectId: 'storage', source: 'game' as const, gameId: 'game-a',
+      path: 'assets/hero.png', size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, original.projectId, original.path, original.etag, original.revision);
+    let data = original;
+    const queues = Object.assign(Object.create(QueueService.prototype), {
+      mediaIngest: { getJob: async (key: string) => key === id ? {
+        name: 'shelf_index', data, getState: async () => 'completed',
+        returnvalue: { status: 'skipped', reason: 'superseded' },
+      } : undefined },
+    }) as QueueService;
+    const { db } = createScriptedDb({ selectQueue: [[{
+      path: original.path, etag: 'new', createdAt: new Date(), assetId: AID_A, versionId: VID_A,
+    }]] });
+    const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+    const input = {
+      workspaceId: WID_A, projectId: original.projectId, source: 'game' as const,
+      game: { id: original.gameId, title: 'Renamed' }, revision: 'r2', files: [], checkPath: original.path, checkJobId: id,
+    };
+    assert.deepEqual(await service.indexShelfFiles(input), {
+      queued: 0, receipts: [{ path: original.path, status: 'failed', reason: 'version_unavailable' }],
+    });
+    for (const change of [
+      { workspaceId: WID_B }, { projectId: 'other' }, { checkPath: 'assets/other.png' },
+      { game: { ...input.game, id: 'game-b' } }, { source: 'generated' as const },
+      { checkJobId: 'shelfidx__' + '0'.repeat(64) },
+    ]) {
+      await assert.rejects(service.indexShelfFiles({ ...input, ...change }), /does not match/);
+    }
+    data = { ...original, revision: 'tampered' };
+    await assert.rejects(service.indexShelfFiles(input), /does not match/);
+  });
+
+  it('counts only new files in a batch that includes retained jobs', async () => {
+    const { db } = createScriptedDb({});
+    const files = ['failed', 'stale', 'waiting', 'fresh'].map(name => ({ path: 'assets/' + name + '.png', size: 1, etag: name }));
+    const ids = files.map(file => buildShelfIndexJobId(WID_A, 'storage', file.path, file.etag, 'r1'));
+    const queued: string[] = [];
+    const service = new AssetLibraryService({
+      db, storage: new MemoryStorage(), queues: {
+        shelfIndexState: async id => (['worker_failed', 'version_unavailable', 'pending', undefined] as const)[ids.indexOf(id)],
+        enqueueMediaIngest: async (_, payload) => { queued.push((payload as { path: string }).path); return {} as never; },
+      },
+    });
+    const result = await service.indexShelfFiles({ workspaceId: WID_A, projectId: 'storage', source: 'game', revision: 'r1', files });
+    assert.deepEqual(queued, [files[3].path]);
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: files[0].path, status: 'failed', reason: 'worker_failed' },
+      { path: files[1].path, status: 'failed', reason: 'version_unavailable' },
+      { path: files[2].path, status: 'pending', jobId: ids[2] },
+      { path: files[3].path, status: 'pending', jobId: ids[3] },
+    ] });
   });
 
   it('checks a retained Shelf job without enqueueing or trusting a missing library row', async () => {

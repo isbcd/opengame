@@ -40,7 +40,7 @@ import type { WorkspaceStore } from '../../workspace.ts';
 import { superAgentConversations } from '../super-agent.ts';
 import { playableFilesDigest } from './pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from './pilot/sessions.ts';
-import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from './shelf/client.ts';
+import { listShelfFilesAt, loadShelfSdk, type ShelfClient, type ShelfFileEntry } from './shelf/client.ts';
 import { gameMediaFiles, libraryAccessFor } from './shelf/library-index.ts';
 import { chatOutputsShelfProject, OUTPUTS_MOUNT } from './shelf/outputs.ts';
 
@@ -723,18 +723,24 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         ? call.revisions.byProject[shelfProjectId]
         : call.revisions.single;
       if (!revision) throw fail(`No Shelf revision was sent for ${call.gameId ?? OUTPUTS_MOUNT}.`, 400, 'shelf_revision_required');
-      if (!outputs) await waitForShelfRevision(shelfProjectId, revision);
-      let listed;
-      try {
-        listed = await listShelfFilesAt(shelf, shelfProjectId, undefined, revision, 'assets/');
-      } catch (error) {
-        throw shelfFailure(error, revision);
-      }
-      const media = gameMediaFiles(listed.files);
-      let selected = media;
       const paths = outputs ? [call.outputPath] : call.paths;
-      if (paths && paths.length > 0) {
-        const byPath = new Map(media.map(file => [file.path, file]));
+      if (!outputs || call.checkJobId) await waitForShelfRevision(shelfProjectId, revision);
+      // Authorize the current mount and revision, but resolve checks from the job even if the path is gone.
+      let selected: ShelfFileEntry[] = [];
+      let checkPath: string | undefined;
+      if (call.checkJobId) {
+        if (paths?.length !== 1 || !paths[0]) throw fail('Receipt checks require one asset path.', 400, 'INVALID_ARGUMENT');
+        checkPath = paths[0];
+      } else {
+        try {
+          const listed = await listShelfFilesAt(shelf, shelfProjectId, undefined, revision, 'assets/');
+          selected = gameMediaFiles(listed.files);
+        } catch (error) {
+          throw shelfFailure(error, revision);
+        }
+      }
+      if (!call.checkJobId && paths && paths.length > 0) {
+        const byPath = new Map(selected.map(file => [file.path, file]));
         const missing = paths.filter(p => !byPath.has(p));
         if (missing.length > 0) {
           throw fail(`Asset file(s) not found in this Shelf revision: ${missing.join(', ')}`, 404, 'ASSET_FILE_NOT_FOUND');
@@ -746,7 +752,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         projectId: shelfProjectId,
         revision,
         files: selected,
-        ...(call.checkJobId ? { checkJobId: call.checkJobId } : {}),
+        ...(call.checkJobId ? { checkJobId: call.checkJobId, checkPath } : {}),
         ...(outputs
           ? { source: 'generated' as const }
           : { source: 'game' as const, game: { id: call.gameId, title: card?.title || call.gameId } }),
@@ -757,7 +763,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       return {
         ...(outputs ? { source: 'conversation_outputs' } : { studio: 'game', projectId: call.gameId }),
         revision,
-        indexedPaths: selected.map(file => file.path),
+        indexedPaths: checkPath ? [checkPath] : selected.map(file => file.path),
         queued: indexed.queued,
         ...('receipts' in indexed && Array.isArray(indexed.receipts) ? { receipts: indexed.receipts } : {}),
       };

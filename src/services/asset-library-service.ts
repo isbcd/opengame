@@ -92,7 +92,7 @@ const UPLOAD_PURPOSE_SET: ReadonlySet<string> = new Set(['library_asset', 'proje
 export interface AssetLibraryServiceDeps {
   readonly db: Database;
   readonly storage: StoragePort;
-  readonly queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'shelfIndexState'>>;
+  readonly queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'shelfIndexState' | 'shelfIndexPayload'>>;
   readonly eventBus?: Pick<RedisEventBus, 'publish'>;
   readonly presignPutTtlSec?: number;
   /** Shelf store of library files; versions without a Shelf location are read from S3. */
@@ -2518,9 +2518,19 @@ export class AssetLibraryService {
     revision: string;
     files: readonly ShelfIndexFile[];
     checkJobId?: string;
+    checkPath?: string;
     source: 'game' | 'upload' | 'generated';
     game?: { id: string; title: string };
   }): Promise<{ queued: number; receipts: ShelfIndexReceipt[] }> {
+    if (input.checkPath !== undefined) {
+      const job = input.checkJobId && await this.queues.shelfIndexPayload?.(input.checkJobId);
+      if (!job || input.files.length || job.workspaceId !== input.workspaceId || job.projectId !== input.projectId
+        || job.source !== input.source || job.gameId !== input.game?.id || job.path !== input.checkPath) {
+        throw new CloudError('INVALID_ARGUMENT', 'Receipt does not match this file and revision.', { status: 400, applied: false });
+      }
+      // The original revision and etag must also reproduce the opaque job ID below.
+      input = { ...input, revision: job.revision, files: [job] };
+    }
     const jobIdFor = (file: ShelfIndexFile) =>
       buildShelfIndexJobId(input.workspaceId, input.projectId, file.path, file.etag, input.revision);
     if (input.checkJobId !== undefined && (input.files.length !== 1 || input.checkJobId !== jobIdFor(input.files[0]))) {
@@ -2578,7 +2588,7 @@ export class AssetLibraryService {
       }
       const jobId = jobIdFor(file);
       // A retained terminal job silently suppresses a duplicate BullMQ add. Do not report it as newly queued.
-      const state = media.length === 1 ? await this.queues.shelfIndexState?.(jobId) : undefined;
+      const state = await this.queues.shelfIndexState?.(jobId);
       if (state || input.checkJobId !== undefined) {
         receipts.push(state && state !== 'pending'
           ? { path: file.path, status: 'failed', reason: state }

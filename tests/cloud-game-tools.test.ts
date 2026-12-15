@@ -1887,7 +1887,12 @@ describe('cloud game tools', () => {
       assert.equal(indexedPayloads[1].projectId, storageId);
       assert.equal(indexedPayloads[1].revision, outputRev);
       const checkJobId = 'shelfidx__' + 'a'.repeat(64);
-      await tools.indexGameAssets(outputClaims, { ...outputCall, checkJobId });
+      const empty = shelf.commit(storageId, {});
+      const check = { ...outputCall, revisions: { single: empty }, checkJobId };
+      await assert.rejects(tools.indexGameAssets(outputClaims, { ...check, revisions: {} }), status(400, 'shelf_revision_required'));
+      const checked = await tools.indexGameAssets(outputClaims, check);
+      assert.deepEqual(checked.indexedPaths, [outputCall.outputPath]);
+      assert.equal(indexedPayloads.at(-1)?.checkPath, outputCall.outputPath);
       assert.equal(indexedPayloads.at(-1)?.checkJobId, checkJobId);
 
       // A stale mount must not let a real game ID select another project's Shelf files.
@@ -1898,7 +1903,16 @@ describe('cloud game tools', () => {
       await assert.rejects(tools.indexGameAssets(claims({ chatId: staleChat }), {
         gameId: game.id, paths: [outputCall.outputPath], revisions: outputCall.revisions,
       }), status(403, 'project_not_mounted'));
+      await assert.rejects(tools.indexGameAssets(claims({ chatId: staleChat }), {
+        gameId: game.id, paths: [outputCall.outputPath], revisions: outputCall.revisions, checkJobId,
+      }), status(403, 'project_not_mounted'));
       assert.equal(indexedPayloads.length, 3);
+      const gameCheck = await tools.indexGameAssets(isolatedClaims(), {
+        gameId: game.id, paths: ['assets/missing.png'], revisions: { single: rev }, checkJobId,
+      });
+      assert.deepEqual(gameCheck.indexedPaths, ['assets/missing.png']);
+      assert.equal(indexedPayloads.at(-1)?.game?.id, game.id);
+      assert.equal(indexedPayloads.at(-1)?.checkPath, 'assets/missing.png');
 
       // Unmounted game and missing asset path fail cleanly
       await assert.rejects(
