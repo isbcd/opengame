@@ -1455,6 +1455,53 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     await assert.rejects(service.indexShelfFiles(input), /does not match/);
   });
 
+  it('ends a replaced Shelf receipt only when the completed job and the active version prove replacement', async () => {
+    const data = {
+      workspaceId: WID_A, projectId: 'outputs', source: 'generated' as const, path: 'assets/hero.png',
+      size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, data.projectId, data.path, data.etag, data.revision);
+    const input = { ...data, revision: 'r2', files: [], checkJobId: id, checkPath: data.path };
+    const old = { path: data.path, etag: data.etag, createdAt: new Date(1), assetId: null, versionId: VID_A, versionAssetId: AID_A };
+    const next = { path: data.path, etag: 'replacement', createdAt: new Date(2), assetId: AID_A, versionId: JID_A };
+    const indexed = { status: 'indexed', assetId: AID_A, versionId: VID_A };
+    const pending = { path: data.path, status: 'pending', jobId: id };
+    const unavailable = { path: data.path, status: 'failed', reason: 'version_unavailable' };
+    const run = async (rows: unknown[], state: string, returnvalue: unknown) => {
+      const { db } = createScriptedDb({ selectQueue: [rows, rows] });
+      Object.assign(db, { execute: async () => {} });
+      const queues = Object.assign(Object.create(QueueService.prototype), {
+        mediaIngest: { getJob: async (key: string) => {
+          assert.equal(key, id);
+          return { name: 'shelf_index', data, getState: async () => state, returnvalue };
+        } },
+        enqueueMediaIngest: async () => assert.fail('a receipt check must not enqueue'),
+      }) as QueueService;
+      const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+      await assert.rejects(service.indexShelfFiles({ ...input, workspaceId: WID_B }), /does not match/);
+      const result = await service.indexShelfFiles(input);
+      assert.equal(result.queued, 0);
+      assert.deepEqual(await service.indexShelfFiles(input), result);
+      return result.receipts[0];
+    };
+    for (const state of ['waiting', 'active', 'delayed']) {
+      assert.deepEqual(await run([old, next], state, indexed), pending);
+    }
+    assert.deepEqual(await run([], 'completed', indexed), pending);
+    assert.deepEqual(await run([next], 'completed', indexed), pending);
+    assert.deepEqual(await run([{ ...old, versionAssetId: PID_A }, next], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, etag: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, assetId: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, next], 'completed', { status: 'indexed' }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, assetId: PID_A }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, versionId: PID_A }), pending);
+    assert.deepEqual(await run([old, { ...next, etag: old.etag }], 'completed', indexed), {
+      path: data.path, status: 'confirmed', assetId: AID_A, versionId: next.versionId,
+    });
+    assert.deepEqual(await run([old, next], 'completed', indexed), unavailable);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, status: 'skipped', reason: 'unchanged' }), unavailable);
+  });
+
   it('counts only new files in a batch that includes retained jobs', async () => {
     const { db } = createScriptedDb({});
     const files = ['failed', 'stale', 'waiting', 'fresh'].map(name => ({ path: 'assets/' + name + '.png', size: 1, etag: name }));

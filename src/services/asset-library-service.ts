@@ -2546,7 +2546,7 @@ export class AssetLibraryService {
     const readKnown = (executor: Pick<Database, 'select'>) => executor
       .select({
         path: assetVersions.shelfPath, etag: assetVersions.shelfEtag, createdAt: assetVersions.createdAt,
-        assetId: assets.id, versionId: assetVersions.id,
+        assetId: assets.id, versionId: assetVersions.id, versionAssetId: assetVersions.assetId,
       })
       .from(assetVersions)
       // Historical and trashed versions still suppress duplicate jobs, but cannot confirm availability.
@@ -2589,6 +2589,18 @@ export class AssetLibraryService {
       const jobId = jobIdFor(file);
       // A retained terminal job silently suppresses a duplicate BullMQ add. Do not report it as newly queued.
       const state = await this.queues.shelfIndexState?.(jobId);
+      if (typeof state === 'object') {
+        // A worker may finish before its row is visible. Require both the original version and a different
+        // active version of that asset at this path. Matching active content was handled above.
+        const replaced = input.checkJobId !== undefined && row?.assetId === state.assetId
+          && row.etag && row.versionId !== state.versionId
+          && known.some(previous => previous.versionId === state.versionId && previous.versionAssetId === state.assetId
+            && previous.path === file.path && previous.etag === file.etag);
+        receipts.push(replaced
+          ? { path: file.path, status: 'failed', reason: 'version_unavailable' }
+          : { path: file.path, status: 'pending', jobId });
+        continue;
+      }
       if (state || input.checkJobId !== undefined) {
         receipts.push(state && state !== 'pending'
           ? { path: file.path, status: 'failed', reason: state }

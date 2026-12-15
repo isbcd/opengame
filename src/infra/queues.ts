@@ -553,17 +553,26 @@ export class QueueService {
   }
 
   /** Inspect a retained index job without waiting, clearing it, or exposing worker errors. */
-  async shelfIndexState(jobId: string): Promise<'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined> {
+  async shelfIndexState(jobId: string): Promise<
+    | 'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined
+    | { assetId: string; versionId: string }
+  > {
     const job = await this.mediaIngest.getJob(jobId);
     if (!job || job.name !== 'shelf_index') return undefined;
     const state = await job.getState();
     if (state === 'failed') return 'worker_failed';
-    if (state === 'completed' && job.returnvalue?.status === 'skipped') {
-      const reason = job.returnvalue.reason;
+    const result = job.returnvalue;
+    if (state !== 'completed' || !result) return 'pending';
+    if (result.status === 'skipped') {
+      const reason = result.reason;
       if (reason === 'superseded' || reason === 'same_content') return 'version_unavailable';
       if (reason === 'not_media' || reason === 'deleted') return reason;
     }
-    // Even a completed job is not proof of an active library version.
+    // Expose only the version written or reused at this path. Availability still requires a library lookup.
+    if ((result.status === 'indexed' || (result.status === 'skipped' && result.reason === 'unchanged'))
+      && typeof result.assetId === 'string' && typeof result.versionId === 'string') {
+      return { assetId: result.assetId, versionId: result.versionId };
+    }
     return 'pending';
   }
 
