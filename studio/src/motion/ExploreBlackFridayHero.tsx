@@ -20,11 +20,12 @@ import { BLACK_FRIDAY_CORRIDOR_ARTWORKS } from './blackFridayCorridorArtworks';
 import {
   BLACK_FRIDAY_CAMPAIGN,
   blackFridayHeroActive,
-  campaignPricingUrl,
+  hostedCampaignPricingHref,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readBlackFridayHeroCountdown,
 } from './campaignAttribution';
+import { getHostedSubscriptionAccount } from './accountOffer';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import {
   ENTITLEMENT_MODAL_OPEN_EVENT,
@@ -929,9 +930,9 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, {
+  const pricingHref = hostedCampaignPricingHref(locale, 'opengame_explore_bf_hero', entryId, {
     campaignId: BLACK_FRIDAY_CAMPAIGN,
-  });
+  }, cloud, getHostedSubscriptionAccount());
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
@@ -943,10 +944,10 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       hook_id: 'campaign_cta',
       entry_id: clickedId,
     });
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+    event.currentTarget.href = hostedCampaignPricingHref(locale, 'opengame_explore_bf_hero', clickedId, {
       campaignId: BLACK_FRIDAY_CAMPAIGN,
       persistAuthContext: true,
-    });
+    }, cloud, getHostedSubscriptionAccount());
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore',
       area: 'campaign_banner',

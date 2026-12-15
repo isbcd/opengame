@@ -23,12 +23,13 @@ import arcadeRightHand from './scene-art/yearend-arcade-right-hand.webp';
 import { ArcadeNeonChompGame, type ArcadeDirection } from './ArcadeNeonChompGame';
 import {
   YEAR_END_CAMPAIGN,
-  campaignPricingUrl,
+  hostedCampaignPricingHref,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readYearEndCountdown,
   yearEndHeroActive,
 } from './campaignAttribution';
+import { getHostedSubscriptionAccount } from './accountOffer';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import {
   MAGI2_MODAL_OPEN_EVENT,
@@ -834,7 +835,7 @@ export function ExploreYearEndArcadeHero({
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
+  const pricingHref = hostedCampaignPricingHref(locale, 'opengame_explore_bf_hero', entryId, undefined, cloud, getHostedSubscriptionAccount());
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
@@ -846,9 +847,9 @@ export function ExploreYearEndArcadeHero({
       hook_id: 'campaign_cta',
       entry_id: clickedId,
     });
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+    event.currentTarget.href = hostedCampaignPricingHref(locale, 'opengame_explore_bf_hero', clickedId, {
       persistAuthContext: true,
-    });
+    }, cloud, getHostedSubscriptionAccount());
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore',
       area: 'campaign_banner',

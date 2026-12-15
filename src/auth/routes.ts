@@ -2033,7 +2033,7 @@ function renderAuthPopupCallbackResponse(options: {
           retryUrl.searchParams.set('expectedAppUserId', effectiveExpected);
         }
         const workspaceExpectation = expectedWorkspaceParam || externalWorkspaceId;
-        if (consoleTarget && workspaceExpectation) {
+        if (workspaceExpectation) {
           retryUrl.searchParams.set('expectedExternalWorkspaceId', workspaceExpectation);
         }
         if (options?.unavailable) {
@@ -2243,9 +2243,8 @@ function renderAuthPopupCallbackResponse(options: {
       }
 
       if (
-        consoleTarget &&
-        ((expectedWorkspaceParam && externalWorkspaceId !== expectedWorkspaceParam) ||
-          (sessionExternalWorkspaceId && externalWorkspaceId !== sessionExternalWorkspaceId))
+        (expectedWorkspaceParam && externalWorkspaceId !== expectedWorkspaceParam) ||
+        (sessionExternalWorkspaceId && externalWorkspaceId !== sessionExternalWorkspaceId)
       ) {
         const message = 'Your active workspace changed before opening billing. Please reopen subscription management from the intended workspace.';
         return prefersHtml
@@ -2283,16 +2282,15 @@ function renderAuthPopupCallbackResponse(options: {
         );
       }
 
-      if (consoleTarget && !externalWorkspaceId) {
+      if (!externalWorkspaceId) {
         return unavailableResponse(appUserId);
       }
 
-      // AMR Dashboard selects workspaces by its own ID, not our local UUID.
-      // Only the verified session may supply that ID; client query parameters
-      // are an expectation for detecting a changed workspace, never authority.
-      if (consoleTarget && externalWorkspaceId) {
-        ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
-      }
+      // Every signed-in handoff bills one workspace. AMR Dashboard and the public Pricing page both select it by
+      // `workspaceId` (AMR's own ID, not our local UUID); without it Pricing falls back to the OpenDesign session's
+      // current workspace, which can differ from the Studio workspace being upgraded. Only the verified session may
+      // supply that ID; client query parameters are an expectation for detecting a changed workspace, never authority.
+      ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, returnPage)
         : undefined;

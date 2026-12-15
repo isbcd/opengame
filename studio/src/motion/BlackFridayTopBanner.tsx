@@ -5,7 +5,7 @@ import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHos
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
-import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, hostedCampaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
@@ -146,7 +146,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
 
   if (isUltra) return null;
 
-  const pricingHref = campaignPricingUrl(locale, productCampaignSource('bf_banner'), entryId, { studioId: 'header', modality: 'all' });
+  // Cloud Web opens this deployment's Pricing page through the upgrade handoff, bound to the Studio account and workspace.
+  const pricingHref = hostedCampaignPricingHref(locale, productCampaignSource('bf_banner'), entryId, { studioId: 'header', modality: 'all' }, cloudWeb, account);
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryIdRef.current;
@@ -161,11 +162,11 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       entry_id: clickedEntryId,
     });
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click under v1.
-    event.currentTarget.href = campaignPricingUrl(locale, productCampaignSource('bf_banner'), clickedEntryId, {
+    event.currentTarget.href = hostedCampaignPricingHref(locale, productCampaignSource('bf_banner'), clickedEntryId, {
       studioId: 'header',
       modality: 'all',
       persistAuthContext: true,
-    });
+    }, cloudWeb, account);
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('bf_banner'), clickedEntryId, { context: { studioId: 'header', modality: 'all' }, report });

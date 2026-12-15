@@ -207,6 +207,43 @@ it('always routes browser cloud OIDC Pricing clicks through /auth/upgrade-handof
   expect(url.searchParams.get('requireAuth')).toBe('1');
 });
 
+it('routes the Cloud Web banner claim through the deployment handoff bound to the account and active workspace (OPEND-6737)', async () => {
+  setCachedCloudDisklessMode(true);
+  accountSummaryHook.account = {
+    state: 'signed-in',
+    authMode: 'oidc',
+    appUserId: 'usr_app_banner',
+    consoleUrl: 'https://open-design.ai/cloud',
+    activeWorkspace: { externalWorkspaceId: 'ws_banner_active' },
+  };
+  accountSummaryHook.error = false;
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+  const cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+  cta.addEventListener('click', event => event.preventDefault());
+  const check = (href: string) => {
+    const url = new URL(href);
+    // Same-origin handoff, never a direct link to the production Pricing site.
+    expect(url.origin).toBe(window.location.origin);
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+    expect(url.searchParams.get('requireAuth')).toBe('1');
+    expect(url.searchParams.get('expectedAppUserId')).toBe('usr_app_banner');
+    if (currentProductId() === 'opengame') expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_banner_active');
+    expect(url.searchParams.get('od_entry_source')).toBe('bf_banner');
+    expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
+    return url;
+  };
+  check(cta.href);
+  await act(async () => { cta.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  check(cta.href);
+
+  // Local dev auth keeps the direct public Pricing link.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'dev', consoleUrl: 'https://open-design.ai/cloud' };
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+  const devUrl = new URL(container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!.href);
+  expect(devUrl.origin + devUrl.pathname).toBe('https://open-design.ai/zh/pricing/');
+});
+
 it('registers every reported campaign event in the closed schema', () => {
   const id = '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11';
   for (const [event, properties] of [

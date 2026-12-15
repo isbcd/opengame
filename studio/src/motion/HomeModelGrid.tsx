@@ -12,12 +12,13 @@ import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   YEAR_END_CAMPAIGN,
-  campaignPricingUrl,
+  hostedCampaignPricingHref,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readYearEndCountdown,
   yearEndHeroActive,
 } from './campaignAttribution';
+import { getHostedSubscriptionAccount } from './accountOffer';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
@@ -103,10 +104,10 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
       hook_id: 'campaign_cta',
       entry_id: clickedId,
     });
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, {
+    event.currentTarget.href = hostedCampaignPricingHref(locale, 'opengame_explore_bf_grid', clickedId, {
       campaignId: YEAR_END_CAMPAIGN,
       persistAuthContext: true,
-    });
+    }, cloud, getHostedSubscriptionAccount());
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
       campaign_id: YEAR_END_CAMPAIGN, entry_id: clickedId, destination, interaction_method: interactionMethod,
@@ -124,7 +125,7 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
         <span>{yearEndCopy.titleLead}</span><span className="om-home-grid-campaign-title-accent">{yearEndCopy.titleHighlight}</span>
       </strong>
       <p>{yearEndCopy.headline}</p>
-      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId, pricingContext)} {...pricingLinkTargetProps()}
+      <a className="om-home-grid-campaign-cta" href={hostedCampaignPricingHref(locale, 'opengame_explore_bf_grid', entryId, pricingContext, cloud, getHostedSubscriptionAccount())} {...pricingLinkTargetProps()}
         onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{yearEndCopy.primaryCta}</a>
     </div>
   );

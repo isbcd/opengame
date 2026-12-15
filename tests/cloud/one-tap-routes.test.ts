@@ -632,6 +632,29 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(okZhPricing.status, 302);
     assert.equal(okZhPricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
     assert.match(String(capturedTicketBodies.at(-1)?.targetPath), /^\/zh\/pricing\?.*utm_medium=header/);
+    // Pricing checkout uses `workspaceId`, so the ticket binds the session's verified workspace rather than leaving
+    // the OpenDesign session's own current workspace to be billed (OPEND-6737).
+    const pricingTarget = new URL(String(capturedTicketBodies.at(-1)?.targetPath), 'https://example.invalid');
+    assert.equal(pricingTarget.searchParams.get('workspaceId'), 'ws_amr_upgrade');
+
+    // 3c. A stale Pricing link whose workspace expectation differs from the session is rejected before any ticket
+    const ticketsBeforePricingMismatch = capturedTicketBodies.length;
+    const pricingMismatch = await app.request(
+      '/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1&expectedExternalWorkspaceId=ws_other_workspace&od_entry_source=header_pricing',
+      { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+    );
+    assert.equal(pricingMismatch.status, 409);
+    assert.equal((await pricingMismatch.json() as { code: string }).code, 'WORKSPACE_MISMATCH');
+    assert.equal(capturedTicketBodies.length, ticketsBeforePricingMismatch);
+    const pricingMatch = await app.request(
+      '/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1&expectedExternalWorkspaceId=ws_amr_upgrade&od_entry_source=header_pricing',
+      { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+    );
+    assert.equal(pricingMatch.status, 302);
+    const matchedPricingTarget = new URL(String(capturedTicketBodies.at(-1)?.targetPath), 'https://example.invalid');
+    assert.equal(matchedPricingTarget.pathname, '/pricing');
+    assert.equal(matchedPricingTarget.searchParams.get('workspaceId'), 'ws_amr_upgrade');
+    assert.equal(matchedPricingTarget.searchParams.has('expectedExternalWorkspaceId'), false);
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
     ticketMode = 'unavailable';

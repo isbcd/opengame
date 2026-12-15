@@ -324,11 +324,20 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: { requireAuth?: boolean; expectedAppUserId?: string | null; expectedExternalWorkspaceId?: string | null; persistAuthContext?: boolean; studioId?: string },
+  signedInBinding?: {
+    requireAuth?: boolean;
+    expectedAppUserId?: string | null;
+    expectedExternalWorkspaceId?: string | null;
+    persistAuthContext?: boolean;
+    studioId?: string;
+    /** Attribution the direct Pricing link would carry; the handoff forwards the same query. */
+    context?: CampaignPricingContext;
+  },
 ): string {
   const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext || signedInBinding?.studioId
+    signedInBinding?.persistAuthContext || signedInBinding?.studioId || signedInBinding?.context
       ? {
+          ...signedInBinding.context,
           ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
           ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
         }
@@ -359,6 +368,42 @@ export function campaignPricingHref(
   const relative = `/auth/upgrade-handoff?${params.toString()}`;
   const baseOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   return baseOrigin ? new URL(relative, baseOrigin).href : relative;
+}
+
+/** The signed-in account fields a hosted campaign Pricing link binds to. */
+export interface CampaignPricingAccount {
+  state?: string;
+  authMode?: string;
+  appUserId?: string | null;
+  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
+}
+
+/**
+ * A campaign Pricing link for any entry. In Cloud Web it goes through the same-origin upgrade handoff, so the Pricing
+ * page opens on this deployment's OpenDesign site, signed in as the Studio account and bound to its active workspace.
+ * Desktop and local Studio keep the direct public Pricing link.
+ */
+export function hostedCampaignPricingHref(
+  locale: string | undefined,
+  source: CampaignEntrySource,
+  entryId: string,
+  context: CampaignPricingContext | undefined,
+  cloudWeb: boolean,
+  account: CampaignPricingAccount | null | undefined,
+): string {
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  if (!handoff) return campaignPricingUrl(locale, source, entryId, context);
+  const signedIn = account?.state === 'signed-in';
+  return campaignPricingHref(locale, source, entryId, true, {
+    context,
+    ...(signedIn
+      ? {
+          requireAuth: true,
+          expectedAppUserId: account.appUserId,
+          expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId,
+        }
+      : {}),
+  });
 }
 
 /**
