@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { opendesignKernelSkills, packagedSkills } from '../shared/workflow.ts';
 import { designSystemDocuments, designSystemRuntimeFiles } from '../packages/design-system/index.js';
 import { onboardingSourceFiles, onboardingTemplateIds } from '../shared/onboarding-templates.ts';
+import { gameLocaleFiles } from '../gateway/game-locales.ts';
 import { isHostedOnlyFile } from './local-package-manifest.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -791,7 +792,7 @@ const multimodalModelsRuntimeFiles = [
 export async function distributionFiles(profile: string, include: (file: string) => boolean = () => true): Promise<string[]> {
   if (!['phase1', 'legacy', 'opendesign'].includes(profile)) throw new Error('Unknown distribution profile: ' + profile);
   const files = [
-    ...onboardingSourceFiles,
+    ...onboardingSourceFiles, ...await gameLocaleFiles(root),
     ...designSystemRuntimeFiles.map(file => 'packages/design-system/' + file),
     ...multimodalModelsRuntimeFiles,
     ...distributionDocuments, 'LICENSE', '.codex-plugin/plugin.json', '.codex-plugin/onboarding/SKILL.md', '.mcp.json', 'marketplace.example.json',
@@ -827,8 +828,7 @@ export async function distributionFiles(profile: string, include: (file: string)
     'mcp-ui/template-recommendations/assets/product-promo.jpg',
     'mcp-ui/template-recommendations/assets/nyt-graph.mp4',
     'mcp-ui/template-recommendations/assets/nyt-graph.jpg',
-    'mcp-ui/template-recommendations/assets/decision-tree.mp4',
-    'mcp-ui/template-recommendations/assets/decision-tree.jpg',
+    'mcp-ui/template-recommendations/assets/decision-tree.mp4', 'mcp-ui/template-recommendations/assets/decision-tree.jpg',
   ];
   async function walk(directory: string, extensions: RegExp) {
     for (const entry of await readdir(path.join(root, directory), { withFileTypes: true })) {

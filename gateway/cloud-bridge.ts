@@ -169,6 +169,7 @@ export type CloudBridgeRequestOptions = {
 };
 
 export type CloudBridge = {
+  saveChatUpload: import('../src/contracts/cloud-bridge-request.ts').SaveChatUpload;
   createOwnedGame(
     owner: CloudDataOwner,
     title: string,
@@ -586,6 +587,14 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) return undefined;
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
+    },
+    async saveChatUpload(owner, file, bytes) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      return superAgent.superAgentConversations(store).saveUploadedFile(
+        file.name, bytes, file.mimeType, file.relativePath, file.chatId,
+      );
     },
     async serveTrailerMedia(owner, gameId, request) {
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
