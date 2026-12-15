@@ -240,6 +240,7 @@ function disabledCloudTracking(
   envValue: V2Env,
   appVersion: string,
   appCommit: string,
+  clarityProjectId: string | null = null,
 ): CloudTrackingHandle {
   const hostGate = new ProdHostAllowlistGate();
   const browserRuntimeConfig = buildBrowserTrackingRuntimeConfig({
@@ -248,6 +249,7 @@ function disabledCloudTracking(
     locked: true,
     reason: reason ?? 'cloud',
     tracert: null,
+    ...(reason === null && clarityProjectId ? { clarityProjectId } : {}),
     protocol: 'v2',
     env: envValue,
     surface: 'cloud_web',
@@ -473,8 +475,8 @@ export function createCloudTracking(
   }
 
   const posthogReady = posthogRequested;
-  if (!posthogReady && !tracertConfig && !clarityProjectId) {
-    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit);
+  if (!posthogReady && !tracertConfig) {
+    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit, clarityProjectId);
   }
 
   const posthogFetch = options.posthogFetch ?? globalThis.fetch;

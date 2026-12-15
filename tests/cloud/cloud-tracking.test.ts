@@ -8374,7 +8374,7 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
     }
   });
 
-  it('exposes clarityProjectId in browserConfig when only PUBLIC_CLARITY_PROJECT_ID is configured without PostHog or Tracert', () => {
+  it('exposes clarityProjectId in browserConfig without activating v2 tracking when only PUBLIC_CLARITY_PROJECT_ID is configured', () => {
     const tracking = createCloudTracking('1.0.0', {
       NODE_ENV: 'production',
       APP_TRACKING_ENV: 'production',
@@ -8382,13 +8382,14 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
       PUBLIC_CLARITY_PROJECT_ID: 'og123456',
     });
 
-    assert.equal(tracking.isEnabled(), true);
+    assert.equal(tracking.isEnabled(), false);
     assert.equal(tracking.isPosthogEnabled(), false);
     assert.equal(tracking.isTracertEnabled(), false);
     const browserCfg = tracking.browserConfig();
     assert.equal(browserCfg.clarityProjectId, 'og123456');
     assert.equal(browserCfg.posthogEnabled, false);
     assert.equal(browserCfg.tracert, null);
+    assert.equal(tracking.acceptBrowserBatch({ events: [] }), 0);
 
     const disabledTracking = createCloudTracking('1.0.0', {
       NODE_ENV: 'production',
@@ -8396,6 +8397,7 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
       APP_PUBLIC_ORIGIN: 'https://app.open-design.ai',
       PUBLIC_CLARITY_PROJECT_ID: 'off',
     });
+    assert.equal(disabledTracking.isEnabled(), false);
     assert.equal(disabledTracking.browserConfig().clarityProjectId, undefined);
   });
 });
