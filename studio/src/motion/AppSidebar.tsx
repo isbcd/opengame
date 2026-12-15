@@ -144,6 +144,12 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
+const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
+  ads: 'movie-ai-line',
+  motion: 'film-ai-line',
+  design: 'pencil-ruler-2-line',
+};
+
 /** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
 const SIDEBAR_STUDIO_ORDER: readonly string[] = [
   'game',
@@ -453,7 +459,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
       )}
 
       <section className="om-sa-chat-group" aria-label={t('Tasks')}>
-        <h2 className="om-sa-chat-group-title">{t('Tasks')}</h2>
+        <h2 className="om-sa-chat-group-title om-app-sidebar-task-title">{t('Tasks')}</h2>
         {loading && !conversations.length && !externalTasks.length ? (
           <div className="om-sa-chat-skeletons" aria-hidden="true">
             {['76%', '62%', '84%', '54%', '70%', '66%'].map((width, index) => (
@@ -669,6 +675,15 @@ export function useEffectiveStudioContext({
   if (direct) return direct;
   if (onExplicitNonStudio) return null;
   return remembered;
+}
+
+function SidebarHoverIcon({ name, filled = false }: { name: string; filled?: boolean }) {
+  return (
+    <span className="om-app-sidebar-item-icon om-app-sidebar-hover-icon" data-filled={filled || undefined} aria-hidden="true">
+      <RemixIcon name={name} size={16} data-variant="line" />
+      <RemixIcon name={name} size={16} weight="fill" data-variant="fill" />
+    </span>
+  );
 }
 
 export function AppSidebar({
@@ -1300,7 +1315,7 @@ export function AppSidebar({
           <div className="om-app-sidebar-workspace-brand">
             <Tooltip label={t('Explore')} side="bottom">
               <IconButton
-                variant="ghost"
+                variant="plain"
                 type="button"
                 className="motion-icon-button om-app-sidebar-back-explore"
                 aria-label={t('Explore')}
@@ -1308,7 +1323,7 @@ export function AppSidebar({
                   reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
                   navigateAndClose(() => onOpenPage('explore'));
                 }}
-                icon={<RemixIcon name="arrow-left-line" size={16} />}
+                icon={<RemixIcon name="arrow-left-s-line" size={18} />}
               />
             </Tooltip>
             <span className="om-app-sidebar-drawer-title" lang="en">{workspaceTitle}</span>
@@ -1386,9 +1401,7 @@ export function AppSidebar({
               navigateAndClose(openContextNewTask);
             }}
           >
-            <span className="om-app-sidebar-item-icon" aria-hidden="true">
-              <RemixIcon name="edit-line" size={16} />
-            </span>
+            <SidebarHoverIcon name="add-circle-line" />
             <span className="om-app-sidebar-item-label">{t('New task')}</span>
           </Button>
         ) : (
@@ -1419,9 +1432,7 @@ export function AppSidebar({
                 navigateAndClose(onNewTask);
               }}
             >
-              <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                <RemixIcon name="edit-line" size={16} />
-              </span>
+              <SidebarHoverIcon name="add-circle-line" />
               <span className="om-app-sidebar-item-label">{t('New task')}</span>
             </Button>
             {!inDrawer && (
@@ -1503,9 +1514,7 @@ export function AppSidebar({
                 navigateAndClose(openAssets);
               }}
             >
-              <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                <RemixIcon name={assetsOpen || settings === 'brand-kit' ? 'folder-open-fill' : 'folder-open-line'} size={16} />
-              </span>
+              <SidebarHoverIcon name="folder-open-line" filled={assetsOpen || settings === 'brand-kit'} />
               <span className="om-app-sidebar-item-label">{t('Library')}</span>
             </Button>
           </div>
@@ -1541,9 +1550,7 @@ export function AppSidebar({
                       navigateAndClose(() => onChooseStudio(studio));
                     }}
                   >
-                    <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                      <RemixIcon name={studio.icon} size={16} />
-                    </span>
+                    <SidebarHoverIcon name={WORKSPACE_STUDIO_ICONS[studio.id] ?? studio.icon} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(studio.title)}</span>
                   </Button>
                 );

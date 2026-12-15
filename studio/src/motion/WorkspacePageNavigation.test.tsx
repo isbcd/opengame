@@ -1680,6 +1680,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['Library', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio']);
+  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('movie-ai-line');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('New task');
 
   // Switching to OpenAds from the workspace sidebar opens /studios/ads while keeping Studio Mode docked.
@@ -1688,6 +1689,8 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(button('OpenAds').getAttribute('aria-current')).toBe('page');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
+  expect(button('OpenAds').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('movie-ai-fill');
+  expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 
   // Returning to Explore restores the top bar; opening Image keeps the top bar full-width without the studio workspace rail.
   await click('Explore');
