@@ -5,7 +5,7 @@ import type { Plugin as CssPlugin } from "postcss";
 import valueParser from "postcss-value-parser";
 import { mediaDigest } from "../../../shared/repository-media.ts";
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from "../../../shared/community-games.ts";
-import { localMasks, mediaUrl, root } from "./media-path.ts";
+import { inlineArtwork, mediaUrl, root } from "./media-path.ts";
 import lock from "../media.lock.json" with { type: "json" };
 
 const community = normalizePath(resolve(root, "studio/src/motion/game/community")) + "/";
@@ -32,7 +32,7 @@ export function gameMedia(): Plugin {
     load(id) {
       const [file, query] = id.split("?");
       if (!/\.(?:webp|svg|avif|m4a)$/.test(file) || (query && !["url", "url&no-inline"].includes(query))) return;
-      if (localMasks.has(normalizePath(relative(root, file)))) return;
+      if (inlineArtwork.has(normalizePath(relative(root, file)))) return;
       // The community glob also sees retired covers with no corresponding card.
       if (file.startsWith(community) && !credited.has(file)) return "export default null;";
       this.addWatchFile(file);

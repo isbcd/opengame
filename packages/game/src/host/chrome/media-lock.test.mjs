@@ -9,6 +9,18 @@ import postcss from "postcss";
 import { downloadVerifiedBytes, mediaOrigin, mediaPrefix } from "../../../../../shared/repository-media.ts";
 import lock from "../../../media.lock.json" with { type: "json" };
 
+test("media aliases keep the attribution of the original artwork", () => {
+  const figure = lock.files.find(file => file.path.endsWith("/genre-figure-strategy.webp"));
+  const cover = lock.files.find(file => file.path.endsWith("/genre-strategy.webp"));
+  assert.equal(cover.url, figure.url);
+  assert.match(cover.license, /art\/SOURCES\.md/);
+  const licenses = new Map();
+  for (const { url, license, path } of lock.files) {
+    if (licenses.has(url)) assert.equal(license, licenses.get(url), path);
+    licenses.set(url, license);
+  }
+});
+
 test("the npm build references the staged media objects and no inline Studio samples", async t => {
   const output = mkdtempSync(join(tmpdir(), "game-media-"));
   t.after(() => rmSync(output, { recursive: true, force: true }));

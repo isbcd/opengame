@@ -17,12 +17,14 @@ For an approved release, run
 `node packages/game/build/prepare-media.mjs "$TMPDIR/game-media"` with a
 fresh directory. It checks the lock before writing the upload tree and
 `manifest.json`. The URL pathname without the leading slash is the object
-key relative to that directory. Identical objects can have multiple sources.
+key relative to that directory. Identical objects can have multiple sources
+with the same attribution.
 
 Review rights before upload. A creator attribution or a brand reference
 alone grants no redistribution rights. Serve each approved object with its
 recorded Content-Type. Game uses the CDN for ordinary images and backgrounds.
-CSS masks stay inline, including marks shared with the dynamic icon lookup.
+CSS masks and the loading wordmark stay inline, including in the dynamic icon
+lookup. This keeps the loading canvas readable for WebGL texture uploads.
 No cross-origin read permission or specific Cache-Control header is required.
 Allow the media origin in the shell's image policy. Verify object availability
 before rolling out the matching product and keep old hashes for rollback.

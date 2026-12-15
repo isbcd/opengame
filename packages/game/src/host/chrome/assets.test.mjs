@@ -42,6 +42,15 @@ test("only exact reviewed inputs enter the graph and local templates cannot be s
   await assert.rejects(loadBundledGameHtml("bundled:example"), /Failed to load templates/);
 });
 
+test("the loading animation uses an inline wordmark for its WebGL texture", async () => {
+  const entry = resolve("../design-system/loading.ts");
+  const [result] = await build({ logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } });
+  const chunk = result.output.find(item => item.type === "chunk" && item.isEntry);
+  assert.match(chunk.code, /texImage2D/);
+  assert.ok(chunk.code.includes("data:image/svg+xml"), "The canvas source must be origin-clean");
+  assert.ok(!media.files.some(item => item.path === "packages/design-system/brand/loading-wordmark.svg"));
+});
+
 test("Game pins external artwork and ships attribution and inert brief data", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "game-artwork-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

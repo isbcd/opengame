@@ -5,9 +5,13 @@ import sharp from "sharp";
 import { normalizePath } from "vite";
 import { mediaDigest } from "../../../shared/repository-media.ts";
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from "../../../shared/community-games.ts";
-import { localMasks, mediaUrl, root } from "./media-path.ts";
+import { inlineArtwork, mediaUrl, root } from "./media-path.ts";
 
 const creators = new Map([...CURATED_COMMUNITY_SHOWCASE, ...COMMUNITY_MORE_GAMES].map(item => [item.id, item]));
+// The same artwork can be both a genre cover and a figure.
+const art = "studio/src/motion/game/art";
+const creditedFigures = new Set(["horror", "platformer", "racing", "strategy"].map(genre =>
+  mediaDigest(readFileSync(resolve(root, art, `genre-figure-${genre}.webp`)))));
 const sources = [
   "packages/design-system/{providers,providers/models,platforms,brand}/*.svg",
   "studio/src/motion/game/{art,community,hero-art}/*.webp",
@@ -37,8 +41,8 @@ function licenseSource(path, sha256) {
     return creator ? "Creator credit only: " + creator.author + " " + creator.postUrl : null;
   }
   if (path.includes("/hero-art/")) return "Game showcase artwork, no separate license recorded";
-  if (/genre-figure-(horror|platformer|racing|strategy)\.webp$/.test(path)) {
-    return "LICENSE and studio/src/motion/game/art/SOURCES.md";
+  if (path.startsWith(art + "/") && creditedFigures.has(sha256)) {
+    return "LICENSE and " + art + "/SOURCES.md";
   }
   return "LICENSE (repository default)";
 }
@@ -46,7 +50,7 @@ function licenseSource(path, sha256) {
 const output = process.argv[2];
 const files = [];
 for (const path of globSync(sources, { cwd: root }).map(normalizePath).sort()) {
-  if (localMasks.has(path)) continue;
+  if (inlineArtwork.has(path)) continue;
   if (/\/money-(ball-match|catch-piggy)\.webp$/.test(path)) continue;
   const data = readFileSync(resolve(root, path));
   const sha256 = mediaDigest(data);

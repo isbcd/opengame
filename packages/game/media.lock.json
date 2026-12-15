@@ -22,16 +22,6 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/2f8dfef768e616d969ca13691373eb63a4f61637640cd79d5b102a9dd4ed5d73.svg"
     },
     {
-      "path": "packages/design-system/brand/loading-wordmark.svg",
-      "sha256": "8eddb42e60bacf5b3aa0efeeb03e4756320b2feafeb444de89e2cf8a7083ab31",
-      "bytes": 11151,
-      "contentType": "image/svg+xml",
-      "width": 1705,
-      "height": 291,
-      "license": "packages/design-system/brand/BRANDKIT.md",
-      "url": "https://releases.open-design.ai/open-game/media/sha256/8eddb42e60bacf5b3aa0efeeb03e4756320b2feafeb444de89e2cf8a7083ab31.svg"
-    },
-    {
       "path": "packages/design-system/brand/opengame-logo.svg",
       "sha256": "2d695c78029739fb8104acc87dedaf1e8439e3d7b6eb506c99c5f6b5f24309a9",
       "bytes": 6641,
@@ -1298,7 +1288,7 @@
       "contentType": "image/webp",
       "width": 256,
       "height": 256,
-      "license": "LICENSE (repository default)",
+      "license": "LICENSE and studio/src/motion/game/art/SOURCES.md",
       "url": "https://releases.open-design.ai/open-game/media/sha256/fb66c4e089730e0b50c46e6cc51d241b78985bd68bae7f7f70feeab943175e93.webp"
     },
     {
