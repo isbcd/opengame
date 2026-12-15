@@ -1609,7 +1609,7 @@ it('keeps Agent Skills available while the 3D studio is pending and preserves th
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: 'three-js', community: '3d-motion' });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
   expect(container.querySelector('.om-specialty-intro .om-specialty-status')?.textContent).toBe('Coming soon');
-  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
   expect(container.querySelector('.om-specialty-intro .om-specialty-actions')).toBeNull();
   expect(container.querySelector('.om-studio-template-shelf')).not.toBeNull();
   expect([...container.querySelectorAll('.om-skills-grid [data-skill-id]')].map(node => node.getAttribute('data-skill-id'))).toEqual([
@@ -1688,7 +1688,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库']);
+  expect(railDestinations).toEqual(['资产库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
@@ -1978,7 +1978,7 @@ it.each(['text-to-video', 'image-to-video'])('shows Coming soon for a direct 3D 
   expect(container.querySelector('.om-asset-tabs')).toBeNull();
   expect(container.querySelector('[aria-label="Asset draft"]')).toBeNull();
   expect(button('3D Creative Skills')).toBeDefined();
-  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/open-design');
   await click('3D Creative Skills');
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: null });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
@@ -2023,9 +2023,9 @@ it.each(['three-js', 'babylon-js', 'lume', 'blender', 'openmotion-surreal-3d-pos
 });
 
 it.each([
-  ['gpt-image-2.6-sunburst', 'image', 'text-to-image'],
-  ['magi-2', 'video', 'text-to-video'],
-] as const)('opens the editor with the account model picked from the home model grid tile %s', async (modelId, modality, mode) => {
+  ['gpt-image-2.6-sunburst', 'image', 'text-to-image', 3],
+  ['magi-2', 'video', 'text-to-video', 1],
+] as const)('opens the editor with the account model picked from the home model grid tile %s', async (modelId, modality, mode, position) => {
   const baseFetch = fetcher.getMockImplementation()!;
   const account = (id: string, kind: 'image' | 'video', sceneMode: string) =>
     ({ id: 'account:' + id, provider: 'account', modelId: id, label: id, modality: kind, mode: sceneMode, source: 'live' });
@@ -2047,16 +2047,39 @@ it.each([
   await mount();
   const tile = () => container.querySelector<HTMLButtonElement>(`.om-explore-host:not([hidden]) .om-home-model-tile[data-model="${modelId}"]`);
   await waitForMount(tile, 'model grid tile');
-  // Only models the catalogue serves get a tile.
+  // Every visitor sees all six tiles, whatever the catalogue serves.
   expect([...container.querySelectorAll<HTMLElement>('.om-explore-host:not([hidden]) .om-home-model-tile')].map(node => node.dataset.model))
-    .toEqual(['magi-2', 'gpt-image-2.6-sunburst']);
+    .toEqual(['magi-2', 'doubao-seedance-2-5-260628', 'gpt-image-2.6-sunburst', 'doubao-seedance-2-5-flash-261115', 'seedream-5.5', 'nano-banana-2']);
   await act(async () => tile()!.click());
   expect(location.pathname).toBe('/create/' + mode);
   expect(page().studio).toMatchObject({ model: 'account:' + modelId, scene: { id: mode } });
   const clicks = trackMotion.mock.calls.filter(([event]) => event === 'ui_click').map(([, properties]) => properties);
   expect(clicks.at(-1)).toMatchObject({ page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',
-    medium: modality, position: modelId === 'magi-2' ? 1 : 2, model_provider: 'account', model_id: modelId });
+    medium: modality, position, model_provider: 'account', model_id: modelId });
   expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/generations') && init?.method === 'POST')).toBe(false);
+});
+
+it.each([
+  ['gpt-image-2.6-sunburst', 'text-to-image', 'account:gpt-image-2.6-sunburst'],
+  // Excluded from the signed-out placeholders, so the editor opens unpinned and picks its own default.
+  ['magi-2', 'text-to-video', null],
+  ['nano-banana-2', 'text-to-image', null],
+] as const)('shows every home model tile to a guest and opens %s where the editor can resolve it', async (modelId, mode, model) => {
+  const baseFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === '/motion-api/models') return Response.json({ models: [], nextOffset: null });
+    if (path === '/motion-api/models/capabilities') return Response.json({ providers: [{ id: 'account', available: false }], routes: {} });
+    return baseFetch(input, init);
+  });
+  history.replaceState(null, '', '/explore');
+  await mount();
+  const tile = () => container.querySelector<HTMLButtonElement>(`.om-explore-host:not([hidden]) .om-home-model-tile[data-model="${modelId}"]`);
+  await waitForMount(tile, 'model grid tile');
+  expect(container.querySelectorAll('.om-explore-host:not([hidden]) .om-home-model-tile')).toHaveLength(6);
+  await act(async () => tile()!.click());
+  expect(location.pathname).toBe('/create/' + mode);
+  expect(page().studio).toMatchObject({ model, scene: { id: mode } });
 });
 
 it('opens model cases with a compatible provider and the same prompt from both discovery entries', async () => {
@@ -2594,17 +2617,20 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
-const creationBreadcrumb = () => container.querySelector<HTMLElement>('.om-sa-mode-breadcrumb');
-const returnToCreationHome = async () => {
-  const parent = creationBreadcrumb()?.querySelector('button');
-  expect(parent?.textContent).toBe('New task');
-  await act(async () => parent!.click());
+const creationBreadcrumb = () => container.querySelector('.om-sa-mode-hero .om-breadcrumb');
+const creationExit = () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero button[aria-label="Back to home"]');
+const selectedDesignModule = () => container.querySelector('.om-sa-design-deck-card[aria-pressed="true"]')?.textContent?.trim();
+
+const openNewTaskFromSidebar = async () => {
+  expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
 };
 
-it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New task after feature-menu navigation from %s without changing browser Back', async source => {
+it.each(['/motion', '/explore?medium=video', '/assets'])('preserves browser Back to %s after opening a creation mode and then New task', async source => {
   history.replaceState(null, '', source);
   await mount();
   const sourceIndex = workspaceHistoryIndex()!;
@@ -2613,16 +2639,20 @@ it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New
   await act(async () => writeWorkspaceHistory('/agent?mode=image', false, {
     page: null, settings: null, selectedAgentMode: 'image',
   }));
-  await waitForMount(() => creationBreadcrumb(), 'creation breadcrumb');
+  await waitForMount(selectedDesignModule, 'selected design module');
   expect(location.pathname + location.search).toBe('/agent?mode=image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   const modeIndex = workspaceHistoryIndex();
   expect(modeIndex).toBe(sourceIndex + 1);
 
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(modeIndex);
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(modeIndex + 1);
+  await traverse(-1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(-1);
   expect(location.pathname + location.search).toBe(source);
+  await traverse(1);
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
   await traverse(1);
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
@@ -2634,9 +2664,9 @@ it('returns home from a local audio mode without adding a history entry', async 
   const index = workspaceHistoryIndex();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Create audio');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Create audio');
+  expect(container.querySelector('.om-sa-stream[data-mode="audio"]')).not.toBeNull();
   expect(location.pathname + location.search).toBe('/agent');
-  await returnToCreationHome();
+  await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index);
 });
 
@@ -2675,13 +2705,14 @@ it('keeps the update check running without showing the notice on creation landin
 
 it.each([
   ['image', 'Image design'],
-  ['audio', 'Create audio'],
-  ['media', 'Cinema Video'],
+  ['motion', null],
+  ['audio', null],
+  ['media', null],
   ['deck', 'Slide deck'],
   ['website', 'Prototype'],
-  ['coding', 'Coding'],
-  ['research', 'Research'],
-  ['visualization', 'Visualization'],
+  ['coding', null],
+  ['research', null],
+  ['visualization', null],
   ['document', 'Document'],
   ['design&scene=prototype', 'Prototype'],
   ['design&scene=mobile-app', 'Mobile App'],
@@ -2689,16 +2720,17 @@ it.each([
   ['design&scene=live-artifact', 'Live artifact'],
   ['design&scene=poster', 'Poster'],
   ['design&scene=webgl', 'WebGL'],
-])('returns home from a direct and refreshed %s deep link with the sidebar collapsed', async (mode, label) => {
+])('omits the hero exit and breadcrumb on a direct and refreshed %s deep link with the sidebar collapsed', async (mode, designModule) => {
   history.replaceState(null, '', `/agent?mode=${mode}`);
   localStorage.setItem('openmotion.app-sidebar.open', '0');
-  await mount();
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  await mount(1);
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  for (const revision of [0, 1]) {
+    await mount(revision);
+    expect(creationBreadcrumb()).toBeNull();
+    expect(creationExit()).toBeNull();
+    expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe(designModule ? 'design' : mode);
+    if (designModule) expect(selectedDesignModule()).toBe(designModule);
+  }
+  await openNewTaskFromSidebar();
 });
 
 it('returns home from Image design selected inside New task and reflects module changes', async () => {
@@ -2706,28 +2738,33 @@ it('returns home from Image design selected inside New task and reflects module 
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
   await click('Generate image');
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  expect(selectedDesignModule()).toBe('Image design');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Slide deck');
-  const index = workspaceHistoryIndex();
-  await returnToCreationHome();
-  expect(workspaceHistoryIndex()).toBe(index);
+  expect(selectedDesignModule()).toBe('Slide deck');
+  const index = workspaceHistoryIndex()!;
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(index + 1);
+  // Picking a module changes local controls. Back restores the route opened from New task.
+  await traverse(-1);
+  expect(selectedDesignModule()).toBe('Image design');
 });
 
-it('returns from the local Make a video mode via the sidebar without a breadcrumb', async () => {
+it('opens AI Video from the creation home and returns without adding a history entry', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
+  const index = workspaceHistoryIndex();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Make a video'))!.click());
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
   expect(location.pathname + location.search).toBe('/agent');
-  await click('New task');
-  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  await openNewTaskFromSidebar();
+  expect(workspaceHistoryIndex()).toBe(index);
 });
 
-it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
+it.each(['New task', 'Clear mode'])('handles the unsent draft and attachment when leaving a mode via %s', async action => {
   history.replaceState(null, '', '/agent?mode=audio');
   const baseFetcher = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
@@ -2753,17 +2790,20 @@ it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and
   expect(editor().textContent).toContain('notes.txt');
   const attachedDraft = editor().textContent;
   const index = workspaceHistoryIndex();
-  if (action === 'breadcrumb') {
-    await returnToCreationHome();
+  if (action === 'New task') {
+    await openNewTaskFromSidebar();
+    expect(editor().textContent).toBe('');
+    expect(editor().querySelector('.om-sa-inline-mention')).toBeNull();
+    return;
   } else {
     await click('Clear mode');
     expect(location.pathname + location.search).toBe('/agent');
     expect(container.querySelector('.om-sa-home')).not.toBeNull();
+    expect(workspaceHistoryIndex()).toBe(index);
+    await waitForMount(() => document.activeElement === editor(), 'composer focus');
   }
-  expect(workspaceHistoryIndex()).toBe(index);
   expect(editor().textContent).toBe(attachedDraft);
   expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
-  await waitForMount(() => document.activeElement === editor(), 'composer focus');
 });
 
 it('does not put a creation breadcrumb on the Game Studio landing', async () => {
@@ -2771,6 +2811,7 @@ it('does not put a creation breadcrumb on the Game Studio landing', async () => 
   await mount();
   expect(container.querySelector('.om-sa-stream[data-mode="game"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
+  expect(creationExit()).toBeNull();
 });
 
 it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {
@@ -2905,6 +2946,10 @@ it('opens the Community tab from the Explore News shelf', async () => {
   const selected = () => container.querySelector('.om-sa-game-showcase-tabs [aria-selected="true"]')?.textContent;
   await waitForMount(() => selected() === 'Community', 'selected Community tab');
   expect(selected()).toBe('Community');
+  await waitForMount(
+    () => container.querySelector('[data-community-detail] .om-game-community-post-title'),
+    'community post detail',
+  );
   expect(container.querySelector('[data-community-detail] .om-game-community-post-title')?.textContent).toBe(postTitle);
 });
 

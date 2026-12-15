@@ -344,6 +344,7 @@
   --motion-chrome-icon: #757575;
   --motion-chrome-hover: #ebebeb;
   --motion-chrome-active: #e1e1e1;
+  --motion-border-faint: var(--motion-neutral-n2);
   --motion-border-subtle: #eaeaea;
   --motion-nav-hover: #f7f7f7;
   --motion-creative-image: #287849;
@@ -501,6 +502,7 @@
   --motion-chrome-icon: #b7bcb5;
   --motion-chrome-hover: #2b2d2e;
   --motion-chrome-active: #353535;
+  --motion-border-faint: #282828;
   --motion-border-subtle: #343638;
   --motion-nav-hover: #2f3132;
   --motion-creative-image: #84edb2;
@@ -659,6 +661,7 @@
     --motion-chrome-icon: #b7bcb5;
     --motion-chrome-hover: #2b2d2e;
     --motion-chrome-active: #353535;
+    --motion-border-faint: #282828;
     --motion-border-subtle: #343638;
     --motion-nav-hover: #2f3132;
     --motion-creative-image: #84edb2;
