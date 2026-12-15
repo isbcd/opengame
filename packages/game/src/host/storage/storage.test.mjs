@@ -127,9 +127,80 @@ test("hydrate before import, enumerate after remount, refresh on focus and unsub
   f.switchTo('["b","team"]');
   await setImmediate();
   assert.equal(b.storage.read("local", "om.game-feed.reactions.v2:a:team"), null);
-  assert.ok(!f.calls.some(([, , key]) => key.endsWith(":a:team")));
-  assert.deepEqual(b.storage.keys("local", "om.game-feed.reactions.v2:"), ["om.game-feed.reactions.v2:a:team"]);
+  assert.ok(!f.calls.some(([op, , key]) => op !== "remove" && key.endsWith(":a:team")));
+  assert.ok(f.calls.some(([op, , key]) => op === "remove" && key === "feed.reactions.v2:a:team"));
+  assert.deepEqual(b.storage.keys("local", "om.game-feed.reactions.v2:"), []);
   assert.equal(changes.length, 2);
+});
+
+const guide = "opengame.share-guide.seen.v1";
+
+test("sign-out removes the departing owner's private data but keeps device and guest state", async t => {
+  const f = fixture(t);
+  const privateKeys = [
+    "local:share-guide.seen.v1", "local:build-wait.v1:a:team", "local:remix.copy.v2:cloud:a:team",
+    "local:remix.ai-themes.v1:cloud:a:team", "session:remix.session.v3:cloud:a:team",
+    "local:feed.reactions.v2:a:team", "local:feed.reactions.v2:prior", "local:agent.read-result:chat-1",
+  ];
+  for (const key of privateKeys) f.data.set(key, "private");
+  f.data.set("local:agent.index.v1:a:team", JSON.stringify([read]));
+  f.data.set("local:feed.reactions.index.v1", JSON.stringify(["om.game-feed.reactions.v2:prior"]));
+  const keep = ["local:feed.audio.v1", "local:agent.preferences", "local:remix.copy.v2:cloud:guest",
+    "local:remix.ai-themes.v1:cloud:guest", "local:build-wait.v1:b:team"];
+  for (const key of keep) f.data.set(key, "keep");
+  const { storage } = await f.mount();
+  assert.equal(storage.read("local", guide), "private");
+  f.switchTo(null);
+  await storage.flush();
+  f.events.dispatchEvent(new Event("focus"));
+  await setImmediate();
+  assert.equal(storage.read("local", guide), null);
+  for (const key of [...privateKeys, "local:agent.index.v1:a:team", "local:feed.reactions.index.v1"]) {
+    assert.equal(f.data.has(key), false, key);
+  }
+  for (const key of keep) assert.equal(f.data.get(key), "keep", key);
+});
+
+test("switching owners orders private cleanup after writes and before rehydrating shared keys", async t => {
+  const f = fixture(t);
+  const { storage } = await f.mount();
+  const set = f.sdk.storage.set;
+  const gate = Promise.withResolvers();
+  f.sdk.storage.set = async params => { await gate.promise; return set(params); };
+  storage.write("local", guide, "private");
+  storage.write("local", read, "receipt");
+  await setImmediate();
+  f.data.set("local:build-wait.v1:b:team", "next");
+  const observed = [];
+  storage.subscribe("local", event => { if (event.key === guide) observed.push(event.newValue); });
+  f.switchTo('["b","team"]');
+  assert.equal(storage.read("local", guide), null);
+  gate.resolve();
+  await storage.flush();
+  await setImmediate();
+  assert.equal(storage.read("local", "opengame.build-wait.v1:b:team"), "next");
+  assert.equal(storage.read("local", guide), null);
+  assert.deepEqual(observed, []);
+  assert.equal(f.data.has("local:agent.read-result:chat-1"), false);
+  assert.equal(f.data.has("local:share-guide.seen.v1"), false);
+});
+
+test("a failed share guide removal stays hidden across rapid sign-in and can be retried", async t => {
+  const f = fixture(t);
+  f.data.set("local:share-guide.seen.v1", "private");
+  const { storage } = await f.mount();
+  const remove = f.sdk.storage.remove;
+  f.sdk.storage.remove = params => params.key === "share-guide.seen.v1"
+    ? hostErr("QUOTA_EXCEEDED", "unavailable") : remove(params);
+  f.switchTo(null);
+  f.switchTo('["b","team"]');
+  await assert.rejects(storage.flush(), /writes failed/);
+  f.events.dispatchEvent(new Event("focus"));
+  await setImmediate();
+  assert.equal(storage.read("local", guide), null);
+  f.sdk.storage.remove = remove;
+  await storage.flush({ retryFailed: true });
+  assert.equal(f.data.has("local:share-guide.seen.v1"), false);
 });
 
 test("ordered writes report quota failures and ignore late reads after edits and account changes", async t => {
@@ -210,7 +281,8 @@ test("SWR is memory-only, invalidates private entries on account changes and exp
   assert.equal(cache.isCurrentPrivateStorageEpoch(guestEpoch), false);
   await f.mount();
   assert.equal(cache.readSwrCache("public", "gallery"), null);
-  assert.equal(f.calls.some(([op]) => op !== "get"), false);
+  assert.equal(f.calls.some(([op]) => op === "set"), false);
+  assert.ok(!f.calls.some(([, , key]) => key.includes("catalogue") || key.includes("gallery")));
 });
 
 test("a drawn theme waits for quota admission and late draws cannot write across owners or mounts", async t => {
