@@ -48,9 +48,10 @@ function GameWall() {
   </div></div>;
 }
 
-const labels = ['Remix Viral Videos', 'Brand Ads', 'Promo Visuals', 'Social Clips', 'Prototypes'];
 const clips = [showcaseVideos['viral-video'], showcaseVideos['brand-ad'], null, null, showcaseVideos.prototype];
 function CreativeWall({ motion, active }: { motion: boolean; active: boolean }) {
+  const { t } = useI18n();
+  const labels = [t('Remix Viral Videos'), t('Brand Ads'), t('Promo Visuals'), t('Social Clips'), t('Prototypes')];
   return <>
     {showcaseImages.creative.map((image, index) => <div key={image.sha256} className="om-auth-tile">
       <Poster image={image} />
