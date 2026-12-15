@@ -32,6 +32,7 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
     read(area: Area, key: string): string | null;
     keys(area: Area, prefix: string): readonly string[];
     write(area: Area, key: string, value: string | null): void;
+    notify(area: Area, key: string): void;
     subscribe(area: Area, listener: (change: Change) => void): Off;
     /** Reject if any pending write failed. */
     flush(options?: { retryFailed: true }): Promise<void>;

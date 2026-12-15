@@ -30,7 +30,6 @@ function parseIndex(area: Area, prefix: string, raw?: string | null): string[] {
 type Listener = (change: Change) => void;
 type Storage = GameHost["storage"] & {
   remixChanged(snapshot: () => boolean): void;
-  notify(area: Area, key: string): void;
 };
 
 export async function createGameStorage(

@@ -4,6 +4,53 @@ import { createFakeHost } from "@opendesignai/contracts/testing";
 import { act } from "react";
 
 export function checkAvailability({ browser, entry, manifest }) {
+  for (const recovery of ["retry", "event"]) {
+    test(`a redirect draft survives an unavailable session and restores once after ${recovery}`, async t => {
+      const returnTo = "/studios/game?mode=game";
+      const { document } = browser(t, returnTo);
+      const element = document.body.appendChild(document.createElement("div"));
+      const text = "Make a winter platformer";
+      const savedAt = Date.now();
+      const draft = JSON.stringify({ text, modeId: "game", savedAt, returnTo });
+      const pendingIntent = {
+        action: "game_draft", returnTo, idempotencyKey: "game:redirect", data: { draft, savedAt, owner: null },
+      };
+      const host = createFakeHost({
+        product: manifest.name, state: { account: { state: "unavailable" }, pendingIntent },
+      });
+      const { mount } = await import(entry);
+      const editor = () => element.querySelector('[contenteditable="true"]');
+      const clears = () => host.calls.filter(call => call.method === "clearPendingIntent").length;
+      for (let cycle = 0; cycle < 2; cycle++) {
+        let handle;
+        await act(async () => { handle = await mount(element, host.context()); });
+        try {
+          assert.ok(!editor().textContent.includes(text));
+          if (cycle === 0) {
+            assert.deepEqual(host.state.pendingIntent, pendingIntent);
+            assert.equal(clears(), 0);
+            const retry = () => element.querySelector(".om-sa-send-btn").click();
+            await act(async () => { retry(); });
+            assert.equal(clears(), 0);
+            host.state.account = recovery === "retry"
+              ? { state: "signed-in", user: { id: "owner" } } : { state: "signed-out" };
+            await act(async () => {
+              if (recovery === "retry") retry();
+              else host.emit("session@1", "accountChanged", host.state.account);
+            });
+            assert.equal(editor().textContent, text);
+            await act(async () => { host.emit("session@1", "accountChanged", host.state.account); });
+            assert.equal(host.state.pendingIntent, null);
+          }
+          assert.equal(clears(), 1);
+        } finally {
+          await act(async () => handle.unmount());
+        }
+        assert.equal(host.activeSubscriptions(), 0);
+      }
+    });
+  }
+
   const capabilities = [...manifest.od.capabilities, ...manifest.od.optionalCapabilities];
   for (const mode of ["missing", "degraded"]) {
     const offer = id => mode === "missing"

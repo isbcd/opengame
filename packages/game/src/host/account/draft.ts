@@ -34,6 +34,17 @@ export function captureDraft(save: (() => void) | undefined, returnTo: string): 
 export async function restoreDraft() {
   const host = getGameHost();
   const account = gameAccount();
+  if (account.read().state === 'unavailable') {
+    // Mount the retry UI immediately. A refresh or an accountChanged event can
+    // confirm the session. The mount owns this subscription until then.
+    const off = account.subscribeView(() => {
+      const { state } = account.read();
+      if (state !== 'signed-in' && state !== 'signed-out') return;
+      off();
+      if (isCurrentGameHost(host)) void restoreDraft().catch(account.failureHandler('sign-in'));
+    });
+    return;
+  }
   const scope = account.publishSession();
   const active = () => isCurrentGameHost(host) && !scope.aborted;
   const result = await host.session.readPendingIntent();
@@ -48,4 +59,5 @@ export async function restoreDraft() {
   if (typeof draft !== 'string' || typeof savedAt !== 'number' || savedAt > now || now - savedAt >= SIGN_IN_TIMEOUT_MS ||
       (owner !== null && owner !== account.owner()) || (!account.owner() && account.read().state !== 'signed-out')) return;
   writeDraft(draft);
+  host.storage.notify('session', draftKey);
 }

@@ -4,6 +4,10 @@ export function useGameSessionRetry(): { pending: boolean; retry: () => void } |
   return null;
 }
 
+export function useGameDraftReady(): boolean {
+  return false;
+}
+
 export function useGameBillingAvailable(): boolean {
   return true;
 }

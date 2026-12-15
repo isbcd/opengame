@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useGameSessionRetry } from '../gameHostBoundary/availability';
+import { useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
@@ -680,6 +680,7 @@ export function ConversationStream({
   }, [activeViewerArtifactId, chat?.id]);
   const { t, locale } = useI18n();
   const sessionRetry = useGameSessionRetry();
+  const gameDraftReady = useGameDraftReady();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
@@ -1641,6 +1642,7 @@ export function ConversationStream({
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
+    if (gameDraftReady && (hasDraft || modeOptionsRef.current.gameTemplate || attachments.length)) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1671,8 +1673,8 @@ export function ConversationStream({
         ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore only when the originating composer is active
-  }, [active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore on activation or when the shell recovers the draft
+  }, [active, gameDraftReady]);
 
   const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
     // Replace before enforcing the limit so a full tray can still switch templates.

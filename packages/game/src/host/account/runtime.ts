@@ -1,5 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { gameAccount, reportAuthFailure } from './index.ts';
+import { getGameHost } from '../binding.ts';
+import { draftKey, readDraft } from './draft.ts';
 import type { GameAccount } from './session.ts';
 
 function hint(account: GameAccount) {
@@ -49,6 +51,16 @@ export function useGameSessionRetry() {
       void retryGameSession(account).finally(() => setPending(false));
     },
   };
+}
+
+function subscribeDraft(listener: () => void) {
+  return getGameHost().storage.subscribe('session', ({ key }) => {
+    if (key === draftKey) listener();
+  });
+}
+
+export function useGameDraftReady() {
+  return useSyncExternalStore(subscribeDraft, readDraft) !== null;
 }
 
 export function useGameBillingAvailable() {

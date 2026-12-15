@@ -46,6 +46,28 @@ test('only a live session intent restores a composer draft on redirect or guest 
   }
 });
 
+test('deferred restoration stays with the live mount and rechecks expiry on recovery', async t => {
+  const guest = await mount(t);
+  send();
+  await settle();
+  guest.abort();
+  const waiting = await mount(t, { state: 'unavailable' });
+  waiting.state.intent = guest.state.intent;
+  await restoreDraft();
+  waiting.abort();
+  const next = await mount(t, { state: 'unavailable' });
+  next.state.intent = waiting.state.intent;
+  assert.ok(next.state.intent);
+  await restoreDraft();
+  next.state.intent.data.savedAt -= SIGN_IN_TIMEOUT_MS;
+  next.state.change(signedIn());
+  await settle();
+  assert.equal(next.state.intent, null);
+  assert.equal(readStorage('session', draftKey), null);
+  assert.equal(waiting.host.storage.notify.mock.callCount(), 0);
+  assert.equal(next.host.storage.notify.mock.callCount(), 0);
+});
+
 test('cancellation and intent persistence failure leave no replayable draft', async t => {
   const { host, state, account } = await mount(t);
   send();
