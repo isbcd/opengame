@@ -1,6 +1,12 @@
-import { globSync, readFileSync } from 'node:fs';
+import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { communityPackLocales } from '../../../../shared/game-community-page.ts';
+import { hashMessageKey } from '../../../../shared/message-key.ts';
+import { keyHash } from './key.ts';
+import { apiUrl } from '../../../../shared/api-paths.ts';
+import { communityFeed, defaultCommunityFilters } from '../../../../shared/game-community-feed.ts';
 import ts from 'typescript';
 import type { Plugin } from 'vite';
 import {
@@ -56,6 +62,7 @@ function singularForms(watch: Watch) {
 function dictionary(locale: NonEnglishLocale, keys: Set<string>, watch: Watch) {
   const selected = new Set<string>();
   const merged: Dictionary = {};
+  const features = new Map<string, string>();
   function add(path: string, namespace: I18nNamespace, multi = false) {
     const file = resolve(root, path);
     watch(file);
@@ -65,6 +72,8 @@ function dictionary(locale: NonEnglishLocale, keys: Set<string>, watch: Watch) {
       || path.includes('/game-') || LEGACY_ZH_REVERSE_FILES.includes(path);
     for (const [key, value] of Object.entries(entries)) {
       merged[key] = value;
+      features.set(key, path.includes('/game-publish-') ? 'publish'
+        : path.includes('/game-community-') ? 'community' : namespace);
       if (whole || keys.has(key) || keys.has(key.replace(/ \([^)]+\)$/, ''))) selected.add(key);
     }
   }
@@ -74,7 +83,7 @@ function dictionary(locale: NonEnglishLocale, keys: Set<string>, watch: Watch) {
     else if (source.kind === 'per-locale-dir') add(`${source.dir}/${locale}.json`, source.namespace);
     else add(locale === 'zh-CN' ? source.zhPath : source.othersPath, source.namespace, locale !== 'zh-CN');
   }
-  return Object.fromEntries([...selected].map(key => [key, merged[key]]));
+  return { features, messages: Object.fromEntries([...selected].map(key => [key, merged[key]])) };
 }
 
 function reverseLabels(zh: Dictionary) {
@@ -93,32 +102,121 @@ function reverseLabels(zh: Dictionary) {
   return reverse;
 }
 
-export function gameLocalePlugin(): Plugin {
-  let keys: Set<string> | undefined;
+const startup = [
+  'Game Studio', 'Page not found', 'Games', 'Game', 'New game', 'New task', 'Tasks', 'Explore',
+  'Describe the game you want to make', 'All games', 'Templates', 'Community', 'Leaderboards',
+  'Play', 'Preview', 'Code', 'Publish', 'Remix', 'Share', 'Sign in', 'Settings', 'Search', 'Send',
+  'Cancel', 'Close', 'Retry', 'Try again', 'Loading…', 'Loading...', 'Back', 'Next', 'Previous',
+  'Surprise me', 'Copy', 'Save', 'Delete', 'Edit', 'Download', 'Upload', 'Continue', 'Done',
+  'Could not open project', 'Failed to load templates', 'Something went wrong', 'You are offline',
+];
+
+const base = apiUrl('games/locales/');
+const output = resolve(root, 'packages/game/locale-assets');
+
+function compile(watch: Watch) {
+  const keys = workspaceKeys(watch);
+  const files = new Map<string, string>();
+  const boot: Record<string, Dictionary> = {};
+  const versions: Record<string, string> = {};
+  const community: Record<string, string> = {};
+  const known = new Set<string>();
+  const translated = new Set<string>();
+  function emit(value: unknown) {
+    const body = JSON.stringify(value);
+    const hash = createHash('sha256').update(body).digest('hex');
+    files.set(hash + '.json', body);
+    return hash;
+  }
+  for (const locale of communityPackLocales) {
+    const file = resolve(root, 'studio/src/motion/game/community-feed-locales', locale + '.json');
+    watch(file);
+    community[locale] = emit(JSON.parse(readFileSync(file, 'utf8')));
+  }
+  let reverse = {};
+  for (const locale of NON_ENGLISH_LOCALES) {
+    const { features, messages } = dictionary(locale, keys, watch);
+    if (locale === 'zh-CN') reverse = reverseLabels(messages);
+    boot[locale] = Object.fromEntries(startup.filter(key => key in messages).map(key => [key, messages[key]]));
+    const groups = new Map<string, Dictionary>();
+    const routes = new Map<number, string>();
+    for (const [key, value] of Object.entries(messages)) {
+      known.add(key);
+      for (const text of typeof value === 'string' ? [value] : Object.values(value)) {
+        if (text && text !== key) translated.add(text);
+      }
+      const feature = features.get(key)!;
+      const group = groups.get(feature) ?? Object.create(null);
+      group[key] = value;
+      groups.set(feature, group);
+      const hash = keyHash(key);
+      if (routes.has(hash) && routes.get(hash) !== feature) throw new Error('Game locale hash collision: ' + key);
+      routes.set(hash, feature);
+    }
+    const packs = [...groups].filter(([name]) => name !== 'core').map(([name, entries]) => ({
+      name, version: emit(entries), keys: Object.keys(entries).map(keyHash),
+    }));
+    versions[locale] = emit({ messages: groups.get('core'), packs });
+  }
+  // Only ambiguous reverse labels affect translation at startup. The larger
+  // offline index belongs to the workspace's error and toast consumers.
+  const ambiguous = [...known].filter(key => translated.has(key));
+  const hashes = [...known].map(hashMessageKey).sort((a, b) => a - b);
+  const deltas = hashes.map((hash, i) => {
+    if (hash === hashes[i - 1]) throw new Error('Game message hash collision');
+    return i ? hash - hashes[i - 1] : hash;
+  });
+  const metadata = { languages, I18N_NAMESPACES, NON_ENGLISH_LOCALES, boot, versions, reverse, ambiguous, singular: singularForms(watch) };
+  return { metadata, files, community, deltas };
+}
+
+function writeLocales(result: ReturnType<typeof compile>, outDir: string) {
+  mkdirSync(outDir, { recursive: true });
+  const assets = [...result.files].map(([file, body]) => {
+    writeFileSync(resolve(outDir, file), body);
+    return { file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body) };
+  });
+  writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify({ versions: result.metadata.versions, assets }, null, 2));
+}
+
+// Cloud and local server images build Studio without installing the mounted package's peers.
+if (import.meta.main) writeLocales(compile(() => {}), output);
+
+export function gameLocalePlugin(outDir = output, devPrefix?: string): Plugin {
+  let result: ReturnType<typeof compile> | undefined;
   return {
-    name: 'game:locale-chunks',
-    buildStart() { keys = undefined; },
-    watchChange() { keys = undefined; },
+    name: 'game:locale-json',
+    buildStart() { result = undefined; },
+    watchChange() { result = undefined; },
+    configureServer(server) {
+      const path = devPrefix ? devPrefix + '/games/locales' : base.slice(0, -1);
+      server.middlewares.use(path, (req, res, next) => {
+        if (req.method !== 'GET') return next();
+        const body = result?.files.get(req.url?.slice(1) ?? '');
+        if (!body) return next();
+        res.setHeader('Content-Type', 'application/json');
+        res.end(body);
+      });
+    },
     resolveId(id) {
-      if (id.startsWith(prefix)) return '\0' + id;
+      if (['catalog', 'offline-feed', 'community', 'known'].some(name => id === prefix + name)) return '\0' + id;
     },
     load(id) {
-      if (!id.startsWith('\0' + prefix)) return;
-      const watch = (file: string) => this.addWatchFile(file);
-      keys ??= workspaceKeys(watch);
-      const spec = id.slice(prefix.length + 1);
-      if (spec === 'catalog') {
-        const zh = dictionary('zh-CN', keys, watch);
-        const metadata = {
-          languages, I18N_NAMESPACES, NON_ENGLISH_LOCALES, known: Object.keys(zh),
-          reverse: reverseLabels(zh), singular: singularForms(watch),
-        };
-        const loaders = NON_ENGLISH_LOCALES.map(locale => `"${locale}": () => import("${prefix}${locale}")`);
-        return `export const metadata = ${JSON.stringify(metadata)}; export const loaders = {${loaders.join(',')}};`;
+      if (id === '\0' + prefix + 'offline-feed') {
+        const path = resolve(root, 'shared/game-community-feed.json');
+        this.addWatchFile(path);
+        const items = communityFeed(defaultCommunityFilters, JSON.parse(readFileSync(path, 'utf8')));
+        return 'export default ' + JSON.stringify(items.slice(0, 3));
       }
-      const locale = NON_ENGLISH_LOCALES.find(value => value === spec);
-      if (!locale) this.error('Unknown Game locale chunk');
-      return 'export default ' + JSON.stringify(dictionary(locale, keys, watch));
+      if (!id.startsWith('\0' + prefix)) return;
+      result ??= compile(file => this.addWatchFile(file));
+      if (id === '\0' + prefix + 'known') return 'export default ' + JSON.stringify(result.deltas);
+      if (id === '\0' + prefix + 'community') return 'export default ' + JSON.stringify(result.community);
+      const metadata = { ...result.metadata, base };
+      return 'export const metadata = ' + JSON.stringify(metadata);
+    },
+    writeBundle() {
+      if (result) writeLocales(result, outDir);
     },
   };
 }
