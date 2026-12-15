@@ -1,0 +1,38 @@
+{
+  "name": "game",
+  "appId": "opengame-cloud",
+  "repo": "nexu-io/opengame",
+  "owner": [
+    "nexu-io/opengame"
+  ],
+  "aliases": {
+    "sourceProduct": "opengame",
+    "clientSource": "opengame-cloud",
+    "hostFamily": "opengame-cloud",
+    "od_origin": "opengame-cloud"
+  },
+  "tier": "L2",
+  "pin": {
+    "repo": "nexu-io/opengame",
+    "commit": "4cfdee5453025069e11f4c315295f1a5d872dccb",
+    "package": "@opendesignai/game",
+    "version": "0.1.0",
+    "integrity": "sha512-ECOgEm/r4pZCi8jUiOFwsrLWSdKprG80eRTCLD9QbI0fsYusSkFvoRlhk2Fya5vjenRETUQCK107IX+j5d8Bcg=="
+  },
+  "delivery": "import-map",
+  "env": {},
+  "session": {},
+  "legacyRoutes": [],
+  "smoke": {
+    "routes": [
+      "/studios/game",
+      "/studios/game/explore",
+      "/studios/game/editor/catch-fish",
+      "/studios/game/play/catch-fish"
+    ],
+    "firstLoadBudget": {
+      "gzip": 102400
+    }
+  },
+  "kase": {}
+}
