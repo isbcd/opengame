@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin } from '../../studio/devStudioLogin.ts';
+import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } from '../../studio/devStudioLogin.ts';
 import {
   applyRemoteAuthState,
   extractCloudShellTags,
@@ -59,6 +59,29 @@ test('Studio dev sign-in binds a single exchange to the initiating tab and retur
   await assert.rejects(finishDevLogin(callback, storage, exchange));
   assert.equal(calls, 1);
   assert.equal(storage.length, 0);
+});
+
+test('Studio dev sign-in keeps fresh authentication after logout and returns through the local handoff', async () => {
+  assert.equal(supportsDevLogin(new URLSearchParams()), true);
+  assert.equal(supportsDevLogin(new URLSearchParams('prompt=login')), true);
+  for (const query of ['prompt=none', 'popup=1&prompt=login', 'switch=1', 'prompt=login&prompt=none']) {
+    assert.equal(supportsDevLogin(new URLSearchParams(query)), false, query);
+  }
+
+  const storage = tabStorage();
+  const cloud = 'https://staging.example.com';
+  const local = 'http://127.0.0.1:5178';
+  const route = '/create/text-to-image?tab=guide';
+  const login = new URL(await beginDevLogin(cloud, local + DEV_CALLBACK_PATH, route, storage, true));
+  assert.equal(login.origin + login.pathname, cloud + '/auth/login');
+  assert.equal(login.searchParams.get('prompt'), 'login');
+  const handoff = new URL(login.searchParams.get('returnTo')!, cloud);
+  assert.equal(handoff.origin + handoff.pathname, cloud + '/auth/desktop/start');
+  assert.equal(handoff.searchParams.get('code_challenge_method'), 'S256');
+  const callback = new URL(handoff.searchParams.get('redirect_uri')!);
+  callback.searchParams.set('state', handoff.searchParams.get('state')!);
+  callback.searchParams.set('code', 'example');
+  assert.equal(await finishDevLogin(callback, storage, async () => Response.json({ ok: true })), local + route);
 });
 
 test('Studio dev login rejects external callbacks and failed exchanges', async () => {

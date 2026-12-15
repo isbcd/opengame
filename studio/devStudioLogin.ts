@@ -14,7 +14,13 @@ function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-export async function beginDevLogin(target: string, redirectUri: string, returnTo: string, storage: Storage) {
+export function supportsDevLogin(params: URLSearchParams) {
+  if (params.has('popup') || params.has('switch')) return false;
+  const prompts = params.getAll('prompt');
+  return prompts.length === 0 || (prompts.length === 1 && prompts[0] === 'login');
+}
+
+export async function beginDevLogin(target: string, redirectUri: string, returnTo: string, storage: Storage, forceLogin = false) {
   if (!isValidDesktopLoopbackRedirectUri(redirectUri)) throw new Error('Expected a local Studio callback');
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
@@ -27,6 +33,14 @@ export async function beginDevLogin(target: string, redirectUri: string, returnT
     state,
   }).toString();
   storage.setItem(ATTEMPT_KEY, JSON.stringify({ state, verifier, redirectUri, returnTo, expires: Date.now() + MAX_LOGIN_MS }));
+  if (forceLogin) {
+    // The handoff can reuse a cloud session. After sign-out, require fresh
+    // authentication first, then resume the same PKCE handoff.
+    const login = new URL('/auth/login', target);
+    login.searchParams.set('prompt', 'login');
+    login.searchParams.set('returnTo', url.pathname + url.search);
+    return login.href;
+  }
   return url.href;
 }
 
@@ -58,6 +72,7 @@ export async function runDevLogin() {
     history.replaceState(null, '', DEV_CALLBACK_PATH);
     location.replace(await finishDevLogin(current, sessionStorage, fetch));
   } else if (target && returnTo) {
-    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), sessionStorage));
+    const forceLogin = current.searchParams.get('prompt') === 'login';
+    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), sessionStorage, forceLogin));
   }
 }

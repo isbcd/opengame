@@ -4,7 +4,7 @@ import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import studioConfig from './vite.config';
 import { randomUUID } from 'node:crypto';
 import { isReservedBackendPath, isSpaRoutePath } from '../shared/spa-routes.ts';
-import { DEV_CALLBACK_PATH } from './devStudioLogin.ts';
+import { DEV_CALLBACK_PATH, supportsDevLogin } from './devStudioLogin.ts';
 import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import {
   DEFAULT_CLOUD_SHELL_TAGS,
@@ -156,7 +156,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
             return;
           }
           if (pathname === '/auth/login' && req.headers['sec-fetch-dest'] === 'document'
-            && !searchParams.has('popup') && !searchParams.has('prompt') && !searchParams.has('switch')
+            && supportsDevLogin(searchParams)
             && !runtimeCookie && !runtimeToken && isLocalStudioRequest(req.headers, req.socket.localPort)) {
             const dest = URL.parse(searchParams.get('returnTo') || '/explore', 'http://127.0.0.1');
             if (dest?.origin === 'http://127.0.0.1' && isSpaRoutePath(dest.pathname)) {
