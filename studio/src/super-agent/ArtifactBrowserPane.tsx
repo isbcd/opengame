@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
@@ -53,7 +54,7 @@ import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, SlidersHorizontal } from '../icons/RemixIcons';
 import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
@@ -79,9 +80,7 @@ import {
 } from '../motion/game/gameCatalog';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import {
-  clampVolume,
-  readGameAudioPref,
-  writeGameAudioPref,
+  clampVolume, readGameAudioPref, writeGameAudioPref,
   type GameAudioPref,
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
@@ -120,7 +119,6 @@ import { buildGamePublishOpenInput, isTrialGameArtifact, resolveGameCloudTarget,
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { GameTuningDrawer } from './GameTuningDrawer';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
-import { SlidersHorizontal } from '../icons/RemixIcons';
 import { GamePreviewAudioControl } from './GamePreviewAudioControl';
 import { readyShelfRevision, useGamePreviewDelivery } from './useGamePreviewDelivery';
 import { GameStudioTopbar, type GameStudioTabId } from './GameStudioTopbar';
@@ -3979,12 +3977,13 @@ export function ArtifactBrowserPane({
     : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = studioMode === 'game';
+  const isGameStudio = !embeddedEditors || studioMode === 'game';
   const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
-  const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
+  const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
+  const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
+    (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
     || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
@@ -4928,7 +4927,7 @@ export function ArtifactBrowserPane({
     </div>
   );
 
-  const motionToolsNode = !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
+  const motionToolsNode = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
       {!compactMotionTools && <Tooltip label={t('Capture frame')}>
         <IconButton
@@ -5030,10 +5029,10 @@ export function ArtifactBrowserPane({
               onChangeVolume={volume => applyGameAudioPref({ muted: volume <= 0.001, volume })}
             />
           ) : null}
-          viewportNode={viewportPopoverNode}
-          annotateNode={annotateButtonNode}
-          screenshotNode={useGameAnnotationTools ? null : screenshotButtonNode}
-          consoleNode={consoleButtonNode}
+          viewportNode={linkOnly ? null : viewportPopoverNode}
+          annotateNode={linkOnly ? null : annotateButtonNode}
+          screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
+          consoleNode={linkOnly ? null : consoleButtonNode}
           extraToolsNode={tuningTriggerNode || motionToolsNode ? (
             <>
               {tuningTriggerNode}
@@ -5041,7 +5040,7 @@ export function ArtifactBrowserPane({
             </>
           ) : null}
           gameBuildStatusNode={gameBuildStatusNode}
-          browserMenuNode={hasTrialActionRail ? null : browserMenuPopoverNode}
+          browserMenuNode={linkOnly || hasTrialActionRail ? null : browserMenuPopoverNode}
           remixNode={remixButtonNode}
           shareNode={sharePopoverNode}
           runtimeErrorsNode={runtimeErrorsNode}

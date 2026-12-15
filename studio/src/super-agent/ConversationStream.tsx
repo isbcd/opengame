@@ -1,8 +1,9 @@
+import { gameOptionsDifferFrom } from './gameRemixOptions';
 import { createPortal } from 'react-dom';
 import { useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
-import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -356,19 +357,6 @@ export type AgentSelection = {
   model: string;
   reasoning: string;
 };
-
-/** True when composer game parameters differ from a game's own genre, style, setting or layout. */
-function gameOptionsDifferFrom(
-  options: { gameGenre?: GameCard['genre'] | null; gameStyle?: GameCard['style'] | null; gameSetting?: GameCard['setting'] | null; gameOrientation?: GameCard['orientation'] | null },
-  game: GameCard,
-): boolean {
-  return Boolean(
-    (options.gameGenre && options.gameGenre !== game.genre)
-    || (options.gameStyle && options.gameStyle !== game.style)
-    || (options.gameSetting && options.gameSetting !== game.setting)
-    || (options.gameOrientation && options.gameOrientation !== (game.orientation ?? 'landscape')),
-  );
-}
 
 /**
  * True when the selected Agent runtime/engine is ready enough to pre-scaffold a workspace project
@@ -2230,7 +2218,11 @@ export function ConversationStream({
       // Other attached games stay as references when a replaced copy is remixed again from its template.
       const freshRemixOfCopy = Boolean(attachedCopy && copyNeedsFreshRemix);
       const { selectedGameTemplate, briefs } = prepareRemixTemplate(activeModeOptions.gameTemplate ?? copyTemplate, canScaffoldGame);
-      if (briefs) await briefs;
+      if (briefs) {
+        const scope = captureStorageScope();
+        await briefs;
+        if (scope && !scope.current()) return;
+      }
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other

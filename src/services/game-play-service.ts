@@ -685,7 +685,7 @@ export class GamePlayService {
   private readonly tokenSecret: string;
   private readonly appOrigin: string;
   private readonly publicTemplateFrameAncestors: string;
-  private readonly previewOrigin: string | null;
+  readonly previewOrigin: string | null;
   private readonly projects?: GameProjectReadPort;
   private readonly shares?: GameShareSnapshotPort;
   private readonly draftPolicy: GameDraftVisibilityPolicy;

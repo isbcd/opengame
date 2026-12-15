@@ -633,6 +633,30 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     }
   });
 
+  it('returns only market and trusted preview configuration for a mounted game', async () => {
+    const play = new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN });
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN, previewOrigin: PREVIEW_ORIGIN }) });
+    const res = await router.request('/runtime-config?previewOrigin=https://other.example', { headers: { 'cf-ipcountry': 'CN' } });
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await res.json(), { publishMarket: 'cn', previewOrigin: PREVIEW_ORIGIN });
+    const fallback = await createGamesRouter({ play }).request('/runtime-config');
+    assert.deepEqual(await fallback.json(), { publishMarket: 'global', previewOrigin: null });
+  });
+
+  it('uses the first valid trusted country hint for the publishing market', async () => {
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN }) });
+    for (const [headers, publishMarket] of [
+      [{ 'CloudFront-Viewer-Country': ' cn ' }, 'cn'],
+      [{ 'CF-IPCountry': 'XX', 'X-Vercel-IP-Country': 'T1', 'X-Country-Code': 'CN' }, 'cn'],
+      [{ 'CF-IPCountry': 'US', 'CloudFront-Viewer-Country': 'CN' }, 'global'],
+      [{ 'X-Vercel-IP-Country': 'CN', 'X-Country-Code': 'US' }, 'cn'],
+      [{ 'X-Country-Code': 'XX' }, 'global'],
+    ] as const) {
+      const res = await router.request('/runtime-config', { headers });
+      assert.deepEqual(await res.json(), { publishMarket, previewOrigin: null });
+    }
+  });
+
   it('preserves CloudError HTTP statuses (400/401/404) instead of 500 when nested under createGamesRouter', async () => {
     const play = new GamePlayService({
       sources: [

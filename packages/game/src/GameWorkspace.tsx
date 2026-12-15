@@ -27,6 +27,7 @@ export { restoreDraft } from "./host/account/draft";
 
 type Unavailable = "billing" | "sign-in";
 export interface GameFeedback {
+  selectProject?: (id: string | null) => void;
   ready?: (chatId: string, title: string) => void;
   unavailable?: (kind: Unavailable) => void;
   pending?: Unavailable;
@@ -190,7 +191,7 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   const unavailableView = useCallback(() => {
     if (!signal.aborted) showToast(t("Preview unavailable"), "error", "feedback");
   }, [signal, showToast, t]);
-  const props = { active: true, ...page, ...callbacks } satisfies ComponentProps<typeof SuperAgentWorkspace>;
+  const props = { active: true, onActiveGameChange: feedback.selectProject, ...page, ...callbacks } satisfies ComponentProps<typeof SuperAgentWorkspace>;
   return (
     <GameChromeProvider value={{ openAccountSettings: callbacks.onOpenAccountSettings, openSubscriptionSettings: callbacks.openSubscriptionSettings }}>
       <AgentTasksProvider key={version} activeChatId={page.chatId}>

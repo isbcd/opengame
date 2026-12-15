@@ -8,15 +8,15 @@
     "kind": "product",
     "capabilities": [
       "session@1",
-      "storage@1"
+      "storage@1",
+      "chrome@1",
+      "i18n@1"
     ],
     "optionalCapabilities": [
-      "chrome@1",
       "projects@1",
       "billing@1",
       "tracking@1",
-      "models@1",
-      "i18n@1"
+      "models@1"
     ],
     "tracking": {
       "product": "opengame"

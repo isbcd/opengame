@@ -1,3 +1,4 @@
+import manifest from "../open-design.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { normalizePath } from "vite";
@@ -10,7 +11,7 @@ const communityFeed: CommunityFeedItem[] = JSON.parse(readFileSync(resolve(root,
 
 export const gameDefines = {
   __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(communityFeed.filter(isDisplayableCommunityItem).map(item => item.id)),
-  __OM_BUILD_PRODUCT__: JSON.stringify("opengame"),
+  __OD_MOUNTED_PRODUCT__: JSON.stringify(manifest.od.tracking.product),
 };
 
 // Exact source files used by Game. Non-Game views can still be reached through

@@ -1,7 +1,8 @@
 import { StudioPortalProvider } from "../../../studio/src/components/ui/PortalContainer";
 import { isBasePath, type MountContext, type MountHandle } from "@opendesignai/contracts";
-import { connectShell } from "@opendesignai/shell-sdk";
+import { connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, useLocation } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -12,6 +13,8 @@ import type { BoundGameHost } from "./host/types";
 import { createGameAccount } from "./host/account/session";
 import { createGameStorage } from "./host/storage";
 import { createGameTracking } from "./host/tracking";
+import { activeGameProject } from "./host/chrome/projects";
+import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage } from "./host/router/routes";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
@@ -37,6 +40,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   let router: ReturnType<typeof createBrowserRouter> | undefined;
   let disposing: Promise<void> | undefined;
   let host: BoundGameHost | undefined;
+  let project: ReturnType<typeof activeGameProject> | undefined;
   let workspace: typeof import("./GameWorkspace") | undefined;
   const cleanups: Array<() => void> = [];
 
@@ -49,6 +53,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       try { await workspace?.flushWorkspace(host); } catch (error) { failures.push(error); }
     }
     attempt(() => renderer?.unmount());
+    try { await project?.dispose(); } catch (error) { failures.push(error); }
     attempt(() => router?.dispose());
     attempt(() => workspace?.clearWorkspace());
     if (host) {
@@ -95,7 +100,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     }
     cleanups.push(() => observer.disconnect());
     const sdk = await connectShell(ctx.bridge);
-    const { session, billing, chrome, projects, models } = sdk;
+    const { session, billing, chrome } = sdk;
+    // An optional frame update or catalog read must not stall navigation or generation.
+    const { projects, models } = withInvokeOptions(sdk, { signal, timeoutMs: 3000 });
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
       session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"),
@@ -115,7 +122,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       },
     });
     host = {
-      session, billing, chrome, projects, models, root, portalRoot, basePath,
+      session, billing, chrome, models, root, portalRoot, basePath,
+      projects: sdk.available("projects@1") ? projects : undefined,
+      config: createRuntimeConfig(api, account, signal),
       signal, account, storage, tracking, route, api, i18n: gameI18n, dispose: unmount,
       async notifyBuild(chatId, title) {
         if (signal.aborted || !feedback.ready) return false;
@@ -123,6 +132,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
         return true;
       },
     };
+    project = activeGameProject(host);
+    feedback.selectProject = project.select;
     cleanups.push(bindGameHost(host));
     workspace = await import("./GameWorkspace");
     signal.throwIfAborted();
@@ -143,7 +154,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       { path: "*", element: missing },
     ], { basename: basePath, window: doc.defaultView ?? undefined });
     renderer = createRoot(viewport);
-    renderer.render(
+    const view = (
       <ShellProvider context={ctx} sdk={sdk}>
         <GameHostProvider value={host}>
           <gameI18n.I18nProvider initialLocale={isLocale(ctx.locale) ? ctx.locale : undefined}>
@@ -152,8 +163,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
             </StudioPortalProvider>
           </gameI18n.I18nProvider>
         </GameHostProvider>
-      </ShellProvider>,
+      </ShellProvider>
     );
+    flushSync(() => renderer?.render(view));
   } catch (error) {
     try { await unmount(); } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "Game mount and cleanup failed");

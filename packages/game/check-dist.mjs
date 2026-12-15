@@ -255,6 +255,8 @@ export async function checkDist(directory, entryStyles = []) {
     const source = readFileSync(file, "utf8");
     const message = file + " uses a raw browser storage or messaging API";
     assert.doesNotMatch(source, otherBrowserApis, message);
+    assert.doesNotMatch(source, /__OM_SOURCE_PRODUCT__|__OM_IP_COUNTRY__|openmotion-preview-origin/,
+      file + " reads standalone product settings");
     if (stylesheet.test(file)) stylesheets.set(file, source);
     if (!/\.[cm]?js$/.test(file)) {
       assert.doesNotMatch(source, webStorage, message);

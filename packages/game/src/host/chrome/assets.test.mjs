@@ -130,8 +130,10 @@ test("the workspace can evaluate before brief demand and a failed read can retry
   assert.deepEqual(Object.keys(COMMUNITY_GAME_BRIEFS), []);
   const unavailable = { request: async () => new Response(null, { status: 503 }) };
   await assert.rejects(prepareCommunityBriefs({ api: unavailable, signal }), /Failed to load templates/);
+  assert.deepEqual(Object.keys(COMMUNITY_GAME_BRIEFS), []);
   const invalid = { request: async () => Response.json([]) };
   await assert.rejects(prepareCommunityBriefs({ api: invalid, signal }), /Invalid community template catalog/);
+  assert.deepEqual(Object.keys(COMMUNITY_GAME_BRIEFS), []);
   const api = { request: t.mock.fn(async (url) => new Response(readFileSync(url))) };
   await Promise.all([prepareCommunityBriefs({ api, signal }), prepareCommunityBriefs({ api, signal })]);
   const original = JSON.parse(readFileSync(resolve("../../shared/community-game-briefs.json"), "utf8"));

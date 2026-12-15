@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -7,10 +8,7 @@ import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import {
-  designScenarios,
-  isDesignScenario,
-} from '../../../shared/design-project';
+import { designScenarios, isDesignScenario } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
@@ -1732,7 +1730,7 @@ export function ModeResourceShowcase({
           setDesignProjects([]);
           return;
         }
-        if (mode.id === 'design' && !designStudioEnabled) {
+        if (!embeddedEditors || (mode.id === 'design' && !designStudioEnabled)) {
           if (kind === 'design-template') setDesignTemplates([]);
           if (kind === 'design-skill') setDesignSkills([]);
           return;

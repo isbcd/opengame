@@ -98,6 +98,59 @@ test("the public declaration resolves with strict side-effect imports", () => {
   }
 });
 
+test("cold mount commits an editable composer before optional model reads finish", async t => {
+  const { document } = browser(t);
+  const element = document.body.appendChild(document.createElement("div"));
+  const pending = [];
+  const host = createFakeHost({
+    product: manifest.name,
+    state: { account: { state: "signed-in", user: { id: "first" } } },
+    handlers: { "models@1": { listModels() {
+      const task = Promise.withResolvers();
+      pending.push(task);
+      return task.promise;
+    } } },
+  });
+  const { mount } = await import(entry);
+  let handle;
+  try {
+    await act(async () => {
+      handle = await mount(element, host.context());
+      assert.ok(element.querySelector('[contenteditable="true"]'), element.textContent.slice(0, 180));
+    });
+    assert.ok(pending.length > 0);
+    const previous = pending.length;
+    await act(async () => { host.emit("models@1", "catalogChanged", null); });
+    assert.ok(pending.length > previous);
+    const refreshed = pending.length;
+    await act(async () => { host.emit("session@1", "accountChanged", { state: "signed-in", user: { id: "second" } }); });
+    assert.ok(pending.length > refreshed);
+  } finally {
+    await act(async () => handle?.unmount());
+    await act(async () => {
+      for (const task of pending) task.resolve(hostOk({ status: "empty", models: [], defaults: {} }));
+    });
+  }
+  assert.equal(host.activeSubscriptions(), 0);
+  assert.equal(element.childElementCount, 0);
+});
+
+test("the required bridge alone can open and close Game", async t => {
+  const { document } = browser(t);
+  const element = document.body.appendChild(document.createElement("section"));
+  const host = createFakeHost({ product: manifest.name, capabilities: manifest.od.capabilities });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.ok(element.querySelector('[contenteditable="true"]'));
+    assert.equal(host.calls.some(call => ["projects@1", "models@1"].includes(call.capability)), false);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  assert.equal(host.activeSubscriptions(), 0);
+});
+
 test("the workspace observes the shell account, reacts to changes, and cleans up on unmount", async (t) => {
   const window = browser(t);
   const callbacks = () => window[PropertySymbol.listeners].capturing.get("textInput") ?? [];
@@ -541,6 +594,31 @@ for (const basePath of [productBasePath(manifest.name), "/custom/game", "/"]) {
       await act(async () => handle.unmount());
       assert.equal(removed.mock.callCount(), removals);
     }
+  });
+}
+
+for (const [route, status] of [["editor", 200], ["play", 503]]) {
+  test(`unmount ignores a late ${status === 200 ? "empty" : "failed"} lookup on the ${route} route`, async t => {
+    const id = "catch-goose-3d";
+    const { document } = browser(t, productBasePath(manifest.name) + "/" + route + "/" + id);
+    const element = document.body.appendChild(document.createElement("div"));
+    const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
+    // Hold the body after the transport's abort check so lookup can settle after host release.
+    const body = Promise.withResolvers();
+    const card = Response.json(null, { status });
+    const read = t.mock.method(card, "json", () => body.promise);
+    const fetch = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (input, init) =>
+      String(input).endsWith(productApiPrefix(manifest.name) + "/games/" + id + "/card") ? card : fetch(input, init));
+    const { mount } = await import(entry);
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    await act(async () => handle.unmount());
+    assert.equal(read.mock.callCount(), 1);
+    body.resolve(status === 200 ? null : { error: "Unavailable" });
+    await delay(0);
+    assert.equal(element.childElementCount, 0);
+    assert.equal(host.activeSubscriptions(), 0);
   });
 }
 
