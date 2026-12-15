@@ -3,7 +3,7 @@ import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFea
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -32,7 +32,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
 import { cinemaTemplates } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
-import { GameCommunityFeed } from '../motion/game/GameCommunityFeed';
+import { lazyWithChunkReload } from '../utils/chunkReload';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
@@ -42,7 +42,16 @@ import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
-import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
+import {
+  clearCommunityTabRequest,
+  consumeCommunityTabRequest,
+  hasUnseenCommunityItemsHint,
+  markCommunityTabVisited,
+} from '../motion/game/gameCommunityNavigation';
+
+const LazyGameCommunityFeed = lazyWithChunkReload(() =>
+  import('../motion/game/GameCommunityFeed').then(m => ({ default: m.GameCommunityFeed })),
+);
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { GameLeaderboards } from '../motion/game/GameLeaderboards';
@@ -1343,8 +1352,13 @@ export function ModeResourceShowcase({
   const needsGameCatalog = gameShowcaseTab === 'leaderboards' || showGameNews || (showGameTemplates && activeFilter === 'community');
   // The Community tab carries a dot until it is opened once after new items arrive.
   const communityChrome = useOptionalWorkspaceChrome();
-  const [communityUnseen, setCommunityUnseen] = useState(() => hasUnseenCommunityItems());
-  useEffect(() => { if (showGameNews || activeFilter === 'community') setCommunityUnseen(false); }, [showGameNews, activeFilter]);
+  const [communityUnseen, setCommunityUnseen] = useState(() => hasUnseenCommunityItemsHint());
+  useEffect(() => {
+    if (showGameNews || activeFilter === 'community') {
+      markCommunityTabVisited();
+      setCommunityUnseen(false);
+    }
+  }, [showGameNews, activeFilter]);
   // A request that has been answered must not steer the next visit (e.g. Explore → "View all" a few seconds later).
   useEffect(() => { if (!active || mode.id !== 'game') clearCommunityTabRequest(); }, [active, mode.id]);
   const [activeSkillCategory, setActiveSkillCategory] = useState<SkillCategory | 'all'>('all');
@@ -2253,25 +2267,33 @@ export function ModeResourceShowcase({
 
   function renderGameNews() {
     return (
-      <GameCommunityFeed
-        suppressed={!active || routeCtx.suppressed}
-        signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-        onRequireSignIn={() => {
-          trackV2ElementClicked({
-            page: routeCtx.page,
-            scene: 'community',
-            area: 'game_community',
-            element: 'sign_in',
-            hook_id: 'onboarding_signin',
-            entry_id: newTrackingId(),
-          }, { studio: routeCtx.studio, workType: routeCtx.workType });
-          void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
-        }}
-        games={publishedGameTemplates}
-        getGameTitle={game => localizedGameTitle(game, locale)}
-        onPlayGame={game => playShowcaseGame(game)}
-        onCreate={({ prompt }) => prefillGameBrief(prompt)}
-      />
+      <Suspense
+        fallback={(
+          <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
+            <Skeleton className="om-sa-showcase-skeleton" />
+          </div>
+        )}
+      >
+        <LazyGameCommunityFeed
+          suppressed={!active || routeCtx.suppressed}
+          signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
+          onRequireSignIn={() => {
+            trackV2ElementClicked({
+              page: routeCtx.page,
+              scene: 'community',
+              area: 'game_community',
+              element: 'sign_in',
+              hook_id: 'onboarding_signin',
+              entry_id: newTrackingId(),
+            }, { studio: routeCtx.studio, workType: routeCtx.workType });
+            void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
+          }}
+          games={publishedGameTemplates}
+          getGameTitle={game => localizedGameTitle(game, locale)}
+          onPlayGame={game => playShowcaseGame(game)}
+          onCreate={({ prompt }) => prefillGameBrief(prompt)}
+        />
+      </Suspense>
     );
   }
 

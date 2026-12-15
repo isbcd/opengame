@@ -419,7 +419,6 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             variant="plain"
             key={String(option.value)}
             className="om-option-tile"
-            data-adaptive={option.value === 'adaptive' || undefined}
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={value(field) === option.value}
             onClick={() => set(field, option.value, closeOnPick)}

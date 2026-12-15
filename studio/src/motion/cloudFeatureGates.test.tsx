@@ -327,7 +327,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(nav.textContent).not.toContain('Default Agent & models');
     expect(nav.textContent).toContain('Default models');
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toContain('Default models');
-    expect(container.querySelector('[aria-label="Model gateway"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Model settings"]')).toBeNull();
     expect(container.querySelector('.om-settings-main h1')?.textContent).toBe('Default models');
     expect(calledUrls().some(u => u.includes('/agents'))).toBe(false);
 
@@ -336,13 +336,13 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(emptyGuide).not.toBeNull();
     const emptyGuideButtons = [...emptyGuide!.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(emptyGuideButtons).toContain('Check account & plan');
-    expect(emptyGuideButtons).not.toContain('Model gateway');
+    expect(emptyGuideButtons).not.toContain('Model settings');
 
     // ModelSwitcher popover inside Default models also omits the Model gateway footer button.
     const chooseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
     await act(async () => chooseBtn.click());
     const popoverButtons = [...document.querySelectorAll('.om-model-picker button')].map(btn => btn.textContent?.trim());
-    expect(popoverButtons).not.toContain('Model gateway');
+    expect(popoverButtons).not.toContain('Model settings');
 
     // Account settings page hides Model providers / BYOK copy & buttons in Cloud P1 (OPEND-6658).
     const accountNavBtn = [...nav.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.trim() === 'Account')!;
@@ -351,7 +351,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(location.pathname).toBe('/settings/account');
     const accountMain = container.querySelector('.om-settings-main')!;
     const accountButtons = [...accountMain.querySelectorAll('button')].map(btn => btn.textContent?.trim());
-    expect(accountButtons).not.toContain('Model gateway');
+    expect(accountButtons).not.toContain('Model settings');
     expect(accountButtons).not.toContain('Model providers');
     expect(accountMain.textContent).not.toContain('Your models, your choice');
     expect(accountMain.textContent).not.toContain('API keys');
@@ -706,5 +706,32 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(enabledMenuText).toContain('Manage providers');
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Model settings');
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Connect a provider to generate this media');
+  });
+
+  it('skips GET /motion-api/brand-kits in Design Studio BrandKitPicker when brandKit feature is disabled in Cloud P1 (OPEND-6836)', async () => {
+    const { BrandKitPicker } = await import('../design/BrandKitPicker');
+    setCloudFeatureOverridesForTest({ brandKit: false });
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      urls.push(url);
+      if (url.endsWith('/motion-api/brand-kits/catalog')) {
+        return Response.json({
+          schemaVersion: 1,
+          entries: [{ id: 'acme', name: 'Acme', category: 'Tech', description: 'Official brand', tags: [] }],
+        });
+      }
+      return new Response(JSON.stringify({ error: 'deferred' }), { status: 501 });
+    });
+
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <BrandKitPicker selected={null} onSelect={vi.fn()} />
+      </I18nProvider>,
+    ));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    expect(urls.some(u => /\/motion-api\/brand-kits(?:$|\?)/.test(u))).toBe(false);
+    expect(urls.some(u => u.endsWith('/motion-api/brand-kits/catalog'))).toBe(true);
   });
 });
