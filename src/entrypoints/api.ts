@@ -476,6 +476,7 @@ export function buildStudioDocumentSecurityHeaders(
     enforce?: boolean;
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
+    clarityEnabled?: boolean;
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
@@ -483,6 +484,16 @@ export function buildStudioDocumentSecurityHeaders(
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
   const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
+  const scriptSrc = uniqueSources([
+    "'self'",
+    "'unsafe-inline'",
+    "'wasm-unsafe-eval'",
+    'https://accounts.google.com/gsi/client',
+    'https://static.cloudflareinsights.com/beacon.min.js',
+    'https://static.cloudflareinsights.com/beacon.min.js/',
+    challengeOrigin,
+    ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
+  ]);
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
@@ -517,7 +528,7 @@ export function buildStudioDocumentSecurityHeaders(
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
       // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
       // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
-      `script-src ${uniqueSources(["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/', challengeOrigin])}`,
+      `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
@@ -3644,6 +3655,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ...(deps.trackingEnv ?? process.env),
     ...(config.APP_TRACERT_SPM_A ? { APP_TRACERT_SPM_A: config.APP_TRACERT_SPM_A } : {}),
     ...(config.APP_TRACERT_ENDPOINT ? { APP_TRACERT_ENDPOINT: config.APP_TRACERT_ENDPOINT } : {}),
+    ...(config.PUBLIC_CLARITY_PROJECT_ID
+      ? { PUBLIC_CLARITY_PROJECT_ID: config.PUBLIC_CLARITY_PROJECT_ID }
+      : {}),
     ...(config.APP_TRACKING_INTERNAL_ACCOUNTS
       ? { APP_TRACKING_INTERNAL_ACCOUNTS: config.APP_TRACKING_INTERNAL_ACCOUNTS }
       : {}),
@@ -4438,6 +4452,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     enforce: config.STUDIO_CSP_ENFORCE,
     embeddedAuth: embeddedAuthConfigured(config),
+    clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
   const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({

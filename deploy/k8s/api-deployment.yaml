@@ -532,6 +532,12 @@ spec:
                   name: openmotion-config
                   key: APP_TRACERT_ENDPOINT
                   optional: true
+            - name: PUBLIC_CLARITY_PROJECT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: PUBLIC_CLARITY_PROJECT_ID
+                  optional: true
           livenessProbe:
             httpGet:
               path: /api/health/live
