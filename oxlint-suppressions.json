@@ -4338,7 +4338,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 29
+      "count": 28
     }
   },
   "src/entrypoints/worker.ts": {

@@ -241,6 +241,7 @@ import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
 import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
+import { modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
   GameInteractionService,
@@ -566,6 +567,7 @@ interface CloudBridge extends CloudBridgeRequestHandler {
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
   serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
+  readModelFile: ReadModelFile;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
@@ -5823,14 +5825,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return authenticate(c, next);
   };
 
-  const GUEST_PLAY_RATE_LIMIT_PER_MIN = 60;
-  const GUEST_PLAY_GLOBAL_LIMIT_PER_MIN = 600;
-  const checkGuestPlayRateLimit = (actorKey: string): Promise<boolean> =>
-    requestRateLimiter.allow('game-play', actorKey, {
-      perKeyLimit: GUEST_PLAY_RATE_LIMIT_PER_MIN,
-      globalLimit: GUEST_PLAY_GLOBAL_LIMIT_PER_MIN,
-    });
-
+  const modelPreview = modelPreviewTickets({
+    auth: authMiddleware, appOrigin: appOriginUrl.origin, assets, storage,
+    frameOrigin: cloudBridgeEnabled && config.objectStorageConfigured ? config.GAME_MODEL_PREVIEW_ORIGIN : undefined,
+    excludedOrigins: [config.PREVIEW_PUBLIC_ORIGIN, config.WEB_PUBLISH_PUBLIC_ORIGIN],
+    allow: owner => requestRateLimiter.allow('game-model-preview', owner, { perKeyLimit: 300, globalLimit: 1800 }),
+    read: async (owner, file, limit) => (await loadCloudBridge(config, authStore, authCache)).readModelFile(owner, file, limit),
+    cleanupFailed: () => logger.warn('Could not remove a staged model preview'),
+  });
+  app.route('/cloud-api/games', modelPreview);
+  app.route('/motion-api/games', modelPreview);
   const gamesRouter = createGamesRouter({
     community: new GameCommunityService(db),
     interactions: gameInteractions,
@@ -5845,7 +5849,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // project are found by the project source first (OPEND-6092).
     fallbackToNextOnNotFound: cloudBridgeEnabled,
     trustProxyHops: config.TRUST_PROXY_HOPS,
-    checkGuestPlayRateLimit,
+    checkGuestPlayRateLimit: actor => requestRateLimiter.allow('game-play', actor, { perKeyLimit: 60, globalLimit: 600 }),
     cloudTracking,
     logger,
   });
@@ -5876,13 +5880,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     config,
     lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
   );
-  const publicOriginForBridge = (() => {
-    try {
-      return new URL(config.APP_PUBLIC_ORIGIN).origin;
-    } catch {
-      return undefined;
-    }
-  })();
+  const publicOriginForBridge = appOriginUrl.origin;
 
   const toCloudBridge = async (c: Context<AuthEnv>) => {
     const bindings = c.env as Partial<HttpBindings> | undefined;

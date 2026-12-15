@@ -11,6 +11,7 @@
     "dev:game:ui": "npm --prefix packages/game run dev --",
     "build:game:hosted": "npm --prefix packages/game run build:hosted",
     "build:game": "npm --prefix packages/game run build",
+    "build:game:model-preview": "tsc --noEmit -p packages/game-model-preview && vite build --config packages/game-model-preview/vite.config.ts",
     "test:game": "npm --prefix packages/game test",
     "studio:dev": "vite --config studio/vite.dev.config.ts",
     "mcp": "node --experimental-strip-types mcp.ts",
