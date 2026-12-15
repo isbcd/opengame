@@ -16,7 +16,7 @@ import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage } from "./host/router/routes";
 import { loadGameWorkspace } from "./host/chrome/briefs";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
-import "./game.css";
+import "./mount.css";
 
 function MissingPage() {
   const { t } = useI18n();
@@ -74,6 +74,16 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     viewport.dataset.gameViewport = "";
     root.append(viewport, portalRoot);
     el.append(root);
+    // Native fullscreen hides siblings of the active viewport, including
+    // portals. Move the same host to preserve React portal state.
+    const placePortals = () => {
+      const target = doc.fullscreenElement;
+      const parent = target?.matches(".om-gf-viewport, [data-game-feed-stage]") && viewport.contains(target)
+        ? target : root;
+      if (portalRoot.parentNode !== parent) parent.append(portalRoot);
+    };
+    doc.addEventListener("fullscreenchange", placePortals);
+    cleanups.push(() => doc.removeEventListener("fullscreenchange", placePortals));
     const reflectTheme = () => {
       const theme = el.closest("[data-theme]")?.getAttribute("data-theme");
       root.dataset.theme = theme === "light" || theme === "paper" ? "paper" : "dark";

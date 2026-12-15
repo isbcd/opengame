@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { productBasePath } from "@opendesignai/contracts";
+import { checkBuiltStyles } from "./build/check-styles.mjs";
 import { checkProduct } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
 import { parseAst } from "vite";
@@ -277,6 +278,7 @@ export async function checkDist(directory, entryStyles = []) {
   }
   for (const css of cssImports) assert.ok(stylesheets.has(css), "Missing stylesheet " + css);
   for (const css of stylesheets.keys()) assert.ok(cssImports.has(css), "Unreferenced stylesheet " + css);
+  for (const [file, css] of stylesheets) checkBuiltStyles(file, css);
   await checkCssScope(stylesheets);
   return files.length;
 }

@@ -195,6 +195,47 @@ test("five workspace mounts reuse one Lexical textInput capture listener", async
   }
 });
 
+test("Game follows the nearest theme and only moves portals into its own fullscreen stage", async t => {
+  const { document, Event } = browser(t);
+  const element = document.body.appendChild(document.createElement("main"));
+  const other = document.body.appendChild(document.createElement("aside"));
+  document.documentElement.dataset.theme = "light";
+  element.dataset.theme = "dark";
+  const host = createFakeHost({ product: manifest.name });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  const root = element.querySelector("[data-game-root]");
+  const portal = root.lastElementChild;
+  const stage = root.querySelector("[data-game-viewport]").appendChild(document.createElement("div"));
+  other.className = stage.className = "om-gf-viewport";
+  function fullscreen(target) {
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, value: target });
+    document.dispatchEvent(new Event("fullscreenchange"));
+  }
+  try {
+    assert.equal(root.dataset.theme, "dark");
+    await act(async () => {
+      delete element.dataset.theme;
+      await delay(10);
+    });
+    assert.equal(root.dataset.theme, "paper");
+    await act(async () => fullscreen(stage));
+    assert.equal(portal.parentNode, stage);
+    await act(async () => fullscreen(other));
+    assert.equal(portal.parentNode, root);
+    assert.equal(other.childElementCount, 0);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  document.documentElement.dataset.theme = "dark";
+  fullscreen(stage);
+  await delay(10);
+  assert.equal(root.dataset.theme, "paper");
+  assert.equal(portal.parentNode, root);
+  assert.equal(element.childElementCount, 0);
+});
+
 test("a concurrent mount cannot replace the active workspace or mutate another product root", async (t) => {
   const { document } = browser(t);
   const root = document.body.appendChild(document.createElement("div"));
@@ -678,6 +719,25 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
   }
 });
 
+test("only the lazy workspace ships Game controls and neither bundle resets the shell", () => {
+  const expose = pkg.exports["./App"];
+  const directory = new URL("./", new URL(typeof expose === "string" ? expose : expose.import, import.meta.url));
+  const source = name => readFileSync(new URL(name, directory), "utf8");
+  const mount = source("App.css");
+  const workspace = source("GameWorkspace.css");
+  assert.match(mount, /data-game-root/);
+  assert.doesNotMatch(mount, /@layer utilities|om-select-popup|hf-toast-viewport/);
+  assert.match(workspace, /@layer utilities/);
+  assert.match(workspace, /om-select-popup/);
+  assert.match(workspace, /hf-toast-viewport/);
+  assert.match(workspace, /var\(--motion-yearend-arcade-violet,/);
+  assert.match(workspace, /light-dark\(/);
+  for (const css of [mount, workspace]) {
+    assert.doesNotMatch(css, /@layer properties|--timeline-|--motion-bg:|color-scheme:|--om-desktop-titlebar-height:/);
+    assert.doesNotMatch(css, /\[data-od-product=game\]\) \*(?:,|\{)/);
+  }
+});
+
 test("the Game build imports the styles emitted for its entry and lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);
   const probe = join(directory, "probe.js");
@@ -720,7 +780,8 @@ test("the artifact scan checks stylesheet references and the product CSS scope",
   await assert.rejects(async () => checkDist(directory), /Unreferenced stylesheet.*App\.css/);
 
   writeFileSync(app, 'import "./App.css";\n' + peers);
-  for (const css of ["body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
+  for (const css of [':is([data-od-product="game"] .a, [data-od-product="game"] .b) { display: none; }',
+    "body { display: block; }", "@keyframes spin { to { opacity: 1; } }",
     '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }']) {
     writeFileSync(stylesheet, css);
     await assert.rejects(async () => checkDist(directory), /globals\.styles.*App\.css/s);
