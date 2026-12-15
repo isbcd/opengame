@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import pkg from "./package.json" with { type: "json" };
 
-test("the Game tarball contains the exact runtime and registration with audit sources kept local", t => {
+test("the Game tarball includes the runtime, registration and complete audited source tree", t => {
   const dir = mkdtempSync(join(tmpdir(), "game-pack-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { archive, tarball, root } = unpackGame(dir);
@@ -33,6 +33,13 @@ test("the Game tarball contains the exact runtime and registration with audit so
     const name = join(file.parentPath, file.name).replaceAll("\\", "/");
     paths.push(name);
     assert.deepEqual(read(name), readFileSync(name), name);
+  }
+  const { sources } = JSON.parse(readFileSync("out/npm/sources.json", "utf8"));
+  assert.ok(sources["studio/src/super-agent/SuperAgentWorkspace.tsx"]);
+  for (const [name, hash] of Object.entries(sources)) {
+    const path = "src/" + name;
+    paths.push(path);
+    assert.equal(createHash("sha256").update(read(path)).digest("hex"), hash, path);
   }
   assert.deepEqual(archive.files.map(file => file.path).sort(), paths.sort());
 });

@@ -1,10 +1,10 @@
 {
   "name": "@opendesignai/game",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "files": ["dist", "open-design.json", "product.json"],
+  "files": ["dist", "src", "open-design.json", "product.json"],
   "exports": {
     "./App": "./dist/App.js",
     "./open-design.json": "./open-design.json"

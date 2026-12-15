@@ -1,12 +1,12 @@
-# Game 0.1.0-alpha.1 verification
+# Game 0.1.0-alpha.2 verification
 
 This branch alone fails registration and both size targets for a cold mount. It excludes the separate media, locale, isolated preview and style changes. The [build and measurement instructions](opendesign-game-product.md#pack-and-audit-the-platform-product) reproduce these checks locally.
 
 | Measurement | Gzip bytes | Limit | Result |
 | --- | ---: | ---: | --- |
 | Static entry graph | 138,909 | 196,608 | Within the temporary allowance |
-| Cold Game mount | 8,480,258 | 196,608 | Over budget |
-| Entire distribution | 12,895,131 | 2,000,000 | Over budget |
+| Cold Game mount | 8,480,257 | 196,608 | Over budget |
+| Entire distribution | 12,895,119 | 2,000,000 | Over budget |
 
 Three independent Chromium launches returned the same cold total. Each used the unpacked release, a fake platform bridge, shared peers and local HTTP gzip level 9. The probe counted Game response bodies requested through the first visible composer and two animation frames. It included the workspace dynamic import, its CSS and the community briefs. It excluded shell peers, HTTP headers, external services and backend data. This measures the product locally. Repeat on the signed composition before acceptance.
 
@@ -19,20 +19,23 @@ od-app check --manifest open-design.json --tier L2
 od-app register --manifest open-design.json --platform "$OD_PLATFORM" --check
 ~~~
 
-The commands exited before producing JSON on stdout. The report below records the complete status, stdout and stderr for both runs, replacing the temporary directory with `<unpack>`. The installed checker requires a source directory in the archive. Registration rejects the platform-requested reuse of `opengame` for `od_origin`. The source CLI also reports the two unscoped selector groups and distribution size failure.
+The archive contains 495 files under `src/`, including the original Super Agent workspace. The package-level `sources.json` stays local. The extracted source tree passed the platform boundary scan. Neither CLI reported a missing source directory. The distribution limit applies to `dist/` excluding source maps.
 
-The platform schema and manifest checks ran separately against the extracted files. They rejected each negative control listed below. The local source audit passed against the full staging tree. The tighter budget control used the same artifact and the 102,400-byte cap. The CLI did not reach its route tests. Running the platform mount worker separately on each of the four paths failed `mount.handle` on all four. Schema validation alone does not establish route readiness.
+Both commands exited before producing JSON on stdout. The report records the complete status, stdout and stderr for both runs. The installed checker stops at CSS scope. The platform source run identifies two stylesheets and the distribution size failure. Both registration checks reject the shared `opengame` alias.
+
+The separate platform schema and manifest checks rejected each negative control listed below. The tighter budget control used the same artifact with a 102,400-byte cap. The CLI did not reach its route tests. Running the platform mount worker separately exposed `mount failed: Unsupported Game resource` on all four routes. Game tries to read community briefs before returning its handle. The worker imports the entry from a file URL, which the Game resource client rejects. Serving the modules and JSON over local HTTP allowed all four mounts to return an unmount function. Repeat the full lifecycle checks after integrating on-demand community data.
 
 ```json
 {
-  "package": "@opendesignai/game@0.1.0-alpha.1",
-  "archiveBytes": 12869823,
+  "package": "@opendesignai/game@0.1.0-alpha.2",
+  "archiveBytes": 17440552,
+  "sourceCount": 495,
   "installed": {
-    "integrity": "sha512-7tPdt+s5QtdumMCSMwB079tITxli7qDfvmdH4fkeiJWv7AZjhrXQ8lPy/yVpN7zkVTgxP6ctdyTf6vifDjeL8A==",
+    "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
     "check": {
       "status": 1,
       "stdout": "",
-      "stderr": "od-app: ENOENT: no such file or directory, scandir '<unpack>/package/src'\n"
+      "stderr": "od-app: CSS must be anchored to its own product root\n"
     },
     "register": {
       "status": 1,
@@ -41,15 +44,16 @@ The platform schema and manifest checks ran separately against the extracted fil
     }
   },
   "platformSource": {
+    "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
     "check": {
       "status": 1,
       "stdout": "",
-      "stderr": "od-app: ENOENT: no such file or directory, lstat '<unpack>/package/src'\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895131 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895131 gzip bytes\n"
+      "stderr": "od-app: CSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
     },
     "register": {
       "status": 1,
       "stdout": "",
-      "stderr": "od-app: identity conflict: opengame\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895131 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895131 gzip bytes\n"
+      "stderr": "od-app: identity conflict: opengame\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
     }
   },
   "diagnostics": {
@@ -67,18 +71,18 @@ The platform schema and manifest checks ran separately against the extracted fil
       "missing navigation path",
       "zero budget"
     ],
-    "localAuditSource": "pass",
+    "extractedAuditSource": "pass",
     "static": {
       "gzipBytes": 138909,
       "budget": 196608,
-      "totalGzipBytes": 12895131,
+      "totalGzipBytes": 12895119,
       "totalBudget": 2000000,
       "scope": "entry, preloads, static imports and CSS",
       "fileCount": 178,
       "errors": [
         "CSS must be anchored to its own product root in ArtifactBrowserPane.css",
         "CSS must be anchored to its own product root in GameWorkspace.css",
-        "dist budget: 12895131 gzip bytes exceeds 2000000"
+        "dist budget: 12895119 gzip bytes exceeds 2000000"
       ]
     },
     "tightenedLimit": "artifact budget: 138909 gzip bytes exceeds 102400"
@@ -89,27 +93,23 @@ The platform schema and manifest checks ran separately against the extracted fil
     "requests": [
       {
         "path": "/dist/App.js",
-        "gzipBytes": 6587
+        "gzipBytes": 6586
       },
       {
-        "path": "/dist/i18n-D0f5sFOb.js",
-        "gzipBytes": 82940
-      },
-      {
-        "path": "/dist/binding-DvMMK2c6.js",
-        "gzipBytes": 289
-      },
-      {
-        "path": "/dist/signIn-DNGgqNqo.js",
-        "gzipBytes": 1034
+        "path": "/dist/i18n-Dvlk-XqO.js",
+        "gzipBytes": 82941
       },
       {
         "path": "/dist/context-CSvE9oaP.js",
         "gzipBytes": 204
       },
       {
-        "path": "/dist/routes-DxJWbtni.js",
-        "gzipBytes": 1346
+        "path": "/dist/signIn-DNGgqNqo.js",
+        "gzipBytes": 1034
+      },
+      {
+        "path": "/dist/binding-DvMMK2c6.js",
+        "gzipBytes": 289
       },
       {
         "path": "/dist/account-plan-ToVdaRlm.js",
@@ -120,6 +120,10 @@ The platform schema and manifest checks ran separately against the extracted fil
         "gzipBytes": 3793
       },
       {
+        "path": "/dist/routes-DxJWbtni.js",
+        "gzipBytes": 1346
+      },
+      {
         "path": "/dist/App.css",
         "gzipBytes": 42546
       },
@@ -128,8 +132,8 @@ The platform schema and manifest checks ran separately against the extracted fil
         "gzipBytes": 20547
       },
       {
-        "path": "/dist/GameWorkspace-DqUZY5iM.js",
-        "gzipBytes": 8154135
+        "path": "/dist/GameWorkspace-8aemeYpD.js",
+        "gzipBytes": 8154134
       },
       {
         "path": "/dist/GameWorkspace.css",
@@ -152,7 +156,7 @@ The platform schema and manifest checks ran separately against the extracted fil
         "gzipBytes": 901
       }
     ],
-    "coldGzipBytes": 8480258
+    "coldGzipBytes": 8480257
   }
 }
 ```

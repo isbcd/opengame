@@ -3,7 +3,7 @@
   "appId": "opengame-cloud",
   "repo": "nexu-io/opengame",
   "owner": [
-    "nexu-io/opengame"
+    "heggria"
   ],
   "aliases": {
     "sourceProduct": "opengame",
@@ -16,7 +16,7 @@
     "repo": "nexu-io/opengame",
     "commit": "c7cfc740e3ef022e4346a1987ee37c52f3e07056",
     "package": "@opendesignai/game",
-    "version": "0.1.0-alpha.1",
+    "version": "0.1.0-alpha.2",
     "integrity": "sha512-5wAEOERTH+eG/BK9p1D1wWHs73R6CykfSYiOron8TMO0PggZyt1nP8Szv+h4M7Ps6L18QbfaJpMrQHtffGsfhw=="
   },
   "delivery": "bundled",
