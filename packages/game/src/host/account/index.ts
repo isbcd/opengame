@@ -28,8 +28,15 @@ export function matchesAuthReturnPath(returnTo: string) {
 
 export async function reportAuthFailure({ status, code }: Pick<AuthFailure, 'status' | 'code'>) {
   const host = getGameHost();
+  const account = gameAccount();
+  const mismatch = status === 403 && (code === 'account_mismatch' || code === 'workspace_mismatch');
+  if (mismatch && account.owner()) await account.invalidate();
+  if (!isCurrentGameHost(host)) return false;
+  const epoch = account.epoch();
   const result = await host.session.reportAuthFailure({ status, code, returnTo: currentReturnToPath() });
-  return isCurrentGameHost(host) && result.ok && result.data.handled;
+  if (!isCurrentGameHost(host) || epoch !== account.epoch()) return false;
+  if (result.ok && result.data.sessionExpired && account.owner()) await account.invalidate();
+  return result.ok && result.data.handled;
 }
 
 export function subscribeAccountChanged(listener: () => void) {

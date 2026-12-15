@@ -6,6 +6,7 @@ import { createBilling } from '../billing/summary.ts';
 
 type Problem = 'billing' | 'sign-in';
 type AccountHost = Pick<GameHost, 'session' | 'billing' | 'chrome' | 'basePath' | 'signal'> & {
+  billingEnabled?: boolean;
   onUnavailable: (problem: Problem) => void;
 };
 
@@ -27,6 +28,7 @@ export async function createGameAccount(host: AccountHost) {
   let snapshot: AccountSummary = { state: 'unavailable', consoleUrl: basePath };
   let epoch = 0;
   let revision = 0;
+  let workspaceVersion = 0;
   let lifetime = new AbortController();
   let publishSession = new AbortController();
   const listeners = new Set<() => void>();
@@ -86,7 +88,7 @@ export async function createGameAccount(host: AccountHost) {
     const previousOwner = ownerOf(previous);
     const nextOwner = ownerOf(next);
     const confirmsLogin = nextOwner && (!previousOwner || (source === 'event' && nextOwner === previousOwner));
-    if (confirmsLogin && signIn.deferConfirmation(next)) return;
+    if (confirmsLogin && signIn.deferConfirmation(next, ownerOf)) return;
     account = normalize(next);
     const switched = previousOwner !== nextOwner || previous.state !== account.state;
     if (switched) {
@@ -97,6 +99,7 @@ export async function createGameAccount(host: AccountHost) {
         if (stale) void signIn.clearIntent(stale.intent).catch(() => {
           console.warn('Could not clear expired Game sign-in intent');
         });
+        workspaceVersion++;
         lifetime.abort();
         lifetime = new AbortController();
       }
@@ -109,7 +112,7 @@ export async function createGameAccount(host: AccountHost) {
       publishSession = new AbortController();
     }
     const current = epoch;
-    const summary = forceBilling && !switched ? billing.refresh() : billing.loading();
+    const summary = (forceBilling || source === 'event') && !switched && nextOwner ? billing.refresh() : billing.loading();
     publish(switched);
     if (switched || source === 'event') notify();
     if (completed) {
@@ -193,6 +196,7 @@ export async function createGameAccount(host: AccountHost) {
     subscribeNotifications: (listener: () => void) => subscribeTo(notifications, listener),
     read: () => snapshot,
     epoch: () => epoch,
+    workspaceVersion: () => workspaceVersion,
     lifetime: () => lifetime.signal,
     publishSession: () => publishSession.signal,
     failureHandler,

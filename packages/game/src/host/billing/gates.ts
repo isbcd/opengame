@@ -32,11 +32,12 @@ function openGate(gate: MonetizationGateRequest) {
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
   const failed = account.failureHandler('billing');
-  const scope = account.lifetime();
-  void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo: currentReturnToPath() })
-    .then(() => {
-      if (!scope.aborted && gate.onRecovered) account.billing.watchRecovery(before, gateReason, gate.onRecovered);
-    }, failed);
+  const returnTo = currentReturnToPath();
+  void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo }, () => {
+    if (gate.onRecovered) account.billing.watchRecovery(before, gateReason, () => {
+      if (currentReturnToPath() === returnTo) return gate.onRecovered?.();
+    });
+  }).catch(failed);
 }
 
 export function handleMonetizationGateError(error: unknown, context?: MonetizationGateContext, options?: { openModal?: boolean }) {

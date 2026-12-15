@@ -55,7 +55,8 @@ test('mounted clients route account operations to the host and isolate late tuni
   }
   const controller = new AbortController();
   const subscribers = new Set();
-  const change = () => [...subscribers].forEach(fn => fn());
+  let generation = 0;
+  const change = () => { generation++; [...subscribers].forEach(fn => fn()); };
   const pending = [];
   const draft = Promise.withResolvers();
   const readingDraft = Promise.withResolvers();
@@ -64,6 +65,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const base = productApiPrefix('game');
   const release = ui.bindGameHost({
     signal: controller.signal,
+    storage: { generation: () => generation },
     route: { current: () => new URL('https://game.invalid/studios/game') },
     account: { subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); } },
     api: {

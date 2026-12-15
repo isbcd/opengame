@@ -60,7 +60,7 @@ export function initialKeys(area: Area, account: GameHost["account"]) {
   const scope = account.diskless() ? ":cloud:" + (owner ?? "guest") : "";
   const keys: string[] = [];
   for (const { legacy, key, area: expected } of rules) {
-    if (expected !== area || legacy.endsWith("*")) continue;
+    if (expected !== area || legacy.endsWith("*") || key === "agent.guest-send-draft") continue;
     if (key === "build-wait.v1" && account.diskless()) {
       if (owner) keys.push(legacy + ":" + owner);
     } else if (legacy === "om.game-feed.reactions.v1" && owner) {

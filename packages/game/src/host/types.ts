@@ -41,6 +41,7 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
   };
   tracking: Pick<Tracker<E>, "track" | "send" | "flush">;
   api: {
+    writes: ReturnType<typeof import("./api/writes.ts").createWriteGuard>;
     url(service: Service, path: string): URL;
     request(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
     events(url: URL, onData: (event: MessageEvent) => void, onFailure: (error: unknown) => void): Off;

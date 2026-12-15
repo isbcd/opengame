@@ -55,7 +55,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     if (host) {
       const { storage, tracking } = host;
       const results = await Promise.allSettled([
-        Promise.resolve().then(() => storage.flush()), Promise.resolve().then(() => tracking.flush()),
+        Promise.resolve().then(() => storage.flush({ retryFailed: true })), Promise.resolve().then(() => tracking.flush()),
       ]);
       for (const result of results) if (result.status === "rejected") failures.push(result.reason);
     }
@@ -88,7 +88,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const { session, billing, chrome, projects, models } = sdk;
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
-      session, billing, chrome, basePath, signal,
+      session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"),
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);
         else feedback.pending = kind;
@@ -115,6 +115,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     };
     cleanups.push(bindGameHost(host));
     workspace = await loadGameWorkspace(host, () => import("./GameWorkspace"));
+    await workspace.restoreDraft().catch(() => account.unavailable("sign-in"));
     const { GameWorkspace } = workspace;
     const missing = <MissingPage />;
     function WorkspaceRoute() {

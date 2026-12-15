@@ -12,16 +12,17 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
   if (!canPromptGameInteractionSignIn()) return false;
   const { action, gameId, gameSource, reactionValue, favoriteValue, onAuthSuccess, onAuthCancel } = options;
   const returnTo = currentReturnToPath();
+  const account = gameAccount();
+  const owner = account.owner();
   const intent: PendingIntent = {
     action, returnTo, idempotencyKey: 'game:' + crypto.randomUUID(),
     data: {
-      gameId, savedAt: Date.now(),
+      gameId, savedAt: Date.now(), ...(owner && { owner }),
       ...(gameSource && { gameSource }),
       ...(reactionValue !== undefined && { reactionValue }),
       ...(favoriteValue !== undefined && { favoriteValue }),
     },
   };
-  const account = gameAccount();
   const failed = account.failureHandler('sign-in');
   void account.login({
     mode: 'guest', hookId: 'header_signin', returnTo, intent, onAuthSuccess, onAuthCancel,
@@ -35,7 +36,8 @@ const restoring = new WeakSet<object>();
 export async function resumeGameInteraction(api: Pick<typeof gameApi, 'react' | 'favorite'>) {
   const host = getGameHost();
   const account = gameAccount();
-  if (!account.owner() || restoring.has(account)) return false;
+  const cancelled = host.route.current().searchParams.has('auth_cancelled');
+  if ((!account.owner() && !cancelled) || restoring.has(account)) return false;
   restoring.add(account);
   const lifetime = account.lifetime();
   const active = () => isCurrentGameHost(host) && !lifetime.aborted;
@@ -47,8 +49,9 @@ export async function resumeGameInteraction(api: Pick<typeof gameApi, 'react' | 
   const { gameId, gameSource, reactionValue, favoriteValue, savedAt } = intent.data;
   const cleared = await host.session.clearPendingIntent();
   const now = Date.now();
-  if (!active() || !cleared.ok || !matchesAuthReturnPath(intent.returnTo) ||
-      host.route.current().searchParams.has('auth_cancelled') ||
+  if (!active() || !cleared.ok || (intent.data.owner !== undefined && intent.data.owner !== account.owner()) ||
+      !matchesAuthReturnPath(intent.returnTo) ||
+      cancelled || host.route.current().searchParams.has('auth_cancelled') ||
       typeof savedAt !== 'number' || savedAt > now || now - savedAt > SIGN_IN_TIMEOUT_MS ||
       typeof gameId !== 'string' || !gameId ||
       (gameSource !== undefined && gameSource !== 'template' && gameSource !== 'community' && gameSource !== 'mine')) return false;

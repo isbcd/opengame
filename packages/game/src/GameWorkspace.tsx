@@ -1,7 +1,7 @@
 import { useLeaveGuard, useRouteDocumentTitle } from "@opendesignai/shell-sdk/react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore, type ComponentProps } from "react";
 import { useLocation } from "react-router";
-import { AgentTasksProvider, useOptionalAgentTasks } from "../../../studio/src/super-agent/AgentTasksContext";
+import { AgentTasksProvider, isTaskInProgress, useOptionalAgentTasks } from "../../../studio/src/super-agent/AgentTasksContext";
 import { GameBuildReadyNotice } from "../../../studio/src/super-agent/GameBuildReadyNotice";
 import { SuperAgentWorkspace } from "../../../studio/src/super-agent/SuperAgentWorkspace";
 import { clearSuperAgentCache } from "../../../studio/src/super-agent/superAgentClient";
@@ -14,10 +14,13 @@ import type { BoundGameHost } from "./host/types";
 import { workspaceLegacyProps } from "./host/chrome/workspaceLegacyProps";
 import { EditorFeedback } from "./host/editor/feedback";
 import { GameChromeProvider } from "./host/chrome/workspace";
+import { gameAccount } from "./host/account";
 import { resumeGameInteraction } from "./host/account/prompt";
 import { gamePage, updateGamePage, navigateShell } from "./host/router/routes";
 import { useI18n } from "./host/i18n";
 import manifest from "../open-design.json" with { type: "json" };
+
+export { restoreDraft } from "./host/account/draft";
 
 type Unavailable = "billing" | "sign-in";
 export interface GameFeedback {
@@ -32,6 +35,35 @@ export async function flushWorkspace(host: BoundGameHost) {
   await flushPendingRemixSaves({ workspace: true });
   await host.storage.flush({ retryFailed: true });
   await host.tracking.flush();
+}
+
+function WorkspaceGuard({ showToast }: Pick<ReturnType<typeof useToast>, "showToast">) {
+  const host = useGameHost();
+  const { signal } = host;
+  const { t } = useI18n();
+  // The SDK confirms once all leave handlers resolve. Reject on a failed
+  // flush so navigation stays blocked while the recovery notice is visible.
+  const dirty = useSyncExternalStore(host.storage.subscribeChanges, host.storage.hasChanges);
+  const { writes } = host.api;
+  const writing = useSyncExternalStore(writes.subscribe, writes.pending);
+  const running = useOptionalAgentTasks()?.conversations.some(isTaskInProgress);
+  useLeaveGuard(dirty || writing || running ? t("Saving…") : null, {
+    async onLeave() {
+      try {
+        await writes.drain();
+        await flushWorkspace(host);
+        await writes.drain();
+        signal.throwIfAborted();
+      } catch (error) {
+        if (!signal.aborted) showToast(t("Could not save. Try again."), "error", "feedback");
+        throw error;
+      }
+      // Let the shell offer its leave prompt for a turn still in progress.
+      if (running || host.storage.hasChanges()) throw new Error("Game work is still in progress");
+    },
+  });
+
+  return null;
 }
 
 function ReadReceipts({ onFailure }: { onFailure: () => void }) {
@@ -67,6 +99,10 @@ function ReadReceipts({ onFailure }: { onFailure: () => void }) {
 export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   const host = useGameHost();
   const { route, chrome, basePath, signal } = host;
+  // Keep an in-place guest handoff alive, but drop private composer and upload
+  // state synchronously when leaving an authenticated workspace.
+  const account = gameAccount();
+  const version = useSyncExternalStore(account.subscribe, account.workspaceVersion);
   const { search, pathname } = useLocation();
   const { t } = useI18n();
   const { showToast, ...viewport } = useToast();
@@ -75,21 +111,6 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   const unavailable = useCallback(() => {
     if (!signal.aborted) showToast(t("Could not open web page"), "error", "feedback");
   }, [signal, showToast, t]);
-  // The SDK confirms once all leave handlers resolve. Reject on a failed
-  // flush so navigation stays blocked while the recovery notice is visible.
-  const dirty = useSyncExternalStore(host.storage.subscribeChanges, host.storage.hasChanges);
-  useLeaveGuard(dirty ? t("Saving…") : null, {
-    async onLeave() {
-      try {
-        await flushWorkspace(host);
-        signal.throwIfAborted();
-      } catch (error) {
-        if (!signal.aborted) showToast(t("Could not save. Try again."), "error", "feedback");
-        throw error;
-      }
-    },
-  });
-
   const callbacks = useMemo(() => {
     const change = (patch: Parameters<typeof updateGamePage>[1], replace?: boolean) => {
       void route.go(updateGamePage(route.current(), patch, pathname), { replace }).catch(unavailable);
@@ -163,7 +184,8 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   const props = { active: true, ...page, ...callbacks } satisfies ComponentProps<typeof SuperAgentWorkspace>;
   return (
     <GameChromeProvider value={{ openAccountSettings: callbacks.onOpenAccountSettings, openSubscriptionSettings: callbacks.openSubscriptionSettings }}>
-      <AgentTasksProvider activeChatId={page.chatId}>
+      <AgentTasksProvider key={version} activeChatId={page.chatId}>
+        <WorkspaceGuard showToast={showToast} />
         <ReadReceipts onFailure={() => showToast(t("Could not load task history"), "error", "feedback")} />
         <EditorFeedback.Provider value={unavailableView}>
           <SuperAgentWorkspace {...props} />

@@ -251,6 +251,10 @@ export async function createGameStorage(
       signal.throwIfAborted();
       const started = generation;
       if (options?.retryFailed) {
+        // Include writes that fail while the leave or unmount flush is already waiting.
+        await Promise.all(Array.from(pending.values(), write => write.done));
+        signal.throwIfAborted();
+        if (started !== generation) throw new Error("Game storage scope expired");
         // Never queue a stale value behind a newer write to the same target.
         for (const [id, { area, target, value, cleanup }] of failures) {
           if (!pending.has(id)) queue(area, target, value, cleanup);

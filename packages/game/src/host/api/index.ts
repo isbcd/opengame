@@ -1,4 +1,5 @@
 import { shellFetch, type ShellSdk } from '@opendesignai/shell-sdk';
+import { createWriteGuard } from './writes.ts';
 import type { GameHost } from '../types.ts';
 import { apiRelativePath, apiUrl, serviceFor } from './paths.ts';
 
@@ -10,6 +11,7 @@ type ApiOptions = Pick<GameHost, 'account' | 'signal'> & {
 
 export function createGameApi({ sdk, account, signal, origin, openStream = url => new EventSource(url) }: ApiOptions): GameHost['api'] {
   signal.throwIfAborted();
+  const writes = createWriteGuard();
   const send = sdk.fetch ?? shellFetch;
   let generation = new AbortController();
   const off = account.subscribe(() => {
@@ -29,6 +31,7 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
   }
 
   return {
+    writes,
     url(service, path) {
       const target = new URL(apiUrl(path), origin);
       if (serviceFor(apiRelativePath(target.pathname)!) !== service) throw new Error('Wrong Game service');
@@ -42,14 +45,17 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
       const caller = init?.signal ?? request?.signal;
       const scope = AbortSignal.any([signal, generation.signal, ...(caller ? [caller] : [])]);
       scope.throwIfAborted();
+      const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
       let response: Response;
       if (url.origin === origin && apiRelativePath(url.pathname)) {
         const target = gateway(url);
         const mapped = request ? new Request(target, request) : target;
-        response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        const sent = send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        const guarded = !['GET', 'HEAD'].includes(method) &&
+          /^\/(?:super-agent|assets)(?:\/|$)/.test(apiRelativePath(target.pathname)!);
+        response = await (guarded ? writes.track(sent, scope) : sent);
       } else {
         // Sample media, signed assets and files within a package are reads only.
-        const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
         const mode = init?.mode ?? request?.mode;
         if ((mode === 'same-origin' && url.origin !== origin)
           || !['GET', 'HEAD'].includes(method) || !['http:', 'https:', 'blob:', 'data:'].includes(url.protocol)

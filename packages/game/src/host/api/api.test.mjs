@@ -182,3 +182,39 @@ test('named Agent events close once when their account changes', t => {
   assert.equal(closed, 1);
   assert.throws(() => api.events(new URL('https://other.invalid/api/game/games'), assert.fail, assert.fail));
 });
+
+test('leave drains uploads and chat mutations, skips polling and releases stale writes', async t => {
+  const sends = [];
+  const { api, switchAccount } = mount(t, () => {
+    const pending = Promise.withResolvers();
+    sends.push(pending);
+    return pending.promise;
+  });
+  const chats = '/cloud-api/super-agent/chats';
+  const read = api.request(chats);
+  assert.equal(api.writes.pending(), false);
+  const upload = api.request('/cloud-api/super-agent/uploads', { method: 'POST' });
+  const edit = api.request(chats + '/chat', { method: 'PATCH' });
+  let left = false;
+  const leaving = api.writes.drain().then(() => { left = true; });
+  sends[1].resolve(new Response());
+  await upload;
+  assert.ok(api.writes.pending());
+  assert.equal(left, false);
+  sends[2].resolve(new Response());
+  await Promise.all([edit, leaving]);
+  assert.equal(left, true);
+  assert.equal(api.writes.pending(), false);
+  sends[0].resolve(new Response());
+  await read;
+  const turn = api.request(chats + '/chat/turn', { method: 'POST' });
+  const failed = api.writes.drain();
+  sends[3].resolve(new Response('', { status: 403 }));
+  await assert.rejects(failed, /write failed/);
+  assert.equal((await turn).status, 403);
+  const stale = api.request(chats, { method: 'POST' });
+  switchAccount();
+  assert.equal(api.writes.pending(), false);
+  sends[4].resolve(new Response());
+  await assert.rejects(stale, { name: 'AbortError' });
+});
