@@ -28,8 +28,6 @@ type Args = Record<string, unknown>;
 
 const BUILTIN_PROP_KIT_RE = /^opengame-kits:[a-z0-9_-]+\/[a-z0-9_-]+$/;
 const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
-const PROTOTYPE_CHECKS_CATALOG_ID = 'prototype-checks:v1';
-const PROTOTYPE_RUNNER_RE = /^\/workspace\/refs\/_checks_[a-f0-9]{64}\/run\.mjs$/;
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
   'projectId',
@@ -515,44 +513,6 @@ export async function handlePilotAssetWrite(
 
   const action = String(rawArgs.action);
   const params = isPlainRecord(rawArgs.params) ? rawArgs.params : {};
-
-  // Reject conflicting operations before a different catalog or asset mutation can take precedence.
-  if (
-    rawArgs.catalogId === PROTOTYPE_CHECKS_CATALOG_ID
-    || params.catalogId === PROTOTYPE_CHECKS_CATALOG_ID
-    || (Array.isArray(params.catalogIds) && params.catalogIds.includes(PROTOTYPE_CHECKS_CATALOG_ID))
-  ) {
-    requireScopes(ctx.auth, ['assets:write', 'projects:write']);
-    assertPilotWritable(ctx.auth);
-    const extra = Object.keys(rawArgs).find(key => !['action', 'catalogId', 'requestId', 'params'].includes(key));
-    if (action !== 'acquire_catalog' || rawArgs.catalogId !== PROTOTYPE_CHECKS_CATALOG_ID || extra || Object.keys(params).length) {
-      throw new ToolInputError(
-        'Use action="acquire_catalog" with top-level catalogId="prototype-checks:v1" and no target or parameters.',
-        extra ?? (action !== 'acquire_catalog' ? 'action' : 'params'),
-        'invalid_combination',
-      );
-    }
-    const prepare = ports.pilotGames?.preparePrototypeChecks;
-    if (!prepare) {
-      throw new CloudError('SERVICE_UNAVAILABLE', 'Prototype checks are unavailable.', { status: 503, applied: false });
-    }
-    let mounted: { runner: string };
-    try {
-      mounted = await prepare(claims);
-    } catch (error) {
-      throw mapGameError(error);
-    }
-    if (typeof mounted?.runner !== 'string' || !PROTOTYPE_RUNNER_RE.test(mounted.runner)) {
-      throw new CloudError('STORAGE_ERROR', 'Unexpected prototype check mount path.', { status: 502, applied: 'unknown' });
-    }
-    return {
-      result: {
-        catalogId: PROTOTYPE_CHECKS_CATALOG_ID,
-        runner: mounted.runner,
-        instructions: `Mounted only. No checks have run. Use a separate bash call for \`node ${mounted.runner} /tmp/check.mjs [/tmp/other.py ...]\`. Do not pipe or truncate output.`,
-      },
-    };
-  }
 
   if (action === 'brand_kit_write') {
     requireScopes(ctx.auth, ['assets:write']);

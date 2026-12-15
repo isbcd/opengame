@@ -294,7 +294,6 @@ import {
   configuredPilotSkills,
   createPilotSessions,
   isEvalSkillOverrideAllowed,
-  mountPinnedSessionReference,
   mountSessionProject,
   pilotMcpUrl,
   VALID_PILOT_SKILLS_VERSION,
@@ -13680,18 +13679,15 @@ export class SuperAgentConversations {
     turnId: string,
     project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
     signal?: AbortSignal,
-    pinnedRevision?: string,
   ): Promise<PilotProjectMount> {
     const chat = await this.get(chatId);
     const input = chat.remote?.activeInput;
     const stored = await this.turns.readGrant(chatId);
-    if (!input || input.stopRequested || input.requestId !== turnId || !chat.threadId || stored?.requestId !== turnId
-      || (pinnedRevision !== undefined && (chat.state !== 'running' || input.sessionId !== chat.threadId))) {
+    if (!input || input.stopRequested || input.requestId !== turnId || !chat.threadId || stored?.requestId !== turnId) {
       throw Object.assign(new Error('The turn that asked for this project is no longer running.'), { status: 409, code: 'pilot_turn_ended' });
     }
     const client = createPilotClient(process.env, { getTicket: async () => stored.grant.token });
     if (!client) throw Object.assign(new Error('The cloud Agent is not configured.'), { status: 503, code: 'pilot_unavailable' });
-    if (pinnedRevision !== undefined) return mountPinnedSessionReference(client, chat.threadId, project, pinnedRevision, signal);
     return mountSessionProject(client, chat.threadId, project, signal);
   }
 

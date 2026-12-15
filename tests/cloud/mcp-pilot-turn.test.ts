@@ -45,8 +45,6 @@ const RETIRED_MOTION_NAMES = [
 const SECRET = '0'.repeat(32);
 const GAME_ID = 'game-1';
 const project = { studio: 'game', projectId: GAME_ID };
-const prototypeChecks = { action: 'acquire_catalog', catalogId: 'prototype-checks:v1' };
-const prototypeRunner = `/workspace/refs/_checks_${'a'.repeat(64)}/run.mjs`;
 
 function makeConfig(): AppConfig {
   return parseConfig({
@@ -100,7 +98,6 @@ function amrWorkspace(effectiveWriteAccess: AmrWorkspaceSnapshot['effectiveWrite
 function setup(options: {
   active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; role?: WorkspaceRole;
   omitGetDesign?: boolean;
-  preparePrototypeChecks?: (claims: PilotTurnClaims) => Promise<{ runner: string }>;
   /** AMR's live answer for the person's workspace; without it the turn uses the local membership only. */
   amr?: () => Promise<AmrIdentityLookupResult>;
 } = {}) {
@@ -347,7 +344,6 @@ function setup(options: {
           };
         },
       }),
-      ...(options.preparePrototypeChecks ? { preparePrototypeChecks: options.preparePrototypeChecks } : {}),
       async applyDesignSystem(c, call) {
         applyDesignSystemCalls.push({ claims: c, call });
         if (options.bridgeError) throw options.bridgeError;
@@ -397,7 +393,6 @@ async function rpc(
 type ToolResult = {
   result: {
     isError?: boolean;
-    content: unknown;
     structuredContent: Record<string, unknown> & {
       error?: { code: string; status: number; applied?: unknown; details?: Record<string, unknown> };
     };
@@ -1374,84 +1369,6 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(viewerDesignSystem.result.structuredContent.error?.status, 403);
     assert.equal(viewer.applyDesignSystemCalls.length, 0);
     assert.equal(SAMPLE_VERSION_ID.length, 36);
-  });
-
-  it('mounts prototype checks for the authenticated turn without executing or claiming verification', async () => {
-    const calls: PilotTurnClaims[] = [];
-    const { app, token, claims, bridgeCalls, assetCalls } = setup({
-      preparePrototypeChecks: async c => { calls.push(c); return { runner: prototypeRunner }; },
-    });
-    for (const args of [prototypeChecks, { ...prototypeChecks, requestId: 'req-1', params: {} }]) {
-      const { result } = await callTool(app, token, 'opendesign_asset_write', args, null);
-      assert.equal(result.isError, undefined);
-      const { catalogId, runner, instructions } = result.structuredContent;
-      assert.equal(catalogId, prototypeChecks.catalogId);
-      assert.equal(runner, prototypeRunner);
-      assert.match(String(instructions), /Mounted only\. No checks have run/);
-      assert.ok(String(instructions).includes(`node ${prototypeRunner} /tmp/check.mjs`));
-      assert.match(String(instructions), /Do not pipe or truncate/);
-      assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
-    }
-    assert.deepEqual(calls, [claims, claims]);
-    assert.deepEqual([...bridgeCalls, ...assetCalls], []);
-  });
-
-  it('rejects prototype check target overrides, mixed operations and arbitrary commands before any mutation', async () => {
-    let calls = 0;
-    const { app, token, bridgeCalls, assetCalls, applyDesignSystemCalls } = setup({
-      preparePrototypeChecks: async () => { calls++; return { runner: prototypeRunner }; },
-    });
-    for (const patch of [
-      { catalogId: 'prototype-checks:v2' }, { projectId: GAME_ID }, { assetId: 'asset-1' },
-      { action: 'update', assetId: 'asset-1', name: 'New' },
-      { params: { projectId: GAME_ID } }, { params: { path: '/tmp/other.mjs' } },
-      { params: { command: 'node /tmp/check.mjs' } }, { params: { catalogIds: ['game-kit:one-hand-input'] } },
-      { params: { catalogId: 'design-system:stripe' } },
-      { catalogId: 'design-system:stripe', params: { catalogId: prototypeChecks.catalogId, projectId: 'design-1' } },
-      { catalogId: 'design-system:stripe', params: { catalogIds: [prototypeChecks.catalogId], projectId: 'design-1' } },
-    ]) {
-      const { result } = await callTool(app, token, 'opendesign_asset_write', { ...prototypeChecks, ...patch });
-      assert.equal(result.structuredContent.error?.status, 400, JSON.stringify(patch));
-      assert.equal(result.structuredContent.error?.applied, false);
-    }
-    assert.equal(calls, 0);
-    assert.deepEqual([...bridgeCalls, ...assetCalls, ...applyDesignSystemCalls], []);
-  });
-
-  it('limits prototype check mounts to writable Pilot turns with both project and asset write scopes', async () => {
-    let calls = 0;
-    const { dispatcher, claims } = setup({
-      preparePrototypeChecks: async () => { calls++; return { runner: prototypeRunner }; },
-    });
-    const auth: AuthContext = {
-      workspaceId: claims.workspaceId, userId: claims.userId, role: 'editor', authMode: 'oidc',
-      authMethod: 'pilot_turn', pilotTurn: claims, scopes: ['mcp:tools', 'projects:write', 'assets:write'],
-    };
-    for (const patch of [
-      { role: 'viewer' }, { effectiveWriteAccess: 'read_only' }, { scopes: ['projects:write', 'assets:write'] },
-      { scopes: ['mcp:tools', 'assets:write'] }, { scopes: ['mcp:tools', 'projects:write'] }, { authMethod: 'pat' },
-    ] satisfies Partial<AuthContext>[]) {
-      const result = await dispatcher.dispatch('opendesign_asset_write', prototypeChecks, {
-        supportsMcpAppsUi: false, auth: { ...auth, ...patch },
-      });
-      assert.equal(result.isError, true);
-      assert.partialDeepStrictEqual(result.structuredContent, { error: { status: patch.authMethod === 'pat' ? 404 : 403 } });
-    }
-    assert.equal(calls, 0);
-  });
-
-  it('reports prototype mount failures and never embeds an unexpected path in shell instructions', async () => {
-    for (const [preparePrototypeChecks, status] of [
-      [undefined, 503],
-      [async () => { throw Object.assign(new Error('Mount denied.'), { status: 403 }); }, 403],
-      [async () => ({ runner: prototypeRunner + ' && echo unsafe' }), 502],
-    ] as const) {
-      const { app, token } = setup({ preparePrototypeChecks });
-      const { result } = await callTool(app, token, 'opendesign_asset_write', prototypeChecks, null);
-      assert.equal(result.isError, true);
-      assert.equal(result.structuredContent.error?.status, status);
-      assert.doesNotMatch(JSON.stringify(result), /unsafe|Mounted only/);
-    }
   });
 
   it('supports game project_read list/versions and cloud_web read-only publish status while blocking direct public link writes', async () => {

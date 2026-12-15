@@ -32,7 +32,6 @@ import type {
   SessionConfig,
   SessionMountSnapshot,
   SessionSkillPackageConfig,
-  SessionStatus,
 } from '@powerformer-internal/pilot-sdk';
 import { MCP_HTTP_PATH } from '../../../shared/mcp-http.ts';
 import { runtimeEnv, type RuntimeEnv } from '../../../shared/runtime-env.ts';
@@ -48,7 +47,6 @@ import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
-import { gameShelf } from '../shelf/client.ts';
 
 /** Creating or replacing a session, including one retry after a request conflict, gives up after this long. */
 export const PILOT_SESSION_DEADLINE_MS = 30_000;
@@ -71,11 +69,6 @@ export type PilotSessionGame = { gameId: string; shelfProjectId?: string };
  * when the conversation has no game to copy attachments into (OPEND-6562). Project IDs never start with `_`.
  */
 export const ATTACHMENTS_MOUNT = '_attachments';
-
-/** Reserved Shelf scope for a packaged runner, never a conversation project. */
-export const PROTOTYPE_CHECKS_SCOPE = 'og/prototype-checks/';
-// Pilot allows eight mounts. Leave space for user projects and the first attachment, which is added after session setup.
-const PILOT_MOUNT_LIMIT = 8;
 
 /** OpenDesign's generalized System Prompt + Skills package in Prism, pinned to one version per environment. */
 export type PilotSkills = SessionSkillPackageConfig;
@@ -147,8 +140,7 @@ export type PilotSession = {
 };
 
 /** The Pilot SDK client calls used for a cloud turn. */
-export type PilotSessionsClient = Pick<PilotClient, 'createSession' | 'getSession' | 'mountProject' | 'sendInput' | 'cancel' | 'updateSettings' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>
-  & Partial<Pick<PilotClient, 'unmountProject'>>;
+export type PilotSessionsClient = Pick<PilotClient, 'createSession' | 'getSession' | 'mountProject' | 'sendInput' | 'cancel' | 'updateSettings' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>;
 
 /** Session management as used by the turn runner (OPEND-5966). */
 export interface PilotSessions {
@@ -301,7 +293,7 @@ function matchesLegacyProjectBinding(
 }
 
 /**
- * Checks that Pilot mounted each expected project where the contract says, and returns the verified session.
+ * Checks that Pilot mounted each expected project where the contract says, and returns every mount Pilot reports.
  * Pilot is asked only when a project is expected or `always` is set.
  */
 async function verifyMounts(
@@ -310,8 +302,8 @@ async function verifyMounts(
   expected: readonly SuperAgentPilotMount[],
   signal: AbortSignal,
   always = false,
-): Promise<SessionStatus | undefined> {
-  if (!expected.length && !always) return;
+): Promise<SessionMountSnapshot[]> {
+  if (!expected.length && !always) return [];
   const status = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
   if (status.sessionId !== sessionId) {
     throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
@@ -321,10 +313,10 @@ async function verifyMounts(
     if (!expected.every(mount => reportsMount(status.mounts, mount))) {
       throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
     }
-    return status;
+    return status.mounts;
   }
   if (expected.length === 0 || matchesLegacyProjectBinding(legacyStatus, expected)) {
-    return;
+    return [];
   }
   throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
 }
@@ -344,114 +336,6 @@ async function sessionGone(client: PilotSessionsClient, sessionId: string, signa
  * Shelf ID (OPEND-6489).
  */
 export type { PilotProjectMount, PilotProjectMountInput };
-
-/** Pilot can report either version field. If both are present they must name the same positive safe integer. */
-function pinnedRevision({ revision, mountedRevision }: Pick<SessionMountSnapshot, 'revision' | 'mountedRevision'>): string | undefined {
-  const value = mountedRevision === undefined ? Number(revision) : mountedRevision;
-  if (!Number.isSafeInteger(value) || value <= 0) return;
-  const canonical = String(value);
-  return revision === undefined || revision === canonical ? canonical : undefined;
-}
-
-/** Pilot reports both a public directory and the underlying mount. Reject conflicting or unpinned references. */
-export function verifyPinnedReference(
-  mount: Partial<SessionMountSnapshot>,
-  project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
-  revision: string,
-): PilotProjectMount {
-  const path = projectMountPath(project.projectId, 'ro');
-  if (
-    !project.shelfProjectId || project.access !== 'ro' || mount?.name !== project.projectId
-    || mount.shelfProjectId !== project.shelfProjectId || mount.namespace !== undefined
-    || mount.path !== path || (mount.mountPath !== undefined && mount.mountPath !== path.slice(0, -1))
-    || mount.access !== 'ro' || mount.writable !== false || (mount.mode !== undefined && mount.mode !== 'ro')
-    || !revision || pinnedRevision(mount) !== revision
-  ) {
-    throw new PilotSessionError('project_binding_unverified', 'Pilot could not confirm the pinned read-only reference.');
-  }
-  return { name: project.projectId, shelfProjectId: project.shelfProjectId, path, access: 'ro', writable: false, revision };
-}
-
-function matchingReferences(mounts: SessionMountSnapshot[], name: string, shelfProjectId: string) {
-  const path = projectMountPath(name, 'ro');
-  return mounts.filter(item => item.name === name || item.path === path
-    || item.mountPath === path.slice(0, -1) || item.shelfProjectId === shelfProjectId);
-}
-
-/** Reclaim a helper slot only between inputs. Keep it for reuse while the session has spare capacity. */
-async function releaseCheckRunner(
-  client: PilotSessionsClient,
-  chat: SuperAgentChat,
-  session: SessionStatus,
-  projects: readonly ChatProjectRecord[],
-  deadline: AbortSignal,
-) {
-  const settled = (status: SessionStatus) => status.sessionId === session.sessionId && chat.threadId === status.sessionId
-    && !chat.remote?.activeInput && status.queuedInput === false && (status.state === 'idle' || status.state === 'failed');
-  if (!client.unmountProject || !settled(session)) return;
-  // Bound optional work independently of the deadline for mounting user projects.
-  const signal = AbortSignal.any([deadline, AbortSignal.timeout(2_000)]);
-  for (const mount of session.mounts) {
-    if (signal.aborted) return;
-    const digest = /^_checks_([a-f0-9]{64})$/.exec(mount.name)?.[1];
-    if (!digest || !mount.shelfProjectId) continue;
-    const revision = pinnedRevision(mount);
-    if (!revision) continue;
-    const bound = (item: { projectId: string; shelfProjectId?: string }) =>
-      item.projectId === mount.name || item.shelfProjectId === mount.shelfProjectId;
-    if (projects.some(bound) || chat.remote?.session?.mounts?.some(bound)
-      || matchingReferences(session.mounts, mount.name, mount.shelfProjectId).length !== 1) continue;
-    const project = { projectId: mount.name, shelfProjectId: mount.shelfProjectId, access: 'ro' as const };
-    verifyPinnedReference(mount, project, revision);
-    const scope = PROTOTYPE_CHECKS_SCOPE + digest;
-    const stored = await Promise.race([
-      gameShelf()?.getProjectByScope({ scope }),
-      new Promise<null>(resolve => signal.addEventListener('abort', () => resolve(null), { once: true })),
-    ]);
-    if (stored?.scopePath !== scope || stored.projectId !== project.shelfProjectId || stored.revision !== revision) continue;
-    // Pilot DELETE addresses a path, not a revision. Recheck the binding and the idle session under the turn lease.
-    const latest = await observePilotRequest('get_session', () => client.getSession(session.sessionId, signal));
-    if (!settled(latest) || signal.aborted || chat.remote?.session?.mounts?.some(bound)) return;
-    const matches = matchingReferences(latest.mounts, mount.name, mount.shelfProjectId);
-    if (matches.length !== 1) continue;
-    verifyPinnedReference(matches[0], project, revision);
-    await client.unmountProject(session.sessionId, { name: mount.name, access: 'ro', commitBeforeUnmount: false }, signal);
-  }
-}
-
-/** Reuse a fixed helper only at its exact revision. Never remount over another project or use the last of eight slots. */
-export async function mountPinnedSessionReference(
-  client: Pick<PilotClient, 'getSession' | 'mountProject'>,
-  sessionId: string,
-  project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
-  revision: string,
-  signal?: AbortSignal,
-): Promise<PilotProjectMount> {
-  const { projectId: name, shelfProjectId, access } = project;
-  const unavailable = () => new PilotSessionError('project_binding_unverified', 'The read-only check runner cannot be mounted in this session.');
-  if (!shelfProjectId || access !== 'ro' || !pinnedRevision({ revision })) throw unavailable();
-  const existing = async () => {
-    const session = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
-    if (session.sessionId !== sessionId || !Array.isArray(session.mounts)
-      || (session.state !== 'running' && session.state !== 'waiting')) throw unavailable();
-    const matches = matchingReferences(session.mounts, name, shelfProjectId);
-    if (matches.length === 1) return verifyPinnedReference(matches[0], project, revision);
-    if (matches.length || session.mounts.length >= PILOT_MOUNT_LIMIT - 1) throw unavailable();
-  };
-  const current = await existing();
-  if (current) return current;
-  try {
-    const mounted = await observePilotRequest('mount_project', () =>
-      client.mountProject(sessionId, { name, shelfProjectId, access, revision }, signal));
-    return verifyPinnedReference(mounted, project, revision);
-  } catch (error) {
-    // Another replica can win the same mount between the GET and POST. Recheck once without forcing a replacement.
-    if (errorCode(error) !== 'mount_conflict') throw error;
-    const concurrent = await existing();
-    if (!concurrent) throw unavailable();
-    return concurrent;
-  }
-}
 
 /**
  * Mounts one of the conversation's projects into its running Pilot session and checks Pilot mounted it where the
@@ -810,15 +694,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
             return mount && !current.mounts!.some(item => sameMount(item, mount)) ? [{ project: mount, mount }] : [];
           });
           if (outputs && !current.mounts.some(item => sameMount(item, outputs))) added.push({ project: outputs, mount: outputs });
-          const status = await verifyMounts(client, sessionId, current.mounts, deadline, added.length > 0);
-          const reported = status?.mounts ?? [];
-          if (status && reported.some(item => item.name?.startsWith('_checks_'))
-            && reported.length + added.filter(({ mount }) => !reportsMount(reported, mount)).length >= PILOT_MOUNT_LIMIT - 1) {
-            await releaseCheckRunner(client, chat, status, projects, deadline).catch(() => {
-              // Failed cleanup must not discard the conversation or trigger a forced unmount.
-              log('Could not release the prototype runner.', { sessionId });
-            });
-          }
+          const reported = await verifyMounts(client, sessionId, current.mounts, deadline, added.length > 0);
           // Projects the conversation took on since the session started are mounted into the running session. A game
           // the Agent created during a turn was mounted then, by another process: record it instead of mounting it again.
           for (const { project, mount } of added) {
