@@ -384,3 +384,22 @@ it('orders only configured providers as on hosted login and preserves Google hos
     assign.mockRestore();
   }
 });
+
+it('keeps the static collage and usable form if the showcase decode times out', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('960px'), addEventListener() {}, removeEventListener() {},
+  }));
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise(() => {}));
+  try {
+    await render();
+    expect(host.querySelector('.om-auth-stage')).toBeTruthy();
+    expect(host.querySelector('.om-auth-art img')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15001); });
+    expect(host.querySelector('.om-auth-stage')).toBeNull();
+    expect(host.querySelectorAll('.om-auth-art img')).toHaveLength(9);
+    expect(host.querySelector('input[type="email"]')).toBeTruthy();
+  } finally {
+    decode.mockRestore();
+  }
+});

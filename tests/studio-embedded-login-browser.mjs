@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import path from 'node:path';
 import test from 'node:test';
+import { showcaseImages } from '../studio/src/motion/signInShowcaseImages.ts';
 import { chromium } from 'playwright';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/api.ts';
@@ -54,6 +55,11 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       ['turnstile-register', '/explore', 'dark', { width: 1366, height: 960 }],
     ]) {
       const context = await browser.newContext({ viewport, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' });
+      const slow = method === 'password';
+      const saveData = method === 'apple';
+      const requests = [];
+      const firstPage = Promise.withResolvers();
+      const nextPage = Promise.withResolvers();
       const protectedEmail = method === 'turnstile-password' || method === 'turnstile-register';
       const registration = method === 'register' || method === 'turnstile-register';
       const seenChallenges = new Set();
@@ -144,6 +150,18 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         origin = 'http://127.0.0.1:' + product.address().port;
         idp = 'http://127.0.0.1:' + identity.address().port;
         await context.route('**/*', route => [origin, idp].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+        if (saveData) await context.addInitScript(() => {
+          Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
+        });
+        await context.route('https://releases.open-design.ai/open-game/media/sha256/*', async route => {
+          const url = route.request().url();
+          requests.push(url);
+          if (!slow || url.endsWith('.mp4')) return route.fulfill({ status: 404 });
+          // Hold each page independently to simulate a connection slower than the carousel.
+          if (showcaseImages.games.some(image => image.url === url)) await firstPage.promise;
+          else await nextPage.promise;
+          await route.fulfill({ path: new URL('editor-assets/epm-card-media.webp', build).pathname, contentType: 'image/webp' });
+        });
         if (protectedEmail) {
           // Completely synthetic provider script; no real Turnstile traffic or token.
           await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => route.fulfill({
@@ -213,18 +231,60 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const closeBox = await closeButton.boundingBox();
         assert.ok(closeBox && Math.abs(closeBox.x + closeBox.width - (geometry.x + geometry.width / (wide ? 2 : 1))) < 32 && closeBox.y <= geometry.y + 40, 'close button sits in the top-right corner of the form pane');
         assert.equal(await closeButton.evaluate(node => getComputedStyle(node).transitionDuration), '0s', 'close feedback respects reduced motion');
+        if (!wide || saveData) assert.equal(requests.length, 0, 'no showcase requests on narrow or data-saving connections');
         if (wide) {
           await showcase.getByRole('heading', { name: 'Sign in to build games' }).waitFor();
-          assert.equal(await showcase.locator('button[aria-pressed]').count(), 0, 'OpenGame showcase is a static single-screen collage without carousel controls');
+          if (!slow && !saveData) {
+            await showcase.locator('.om-auth-stage').waitFor({ state: 'detached' });
+            assert.ok(requests.length > 0, '404s exercise the fallback');
+          }
+          assert.equal(await showcase.locator('button[aria-pressed]').count(), 0, 'fallback has no carousel controls');
           const art = await showcase.boundingBox();
           const formBox = await modal.locator('.om-embedded-auth-form-pane').boundingBox();
           assert.ok(art.width > 400 && art.height > 500, 'showcase reserves a full-height pane');
           assert.ok(art && formBox && art.x === formBox.x + formBox.width, 'showcase directly follows the form on the right');
           await page.waitForFunction(() => {
-            const imgs = [...document.querySelectorAll('.om-embedded-auth-showcase img')];
+            const imgs = [...document.querySelectorAll('.om-auth-art img')];
             return imgs.length === 9 && imgs.every(img => img.complete && img.naturalWidth > 0);
           });
           assert.ok(await showcase.locator('video').evaluateAll(videos => videos.length === 0), 'showcase uses still posters in reduced motion');
+          if (slow) {
+            await showcase.evaluate(pane => {
+              window.__incompleteFrames = 0;
+              const sample = () => {
+                if (!pane.isConnected) return;
+                const art = pane.querySelector('.om-auth-slide[data-active="true"]') ?? pane.querySelector('.om-auth-art');
+                const images = [...art.querySelectorAll('img')];
+                if (!images.length || images.some(img => !img.complete || !img.naturalWidth)) window.__incompleteFrames++;
+                window.__frame = requestAnimationFrame(sample);
+              };
+              sample();
+            });
+            firstPage.resolve();
+            await showcase.locator('[data-slide="games"]').waitFor();
+            assert.ok(requests.every(url => url.endsWith('.webp')), 'lookahead never requests video');
+            const creative = showcase.getByRole('button', { name: 'create it all' });
+            await creative.focus();
+            await creative.press('Enter');
+            await page.waitForTimeout(150);
+            assert.equal(await showcase.locator('[data-slide]').getAttribute('data-slide'), 'games');
+            nextPage.resolve();
+            await showcase.locator('[data-slide="creative"]').waitFor();
+            assert.equal(await showcase.locator('video').count(), 0, 'reduced motion keeps posters');
+            await page.emulateMedia({ reducedMotion: 'no-preference' });
+            await showcase.locator('video[src]').first().waitFor({ state: 'attached' });
+            assert.ok(await showcase.locator('video[src]').evaluateAll(items => items.length === 3 &&
+              items.every(video => video.muted && video.playsInline && video.loop)));
+            await creative.evaluate(node => node.blur());
+            await showcase.locator('[data-slide="models"]').waitFor({ timeout: 10000 });
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await showcase.locator('video').first().waitFor({ state: 'detached' });
+            assert.equal(await page.evaluate(() => {
+              cancelAnimationFrame(window.__frame);
+              return window.__incompleteFrames;
+            }), 0, 'no frame displays a partial image set');
+            assert.deepEqual(await showcase.boundingBox(), art, 'decoding never resizes the pane');
+          }
         }
         const overflow = await modal.evaluate(node => {
           const pane = node.querySelector('.om-embedded-auth-form-pane');

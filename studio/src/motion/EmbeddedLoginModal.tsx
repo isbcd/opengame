@@ -8,6 +8,7 @@ import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from 
 import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
 import { SignInShowcase } from './SignInShowcase';
+import { showcaseQuery } from './signInShowcaseLoader';
 import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
@@ -32,8 +33,6 @@ async function request<T>(action: string, body: object = {}, attemptId?: string)
   if (!response.ok || !data) throw { code: data?.code ?? 'AUTH_UNAVAILABLE', status: response.status, retryAfterSeconds: data?.retryAfterSeconds };
   return data as T;
 }
-
-const showcaseQuery = '(min-width: 960px)';
 
 const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string | null) => challengeId
   ? fetch(`/auth/one-tap/${action}`, { method: 'POST', credentials: 'same-origin', headers: { 'x-one-tap-challenge': challengeId }, keepalive: true, signal: AbortSignal.timeout(3000) }).catch(() => undefined)

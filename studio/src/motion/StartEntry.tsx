@@ -13,6 +13,9 @@ import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
+import { prefetchShowcase } from './signInShowcaseLoader';
 import styles from './StartEntry.module.css';
 
 /**
@@ -45,6 +48,16 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
   // Unknown until the observer reports, so a clipped entry never flashes or counts its popover on mount.
   const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === 'undefined');
   const authorizing = account.state === 'authorizing';
+  const warm = !authorizing && isEmbeddedAuthEnabled() && !isDesktopApp() ? prefetchShowcase : undefined;
+  useEffect(() => {
+    if (!warm || !onScreen) return;
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(warm);
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(id);
+  }, [warm, onScreen]);
   const syncing = authorizing && account.syncing;
   const activationUrl = authorizing && !syncing ? account.authorizationUrl : undefined;
   const [, setOwned] = useState(ownedEntryId);
@@ -171,7 +184,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       <Popover.Root modal={false} open={showWaitingHint}>
         <Popover.Trigger
           render={
-            <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
+            <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
+              variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
             </Button>
