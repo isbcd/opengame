@@ -53,6 +53,24 @@ test('pagehide stops silent work only for the live owner and reattaches after re
   assert.equal(stops, 2);
 });
 
+test('locale JSON uses the product gateway when mounted and the backend path when hosted', async () => {
+  const path = '/games/locales/' + 'a'.repeat(64) + '.json';
+  const origin = 'https://game.invalid';
+  for (const standalone of [false, true]) {
+    const signal = new AbortController().signal;
+    const account = { subscribe: () => () => {} };
+    const sdk = { async fetch(url, init) {
+      assert.equal(String(url), origin + (standalone ? '/cloud-api' : base) + path);
+      assert.equal(init.mode, 'same-origin');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      return new Response('{}');
+    } };
+    const api = createGameApi({ sdk, signal, account, origin, standalone });
+    await api.request('/cloud-api' + path, { credentials: 'omit', redirect: 'error' });
+  }
+});
+
 test('routes registered groups once and rejects account, project and unregistered APIs', async t => {
   const requests = [];
   const { api } = mount(t, async url => {

@@ -20,6 +20,7 @@ node_modules
 
 # Generated build outputs (produced in the deps-build stage)
 studio/build
+packages/game/locale-assets
 mcp-ui/template-recommendations/build
 web/inline-video.html
 tracking/dist
