@@ -84,6 +84,13 @@ describe('pinned Pilot references', () => {
     } }]);
   });
 
+  it('accepts either Pilot revision field when mounting or reusing a pinned reference', async () => {
+    for (const response of [{ ...exact, revision: undefined }, { ...exact, mountedRevision: undefined }]) {
+      assert.equal((await prepare(check([], () => response))).revision, '1');
+      assert.equal((await prepare(check([response]))).revision, '1');
+    }
+  });
+
   it('leaves the last slot available and refuses a different session, duplicate bindings or an unknown revision', async () => {
     for (const pilot of [
       check(Array.from({ length: 7 }, () => ({}))), check([], undefined, 's2'),
@@ -106,7 +113,9 @@ describe('pinned Pilot references', () => {
       { path: '/workspace/projects/_checks_a/' }, { mountPath: '/workspace/projects/_checks_a' },
       { name: '_outputs' }, { namespace: 'other' }, { shelfProjectId: 'shelf-other' },
       { writable: true }, { access: 'rw' }, { mode: 'rw' }, { revision: '2' }, { mountedRevision: 2 },
-      { revision: undefined, mountedRevision: undefined },
+      { revision: undefined, mountedRevision: undefined }, { revision: '01' }, { revision: '1e0' },
+      { revision: undefined, mountedRevision: 0 }, { revision: undefined, mountedRevision: 1.5 },
+      { revision: undefined, mountedRevision: Number.MAX_SAFE_INTEGER + 1 },
     ]) {
       const mismatched = { ...exact, ...wrong };
       const pilot = check([mismatched]);
@@ -135,7 +144,7 @@ describe('Pilot session reuse after prototype checks', () => {
   const name = '_checks_' + digest;
   const scopePath = 'og/prototype-checks/' + digest;
   const reference = { name, shelfProjectId: 'shelf-helper', access: 'ro' as const, revision: '1' };
-  function snapshot(input: PilotProjectMountInput) {
+  function snapshot(input: PilotProjectMountInput & { mountedRevision?: number }) {
     const path = projectMountPath(input.name, input.access);
     return { ...input, path, mountPath: path.slice(0, -1), mode: input.access, writable: input.access === 'rw' };
   }
@@ -187,6 +196,28 @@ describe('Pilot session reuse after prototype checks', () => {
       assert.equal(session.fresh, false);
       assert.deepEqual(deleted, [{ id: 's1', name, access: 'ro', commitBeforeUnmount: false }]);
       assert.deepEqual(mounts.map(item => item.name).sort(), ['_attachments', 'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'seventh']);
+    }
+  });
+
+  it('reclaims a numeric-only pinned runner and rejects ambiguous or unsafe versions before cleanup', async t => {
+    let lookups = 0;
+    setGameShelfForTesting({ async getProjectByScope() {
+      lookups++;
+      return { scopePath, projectId: reference.shelfProjectId, revision: '1' };
+    } } as unknown as ShelfClient);
+    t.after(() => setGameShelfForTesting(undefined));
+    for (const [version, expected] of [
+      [{ mountedRevision: 1 }, 1], [{ revision: '1' }, 1], [{ revision: '1', mountedRevision: 1 }, 1],
+      [{ revision: '1', mountedRevision: 2 }, 0], [{ revision: '01', mountedRevision: 1 }, 0],
+      [{ revision: '9007199254740992' }, 0], [{ mountedRevision: Number.MAX_SAFE_INTEGER + 1 }, 0],
+      [{ mountedRevision: 0 }, 0], [{ mountedRevision: 1.5 }, 0], [{}, 0],
+    ] as const) {
+      const { sessions, turn, mounts, deleted } = await setup();
+      mounts.push(snapshot({ ...reference, revision: undefined, ...version }));
+      const before = lookups;
+      await sessions.ensureSession(turn);
+      assert.equal(deleted.length, expected, JSON.stringify(version));
+      assert.equal(lookups - before, expected, JSON.stringify(version));
     }
   });
 

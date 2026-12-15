@@ -345,6 +345,14 @@ async function sessionGone(client: PilotSessionsClient, sessionId: string, signa
  */
 export type { PilotProjectMount, PilotProjectMountInput };
 
+/** Pilot can report either version field. If both are present they must name the same positive safe integer. */
+function pinnedRevision({ revision, mountedRevision }: Pick<SessionMountSnapshot, 'revision' | 'mountedRevision'>): string | undefined {
+  const value = mountedRevision === undefined ? Number(revision) : mountedRevision;
+  if (!Number.isSafeInteger(value) || value <= 0) return;
+  const canonical = String(value);
+  return revision === undefined || revision === canonical ? canonical : undefined;
+}
+
 /** Pilot reports both a public directory and the underlying mount. Reject conflicting or unpinned references. */
 export function verifyPinnedReference(
   mount: Partial<SessionMountSnapshot>,
@@ -357,8 +365,7 @@ export function verifyPinnedReference(
     || mount.shelfProjectId !== project.shelfProjectId || mount.namespace !== undefined
     || mount.path !== path || (mount.mountPath !== undefined && mount.mountPath !== path.slice(0, -1))
     || mount.access !== 'ro' || mount.writable !== false || (mount.mode !== undefined && mount.mode !== 'ro')
-    || (mount.revision ?? String(mount.mountedRevision)) !== revision
-    || (mount.mountedRevision !== undefined && mount.mountedRevision !== Number(revision))
+    || !revision || pinnedRevision(mount) !== revision
   ) {
     throw new PilotSessionError('project_binding_unverified', 'Pilot could not confirm the pinned read-only reference.');
   }
@@ -387,25 +394,27 @@ async function releaseCheckRunner(
   for (const mount of session.mounts) {
     if (signal.aborted) return;
     const digest = /^_checks_([a-f0-9]{64})$/.exec(mount.name)?.[1];
-    if (!digest || !mount.shelfProjectId || !mount.revision || !/^[1-9]\d*$/.test(mount.revision)) continue;
+    if (!digest || !mount.shelfProjectId) continue;
+    const revision = pinnedRevision(mount);
+    if (!revision) continue;
     const bound = (item: { projectId: string; shelfProjectId?: string }) =>
       item.projectId === mount.name || item.shelfProjectId === mount.shelfProjectId;
     if (projects.some(bound) || chat.remote?.session?.mounts?.some(bound)
       || matchingReferences(session.mounts, mount.name, mount.shelfProjectId).length !== 1) continue;
     const project = { projectId: mount.name, shelfProjectId: mount.shelfProjectId, access: 'ro' as const };
-    verifyPinnedReference(mount, project, mount.revision);
+    verifyPinnedReference(mount, project, revision);
     const scope = PROTOTYPE_CHECKS_SCOPE + digest;
     const stored = await Promise.race([
       gameShelf()?.getProjectByScope({ scope }),
       new Promise<null>(resolve => signal.addEventListener('abort', () => resolve(null), { once: true })),
     ]);
-    if (stored?.scopePath !== scope || stored.projectId !== project.shelfProjectId || stored.revision !== mount.revision) continue;
+    if (stored?.scopePath !== scope || stored.projectId !== project.shelfProjectId || stored.revision !== revision) continue;
     // Pilot DELETE addresses a path, not a revision. Recheck the binding and the idle session under the turn lease.
     const latest = await observePilotRequest('get_session', () => client.getSession(session.sessionId, signal));
     if (!settled(latest) || signal.aborted || chat.remote?.session?.mounts?.some(bound)) return;
     const matches = matchingReferences(latest.mounts, mount.name, mount.shelfProjectId);
     if (matches.length !== 1) continue;
-    verifyPinnedReference(matches[0], project, mount.revision);
+    verifyPinnedReference(matches[0], project, revision);
     await client.unmountProject(session.sessionId, { name: mount.name, access: 'ro', commitBeforeUnmount: false }, signal);
   }
 }
@@ -420,7 +429,7 @@ export async function mountPinnedSessionReference(
 ): Promise<PilotProjectMount> {
   const { projectId: name, shelfProjectId, access } = project;
   const unavailable = () => new PilotSessionError('project_binding_unverified', 'The read-only check runner cannot be mounted in this session.');
-  if (!shelfProjectId || access !== 'ro' || !/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))) throw unavailable();
+  if (!shelfProjectId || access !== 'ro' || !pinnedRevision({ revision })) throw unavailable();
   const existing = async () => {
     const session = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
     if (session.sessionId !== sessionId || !Array.isArray(session.mounts)
