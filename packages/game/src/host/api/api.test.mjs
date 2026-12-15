@@ -100,12 +100,12 @@ test('retains request payloads, caller cancellation, HTTP failures and the mount
     return new Response('conflict', { status: 409 });
   });
   const captured = getGameFetch();
-  const file = new Blob(['abc']);
-  const response = await gameFetch('/cloud-api/super-agent/uploads', {
-    method: 'POST', keepalive: true, headers: { 'X-File-Name': 'a' }, body: file,
+  const body = JSON.stringify({});
+  const response = await gameFetch('/cloud-api/super-agent/chats/one/stop', {
+    method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body,
   });
   assert.equal(response.status, 409);
-  assert.equal(calls[0].init.body, file);
+  assert.equal(calls[0].init.body, body);
   assert.equal(calls[0].init.keepalive, true);
   assert.equal(calls[0].init.mode, 'same-origin');
   const caller = new AbortController();
@@ -194,29 +194,32 @@ test('leave drains uploads and chat mutations, skips polling and releases stale 
   const chats = '/cloud-api/super-agent/chats';
   const read = api.request(chats);
   assert.equal(api.writes.pending(), false);
-  const upload = api.request('/cloud-api/super-agent/uploads', { method: 'POST' });
+  t.mock.method(globalThis, 'fetch', async () => new Response());
+  const upload = api.request('/cloud-api/super-agent/uploads', { method: 'POST', body: new Blob(['abc']) });
   const edit = api.request(chats + '/chat', { method: 'PATCH' });
   let left = false;
   const leaving = api.writes.drain().then(() => { left = true; });
-  sends[1].resolve(new Response());
-  await upload;
-  assert.ok(api.writes.pending());
-  assert.equal(left, false);
+  sends[1].resolve(Response.json({ uploadId: crypto.randomUUID(), uploadUrl: 'https://storage.invalid/file' }));
   sends[2].resolve(new Response());
-  await Promise.all([edit, leaving]);
+  await edit;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(api.writes.pending(), 'Waiting for upload confirmation after the signed PUT');
+  assert.equal(left, false);
+  sends[3].resolve(new Response());
+  await Promise.all([upload, leaving]);
   assert.equal(left, true);
   assert.equal(api.writes.pending(), false);
   sends[0].resolve(new Response());
   await read;
   const turn = api.request(chats + '/chat/turn', { method: 'POST' });
   const failed = api.writes.drain();
-  sends[3].resolve(new Response('', { status: 403 }));
+  sends[4].resolve(new Response('', { status: 403 }));
   await assert.rejects(failed, /write failed/);
   assert.equal((await turn).status, 403);
   const stale = api.request(chats, { method: 'POST' });
   switchAccount();
   assert.equal(api.writes.pending(), false);
-  sends[4].resolve(new Response());
+  sends[5].resolve(new Response());
   await assert.rejects(stale, { name: 'AbortError' });
 });
 
