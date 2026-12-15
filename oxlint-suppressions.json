@@ -3471,6 +3471,11 @@
       "count": 4
     }
   },
+  "shared/github-stars.ts": {
+    "od/no-process-env": {
+      "count": 1
+    }
+  },
   "shared/host-session-tracking.ts": {
     "od/no-process-env": {
       "count": 7
@@ -5068,7 +5073,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 16
+      "count": 17
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -6072,7 +6077,7 @@
   },
   "studio/src/hooks/cloudProjectUpload.test.ts": {
     "od/no-api-path-literal": {
-      "count": 11
+      "count": 12
     },
     "od/no-raw-storage": {
       "count": 6
@@ -6691,7 +6696,7 @@
       "count": 4
     },
     "od/no-raw-storage": {
-      "count": 5
+      "count": 15
     },
     "od/no-window-bus": {
       "count": 20
@@ -6778,7 +6783,7 @@
       "count": 3
     },
     "od/no-product-token": {
-      "count": 14
+      "count": 18
     },
     "od/no-raw-storage": {
       "count": 2
@@ -7041,11 +7046,6 @@
       "count": 2
     }
   },
-  "studio/src/motion/ComingSoonGuide.tsx": {
-    "od/no-product-token": {
-      "count": 2
-    }
-  },
   "studio/src/motion/CommunityLink.tsx": {
     "od/no-product-token": {
       "count": 1
@@ -7209,10 +7209,10 @@
   },
   "studio/src/motion/ExploreStudios.tsx": {
     "no-unused-vars": {
-      "count": 2
+      "count": 3
     },
     "od/no-product-token": {
-      "count": 58
+      "count": 57
     },
     "od/no-shell-imports-product": {
       "count": 2
@@ -7287,13 +7287,11 @@
     }
   },
   "studio/src/motion/GitHubLink.test.tsx": {
+    "od/no-raw-storage": {
+      "count": 2
+    },
     "od/no-window-bus": {
-      "count": 1
-    }
-  },
-  "studio/src/motion/GitHubLink.tsx": {
-    "od/no-product-token": {
-      "count": 3
+      "count": 2
     }
   },
   "studio/src/motion/GuideVideo.tsx": {
@@ -7542,6 +7540,14 @@
       "count": 1
     }
   },
+  "studio/src/motion/ModelShowcaseGallery.tsx": {
+    "od/no-swallowed-catch": {
+      "count": 1
+    },
+    "unicorn/no-new-array": {
+      "count": 1
+    }
+  },
   "studio/src/motion/ModelSwitcher.test.tsx": {
     "no-unused-vars": {
       "count": 1
@@ -7633,12 +7639,15 @@
       "count": 5
     },
     "od/no-window-bus": {
-      "count": 1
+      "count": 2
     }
   },
   "studio/src/motion/MotionStudioHost.tsx": {
     "od/no-product-token": {
       "count": 4
+    },
+    "od/no-window-bus": {
+      "count": 2
     },
     "react-hooks/exhaustive-deps": {
       "count": 1
@@ -7921,6 +7930,11 @@
       "count": 1
     }
   },
+  "studio/src/motion/StudioCommunityShowcase.tsx": {
+    "od/no-product-token": {
+      "count": 1
+    }
+  },
   "studio/src/motion/StudioIdeas.tsx": {
     "od/no-product-token": {
       "count": 2
@@ -8093,7 +8107,7 @@
       "count": 15
     },
     "od/no-raw-storage": {
-      "count": 9
+      "count": 10
     },
     "od/no-shell-imports-product": {
       "count": 2
@@ -8161,13 +8175,13 @@
   },
   "studio/src/motion/accountPrivateCaches.test.ts": {
     "od/no-raw-storage": {
-      "count": 6
+      "count": 8
     },
     "od/no-shell-imports-product": {
       "count": 1
     },
     "od/no-window-bus": {
-      "count": 4
+      "count": 5
     }
   },
   "studio/src/motion/artifactBrowser.ts": {
@@ -8314,6 +8328,9 @@
     }
   },
   "studio/src/motion/cloudFeatureGates.test.tsx": {
+    "od/no-api-path-literal": {
+      "count": 2
+    },
     "od/no-raw-storage": {
       "count": 2
     },
@@ -8790,7 +8807,10 @@
   },
   "studio/src/motion/game/gameReactions.test.ts": {
     "od/no-raw-storage": {
-      "count": 3
+      "count": 9
+    },
+    "od/no-window-bus": {
+      "count": 1
     }
   },
   "studio/src/motion/game/gameReactions.ts": {
@@ -8811,7 +8831,7 @@
       "count": 3
     },
     "od/no-raw-storage": {
-      "count": 20
+      "count": 22
     },
     "od/no-window-bus": {
       "count": 1
@@ -8914,16 +8934,22 @@
     }
   },
   "studio/src/motion/githubRepository.test.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
     "od/no-raw-storage": {
-      "count": 4
+      "count": 7
     }
   },
   "studio/src/motion/githubRepository.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
     "od/no-product-token": {
-      "count": 7
+      "count": 1
     },
     "od/no-raw-fetch": {
-      "count": 1
+      "count": 2
     },
     "od/no-raw-storage": {
       "count": 2
@@ -9171,6 +9197,16 @@
       "count": 3
     }
   },
+  "studio/src/motion/privateAccountStorage.ts": {
+    "od/no-product-token": {
+      "count": 7
+    }
+  },
+  "studio/src/motion/privateStorageColdTab.test.ts": {
+    "od/no-raw-storage": {
+      "count": 2
+    }
+  },
   "studio/src/motion/reporting.ts": {
     "od/no-swallowed-catch": {
       "count": 3
@@ -9252,7 +9288,10 @@
   },
   "studio/src/motion/swrCache.test.ts": {
     "od/no-raw-storage": {
-      "count": 4
+      "count": 18
+    },
+    "od/no-window-bus": {
+      "count": 2
     }
   },
   "studio/src/motion/swrCache.ts": {
@@ -9263,13 +9302,13 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 11
+      "count": 14
     },
     "od/no-window-bus": {
       "count": 2
     },
     "unicorn/no-useless-spread": {
-      "count": 4
+      "count": 5
     }
   },
   "studio/src/motion/templateContribution.ts": {
@@ -9734,7 +9773,7 @@
   },
   "studio/src/player/components/Timeline.virtualization.test.tsx": {
     "od/no-raw-storage": {
-      "count": 1
+      "count": 2
     }
   },
   "studio/src/player/components/TimelineAutomationLane.test.tsx": {
@@ -11220,7 +11259,7 @@
   },
   "studio/src/super-agent/buildWaitStore.test.ts": {
     "od/no-raw-storage": {
-      "count": 4
+      "count": 7
     }
   },
   "studio/src/super-agent/buildWaitStore.ts": {
@@ -11462,7 +11501,7 @@
   },
   "studio/src/super-agent/useReadTaskResults.ts": {
     "od/no-swallowed-catch": {
-      "count": 3
+      "count": 4
     }
   },
   "studio/src/super-agent/useWorkspaceResourceList.ts": {
@@ -12628,6 +12667,12 @@
     },
     "od/no-product-token": {
       "count": 1
+    },
+    "od/no-raw-storage": {
+      "count": 6
+    },
+    "od/no-window-bus": {
+      "count": 1
     }
   },
   "tests/account-quota.test.ts": {
@@ -12980,7 +13025,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 350
+      "count": 353
     },
     "od/no-process-env": {
       "count": 13
@@ -13828,6 +13873,11 @@
       "count": 1
     }
   },
+  "tests/github-stars.test.ts": {
+    "od/no-process-env": {
+      "count": 4
+    }
+  },
   "tests/history.test.ts": {
     "od/no-raw-fetch": {
       "count": 2
@@ -14541,7 +14591,7 @@
       "count": 1
     },
     "od/no-cjk-literal": {
-      "count": 2
+      "count": 3
     },
     "od/no-process-env": {
       "count": 1
@@ -14771,7 +14821,7 @@
       "count": 1
     },
     "od/no-raw-storage": {
-      "count": 1
+      "count": 7
     },
     "od/no-swallowed-catch": {
       "count": 1
