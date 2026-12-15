@@ -9,12 +9,15 @@ import { apiUrl } from './paths.ts';
 type Options = { signal?: AbortSignal; timeoutMs?: number; suppressAuthRecovery?: boolean };
 
 async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery?: boolean): Promise<T> {
-  const { api } = getGameHost();
+  const { api, storage, signal } = getGameHost();
+  const generation = storage.generation();
   const response = await api.request(endpoint, init);
   const data = await response.json().catch(error => {
     if (error?.name === 'AbortError') throw error;
     return {};
   });
+  signal.throwIfAborted();
+  if (storage.generation() !== generation) throw new DOMException('Game account changed', 'AbortError');
   if (response.ok) return data as T;
 
   const { status } = response;

@@ -1,8 +1,28 @@
-import { getGameHost } from '../binding.ts';
+import { reportAuthFailure } from '../account/index.ts';
+import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import { apiRelativePath, mappedService, validGatewayPath } from './paths.ts';
 
-export function gameFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return getGameHost().api.request(input, init);
+export async function gameFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const host = getGameHost();
+  const response = await host.api.request(input, init);
+  if ((response.status === 401 || response.status === 403) && isCurrentGameHost(host) && host.account.owner()) {
+    const raw = input instanceof Request ? input.url : String(input);
+    const current = host.route.current();
+    const url = new URL(raw, current);
+    if (url.origin === current.origin && apiRelativePath(url.pathname)?.startsWith('/super-agent/')) {
+      const generation = host.storage.generation();
+      const body = await response.clone().json().catch(() => {
+        // fail-open: The shell can still handle the status of a non-JSON denial.
+        return null;
+      });
+      if (!isCurrentGameHost(host) || generation !== host.storage.generation()) {
+        throw new DOMException('Game account changed', 'AbortError');
+      }
+      const code = typeof body?.code === 'string' ? body.code : undefined;
+      await reportAuthFailure({ status: response.status, code });
+    }
+  }
+  return response;
 }
 
 // Multi-request exports capture one transport for the entire revision.

@@ -1,3 +1,4 @@
+import { captureDraft } from '../account/draft.ts';
 import { useCallback } from 'react';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import type { UpgradeRequest } from '@opendesignai/contracts';
@@ -29,8 +30,8 @@ export function openEntitlementModal(request: EntitlementModalRequest) {
   const returnTo = currentReturnToPath();
   const failed = account.failureHandler(mode === 'guest' ? 'sign-in' : 'billing');
   if (mode === 'guest') {
-    request.onBeforeAuthRedirect?.();
-    void account.login({ hookId, entryId, mode, returnTo, onAuthSuccess, onAuthCancel }).catch(failed);
+    const intent = captureDraft(request.onBeforeAuthRedirect, returnTo);
+    void account.login({ hookId, entryId, mode, returnTo, intent, onAuthSuccess, onAuthCancel }).catch(failed);
     return;
   }
   void account.billing.open({ hookId, entryId, mode, returnTo, attribution }).catch(failed);

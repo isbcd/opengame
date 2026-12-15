@@ -1,11 +1,14 @@
+import { draftKey, readDraft, writeDraft } from "../account/draft.ts";
 import { getGameHost, isCurrentGameHost } from "../binding.ts";
 import type { Area, Change } from "../types.ts";
 import type { createGameStorage } from "./index.ts";
 
 type MountedStorage = Awaited<ReturnType<typeof createGameStorage>>;
 
-export const readStorage = (area: Area, key: string) => getGameHost().storage.read(area, key);
-export const writeStorage = (area: Area, key: string, value: string | null) => getGameHost().storage.write(area, key, value);
+export const readStorage = (area: Area, key: string) =>
+  area === "session" && key === draftKey ? readDraft() : getGameHost().storage.read(area, key);
+export const writeStorage = (area: Area, key: string, value: string | null) =>
+  area === "session" && key === draftKey ? writeDraft(value) : getGameHost().storage.write(area, key, value);
 export const storageKeys = (area: Area, prefix: string) => getGameHost().storage.keys(area, prefix);
 export const subscribeStorage = (area: Area, listener: (event: Change) => void) => getGameHost().storage.subscribe(area, listener);
 export const hydrateStorage = (area: Area, keys: readonly string[]) => getGameHost().storage.hydrate(area, keys);

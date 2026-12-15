@@ -6,6 +6,7 @@ import { createBilling } from '../billing/summary.ts';
 
 type Problem = 'billing' | 'sign-in';
 type AccountHost = Pick<GameHost, 'session' | 'billing' | 'chrome' | 'basePath' | 'signal'> & {
+  billingEnabled?: boolean;
   onUnavailable: (problem: Problem) => void;
 };
 
@@ -27,6 +28,7 @@ export async function createGameAccount(host: AccountHost) {
   let snapshot: AccountSummary = { state: 'unavailable', consoleUrl: basePath };
   let epoch = 0;
   let revision = 0;
+  let workspaceVersion = 0;
   let lifetime = new AbortController();
   let publishSession = new AbortController();
   const listeners = new Set<() => void>();
@@ -86,7 +88,7 @@ export async function createGameAccount(host: AccountHost) {
     const previousOwner = ownerOf(previous);
     const nextOwner = ownerOf(next);
     const confirmsLogin = nextOwner && (!previousOwner || (source === 'event' && nextOwner === previousOwner));
-    if (confirmsLogin && signIn.deferConfirmation(next)) return;
+    if (confirmsLogin && signIn.deferConfirmation(next, ownerOf)) return;
     account = normalize(next);
     const switched = previousOwner !== nextOwner || previous.state !== account.state;
     if (switched) {
@@ -97,6 +99,7 @@ export async function createGameAccount(host: AccountHost) {
         if (stale) void signIn.clearIntent(stale.intent).catch(() => {
           console.warn('Could not clear expired Game sign-in intent');
         });
+        workspaceVersion++;
         lifetime.abort();
         lifetime = new AbortController();
       }
@@ -109,7 +112,7 @@ export async function createGameAccount(host: AccountHost) {
       publishSession = new AbortController();
     }
     const current = epoch;
-    const summary = forceBilling && !switched ? billing.refresh() : billing.loading();
+    const summary = (forceBilling || source === 'event') && !switched && nextOwner ? billing.refresh() : billing.loading();
     publish(switched);
     if (switched || source === 'event') notify();
     if (completed) {
@@ -129,14 +132,25 @@ export async function createGameAccount(host: AccountHost) {
     await summary;
   }
 
+  async function readSession(options?: { refresh: boolean }): Promise<SessionAccount> {
+    try {
+      const result = await session.getAccount(options);
+      if (result.ok) return result.data;
+    } catch {
+      // Keep the composer mounted for retry when the session bridge rejects a read.
+      signal.throwIfAborted();
+    }
+    return { state: 'unavailable' };
+  }
+
   async function refresh(forceBilling = false) {
     signal.throwIfAborted();
     const stamp = ++revision;
     const current = epoch;
-    const result = await session.getAccount({ refresh: forceBilling });
+    const next = await readSession({ refresh: forceBilling });
     signal.throwIfAborted();
     if (stamp === revision) {
-      const applying = apply(result.ok ? result.data : { state: 'unavailable' }, forceBilling);
+      const applying = apply(next, forceBilling);
       const appliedEpoch = epoch;
       await applying;
       if (epoch !== appliedEpoch) throw new Error('Game account changed');
@@ -176,9 +190,9 @@ export async function createGameAccount(host: AccountHost) {
 
   try {
     const initial = ++revision;
-    const result = await session.getAccount();
+    const next = await readSession();
     signal.throwIfAborted();
-    if (initial === revision) await apply(result.ok ? result.data : { state: 'unavailable' }, false);
+    if (initial === revision) await apply(next, false);
     signal.throwIfAborted();
   } catch (error) {
     if (!signal.aborted) dispose();
@@ -193,6 +207,7 @@ export async function createGameAccount(host: AccountHost) {
     subscribeNotifications: (listener: () => void) => subscribeTo(notifications, listener),
     read: () => snapshot,
     epoch: () => epoch,
+    workspaceVersion: () => workspaceVersion,
     lifetime: () => lifetime.signal,
     publishSession: () => publishSession.signal,
     failureHandler,

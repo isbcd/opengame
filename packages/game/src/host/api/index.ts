@@ -1,4 +1,5 @@
 import { shellFetch, type ShellSdk } from '@opendesignai/shell-sdk';
+import { createWriteGuard } from './writes.ts';
 import { gameExportDownload } from '../../../../../shared/game-export-download.ts';
 import type { GameHost } from '../types.ts';
 import { uploadChatFile } from './upload.ts';
@@ -13,6 +14,7 @@ type ApiOptions = Pick<GameHost, 'account' | 'signal'> & {
 
 export function createGameApi({ sdk, account, signal, origin, standalone, openStream = url => new EventSource(url) }: ApiOptions): GameHost['api'] {
   signal.throwIfAborted();
+  const writes = createWriteGuard();
   const send = sdk.fetch ?? shellFetch;
   let generation = new AbortController();
   const off = account.subscribe(() => {
@@ -34,6 +36,7 @@ export function createGameApi({ sdk, account, signal, origin, standalone, openSt
   }
 
   return {
+    writes,
     url(service, path) {
       const target = new URL(apiUrl(path), origin);
       if (serviceFor(apiRelativePath(target.pathname)!) !== service) throw new Error('Wrong Game service');
@@ -47,11 +50,13 @@ export function createGameApi({ sdk, account, signal, origin, standalone, openSt
       const caller = init?.signal ?? request?.signal;
       const scope = AbortSignal.any([signal, generation.signal, ...(caller ? [caller] : [])]);
       scope.throwIfAborted();
+      const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
       let response: Response;
       if (url.origin === origin && apiRelativePath(url.pathname)) {
         const target = gateway(url);
         const path = apiRelativePath(target.pathname)!;
-        const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+        const guarded = !['GET', 'HEAD'].includes(method) && /^\/(?:super-agent|assets)(?:\/|$)/.test(path);
+        if (guarded && !account.owner()) throw new Error('Game account required');
         if (method === 'GET' && /^\/games\/[^/]+\/export$/.test(path) && target.searchParams.get('report') !== '1') {
           // Existing ZIP consumers expect a Response. Only the JSON report goes through the shell.
           target.searchParams.set('report', '1');
@@ -63,14 +68,14 @@ export function createGameApi({ sdk, account, signal, origin, standalone, openSt
           response = await shellFetch(download.url, { ...download.init, signal: scope });
         } else if (path === '/super-agent/uploads' && method === 'POST') {
           if (!(init?.body instanceof Blob)) throw new Error('Expected a Game attachment file');
-          response = await uploadChatFile(send, target, init.body, new Headers(init.headers), scope);
+          response = await writes.track(uploadChatFile(send, target, init.body, new Headers(init.headers), scope), scope);
         } else {
           const mapped = request ? new Request(target, request) : target;
-          response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+          const sent = send(mapped, { ...init, mode: 'same-origin', signal: scope });
+          response = await (guarded ? writes.track(sent, scope) : sent);
         }
       } else {
         // Sample media, signed assets and files within a package are reads only.
-        const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
         const mode = init?.mode ?? request?.mode;
         if ((mode === 'same-origin' && url.origin !== origin)
           || !['GET', 'HEAD'].includes(method) || !['http:', 'https:', 'blob:', 'data:'].includes(url.protocol)

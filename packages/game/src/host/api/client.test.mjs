@@ -9,7 +9,7 @@ import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
 import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
 import { createGameApi } from './index.ts';
-import { mount } from '../account/fixture.mjs';
+import { mount, signedIn } from '../account/fixture.mjs';
 
 test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
   const root = resolve(import.meta.dirname, '../../..');
@@ -49,7 +49,9 @@ test('mounted clients route account operations to the host and isolate late tuni
   const detachAccount = ui.bindGameHost(accountMount.host);
   try {
     await verifyChannelExport(t, ui, accountMount.host);
+    accountMount.state.change(signedIn());
     await verifyChatRequests(t, ui, accountMount.host);
+    accountMount.state.change({ state: 'signed-out' });
     assert.equal((await ui.gatewayRequest('settings/account?refresh=true')).state, 'signed-out');
     const login = await ui.gatewayRequest('settings/account/login', 'POST', { hookId: 'game_publish_signin' });
     assert.equal(login.state, 'authorizing');
@@ -61,7 +63,8 @@ test('mounted clients route account operations to the host and isolate late tuni
   }
   const controller = new AbortController();
   const subscribers = new Set();
-  const change = () => [...subscribers].forEach(fn => fn());
+  let generation = 0;
+  const change = () => { generation++; [...subscribers].forEach(fn => fn()); };
   const pending = [];
   const draft = Promise.withResolvers();
   const readingDraft = Promise.withResolvers();
@@ -70,6 +73,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const base = productApiPrefix('game');
   const release = ui.bindGameHost({
     signal: controller.signal,
+    storage: { generation: () => generation },
     route: { current: () => new URL('https://game.invalid/studios/game') },
     account: { subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); } },
     api: {

@@ -26,17 +26,16 @@ export function detectMonetizationGateFromError(error: unknown, context: Monetiz
 function openGate(gate: MonetizationGateRequest) {
   const account = gameAccount();
   const { studioId = 'game', modality, hookId = hooks[gate.kind], entryId = crypto.randomUUID() } = gate;
-  const before = account.billing.read();
   const gateReason = reasonFor(gate);
-  const attribution = { studioId, gateReason, modality: modality === 'all' ? undefined : modality, userPlan: before.plan };
+  const attribution = { studioId, gateReason, modality: modality === 'all' ? undefined : modality };
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
   const failed = account.failureHandler('billing');
-  const scope = account.lifetime();
-  void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo: currentReturnToPath() })
-    .then(() => {
-      if (!scope.aborted && gate.onRecovered) account.billing.watchRecovery(before, gateReason, gate.onRecovered);
-    }, failed);
+  const returnTo = currentReturnToPath();
+  const resume = gate.onRecovered && (() => {
+    if (currentReturnToPath() === returnTo) return gate.onRecovered?.();
+  });
+  void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo }, resume).catch(failed);
 }
 
 export function handleMonetizationGateError(error: unknown, context?: MonetizationGateContext, options?: { openModal?: boolean }) {

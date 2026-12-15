@@ -1,3 +1,4 @@
+import { useGameBillingAvailable } from '../account/runtime.ts';
 import { useEffect, useState } from 'react';
 import type { CampaignEntrySource } from '../../../../../studio/src/motion/campaignAttribution.ts';
 import { getGameHost } from '../binding.ts';
@@ -32,7 +33,7 @@ export function rememberActiveTemplateAttribution({ gameId, templateId }: Templa
 export function campaignPlansAttribution(source: Source, entryId: string, context: Context = {}) {
   const account = gameAccount();
   const recent = templates.get(account);
-  const fallback = recent && recent.epoch === account.epoch() && recent.expires > Date.now() ? recent : undefined;
+  const fallback = !context.gameId && !context.templateId && recent && recent.epoch === account.epoch() && recent.expires > Date.now() ? recent : undefined;
   return {
     hookId: context.hookId ?? hookFor(source),
     entryId, studioId: context.studioId ?? 'game', modality: context.modality ?? 'all',
@@ -67,5 +68,5 @@ export function useBlackFridayActive() {
     const timer = setInterval(() => setActive(campaignActive()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return active;
+  return useGameBillingAvailable() && active;
 }

@@ -9,6 +9,7 @@ import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
+import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { notifyUpgradePlansOpened, runUpgradeHandoff, useAccountLifetime } from '../gameHostBoundary/account';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
@@ -30,6 +31,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { locale, t } = useI18n();
+  const billingAvailable = useGameBillingAvailable();
   const cloud = useCloudWebMode();
   useAccountLifetime(resetAccountHandoffAutoOpen);
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
@@ -50,7 +52,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
   const viewed = useRef(false);
   useEffect(() => {
-    if (viewed.current || !entryId) return;
+    if ((!signIn && !billingAvailable) || viewed.current || !entryId) return;
     viewed.current = true;
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
@@ -58,7 +60,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       ...campaignFields,
     });
     reportAgentGateViewV2(hookId, entryId);
-  }, [entryId, hookId, campaign, publish, card.targetKind]);
+  }, [entryId, hookId, campaign, publish, card.targetKind, signIn, billingAvailable]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) => {
     reportAgentGateClickV2(element, hookId, id);
     reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
@@ -113,7 +115,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   useEffect(() => {
     const from = previousStatus.current;
     previousStatus.current = state.status;
-    if (state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
+    if (!billingAvailable || state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
     if (autoOpenedEntries.has(entryId)) return;
     autoOpenedEntries.add(entryId);
     const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' });
@@ -123,7 +125,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       reportUpgradeResumeOpen(attribution, 'agent_card_sign_in');
       notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
     });
-  }, [state.status, entryId, pricingUrl, openPlans]);
+  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable]);
   let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
   let description = t(publish
     ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."
@@ -208,6 +210,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     && state.status !== 'resuming'
     && !(state.status === 'idle' && alreadySignedIn);
 
+  if (!billingAvailable && (isPaidCard || !signIn)) return null;
   const statusTag = state.status === 'done' || state.status === 'resuming'
     ? ''
     : state.status === 'idle' && alreadySignedIn
