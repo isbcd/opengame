@@ -80,6 +80,7 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
+  communityHubArrival: number;
   agentHomeVisit: number;
   selectedAgentMode?: string | null;
   studioDrafts: RefObject<Map<string, AssetDraft>>;
@@ -127,6 +128,7 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
+  communityHubArrival,
   agentHomeVisit,
   selectedAgentMode,
   studioDrafts,
@@ -230,6 +232,16 @@ export function RouteViewport({
       onRouteChange={navigatePage}
       inSettings={page.mcpInSettings}
       breadcrumb={page.mcpInSettings && source && <WorkspaceBreadcrumb source={source} destination="MCP" />}
+      footerNav={{
+        onNavigate: openStudioFromPage,
+        onChooseStudio: studio => chooseStudio(studio, undefined, true),
+        onModelHub: openModelHub,
+        onOpenAgent: () => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false }),
+        onBrandKit: () => openSettings('brand-kit'),
+        onMcp: () => openMcp(undefined, undefined, true),
+        onStartScenario: id => openScenario(id, undefined, true),
+        onOpenScenarioHub: () => openScenarioHub(true),
+      }}
     />
   );
 
@@ -521,11 +533,17 @@ export function RouteViewport({
               drafts={studioDrafts}
               active={!connectionsOpen}
               destination={page.studio}
+              studioTab={page.studioTab ?? null}
+              communityHub={page.communityHub ?? null}
+              communityHubArrival={communityHubArrival}
+              onSelectStudioTab={(studioTab, communityHub = null, replace = true) =>
+                navigatePage({ studioTab, communityHub }, replace, 'keep')
+              }
               visit={studioVisit}
               hasProject={Boolean(projectId)}
               cinemaTemplateId={page.cinemaTemplate}
-              onOpenStudio={studio => navigatePage({ studio, templates: false }, false, 'from-page')}
-              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null) =>
+              onOpenStudio={studio => navigatePage({ studio, studioTab: null, communityHub: null, templates: false }, false, 'from-page')}
+              onNavigate={(studio: StudioDestination, soundTab?: SoundTabId | null, replace = false) =>
                 navigatePage(
                   {
                     studio,
@@ -536,7 +554,7 @@ export function RouteViewport({
                         ? page.cinemaTemplate
                         : null,
                   },
-                  false,
+                  replace,
                   'keep',
                 )
               }

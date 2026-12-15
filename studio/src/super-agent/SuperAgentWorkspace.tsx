@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -3034,6 +3035,8 @@ export function SuperAgentWorkspace({
 
   const handlePlayWhileBuilding = useCallback(async (artifact: SuperAgentArtifact | null, intent: 'play' | 'follow' = 'play') => {
     if (!activeChat) return;
+    const storageEpoch = getPrivateStorageEpoch();
+    if (!isCurrentPrivateStorageEpoch(storageEpoch)) return;
     const artifactId = artifact ? (chatArtifacts.replaced.get(artifact.id) ?? artifact.id) : null;
     if (intent === 'follow') {
       // Notifications were turned on: keep tracking this build so its end is announced even if the player leaves.
@@ -3053,7 +3056,7 @@ export function SuperAgentWorkspace({
     const next = current && current.id !== ownId && current.source !== 'mine'
       ? current
       : await pickSurpriseGame(ownId);
-    if (latestSnapshot.current?.id !== activeChat.id || (routedChatIdRef.current && routedChatIdRef.current !== activeChat.id)) return;
+    if (!isCurrentPrivateStorageEpoch(storageEpoch) || latestSnapshot.current?.id !== activeChat.id || (routedChatIdRef.current && routedChatIdRef.current !== activeChat.id)) return;
     if (!next || next.id === ownId) {
       showToast(t('No community games to play right now'), 'info', 'feedback');
       return;
@@ -3926,7 +3929,13 @@ export function SuperAgentWorkspace({
         'feedback',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Failed to compact conversation'), 'error', 'feedback');
+      const message = err instanceof Error ? err.message : '';
+      const reason = message === 'Cannot compact while the Agent is running'
+        ? t('Wait for the current run to finish before compacting.')
+        : message === 'No conversation history to compact yet'
+          ? t('No conversation history to compact yet')
+          : t('Failed to compact conversation');
+      showToast(reason, 'error', 'feedback');
     }
   }, [activeChat, applyChatSnapshot, showToast, t]);
 
@@ -4035,9 +4044,16 @@ export function SuperAgentWorkspace({
       });
       setFeedbackOpen(false);
       setFeedbackNote('');
-      showToast(t('Feedback saved with session diagnostics.'), 'info', 'feedback');
+      showToast(
+        activeChat && feedbackIncludeLogs ? t('Feedback saved with session diagnostics.') : t('Feedback saved.'),
+        'info',
+        'feedback',
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Failed to submit feedback'), 'error', 'feedback');
+      const reason = err instanceof Error && err.message === 'Feedback note is too long'
+        ? t('Feedback must be at most 8,000 characters.')
+        : t('Failed to submit feedback');
+      showToast(reason, 'error', 'feedback');
     } finally {
       setFeedbackSubmitting(false);
     }

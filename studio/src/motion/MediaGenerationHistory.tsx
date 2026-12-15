@@ -413,7 +413,6 @@ export function MediaGenerationHistory({
   emptyContent,
   blankCanvas = false,
   alwaysShowHeader = false,
-  headerSlot,
   onOpenDetail,
   onReusePrompt,
   onUseReference,
@@ -436,7 +435,6 @@ export function MediaGenerationHistory({
   emptyContent?: React.ReactNode;
   blankCanvas?: boolean;
   alwaysShowHeader?: boolean;
-  headerSlot?: React.ReactNode;
   onOpenDetail: (asset: LibraryAsset, versionId: string) => void;
   onReusePrompt: (prompt: string) => void;
   onUseReference?: (item: { reference: AssetReference; name: string }) => void;
@@ -997,7 +995,6 @@ export function MediaGenerationHistory({
               <>
                 <span className="om-gen-title">{t('Gallery')}</span>
                 <span className="om-gen-count-pill">{totalVisibleCount}</span>
-                {headerSlot}
               </>
             ) : (
               <span className="om-gen-count">{t('{count} assets', { count: totalVisibleCount })}</span>
