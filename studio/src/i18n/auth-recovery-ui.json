@@ -60,7 +60,10 @@
     "or": "或",
     "Game worlds": "游戏世界",
     "UI kits": "界面套件",
-    "Prototypes": "原型"
+    "Prototypes": "原型",
+    "After signing in you'll return to the page you came from.": "登录后将返回之前的页面。",
+    "Sign in to build games": "登录后制作游戏",
+    "Free starter credits for new accounts": "新账号可获免费初始积分"
   },
   "ja": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "ログイン状態を一時的に確認できません。セッションと下書きは保持されています。しばらくしてから再試行してください。",
@@ -123,7 +126,10 @@
     "or": "または",
     "Game worlds": "ゲームの世界",
     "UI kits": "UIキット",
-    "Prototypes": "プロトタイプ"
+    "Prototypes": "プロトタイプ",
+    "After signing in you'll return to the page you came from.": "ログイン後は元のページに戻ります。",
+    "Sign in to build games": "ログインしてゲームを作成",
+    "Free starter credits for new accounts": "新規アカウントに無料クレジットを付与"
   },
   "ko": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "일시적으로 로그인 상태를 확인할 수 없습니다. 세션과 초안은 보존되어 있으니 잠시 후 다시 시도하세요.",
@@ -186,7 +192,10 @@
     "or": "또는",
     "Game worlds": "게임 세계",
     "UI kits": "UI 키트",
-    "Prototypes": "프로토타입"
+    "Prototypes": "프로토타입",
+    "After signing in you'll return to the page you came from.": "로그인하면 이전 페이지로 돌아갑니다.",
+    "Sign in to build games": "로그인하고 게임 만들기",
+    "Free starter credits for new accounts": "신규 계정에 무료 크레딧 제공"
   },
   "de": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Dein Anmeldestatus konnte vorübergehend nicht überprüft werden. Sitzung und Entwürfe bleiben erhalten – bitte versuche es gleich erneut.",
@@ -249,7 +258,10 @@
     "or": "oder",
     "Game worlds": "Spielwelten",
     "UI kits": "UI-Pakete",
-    "Prototypes": "Prototypen"
+    "Prototypes": "Prototypen",
+    "After signing in you'll return to the page you came from.": "Nach der Anmeldung kehrst du zur vorherigen Seite zurück.",
+    "Sign in to build games": "Anmelden und Spiele erstellen",
+    "Free starter credits for new accounts": "Kostenloses Startguthaben für neue Konten"
   },
   "fr": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossible de vérifier votre connexion pour le moment. Votre session et vos brouillons sont conservés — veuillez réessayer dans un instant.",
@@ -312,7 +324,10 @@
     "or": "ou",
     "Game worlds": "Univers de jeu",
     "UI kits": "Kits d’interface",
-    "Prototypes": "Maquettes"
+    "Prototypes": "Maquettes",
+    "After signing in you'll return to the page you came from.": "Après la connexion, vous reviendrez à la page précédente.",
+    "Sign in to build games": "Connectez-vous pour créer des jeux",
+    "Free starter credits for new accounts": "Crédits de départ gratuits pour les nouveaux comptes"
   },
   "ru": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Временно не удаётся проверить статус входа. Ваша сессия и черновики сохранены — повторите попытку чуть позже.",
@@ -375,7 +390,10 @@
     "or": "или",
     "Game worlds": "Игровые миры",
     "UI kits": "Наборы интерфейсов",
-    "Prototypes": "Прототипы"
+    "Prototypes": "Прототипы",
+    "After signing in you'll return to the page you came from.": "После входа вы вернётесь на предыдущую страницу.",
+    "Sign in to build games": "Войдите, чтобы создавать игры",
+    "Free starter credits for new accounts": "Бесплатные стартовые кредиты для новых аккаунтов"
   },
   "es": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "No se puede verificar tu estado de inicio de sesión temporalmente. Tu sesión y borradores se conservan; inténtalo de nuevo en unos momentos.",
@@ -438,7 +456,10 @@
     "or": "o",
     "Game worlds": "Mundos de juego",
     "UI kits": "Kits de interfaz",
-    "Prototypes": "Prototipos"
+    "Prototypes": "Prototipos",
+    "After signing in you'll return to the page you came from.": "Tras iniciar sesión volverás a la página anterior.",
+    "Sign in to build games": "Inicia sesión para crear juegos",
+    "Free starter credits for new accounts": "Créditos iniciales gratis para cuentas nuevas"
   },
   "pt-BR": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Não foi possível verificar seu status de login temporariamente. Sua sessão e seus rascunhos foram preservados — tente novamente em instantes.",
@@ -501,7 +522,10 @@
     "or": "ou",
     "Game worlds": "Mundos de jogos",
     "UI kits": "Kits de interface",
-    "Prototypes": "Protótipos"
+    "Prototypes": "Protótipos",
+    "After signing in you'll return to the page you came from.": "Após entrar, você voltará à página anterior.",
+    "Sign in to build games": "Entre para criar jogos",
+    "Free starter credits for new accounts": "Créditos iniciais gratuitos para novas contas"
   },
   "it": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Impossibile verificare temporaneamente lo stato di accesso. La sessione e le bozze sono state conservate — riprova tra poco.",
@@ -564,7 +588,10 @@
     "or": "oppure",
     "Game worlds": "Mondi di gioco",
     "UI kits": "Kit di interfaccia",
-    "Prototypes": "Prototipi"
+    "Prototypes": "Prototipi",
+    "After signing in you'll return to the page you came from.": "Dopo l’accesso tornerai alla pagina precedente.",
+    "Sign in to build games": "Accedi per creare giochi",
+    "Free starter credits for new accounts": "Crediti iniziali gratuiti per i nuovi account"
   },
   "tr": {
     "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.": "Oturum durumunuz geçici olarak doğrulanamıyor. Oturumunuz ve taslaklarınız korundu — lütfen biraz sonra yeniden deneyin.",
@@ -627,6 +654,9 @@
     "or": "veya",
     "Game worlds": "Oyun dünyaları",
     "UI kits": "Arayüz setleri",
-    "Prototypes": "Prototipler"
+    "Prototypes": "Prototipler",
+    "After signing in you'll return to the page you came from.": "Oturum açtıktan sonra önceki sayfaya döneceksiniz.",
+    "Sign in to build games": "Oyun oluşturmak için oturum açın",
+    "Free starter credits for new accounts": "Yeni hesaplara ücretsiz başlangıç kredisi"
   }
 }

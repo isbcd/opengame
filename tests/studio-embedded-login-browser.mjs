@@ -42,6 +42,8 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       ['password', '/explore', 'dark', { width: 1366, height: 768 }],
       ['register', '/studios/game', 'light', { width: 390, height: 844 }],
       ['github', '/studios/game', 'dark', { width: 1366, height: 768 }],
+      ['github', '/explore', 'light', { width: 959, height: 800 }],
+      ['github', '/explore', 'light', { width: 960, height: 800 }],
       ['apple', '/explore', 'light', { width: 1366, height: 768 }],
       ['google', '/explore', 'light', { width: 1366, height: 768 }],
       ['google', '/explore', 'dark', { width: 390, height: 844 }],
@@ -204,27 +206,24 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const wide = viewport.width >= 960;
         const showcase = modal.locator('.om-embedded-auth-showcase');
         assert.equal(await showcase.count(), wide ? 1 : 0, 'showcase only mounts on wide screens');
-        assert.equal(await modal.locator('.om-auth-heading').textContent(), 'Welcome to OpenDesign');
-        assert.equal(await modal.locator('.om-auth-heading p').count(), 0, 'email marketing subtitle is hidden in the embedded form');
-        assert.equal(await modal.getByText("After signing in you'll return to the page you came from.").count(), 0, 'return notice banner is hidden in embedded modal');
+        assert.equal(await modal.locator('.om-auth-heading h1').textContent(), 'Welcome to OpenDesign');
+        assert.equal(await modal.locator('.om-auth-heading p').textContent(), 'Turn your ideas into designs.');
+        assert.equal(await modal.getByText("After signing in you'll return to the page you came from.").count(), method === 'turnstile-missing' ? 0 : 1, 'hosted recovery replaces the return notice');
         const closeButton = modal.getByRole('button', { name: 'Close', exact: true });
         const closeBox = await closeButton.boundingBox();
-        assert.ok(closeBox && closeBox.x + closeBox.width >= geometry.x + geometry.width - 40 && closeBox.y <= geometry.y + 40, 'close button sits in the top-right corner of the modal');
+        assert.ok(closeBox && Math.abs(closeBox.x + closeBox.width - (geometry.x + geometry.width / (wide ? 2 : 1))) < 32 && closeBox.y <= geometry.y + 40, 'close button sits in the top-right corner of the form pane');
         assert.equal(await closeButton.evaluate(node => getComputedStyle(node).transitionDuration), '0s', 'close feedback respects reduced motion');
         if (wide) {
-          await showcase.getByRole('heading', { name: 'OpenDesign' }).waitFor();
+          await showcase.getByRole('heading', { name: 'Sign in to build games' }).waitFor();
           assert.equal(await showcase.locator('button[aria-pressed]').count(), 0, 'OpenGame showcase is a static single-screen collage without carousel controls');
           const art = await showcase.boundingBox();
           const formBox = await modal.locator('.om-embedded-auth-form-pane').boundingBox();
           assert.ok(art.width > 400 && art.height > 500, 'showcase reserves a full-height pane');
-          assert.ok(art && formBox && art.x < formBox.x, 'showcase sits on the left and login actions sit on the right');
+          assert.ok(art && formBox && art.x === formBox.x + formBox.width, 'showcase directly follows the form on the right');
           await page.waitForFunction(() => {
             const imgs = [...document.querySelectorAll('.om-embedded-auth-showcase img')];
-            return imgs.length >= 27 && imgs.every(img => img.complete && img.naturalWidth > 0);
+            return imgs.length === 9 && imgs.every(img => img.complete && img.naturalWidth > 0);
           });
-          const marquee = showcase.getByAltText('Claude', { exact: true }).locator('..');
-          assert.equal(await marquee.evaluate(node => getComputedStyle(node).animationName), 'none', 'model marquee respects reduced motion');
-          assert.equal(await marquee.locator('img').first().evaluate(node => getComputedStyle(node).transitionDuration), '0s');
           assert.ok(await showcase.locator('video').evaluateAll(videos => videos.length === 0), 'showcase uses still posters in reduced motion');
         }
         const overflow = await modal.evaluate(node => {
@@ -277,20 +276,12 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           }
         }
         const themeInk = await modal.locator('.om-auth-surface').evaluate(node => getComputedStyle(node).color);
-        assert.equal(themeInk, theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(18, 18, 18)');
+        assert.equal(themeInk, theme === 'dark' ? 'rgb(242, 244, 240)' : 'rgb(32, 32, 32)');
 
         if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
           await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}-${viewport.width}.png`) });
         }
 
-        if (method === 'github') {
-          const marquee = showcase.getByAltText('Claude', { exact: true }).locator('..');
-          await page.emulateMedia({ reducedMotion: 'no-preference' });
-          assert.notEqual(await marquee.evaluate(node => getComputedStyle(node).animationName), 'none', 'marquee resumes when motion is allowed');
-          await page.emulateMedia({ reducedMotion: 'reduce' });
-          assert.equal(await marquee.evaluate(node => getComputedStyle(node).animationName), 'none', 'marquee stops when reduced motion is restored');
-          await page.waitForFunction(() => [...document.querySelectorAll('.om-embedded-auth-showcase video')].every(video => video.paused));
-        }
         if (method === 'github' || method === 'apple' || method === 'google' || method === 'turnstile-missing') {
           const provider = { github: 'GitHub', apple: 'Apple', google: 'Google' }[method];
           assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'initial document has no CSP violation');

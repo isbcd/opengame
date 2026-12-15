@@ -203,7 +203,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           onError={() => setGoogleError(true)} locale={locale} />}
       </div>
       {showcaseVisible && <div className="om-embedded-auth-showcase">
-        <SignInShowcase dialog={dialog} />
+        <SignInShowcase />
       </div>}
     </div>
   </dialog>;

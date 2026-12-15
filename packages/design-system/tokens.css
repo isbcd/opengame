@@ -135,6 +135,9 @@
   --motion-radius-full: 999px;
   --motion-control-sm: 28px;
   --motion-control: 32px;
+  --motion-radius-auth: 12px;
+  --motion-leading-auth: 1.6;
+  --motion-leading-auth-title: 1.15;
   --motion-auth-control: 48px;
   --motion-auth-control-compact: 44px;
   --motion-icon: 16px;
@@ -228,6 +231,10 @@
 }
 :where([data-motion-ui]) {
   color-scheme: light;
+  --motion-auth-ink: #202020;
+  --motion-auth-guidance: #164b24;
+  --motion-auth-guidance-bg: linear-gradient(100deg, rgba(113, 245, 138, 0.25), rgba(212, 252, 219, 0.25));
+  --motion-auth-error: #f04142;
   --motion-brand: #00ff08;
   --motion-bg: #ffffff;
   --motion-inset: #ededed;
@@ -386,6 +393,10 @@
 }
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) {
   color-scheme: dark;
+  --motion-auth-ink: #f2f4f0;
+  --motion-auth-guidance: #9ba89d;
+  --motion-auth-guidance-bg: #111813;
+  --motion-auth-error: var(--motion-danger);
   --motion-brand: #00ff08;
   --motion-bg: #191a1b;
   --motion-inset: #111213;
@@ -545,6 +556,10 @@
 @media (prefers-color-scheme: dark) {
   :where([data-motion-ui]:not([data-theme]):not([data-motion-studio])) {
     color-scheme: dark;
+    --motion-auth-ink: #f2f4f0;
+    --motion-auth-guidance: #9ba89d;
+    --motion-auth-guidance-bg: #111813;
+    --motion-auth-error: var(--motion-danger);
     --motion-brand: #00ff08;
     --motion-bg: #191a1b;
     --motion-inset: #111213;

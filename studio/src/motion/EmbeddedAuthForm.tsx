@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Eye, EyeSlash } from '../../../packages/design-system/react/RemixIcons';
+import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import { useI18n } from '../i18n/I18n';
@@ -40,7 +40,7 @@ const messages: Record<string, string> = {
   TOO_MANY_ATTEMPTS: 'Too many attempts. Request a new code.',
   EMAIL_FLOW_EXPIRED: 'This code has expired. Send a new code.',
   EMAIL_FLOW_INVALID: 'Your sign-in attempt expired. Start again.',
-  EMAIL_DOMAIN_BLOCKED: 'This email domain is not eligible for sign-in.',
+  EMAIL_DOMAIN_BLOCKED: "This email can't be used. Please try a different email.",
   EMAIL_DELIVERY_UNAVAILABLE: 'Verification code delivery is temporarily unavailable. Try again later.',
   EMAIL_DELIVERY_REJECTED: 'Could not send the verification email. Try another address.',
   ACCOUNT_BANNED: 'This account is suspended.',
@@ -52,6 +52,7 @@ const messages: Record<string, string> = {
 const providerNames = { google: 'Google', github: 'GitHub', apple: 'Apple' };
 // Use the existing localized recovery messages for equivalent English prompts.
 const recoveryLabels: Record<string, string> = {
+  EMAIL_DOMAIN_BLOCKED: 'This email domain is not eligible for sign-in.',
   INVALID_EMAIL_OR_PASSWORD: 'Incorrect email or password.',
   INVALID_OTP: 'Incorrect verification code.',
   OTP_RATE_LIMITED: 'Please wait before requesting another code.',
@@ -155,8 +156,11 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   const action = initial ? 'Continue' : verifying ? (english ? 'Verify email' : 'Verify') : !profile ? (english ? 'Log in' : 'Sign in')
     : flow?.kind === 'set_password' ? 'Set password' : english ? 'Create your account' : 'Create account';
   return <div className="om-auth-surface">
-    <h1 className="om-auth-heading">{t('Welcome to OpenDesign')}</h1>
-    {props.hostedRecoveryNotice && <p className="om-auth-notice">{props.hostedRecoveryNotice}</p>}
+    <header className="om-auth-heading">
+      <h1>{t('Welcome to OpenDesign')}</h1>
+      <p>{t('Turn your ideas into designs.')}</p>
+    </header>
+    <p className="om-auth-notice">{props.hostedRecoveryNotice ?? t("After signing in you'll return to the page you came from.")}</p>
     {initial && social.length > 0 && <>
       <div className="om-auth-providers">
         {social.includes('google') && props.renderGoogle}
@@ -174,7 +178,8 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         <div className="om-auth-offer">{english
           ? <>Sign up with your work email for <strong>2× free credits.</strong></>
           : t('Sign up with your work email for 2× free credits.')}</div>
-        <input className="om-field om-auth-control" type="email" name="email" autoComplete="email" required maxLength={254}
+        <input className="om-field om-auth-control" type="email" name="email"
+          aria-invalid={error === t(english ? messages.EMAIL_DOMAIN_BLOCKED : recoveryLabels.EMAIL_DOMAIN_BLOCKED)} autoComplete="email" required maxLength={254}
           aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact || !english ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
           value={email} onChange={event => { setError(''); setEmail(event.target.value); }} disabled={locked} />
       </> : <div className="om-auth-account"><span>{email}</span>
@@ -208,9 +213,13 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {error && <p role="alert"><span>{error}</span></p>}
       {restart && <Button type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
-        disabled={locked || ((!verifying && !profile) && missingToken)}>{t(action)}</Button>
+        disabled={locked || ((!verifying && !profile) && missingToken)}>
+        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
+      </Button>
     </form>}
-    <Button className="om-auth-recovery" type="button" variant="ghost" disabled={busy} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>
-    <p className="om-auth-terms">{t('By continuing, you agree to the')} <a href={props.termsUrl} target="_blank" rel="noreferrer">{t('Terms of Service')}</a> {t('and')} <a href={props.privacyUrl} target="_blank" rel="noreferrer">{t('Privacy Policy')}</a>.</p>
+    <div className="om-auth-footer">
+      <Button className="om-auth-recovery" type="button" variant="ghost" disabled={busy} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>
+    </div>
+    <p className="om-auth-terms">{english ? 'By continuing, you agree to our' : t('By continuing, you agree to the')} <a href={props.termsUrl} target="_blank" rel="noreferrer">{t('Terms of Service')}</a> {t('and')} <a href={props.privacyUrl} target="_blank" rel="noreferrer">{t('Privacy Policy')}</a></p>
   </div>;
 }

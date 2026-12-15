@@ -77,7 +77,7 @@ it('confirms the server session, restores the draft, and never invokes a saved s
       ?? button?.getAttribute('aria-description');
     expect(description).toContain('opens hosted sign-in');
   }
-  expect(host.textContent).not.toContain("After signing in you'll return to the page you came from.");
+  expect(host.textContent).toContain("After signing in you'll return to the page you came from.");
   await fill('email', 'fixture@example.test');
   await submit();
   await fill('password', 'fixture-password');
