@@ -1,3 +1,4 @@
+import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -701,6 +702,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     motionEditorBusy
     || (!guestMode && (!workspace.status || (!workspace.catalogLoaded && workspace.projects.length === 0)));
   const openMotionEditor = async (targetId?: string) => {
+    if (!targetId && motionLaneEnabled()) {
+      navigatePage({ motion: true, templates: false });
+      return;
+    }
     if (motionEditorDisabled) return;
     if (guestMode) {
       startGuestSignIn({ action: 'open_editor' });
@@ -1646,7 +1651,7 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
         <Tooltip label={t('New project')}>
           <IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('New project')} disabled={switchingDisabled} onClick={event => {
             void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-            if (guestMode && startGuestSignIn) {
+            if (guestMode && startGuestSignIn && !motionLaneEnabled()) {
               startGuestSignIn({ action: 'create_project' });
             } else {
               void workspace.create();

@@ -1,3 +1,4 @@
+import { motionLaneEnabled } from '../utils/motionLane';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
@@ -66,7 +67,8 @@ function isEligibleEnvironment(): boolean {
 /** True after the user signed out of Studio and has not signed in again. */
 export function isOdSilentSignInOptedOut(): boolean {
   if (typeof window === 'undefined') return false;
-  return readStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY) === '1';
+  const flag = readStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+  return flag === '1' || (motionLaneEnabled() && (flag === undefined || readStorage(LOGOUT_PENDING) !== null));
 }
 
 export function silentSignInFrameUrl(): string {
@@ -135,10 +137,26 @@ export function markOdSilentSignInResolved(): void {
 /** A signed-in summary re-enables the sync for the next time this browser is signed out of Studio. */
 export function resetOdSilentSignInAfterSignIn(): void {
   if (typeof window === 'undefined') return;
+  if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
 
-/** Called ONLY after `/auth/logout` succeeds: signing out of Studio must not sign the user back in. */
+const LOGOUT_PENDING = 'ogsd.logoutPending.v1';
+
+/** A failed or superseded logout must not re-enable automatic sign-in. */
+export function beginLaneLogout(): string | null {
+  if (!motionLaneEnabled()) return null;
+  const pending = JSON.stringify({ revision: crypto.randomUUID(), startedAt: Date.now(), from: 'game' });
+  optOutOfOdSilentSignIn();
+  writeStorage(LOGOUT_PENDING, pending);
+  return pending;
+}
+
+export function finishLaneLogout(pending: string | null): void {
+  if (pending && readStorage(LOGOUT_PENDING) === pending) writeStorage(LOGOUT_PENDING, null);
+}
+
+/** Sign-out must not immediately sign the user back in. */
 export function optOutOfOdSilentSignIn(): void {
   if (typeof window === 'undefined') return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, '1');
