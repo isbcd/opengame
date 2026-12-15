@@ -92,7 +92,8 @@ export function Select({
     <BaseSelect.Root
       value={value}
       disabled={disabled}
-      modal={modal}
+      // A mounted product cannot let Base UI lock the shell document.
+      modal={defaultPortal ? false : modal}
       items={options}
       onOpenChange={handleOpenChange}
       onValueChange={(next, eventDetails) => {
