@@ -1817,10 +1817,12 @@ describe('cloud game tools', () => {
     await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'game', projectId: game.id, shelfProjectId, access: 'rw' });
 
     const indexedPayloads: LibraryIndexInput[] = [];
+    let receipt: Record<string, unknown> | undefined;
     setLibraryAccess(store.directory, {
       queueCancelledOutputs: async () => assert.fail('game tools do not index cancelled conversation outputs'),
       index: async input => {
         indexedPayloads.push(input);
+        if (input.checkJobId) return { queued: 0, receipts: [receipt] };
         return { queued: input.files.length };
       },
       versionFile: async () => null,
@@ -1890,7 +1892,11 @@ describe('cloud game tools', () => {
       const empty = shelf.commit(storageId, {});
       const check = { ...outputCall, revisions: { single: empty }, checkJobId };
       await assert.rejects(tools.indexGameAssets(outputClaims, { ...check, revisions: {} }), status(400, 'shelf_revision_required'));
+      receipt = { path: outputCall.outputPath, status: 'pending', jobId: checkJobId };
       const checked = await tools.indexGameAssets(outputClaims, check);
+      assert.deepEqual(checked.receipts, [receipt]);
+      assert.deepEqual(indexedPayloads.at(-1)?.files, []);
+      assert.equal(indexedPayloads.at(-1)?.revision, empty);
       assert.deepEqual(checked.indexedPaths, [outputCall.outputPath]);
       assert.equal(indexedPayloads.at(-1)?.checkPath, outputCall.outputPath);
       assert.equal(indexedPayloads.at(-1)?.checkJobId, checkJobId);
@@ -1907,12 +1913,20 @@ describe('cloud game tools', () => {
         gameId: game.id, paths: [outputCall.outputPath], revisions: outputCall.revisions, checkJobId,
       }), status(403, 'project_not_mounted'));
       assert.equal(indexedPayloads.length, 3);
+      receipt = { path: 'assets/missing.png', status: 'failed', reason: 'version_unavailable' };
       const gameCheck = await tools.indexGameAssets(isolatedClaims(), {
         gameId: game.id, paths: ['assets/missing.png'], revisions: { single: rev }, checkJobId,
       });
-      assert.deepEqual(gameCheck.indexedPaths, ['assets/missing.png']);
-      assert.equal(indexedPayloads.at(-1)?.game?.id, game.id);
       assert.equal(indexedPayloads.at(-1)?.checkPath, 'assets/missing.png');
+      assert.deepEqual(gameCheck.receipts, [receipt]);
+      assert.deepEqual(gameCheck.indexedPaths, ['assets/missing.png']);
+      receipt = { path: 'assets/hero.png', status: 'confirmed', assetId: 'hero', versionId: 'restored' };
+      const restored = await tools.indexGameAssets(isolatedClaims(), {
+        gameId: game.id, paths: ['assets/hero.png'], revisions: { single: rev }, checkJobId,
+      });
+      assert.deepEqual(restored.receipts, [receipt]);
+      assert.equal(indexedPayloads.at(-1)?.game?.id, game.id);
+      assert.equal(indexedPayloads.at(-1)?.checkPath, 'assets/hero.png');
 
       // Unmounted game and missing asset path fail cleanly
       await assert.rejects(

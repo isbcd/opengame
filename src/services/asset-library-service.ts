@@ -2522,18 +2522,26 @@ export class AssetLibraryService {
     source: 'game' | 'upload' | 'generated';
     game?: { id: string; title: string };
   }): Promise<{ queued: number; receipts: ShelfIndexReceipt[] }> {
+    let expired: { path: string; jobId: string } | undefined;
     if (input.checkPath !== undefined) {
-      const job = input.checkJobId && await this.queues.shelfIndexPayload?.(input.checkJobId);
-      if (!job || input.files.length || job.workspaceId !== input.workspaceId || job.projectId !== input.projectId
-        || job.source !== input.source || job.gameId !== input.game?.id || job.path !== input.checkPath) {
+      if (!input.checkJobId || !/^shelfidx__[a-f0-9]{64}$/.test(input.checkJobId) || input.files.length) {
         throw new CloudError('INVALID_ARGUMENT', 'Receipt does not match this file and revision.', { status: 400, applied: false });
       }
-      // The original revision and etag must also reproduce the opaque job ID below.
-      input = { ...input, revision: job.revision, files: [job] };
+      const job = await this.queues.shelfIndexPayload?.(input.checkJobId);
+      if (job === undefined) {
+        expired = { path: input.checkPath, jobId: input.checkJobId };
+      } else {
+        if (job.workspaceId !== input.workspaceId || job.projectId !== input.projectId
+          || job.source !== input.source || job.gameId !== input.game?.id || job.path !== input.checkPath) {
+          throw new CloudError('INVALID_ARGUMENT', 'Receipt does not match this file and revision.', { status: 400, applied: false });
+        }
+        // The original revision and etag must also reproduce the opaque job ID below.
+        input = { ...input, revision: job.revision, files: [job] };
+      }
     }
     const jobIdFor = (file: ShelfIndexFile) =>
       buildShelfIndexJobId(input.workspaceId, input.projectId, file.path, file.etag, input.revision);
-    if (input.checkJobId !== undefined && (input.files.length !== 1 || input.checkJobId !== jobIdFor(input.files[0]))) {
+    if (!expired && input.checkJobId !== undefined && (input.files.length !== 1 || input.checkJobId !== jobIdFor(input.files[0]))) {
       throw new CloudError('INVALID_ARGUMENT', 'Receipt does not match this file and revision.', { status: 400, applied: false });
     }
     const receipts: ShelfIndexReceipt[] = [];
@@ -2542,10 +2550,10 @@ export class AssetLibraryService {
       receipts.push({ path: file.path, status: 'failed', reason: 'invalid_media' });
       return false;
     });
-    if (media.length === 0) return { queued: 0, receipts };
+    if (!expired && media.length === 0) return { queued: 0, receipts };
     const readKnown = (executor: Pick<Database, 'select'>) => executor
       .select({
-        path: assetVersions.shelfPath, etag: assetVersions.shelfEtag, createdAt: assetVersions.createdAt,
+        path: assetVersions.shelfPath, etag: assetVersions.shelfEtag, revision: assetVersions.shelfRevision, createdAt: assetVersions.createdAt,
         assetId: assets.id, versionId: assetVersions.id, versionAssetId: assetVersions.assetId,
       })
       .from(assetVersions)
@@ -2560,7 +2568,7 @@ export class AssetLibraryService {
         and(
           eq(assetVersions.workspaceId, input.workspaceId),
           eq(assetVersions.shelfProjectId, input.projectId),
-          inArray(assetVersions.shelfPath, media.map((file) => file.path)),
+          inArray(assetVersions.shelfPath, expired ? [expired.path] : media.map((file) => file.path)),
         ),
       );
     const known = input.source === 'generated'
@@ -2569,26 +2577,61 @@ export class AssetLibraryService {
           return readKnown(tx);
         })
       : await readKnown(this.db);
-    // Compare with each path's latest version only, as the job does: a file reverted to content indexed earlier
-    // is a change and becomes the current version again.
+    const deletedEtag = async (path: string) => {
+      const [row] = await this.db.select({ etag: libraryShelfTombstones.shelfEtag })
+        .from(libraryShelfTombstones).where(and(
+          eq(libraryShelfTombstones.workspaceId, input.workspaceId),
+          eq(libraryShelfTombstones.shelfProjectId, input.projectId),
+          eq(libraryShelfTombstones.shelfPath, path),
+        )).limit(1);
+      return row?.etag;
+    };
+    // A user can make an older version current. Only deduplication follows creation order.
     const latest = new Map<string, (typeof known)[number]>();
+    const active = new Map<string, (typeof known)[number]>();
     for (const row of known) {
       if (!row.path) continue;
+      if (row.assetId && row.versionId) active.set(row.path, row);
       const seen = latest.get(row.path);
       if (!seen || row.createdAt > seen.createdAt) latest.set(row.path, row);
     }
+    if (expired) {
+      const { path, jobId } = expired;
+      // An unchanged job may reuse a version from another revision. Try both known revisions,
+      // never infer the receipt's content from the current path alone.
+      const matches = (etag: string, revision: string) =>
+        buildShelfIndexJobId(input.workspaceId, input.projectId, path, etag, revision) === jobId;
+      const original = known.find(row => row.path === path && row.etag
+        && (matches(row.etag, input.revision) || (row.revision && matches(row.etag, row.revision))));
+      const current = active.get(path);
+      const etag = original?.etag ?? await deletedEtag(path);
+      if (!etag || (!original && !matches(etag, input.revision))) {
+        return { queued: 0, receipts: [{ path, status: 'pending', jobId }] };
+      }
+      if (current?.assetId && current.versionId && current.etag === etag) {
+        return { queued: 0, receipts: [{ path, status: 'confirmed', assetId: current.assetId, versionId: current.versionId }] };
+      }
+      return { queued: 0, receipts: [{ path, status: 'failed', reason: 'version_unavailable' }] };
+    }
     let queued = 0;
     for (const file of media) {
-      const row = latest.get(file.path);
-      if (row && row.etag === file.etag) {
-        receipts.push(row.assetId && row.versionId
-          ? { path: file.path, status: 'confirmed', assetId: row.assetId, versionId: row.versionId }
-          : { path: file.path, status: 'failed', reason: 'version_unavailable' });
+      const row = active.get(file.path);
+      if (row?.assetId && row.versionId && row.etag === file.etag) {
+        receipts.push({ path: file.path, status: 'confirmed', assetId: row.assetId, versionId: row.versionId });
+        continue;
+      }
+      if (latest.get(file.path)?.etag === file.etag) {
+        receipts.push({ path: file.path, status: 'failed', reason: 'version_unavailable' });
         continue;
       }
       const jobId = jobIdFor(file);
       // A retained terminal job silently suppresses a duplicate BullMQ add. Do not report it as newly queued.
       const state = await this.queues.shelfIndexState?.(jobId);
+      if (input.checkJobId !== undefined && (typeof state === 'object' || state === undefined)
+        && await deletedEtag(file.path) === file.etag) {
+        receipts.push({ path: file.path, status: 'failed', reason: 'version_unavailable' });
+        continue;
+      }
       if (typeof state === 'object') {
         // A worker may finish before its row is visible. Require both the original version and a different
         // active version of that asset at this path. Matching active content was handled above.
