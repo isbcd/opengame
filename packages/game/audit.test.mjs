@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import pkg from "./package.json" with { type: "json" };
+
+test("the packed Game includes the exact distribution and its resolved source graph", t => {
+  const dir = mkdtempSync(join(tmpdir(), "game-pack-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [archive] = JSON.parse(execFileSync("npm", ["pack", "./out/npm", "--json", "--pack-destination", dir],
+    { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }));
+  const tarball = join(dir, archive.filename);
+  assert.equal(archive.integrity, "sha512-" + createHash("sha512").update(readFileSync(tarball)).digest("base64"));
+  execFileSync("tar", ["-xzf", tarball, "-C", dir]);
+  const read = file => readFileSync(join(dir, "package", file));
+  const packed = JSON.parse(read("package.json"));
+  assert.equal(packed.exports["./App"], "./dist/App.js");
+  assert.deepEqual(packed.exports, pkg.exports);
+  assert.deepEqual(packed.peerDependencies, pkg.peerDependencies);
+  assert.deepEqual(read("open-design.json"), readFileSync("open-design.json"));
+  const { sources, graph, dependencies, chunks } = JSON.parse(read("sources.json"));
+  const entry = "packages/game/src/App.tsx";
+  const workspace = "packages/game/src/GameWorkspace.tsx";
+  const agent = "studio/src/super-agent/SuperAgentWorkspace.tsx";
+  assert.ok(chunks["App.js"].includes(entry));
+  assert.ok(graph[entry].lazy.includes(workspace));
+  assert.ok(graph[workspace].imports.includes(agent));
+  assert.ok(sources[agent]);
+  assert.ok(sources["packages/game/src/game.css"]);
+  for (const [id, { source, imports, lazy }] of Object.entries(graph)) {
+    if (source) assert.ok(sources[source] || dependencies[source], id);
+    for (const edge of [...imports, ...lazy]) assert.ok(graph[edge], edge);
+  }
+  for (const [name, hash] of Object.entries(sources)) {
+    const bytes = read("src/" + name);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), hash, name);
+    if (!name.startsWith("virtual/")) assert.deepEqual(bytes, readFileSync(join("../..", name)), name);
+  }
+  const paths = ["package.json", "open-design.json", "sources.json", ...Object.keys(sources).map(name => "src/" + name)];
+  for (const file of readdirSync("dist", { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    const name = join(file.parentPath, file.name).replaceAll("\\", "/");
+    paths.push(name);
+    assert.deepEqual(read(name), readFileSync(name), name);
+  }
+  assert.deepEqual(archive.files.map(file => file.path).sort(), paths.sort());
+});

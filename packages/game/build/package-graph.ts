@@ -10,7 +10,7 @@ export const peers = Object.keys(pkg.peerDependencies).map((peer) => {
 });
 export const isPeer = (id: string) => peers.some((peer) => peer.test(id));
 
-export function gamePackageGraph(): Plugin {
+export function gamePackageGraph(assets?: Set<string>): Plugin {
   let building = true;
   function forbiddenInput(id: string) {
     const file = normalizePath(id.split("?")[0].replace(/^\0/, ""));
@@ -33,6 +33,7 @@ export function gamePackageGraph(): Plugin {
           const dependencies = new Set<string>();
           const context: typeof this = Object.create(this);
           context.addWatchFile = (file) => {
+            assets?.add(file);
             dependencies.add(file);
             this.addWatchFile(file);
           };

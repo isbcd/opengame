@@ -1,3 +1,4 @@
+import { auditPackage } from "./build/audit.ts";
 import tailwindcss from "@tailwindcss/vite";
 import { hostedGame } from "./build/hosted.ts";
 import { gameLocalePlugin } from "./src/locales/plugin.ts";
@@ -46,6 +47,7 @@ function gameCssImports(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const hosted = mode === "hosted";
+  const assets = new Set<string>();
   return {
     root: import.meta.dirname,
     base: "./",
@@ -54,8 +56,20 @@ export default defineConfig(({ mode }) => {
     define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: gameResolve,
     plugins: [
+      auditPackage(hosted, assets),
+      {
+        name: "game:disable-remote-lottie",
+        enforce: "pre",
+        transform(code, id) {
+          if (!normalizePath(id).endsWith("/@google/model-viewer/dist/model-viewer.js")) return;
+          const loader = "import(/* webpackIgnore: true */ this.lottieLoaderUrl)";
+          if (!code.includes(loader)) this.error("Review the model-viewer Lottie loader");
+          // Game never requests Lottie textures. The upstream fallback executes a configurable CDN module.
+          return code.replace(loader, 'Promise.reject(new Error("Lottie textures are unavailable in Game"))');
+        },
+      },
       tailwindcss(), gameLocalePlugin(),
-      resolveHost(), gamePackageGraph(), hosted ? hostedGame() : gameCssImports(),
+      resolveHost(), gamePackageGraph(assets), hosted ? hostedGame() : gameCssImports(),
       {
         name: "game:artwork-notices",
         generateBundle(_options, bundle) {
@@ -82,7 +96,7 @@ export default defineConfig(({ mode }) => {
     worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
     build: {
       lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
-      outDir: hosted ? "dist" : "npm/dist",
+      outDir: hosted ? "out/hosted/dist" : "dist",
       cssCodeSplit: !hosted,
       rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
     },

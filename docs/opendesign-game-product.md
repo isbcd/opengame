@@ -40,7 +40,15 @@ The shell owns the public mount point and the alias rules. The product uses the 
 
 A cached 301 from `/game` can bypass the alias rule. Keep the canonical mount available during rollout and rollback. The standalone router handles historical bookmarks independently. Its exploration and editor aliases continue to use standalone destinations. Test old redirects with cold and warm caches. Only a verified object or trial counts as a successful reopen.
 
-Build the package with `npm run build:game`. It produces `packages/game/npm/dist/App.js` and its type declarations, then scans the artifacts. Consumers continue to import `@opendesignai/game/App`. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Consumers continue to import `@opendesignai/game/App`. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+
+## Pack and audit the platform product
+
+After a successful build, use `npm pack ./packages/game/out/npm --json` from the repository root. Keep the archive and its reported SHA-512 integrity together. The [packaging test](../packages/game/audit.test.mjs) extracts this tarball and checks each file against the build. The staging directory contains the same ESM entry, declarations and split CSS as `packages/game/dist`. The shell loads entry styles eagerly and must support styles imported by lazy modules.
+
+The [audit plugin](../packages/game/build/audit.ts) records resolved static and lazy edges, chunk membership, SHA-256 hashes of dependency inputs and both lockfiles in `sources.json`. Under `src/`, first-party modules retain their repository paths and generated modules have their own source files. Resolve adapter substitutions through the graph. Super Agent stays in its original Studio location. Dependency code is bundled except for the negotiated host peers. Serve only the runtime files under `dist/`.
+
+Run `npm run check:platform --prefix packages/game` for the installed CLI. For registration, extract the same archive, place the reviewed `product.json` alongside its manifest and run the platform checker there with the shared dependencies installed. Keep the registration outside the archive because its pin identifies the archive itself. Refresh the producer commit and integrity together for every candidate. The default first-load budget is 102,400 gzip bytes and the whole distribution limit is 2,000,000 gzip bytes. Measure real cold mounts separately because a function can request deferred code immediately.
 
 ## Build a hosted browser release
 
@@ -53,7 +61,7 @@ npm run build:game:hosted
 
 The [hosted installer](../packages/game/build/install-hosted.mjs) stages the root lockfile and npm overrides in a temporary directory. It excludes the two private standalone runtime SDKs, checks public registry URLs and integrity metadata, and installs both dependency sets with lifecycle scripts disabled. It uses no registry credentials and leaves the tracked manifests and locks intact. Use a separate checkout for standalone runtime development.
 
-With the normal development dependencies already installed, run just `npm run build:game:hosted`. The two builds can coexist. The npm package owns `packages/game/npm/dist`. The platform consumes `packages/game/dist` and reads these files before serving a version.
+With the normal development dependencies already installed, run just `npm run build:game:hosted`. The two builds can coexist. The standalone browser release lives in `packages/game/out/hosted/dist`. Platform composition uses the npm tarball exclusively.
 
 - `.vite/manifest.json` identifies `App.js` as the only entry. Imports refer to chunk keys. The shell attaches `App.css` once for the entry and its lazy views.
 - `.vite/game.json` contains the complete product manifest and ranges for the shared specifiers used by the modules. The host supplies those modules through its import map.

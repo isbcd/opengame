@@ -3,12 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["npm/dist", "open-design.json"],
+  "files": ["dist", "open-design.json"],
   "exports": {
-    "./App": {
-      "types": "./npm/dist/App.d.ts",
-      "import": "./npm/dist/App.js"
-    },
+    "./App": "./dist/App.js",
     "./open-design.json": "./open-design.json"
   },
   "scripts": {
@@ -18,8 +15,10 @@
     "build": "npm run typecheck && vite build && node build/declarations.mjs && npm run check:dist",
     "build:hosted": "npm run typecheck && vite build --mode hosted && node check-hosted.mjs",
     "check:dist": "node check-dist.mjs",
+    "check:platform": "od-app check --manifest out/npm/open-design.json --tier L2",
+    "prepack": "node -e \"throw new Error('Pack the built product with npm pack ./out/npm')\"",
     "pretest": "npm run build",
-    "test": "node --test package.test.mjs host.test.mjs \"src/host/**/*.test.mjs\""
+    "test": "node --test audit.test.mjs package.test.mjs host.test.mjs \"src/host/**/*.test.mjs\""
   },
   "peerDependencies": {
     "@opendesignai/contracts": "0.1.0-alpha.3",
