@@ -42,6 +42,7 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       if (cur.parentElement) {
         let index = 1;
         for (let sib = cur.previousElementSibling; sib; sib = sib.previousElementSibling) {
+          if (sib.getAttribute && (sib.getAttribute('data-om-visual-outline') || sib.getAttribute('data-om-hover'))) continue;
           if (sib.tagName === cur.tagName) index++;
         }
         seg += ':nth-of-type(' + index + ')';
@@ -64,6 +65,18 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
     boxEl.style.height = r.height + 'px';
   }
 
+  const NON_TEXT_TAGS = new Set(['img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'hr', 'br', 'input', 'select', 'textarea', 'path', 'circle', 'rect', 'line', 'polygon', 'polyline', 'g', 'use']);
+
+  function normalizeVisualTarget(el) {
+    if (!el || el.nodeType !== 1) return el;
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'svg' && el.closest) {
+      const enclosingSvg = el.closest('svg');
+      if (enclosingSvg) return enclosingSvg;
+    }
+    return el;
+  }
+
   function describeVisualElement(el) {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -72,6 +85,7 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
     const text = (el.innerText !== undefined ? el.innerText : (el.textContent || '')).replace(/\\s+/g, ' ').trim();
     const label = el.getAttribute('aria-label') || (text ? text.slice(0, 48) : tagName);
     const isImage = tagName === 'img';
+    const isTextEditable = !NON_TEXT_TAGS.has(tagName);
     const isLinkOrButton = tagName === 'a' || tagName === 'button' || Boolean(closestLink);
     const ancestors = [];
     let parent = el.parentElement;
@@ -91,9 +105,10 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       elementId: el.id || undefined,
       tagName,
       label,
-      text: text.slice(0, 2000),
+      text: isTextEditable ? text.slice(0, 2000) : '',
       hasElementChildren: el.children && el.children.length > 0,
       isImage,
+      isTextEditable,
       imageSrc: isImage ? (el.getAttribute('src') || el.src || '') : undefined,
       imageAlt: isImage ? (el.getAttribute('alt') || '') : undefined,
       isLinkOrButton,
@@ -103,6 +118,9 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
         color: cs.color || '',
         backgroundColor: cs.backgroundColor || '',
         fontSize: cs.fontSize || '',
+        fontWeight: el.style.fontWeight || cs.fontWeight || '',
+        textAlign: el.style.textAlign || cs.textAlign || '',
+        lineHeight: el.style.lineHeight || cs.lineHeight || '',
         padding: el.style.padding || cs.padding || '',
         margin: el.style.margin || cs.margin || '',
         borderRadius: el.style.borderRadius || cs.borderRadius || '',
@@ -133,7 +151,7 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
 
   document.addEventListener('mousemove', (e) => {
     if (!visualEditEnabled) { visualHoverBox.style.display = 'none'; return; }
-    const el = e.target;
+    const el = normalizeVisualTarget(e.target);
     if (isVisualOverlay(el) || el === visualSelectedEl) { visualHoverBox.style.display = 'none'; return; }
     visualBoxFor(visualHoverBox, el);
   }, true);
@@ -144,7 +162,7 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
 
   document.addEventListener('click', (e) => {
     if (!visualEditEnabled) return;
-    const el = e.target;
+    const el = normalizeVisualTarget(e.target);
     if (isVisualOverlay(el)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -261,6 +279,9 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       if (typeof p.color === 'string') target.style.color = p.color;
       if (typeof p.backgroundColor === 'string') target.style.backgroundColor = p.backgroundColor;
       if (typeof p.fontSize === 'string') target.style.fontSize = p.fontSize;
+      if (typeof p.fontWeight === 'string') target.style.fontWeight = p.fontWeight;
+      if (typeof p.textAlign === 'string') target.style.textAlign = p.textAlign;
+      if (typeof p.lineHeight === 'string') target.style.lineHeight = p.lineHeight;
       if (typeof p.padding === 'string') target.style.padding = p.padding;
       if (typeof p.margin === 'string') target.style.margin = p.margin;
       if (typeof p.borderRadius === 'string') target.style.borderRadius = p.borderRadius;
