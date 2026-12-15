@@ -36,7 +36,9 @@ it.each(["standalone", "mounted", "inline", "explicit"])("keeps the %s popover i
   expect(host.contains(panel)).toBe(mode === "inline");
 });
 
-it("mounts the open select inside the product", async () => {
+it("mounts the open select inside the product without locking the shell", async () => {
+  const overflow = () => [document.body.style.overflowY, document.documentElement.style.overflowY];
+  const initial = overflow();
   document.body.append(product);
   const host = mountHost(
     <StudioPortalProvider value={product}>
@@ -45,4 +47,5 @@ it("mounts the open select inside the product", async () => {
   );
   await act(async () => host.querySelector<HTMLElement>('[role="combobox"]')!.click());
   expect(product.querySelector('[data-slot="select-popup"]')).not.toBeNull();
+  expect(overflow()).toEqual(initial);
 });
