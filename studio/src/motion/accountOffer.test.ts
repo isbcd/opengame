@@ -159,6 +159,9 @@ it('keeps only unambiguous Studio navigation that AMR accepts', () => {
   expect(billingReturnPage('/game?game=a&game=b&task=build')).toBe('/game?task=build');
   expect(billingReturnPage('/game?view=callback&next=https://example.com')).toBe('/game');
   expect(billingReturnPage('/agent/abc?chat=c1')).toBe('/agent/abc?chat=c1');
+  // Model IDs such as `gemini-4.0` contain dots; AMR accepts them because they are not scheme-like.
+  expect(billingReturnPage('/create/text-to-image?model=gemini-4.0')).toBe('/create/text-to-image?model=gemini-4.0');
+  expect(billingReturnPage('/game?model=..&view=.&tab=login.x&chat=a:b&task=a/b')).toBe('/game');
   // Studio encodes model IDs in the path (workspacePageHref); decode them into the routed form.
   expect(billingReturnPage('/models/fal%3Afal-ai%2Fsuno%2Fv4')).toBe('/models/fal:fal-ai/suno/v4');
   expect(billingReturnPage('/models/opendesign%3Aseedream-5.5')).toBe('/models/opendesign:seedream-5.5');

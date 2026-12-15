@@ -8,7 +8,7 @@ import { I18nProvider, ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import * as tracking from './exploreTracking';
 import { StudioCommunityShowcase } from './StudioCommunityShowcase';
 
-let account: { state: string; authMode: string; plan?: string; appUserId?: string };
+let account: { state: string; authMode: string; plan?: string; appUserId?: string; activeWorkspace?: { externalWorkspaceId: string } };
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account, error: false, refresh: vi.fn() }) }));
 
 let host: HTMLDivElement;
@@ -67,6 +67,22 @@ it('binds hosted pricing to the signed-in Free account and opens it in a separat
   expect(consumeExternalCheckoutPending()).toMatchObject({
     hookId: 'model_hub_bf_pill', attribution: { studioId: 'cinema', modality: 'video' },
   });
+});
+
+it('binds the OpenGame Model Hub offer to the active workspace so a stale tab gets the workspace mismatch guard', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  try {
+    account = { state: 'signed-in', authMode: 'oidc', plan: 'free', appUserId: 'user-42', activeWorkspace: { externalWorkspaceId: 'ws_selected' } };
+    await showOffer();
+    const url = new URL(host.querySelector<HTMLAnchorElement>('a.om-hub-promo-pill')!.href);
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('requireAuth')).toBe('1');
+    expect(url.searchParams.get('expectedAppUserId')).toBe('user-42');
+    expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
+    expect(url.searchParams.get('studioReturnPage')).toBe(location.pathname + location.search);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('omits the upgrade offer for Ultra accounts', async () => {

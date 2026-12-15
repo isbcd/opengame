@@ -28,7 +28,8 @@ export function billingReturnPage(path: string | undefined): string | undefined 
   const safe = new URLSearchParams();
   for (const key of navigationKeys) {
     const values = query.getAll(key);
-    if (values.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(values[0]) || authSegment.test(values[0])) continue;
+    // AMR rejects scheme-like (`x:`) and `//` values; excluding `:` and `/` keeps every allowed value valid there.
+    if (values.length !== 1 || !/^[A-Za-z0-9_.-]+$/.test(values[0]) || /^\.\.?$/.test(values[0]) || authSegment.test(values[0])) continue;
     safe.set(key, values[0]);
   }
   const result = pathname + (safe.size ? '?' + safe : '');
