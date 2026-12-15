@@ -12,6 +12,7 @@ import { AuthRightShowcase } from '@powerformer-internal/auth-ui/showcase';
 import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
+import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import './EmbeddedLoginModal.css';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
@@ -166,7 +167,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme} aria-label={t('Welcome to OpenDesign')}
+  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+    data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
       <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
@@ -186,6 +188,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
         }} transport={transport}
+          renderChallenge={challenge => <EmbeddedTurnstile {...challenge} theme={theme} />}
           onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
           hostedRecoveryLabel={t('Continue on OpenDesign')} compactEmailPlaceholder={!showcaseVisible}
           hideSubtitle surfaceVariant="embedded"
