@@ -12,53 +12,40 @@ Three independent Chromium launches returned the same cold total. Each used the 
 
 ## Unpacked CLI results
 
-Node 26.11.1 ran both commands below in the unmodified extracted package. The installed CLI was `@opendesignai/dev-runtime@0.1.0-alpha.1`. A second run used the platform CLI source at `cf3a316d24fdb367b0d5d92a2d9174512107ea0b` with the installed shell metadata. Both runs used that platform checkout for registration.
+The published `@opendesignai/dev-runtime@0.1.0-alpha.2` accepts `od_origin=opengame` alongside `sourceProduct=opengame`. **Both commands still exit 1.** The release pins both shared packages at `0.1.0-alpha.3`. The checker and the platform require `@opendesignai/contracts` and `@opendesignai/shell-sdk` at `0.1.0-alpha.4`. Two stylesheets also fail product scoping, and the distribution exceeds its hard cap by 10,895,119 bytes. No source boundary or identity conflict was reported.
+
+The run used Node 26.11.1 and [od-platform at `293119b48`](https://github.com/nexu-io/od-platform/tree/293119b4847426f60ca6b7a7a11c21d3b8b9f76b). The archive matches the SHA-512 integrity measured at `0d44fbca8`. The checker update changes development dependencies only. From the extracted `package/` directory with the installed Game peers available in its parent, run the following commands using the Game installation's `od-app` binary.
 
 ~~~sh
 od-app check --manifest open-design.json --tier L2
 od-app register --manifest open-design.json --platform "$OD_PLATFORM" --check
 ~~~
 
-The archive contains 495 files under `src/`, including the original Super Agent workspace. The package-level `sources.json` stays local. The extracted source tree passed the platform boundary scan. Neither CLI reported a missing source directory. The distribution limit applies to `dist/` excluding source maps.
+The archive contains 495 files under `src/`, including the original Super Agent workspace. The package-level `sources.json` stays local. The distribution limit applies to `dist/` excluding source maps. The checker reads the 196,608-byte allowance from `product.json`. In separate copies we changed one field at a time to verify schema, route coverage and the 102,400-byte limit. The control results list only the additional diagnostics.
 
-Both commands exited before producing JSON on stdout. The report records the complete status, stdout and stderr for both runs. The installed checker stops at CSS scope. The platform source run identifies two stylesheets and the distribution size failure. Both registration checks reject the shared `opengame` alias.
-
-The separate platform schema and manifest checks rejected each negative control listed below. The tighter budget control used the same artifact with a 102,400-byte cap. The CLI did not reach its route tests. Running the platform mount worker separately exposed `mount failed: Unsupported Game resource` on all four routes. Game tries to read community briefs before returning its handle. The worker imports the entry from a file URL, which the Game resource client rejects. Serving the modules and JSON over local HTTP allowed all four mounts to return an unmount function. Repeat the full lifecycle checks after integrating on-demand community data.
+Neither command reached the mount worker or printed JSON to stdout. The report below preserves both exit codes and both output streams verbatim. The [combined run and independent route diagnostics](opendesign-game-cold-start.md) separate the package failures from lifecycle findings.
 
 ```json
 {
   "package": "@opendesignai/game@0.1.0-alpha.2",
   "archiveBytes": 17440552,
   "sourceCount": 495,
-  "installed": {
-    "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
-    "check": {
-      "status": 1,
-      "stdout": "",
-      "stderr": "od-app: CSS must be anchored to its own product root\n"
-    },
-    "register": {
-      "status": 1,
-      "stdout": "",
-      "stderr": "od-app: identity conflict: opengame\n"
-    }
+  "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
+  "devRuntime": "0.1.0-alpha.2",
+  "platform": "293119b4847426f60ca6b7a7a11c21d3b8b9f76b",
+  "contracts": "0.1.0-alpha.3",
+  "shellSdk": "0.1.0-alpha.3",
+  "check": {
+    "status": 1,
+    "stdout": "",
+    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
   },
-  "platformSource": {
-    "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
-    "check": {
-      "status": 1,
-      "stdout": "",
-      "stderr": "od-app: CSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
-    },
-    "register": {
-      "status": 1,
-      "stdout": "",
-      "stderr": "od-app: identity conflict: opengame\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
-    }
+  "register": {
+    "status": 1,
+    "stdout": "",
+    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
   },
   "diagnostics": {
-    "schema": "pass",
-    "matchRegistration": "pass",
     "smokeRoutes": [
       "/studios/game",
       "/studios/game/explore",
@@ -66,28 +53,52 @@ The separate platform schema and manifest checks rejected each negative control 
       "/studios/game/play/catch-goose-3d"
     ],
     "negativeControls": [
-      "invalid delivery",
-      "foreign smoke route",
-      "missing navigation path",
-      "zero budget"
-    ],
-    "extractedAuditSource": "pass",
-    "static": {
-      "gzipBytes": 138909,
-      "budget": 196608,
-      "totalGzipBytes": 12895119,
-      "totalBudget": 2000000,
-      "scope": "entry, preloads, static imports and CSS",
-      "fileCount": 178,
-      "errors": [
-        "CSS must be anchored to its own product root in ArtifactBrowserPane.css",
-        "CSS must be anchored to its own product root in GameWorkspace.css",
-        "dist budget: 12895119 gzip bytes exceeds 2000000"
-      ]
-    },
-    "tightenedLimit": "artifact budget: 138909 gzip bytes exceeds 102400"
+      {
+        "name": "invalid delivery",
+        "status": 1,
+        "extraDiagnostics": [
+          "product schema: /delivery: must be equal to one of the allowed values",
+          "artifact budget: 138909 gzip bytes exceeds 102400"
+        ]
+      },
+      {
+        "name": "foreign smoke route",
+        "status": 1,
+        "extraDiagnostics": [
+          "routes must be unique literal paths inside the product base path",
+          "artifact budget: 138909 gzip bytes exceeds 102400"
+        ]
+      },
+      {
+        "name": "missing navigation path",
+        "status": 1,
+        "extraDiagnostics": [
+          "smoke.routes must cover every manifest navigation path"
+        ]
+      },
+      {
+        "name": "zero budget",
+        "status": 1,
+        "extraDiagnostics": [
+          "product schema: /smoke/firstLoadBudget/gzip: must be >= 1",
+          "artifact budget: 138909 gzip bytes exceeds 102400"
+        ]
+      },
+      {
+        "name": "standard budget",
+        "status": 1,
+        "extraDiagnostics": [
+          "artifact budget: 138909 gzip bytes exceeds 102400"
+        ]
+      }
+    ]
   },
-  "coldMount": {
+  "coldGzipBytesByRun": [
+    8480257,
+    8480257,
+    8480257
+  ],
+  "cold": {
     "chromium": "159.0.8154.6",
     "route": "/studios/game",
     "requests": [
@@ -100,16 +111,16 @@ The separate platform schema and manifest checks rejected each negative control 
         "gzipBytes": 82941
       },
       {
+        "path": "/dist/binding-DvMMK2c6.js",
+        "gzipBytes": 289
+      },
+      {
         "path": "/dist/context-CSvE9oaP.js",
         "gzipBytes": 204
       },
       {
         "path": "/dist/signIn-DNGgqNqo.js",
         "gzipBytes": 1034
-      },
-      {
-        "path": "/dist/binding-DvMMK2c6.js",
-        "gzipBytes": 289
       },
       {
         "path": "/dist/account-plan-ToVdaRlm.js",
@@ -144,16 +155,16 @@ The separate platform schema and manifest checks rejected each negative control 
         "gzipBytes": 579
       },
       {
-        "path": "/dist/google-ads.svg",
-        "gzipBytes": 346
-      },
-      {
         "path": "/dist/meta.svg",
         "gzipBytes": 989
       },
       {
         "path": "/dist/douyin.svg",
         "gzipBytes": 901
+      },
+      {
+        "path": "/dist/google-ads.svg",
+        "gzipBytes": 346
       }
     ],
     "coldGzipBytes": 8480257

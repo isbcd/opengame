@@ -1,6 +1,129 @@
 # Game cold start and mount diagnostics
 
-## Measured baseline
+## Split composer with dev-runtime 0.1.0-alpha.2
+
+The local A–F split at `773db8654` reached the first usable input in **148,685 gzip bytes**. It saves 760,902 bytes against the [earlier baseline](#measured-baseline-before-splitting-the-composer). It leaves 47,923 bytes under the temporary allowance and needs another 46,285 bytes of savings before lane acceptance. The [individual packaging candidate](opendesign-game-checks.md) excludes the split.
+
+| Measurement | Gzip bytes | Limit | Result |
+| --- | ---: | ---: | --- |
+| Static entry, preloads, imports and CSS | 38,099 | 102,400 | Pass |
+| Cold mount through visible input | 148,685 | 196,608 | Pass under temporary allowance |
+| Entire dist excluding maps | 1,393,254 | 2,000,000 | Pass |
+
+The root route loads the shared Lexical composer. Its shared JavaScript chunk accounts for 106,575 bytes. Ordinary typing stays in the composer. Submission, attachments, mentions and discovery load the workspace with the existing draft and undo history. Deep links and saved sign-in drafts still open the full workspace. These measurements cover a fresh guest visit to the root route.
+
+### Unpacked CLI results
+
+Both commands exited 1 with the same two shared dependency errors. The Game peers pin contracts and shell-sdk to alpha.3 while the published checker and platform require alpha.4. Neither command reported an alias, source, CSS or budget error. The L2 check stopped before negotiation and route execution.
+
+Use Node 26.11.1, `OD_PLATFORM` at `293119b4847426f60ca6b7a7a11c21d3b8b9f76b` and the published `od-app` from `@opendesignai/dev-runtime@0.1.0-alpha.2` on `PATH`. Build from the local split revision, unpack and link the installed peers as in the [baseline procedure](#reproduce-the-earlier-baseline). Run both commands in the extracted `package/` directory.
+
+~~~sh
+od-app check --manifest open-design.json --tier L2
+od-app register --manifest open-design.json --platform "$OD_PLATFORM" --check
+~~~
+
+The split probe measured three fresh Chromium launches using the same local HTTP and gzip accounting as the baseline. It checked that no workspace chunk was requested before input, then typed two lines and verified that Enter preserved the draft, triggered exactly one sign-in request and released subscriptions on unmount. The report preserves the complete CLI output and one representative request list.
+
+<details>
+<summary>Split package verification JSON</summary>
+
+```json
+{
+  "package": "@opendesignai/game@0.1.0-alpha.2",
+  "archiveBytes": 3234420,
+  "sourceCount": 474,
+  "integrity": "sha512-Wlt7c5seVgoLG/2RXmyWjq8ERWfy7ZDa6xv5qGrISmE7jb7uIuKEnjwEGu2GFBQLhjsNEd6J9wo1LTWJbq6/Gw==",
+  "devRuntime": "0.1.0-alpha.2",
+  "platform": "293119b4847426f60ca6b7a7a11c21d3b8b9f76b",
+  "contracts": "0.1.0-alpha.3",
+  "shellSdk": "0.1.0-alpha.3",
+  "check": {
+    "status": 1,
+    "stdout": "",
+    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\ngame: first load 38099, dist 1393254 gzip bytes\n"
+  },
+  "register": {
+    "status": 1,
+    "stdout": "",
+    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\ngame: first load 38099, dist 1393254 gzip bytes\n"
+  },
+  "coldGzipBytesByRun": [
+    148685,
+    148685,
+    148685
+  ],
+  "cold": {
+    "chromium": "159.0.8154.6",
+    "route": "/studios/game",
+    "requests": [
+      {
+        "path": "/dist/App.js",
+        "gzipBytes": 7445
+      },
+      {
+        "path": "/dist/routes-BwzVBjxL.js",
+        "gzipBytes": 4766
+      },
+      {
+        "path": "/dist/binding-DvMMK2c6.js",
+        "gzipBytes": 289
+      },
+      {
+        "path": "/dist/context-CSvE9oaP.js",
+        "gzipBytes": 204
+      },
+      {
+        "path": "/dist/signIn-DNGgqNqo.js",
+        "gzipBytes": 1034
+      },
+      {
+        "path": "/dist/account-plan-ToVdaRlm.js",
+        "gzipBytes": 170
+      },
+      {
+        "path": "/dist/provider-VperMB0C.js",
+        "gzipBytes": 23966
+      },
+      {
+        "path": "/dist/App.css",
+        "gzipBytes": 225
+      },
+      {
+        "path": "/dist/GameHome-CEyM7LK-.js",
+        "gzipBytes": 1826
+      },
+      {
+        "path": "/dist/models-XZdvoxKh.js",
+        "gzipBytes": 106575
+      },
+      {
+        "path": "/dist/GameHome.css",
+        "gzipBytes": 2185
+      }
+    ],
+    "coldGzipBytes": 148685,
+    "guestSubmit": "pass"
+  }
+}
+```
+
+</details>
+
+### Isolated alpha.4 compatibility assessment
+
+Two temporary source copies aligned the contracts and shell-sdk development and peer pins, the lockfile and the manifest schema URL to alpha.4. Both used the published dev-runtime alpha.2. The PR keeps Game's direct dependencies at alpha.3. The new checker installs its own nested contracts alpha.4.
+
+| Temporary build | Static gzip | Cold gzip, one run | Total gzip | L2 check | Registration dry run |
+| --- | ---: | ---: | ---: | --- | --- |
+| Packaging candidate | 138,911 | 8,480,264 | 12,895,134 | Failed CSS and total budget | Same failures |
+| A–F plus split | 38,100 | 148,690 | 1,393,267 | Failed lifecycle | Passed schema and conflicts |
+
+The split passed schema, boundary, CSS and both budgets. Negotiation allowed loading with no missing required capability. It warned about missing optional `models@1` and degraded `session@1` and `billing@1` in the development shell. Home and explore passed `mount.handle` and failed `unmount.releases-listeners` and `unmount.releases-timers`. Editor and play exited with `Game host is not mounted` before returning individual assertions. See [remaining lifecycle checks](#remaining-lifecycle-checks).
+
+The public contract types, manifest schema and SDK declarations match alpha.3. The testing entry adds `scanCss`. The SDK shares release mismatch state across copies and supports the shell asset prefix for feature requests and events. No Game bridge field changes were needed. Both temporary builds passed type checking and their respective 150 and 162 Game tests. Align the two shared dependencies together in a separate change.
+
+## Measured baseline before splitting the composer
 
 The combined Game candidate takes **909,587 gzip bytes** to reach a visible composer. It needs to shed 712,979 bytes to fit the temporary allowance and 807,187 bytes to reach the normal limit. The entry dynamically imports the whole workspace before rendering any route. That import and its CSS account for most of the gap between the static check and a usable first screen.
 
@@ -12,9 +135,9 @@ The combined Game candidate takes **909,587 gzip bytes** to reach a visible comp
 
 This is a local integration measurement of A #1131 at `7942bc4d5`, B #1123 at `fff046aee`, C #1127 at `8bef3c88e`, D #1129 at `b1076b4fa`, E #1132 at `b881aa2a3` and F #1128 at `83f5e6f10`. The integration used C's deduplicated on-demand briefs in both remix paths, F's lifecycle and bridge, B's media plugins, C's locale plugin, D's separate preview and E's split styles. The [individual packaging candidate](opendesign-game-checks.md) has different sizes.
 
-### Reproduce the measurements
+### Reproduce the earlier baseline
 
-Use Node 26.11.1, installed release dependencies and Playwright Chromium. Start at the repository root with the six changes combined. Set `OD_PLATFORM` to a prepared platform checkout at `cf3a316d24fdb367b0d5d92a2d9174512107ea0b` with dev-runtime dependencies and shell metadata. This source revision supplies the split-budget checker. The installed dev-runtime 0.1.0-alpha.1 still fails the old CSS check. The Game package version 0.1.0-alpha.2 is independent of the checker version.
+Use Node 26.11.1, installed release dependencies and Playwright Chromium. Start at the repository root with the six changes combined. Set `OD_PLATFORM` to a prepared platform checkout at `cf3a316d24fdb367b0d5d92a2d9174512107ea0b` with dev-runtime dependencies and shell metadata. This source revision supplies the split-budget checker. The baseline used dev-runtime 0.1.0-alpha.1, which failed its older CSS check. The Game package version 0.1.0-alpha.2 is independent of the checker version.
 
 ~~~sh
 npm run build:game
@@ -36,7 +159,7 @@ JS
 
 The [cold mount probe](../packages/game/fixtures/cold-mount.mjs) ran three fresh Chromium 159.0.8154.6 launches at the default viewport without throttling. Each run requested the same 11 files. The local HTTP server uses gzip level 9 and the fake host supplies shared peers. The probe blocks outside requests and service workers. It counts requested Game distribution bodies through the first visible editable field in the Super Agent surface plus two animation frames. Shell code, HTTP headers, external services and signed-in data are outside this local measurement. Recheck on the composed release before acceptance.
 
-## Ten largest cold requests
+## Ten largest cold requests before splitting the composer
 
 | File | Gzip bytes | Main contributors |
 | --- | ---: | --- |
@@ -72,7 +195,7 @@ The following shares use Rolldown module `renderedLength` grouped by source path
 
 The repository media index contributes about 50,957 gzip bytes in an offline recompression comparison with the literal replaced by an empty object. Inline data URLs account for only about 215 raw JS bytes and 362 raw CSS bytes. Of 686,643 raw workspace CSS bytes, roughly 467 KB match Super Agent selectors, 122 KB match game, gallery, remix or trend selectors and 30 KB belong to utilities. These are approximate groups by first matching top-level rule. The virtual locale catalog alone compresses to about 19,909 bytes.
 
-## Proposed split
+## Original split estimates
 
 These are working estimates for successive steps. Shared dependencies and compression change when moving a module. Measure each step from the actual package and count each dependency once.
 
@@ -131,7 +254,7 @@ The worker imports the entry through a file URL. In A, [App.tsx](../packages/gam
 ### Remaining lifecycle checks
 
 - **F, late lookup.** Open `/studios/game/editor/catch-goose-3d` or `/studios/game/play/catch-goose-3d` and unmount before lookup settles. In `studio/src/super-agent/SuperAgentWorkspace.tsx`, the effect calling `gameApi.lookup` evaluates `fallback()` before `open()` checks cancellation. The fallback reads cloud diskless mode from a released host and throws `Game host is not mounted`. Guard both promise paths before evaluating the fallback. Test late empty fulfillment and late rejection.
-- **Lexical, platform checker fix pending.** The first composer registers one window capture listener for `textInput` in Lexical 0.53.0 `initTextEntryListener`. The five-mount test in `packages/game/package.test.mjs` verifies reuse. Leave this singleton attached. Removing it can break input method composition because Lexical retains module-level initialization state. OD will warn only for a single window capture listener added during the first mount cycle. Additional listeners on subsequent cycles will still fail.
-- **Network timers, platform checker fix pending.** Home and explore leave a 499 ms timeout from Node Undici `setupConnectTimeout` and `FastTimer.refresh`. Returning an immediate local 503 from the worker fetch fixture removes the timer finding and the late lookup race, leaving the Lexical finding on all four routes. OD will supply immediate deterministic responses for both fetch and XHR and record requests as diagnostics. Product timers left after unmount will still fail. Game needs separate coverage for cancellation during a delayed response.
+- **Lexical, platform checker fix pending.** The first composer registers one window capture listener for `textInput` in Lexical 0.53.0 `initTextEntryListener`. The five-mount test in `packages/game/package.test.mjs` verifies reuse. Leave this singleton attached. Removing it can break input method composition because Lexical retains module-level initialization state. [od-platform #321](https://github.com/nexu-io/od-platform/pull/321) is on main but absent from dev-runtime 0.1.0-alpha.2. It warns only for a single window capture listener added during the first mount cycle. Additional listeners on subsequent cycles still fail. The split also exercises three cold-to-workspace cycles with the same listener.
+- **Network timers, platform checker fix pending.** The earlier home and explore probes identified a 499 ms timeout from Node Undici `setupConnectTimeout` and `FastTimer.refresh`. Returning an immediate local 503 from the worker fetch fixture removes the timer finding and the late lookup race, leaving the Lexical finding on all four routes. [od-platform #320](https://github.com/nexu-io/od-platform/pull/320) is pending. The worker will supply immediate deterministic responses for fetch and XHR and record requests as diagnostics. WebSocket traffic is still possible. Product timers left after unmount will still fail. The split tests abort in-flight home requests and verify that late responses cause no decoding, callbacks or new timers.
 
-OD plans to ship both checker changes in the next dev-runtime prerelease. Repeat the checks against that version before acceptance.
+Repeat all four routes with a published checker containing both fixes before acceptance.

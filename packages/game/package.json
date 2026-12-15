@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@opendesignai/contracts": "0.1.0-alpha.3",
-    "@opendesignai/dev-runtime": "0.1.0-alpha.1",
+    "@opendesignai/dev-runtime": "0.1.0-alpha.2",
     "@opendesignai/shell-sdk": "0.1.0-alpha.3",
     "@types/node": "22.19.1",
     "@types/react": "19.2.7",
