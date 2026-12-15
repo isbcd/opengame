@@ -56,10 +56,14 @@ test("Game pins external artwork and ships attribution and inert brief data", as
   const files = result.output.filter((item) => item.type === "asset");
   const chunks = result.output.filter((item) => item.type === "chunk");
   assert.ok(!files.some(item => item.fileName.endsWith(".svg")));
-  for (const path of ["platforms/meta.svg", "providers/models/flux.svg", "brand/loading-mark.svg"]) {
+  for (const path of ["platforms/meta.svg", "providers/models/flux.svg"]) {
     const asset = media.files.find(item => item.path === "packages/design-system/" + path);
     assert.ok(chunks.some(item => item.code.includes(asset.url)), path);
   }
+  for (const path of ["brand/loading-mark.svg", "brand/openmotion-logo.svg", "providers/opendesign.svg"]) {
+    assert.ok(!media.files.some(item => item.path === "packages/design-system/" + path), path);
+  }
+  assert.ok(chunks.some(item => item.code.includes("data:image/svg+xml")));
   for (const path of ["platforms/NOTICE.md", "providers/NOTICE.md"]) {
     const source = readFileSync(resolve("../design-system", path));
     assert.ok(files.some((item) => source.equals(Buffer.from(item.source))), path);

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import postcss from "postcss";
 import { downloadVerifiedBytes, mediaOrigin, mediaPrefix } from "../../../../../shared/repository-media.ts";
 import lock from "../../../media.lock.json" with { type: "json" };
 
@@ -18,15 +19,25 @@ test("the npm build references the staged media objects and no inline Studio sam
   assert.deepEqual(JSON.parse(readFileSync(join(dist, "notices/media.lock.json"), "utf8")), lock);
   const files = readdirSync(dist, { recursive: true });
   const urls = new Set();
+  const masks = new Set();
   for (const name of files) {
     assert.doesNotMatch(name, /\.(?:svg|webp|avif|m4a)$/);
     if (!/\.(?:js|css)$/.test(name)) continue;
     const text = readFileSync(join(dist, name), "utf8");
+    if (name.endsWith(".css")) {
+      postcss.parse(text).walkDecls(/^(?:-webkit-)?mask(?:-image)?$/, decl => {
+        if (!decl.value.includes("url(")) return;
+        assert.ok(!decl.value.includes(mediaOrigin), decl.prop);
+        assert.match(decl.value, /url\(["']?data:image\/svg\+xml/);
+        masks.add(decl.value);
+      });
+    }
     assert.ok(!/data:(?:image\/(?:webp|avif)|audio\/[^;,]+);base64,[\w+/]{100}/.test(text), name);
     for (const [url] of text.matchAll(/https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[\da-f]+\.(?:svg|webp)/g)) {
       urls.add(url);
     }
   }
+  assert.ok(masks.size >= 3, "The two application marks and the leaderboard mark must be inline");
   assert.deepEqual(urls, new Set(lock.files.map(file => file.url)));
   const fetcher = async url => new Response(readFileSync(join(output, new URL(url).pathname)));
   for (const file of staged.files) {

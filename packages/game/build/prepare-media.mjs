@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { normalizePath } from "vite";
 import { mediaDigest } from "../../../shared/repository-media.ts";
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from "../../../shared/community-games.ts";
-import { mediaUrl, root } from "./media-path.ts";
+import { localMasks, mediaUrl, root } from "./media-path.ts";
 
 const creators = new Map([...CURATED_COMMUNITY_SHOWCASE, ...COMMUNITY_MORE_GAMES].map(item => [item.id, item]));
 const sources = [
@@ -46,6 +46,7 @@ function licenseSource(path, sha256) {
 const output = process.argv[2];
 const files = [];
 for (const path of globSync(sources, { cwd: root }).map(normalizePath).sort()) {
+  if (localMasks.has(path)) continue;
   if (/\/money-(ball-match|catch-piggy)\.webp$/.test(path)) continue;
   const data = readFileSync(resolve(root, path));
   const sha256 = mediaDigest(data);

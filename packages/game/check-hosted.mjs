@@ -56,7 +56,8 @@ function checkStyles(files, file, source) {
   css.walkDecls(decl => valueParser(decl.value).walk(node => {
     if (node.type !== "function" || node.value.toLowerCase() !== "url") return;
     const url = node.nodes[0]?.value;
-    if (!mediaUrls.has(url) && !url?.startsWith("data:") && !url?.startsWith("#")) resource(files, file, url);
+    if (/^background(?:-image)?$/i.test(decl.prop) && mediaUrls.has(url)) return;
+    if (!url?.startsWith("data:") && !url?.startsWith("#")) resource(files, file, url);
   }));
 }
 

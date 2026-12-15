@@ -1,6 +1,6 @@
 # Mounted Game media
 
-The npm and hosted builds use immutable WebP and SVG URLs under
+The npm and hosted builds use content-addressed WebP and SVG URLs under
 `https://releases.open-design.ai/open-game/media/sha256/`. The development
 shell uses the original files. The [media lock](media.lock.json) records each
 source path, content hash, size, type, dimensions, rights reference and URL.
@@ -21,6 +21,8 @@ key relative to that directory. Identical objects can have multiple sources.
 
 Review rights before upload. A creator attribution or a brand reference
 alone grants no redistribution rights. Serve each approved object with its
-recorded Content-Type, immutable caching and anonymous CORS for CSS masks.
+recorded Content-Type. Game uses the CDN for ordinary images and backgrounds.
+CSS masks stay inline, including marks shared with the dynamic icon lookup.
+No cross-origin read permission or specific Cache-Control header is required.
 Allow the media origin in the shell's image policy. Verify object availability
 before rolling out the matching product and keep old hashes for rollback.

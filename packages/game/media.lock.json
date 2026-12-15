@@ -22,16 +22,6 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/2f8dfef768e616d969ca13691373eb63a4f61637640cd79d5b102a9dd4ed5d73.svg"
     },
     {
-      "path": "packages/design-system/brand/loading-mark.svg",
-      "sha256": "4e9af33e2103ef8f47add01f8194fbcb8dfb9d8e831bea49a07826f006615405",
-      "bytes": 888,
-      "contentType": "image/svg+xml",
-      "width": 291,
-      "height": 291,
-      "license": "packages/design-system/brand/BRANDKIT.md",
-      "url": "https://releases.open-design.ai/open-game/media/sha256/4e9af33e2103ef8f47add01f8194fbcb8dfb9d8e831bea49a07826f006615405.svg"
-    },
-    {
       "path": "packages/design-system/brand/loading-wordmark.svg",
       "sha256": "8eddb42e60bacf5b3aa0efeeb03e4756320b2feafeb444de89e2cf8a7083ab31",
       "bytes": 11151,
@@ -50,16 +40,6 @@
       "height": 24,
       "license": "packages/design-system/brand/BRANDKIT.md",
       "url": "https://releases.open-design.ai/open-game/media/sha256/2d695c78029739fb8104acc87dedaf1e8439e3d7b6eb506c99c5f6b5f24309a9.svg"
-    },
-    {
-      "path": "packages/design-system/brand/openmotion-logo.svg",
-      "sha256": "68afb0101d8588831bfab0ee7016fb96e0b02a07f1179ce3acc7b2a3e7f8d902",
-      "bytes": 6292,
-      "contentType": "image/svg+xml",
-      "width": 142,
-      "height": 24,
-      "license": "packages/design-system/brand/BRANDKIT.md",
-      "url": "https://releases.open-design.ai/open-game/media/sha256/68afb0101d8588831bfab0ee7016fb96e0b02a07f1179ce3acc7b2a3e7f8d902.svg"
     },
     {
       "path": "packages/design-system/platforms/bilibili.svg",
@@ -910,16 +890,6 @@
       "height": 12,
       "license": "packages/design-system/providers/NOTICE.md",
       "url": "https://releases.open-design.ai/open-game/media/sha256/7cfa6e9d6726f7c9fa26c7d9aef0dfec52d20a137380454340f30f12ccbfd302.svg"
-    },
-    {
-      "path": "packages/design-system/providers/opendesign.svg",
-      "sha256": "6a2dcdb9d07b22951458f43735e76237720dc2f52fd51a909e9dfea1ca21331c",
-      "bytes": 788,
-      "contentType": "image/svg+xml",
-      "width": 291,
-      "height": 291,
-      "license": "packages/design-system/providers/NOTICE.md",
-      "url": "https://releases.open-design.ai/open-game/media/sha256/6a2dcdb9d07b22951458f43735e76237720dc2f52fd51a909e9dfea1ca21331c.svg"
     },
     {
       "path": "packages/design-system/providers/openrouter-color.svg",
