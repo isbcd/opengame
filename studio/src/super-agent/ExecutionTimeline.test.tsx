@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentActionCard, type SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import * as availability from '../gameHostBoundary/availability';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -75,27 +76,26 @@ const timelineCallbacks = {
 it.each([
   { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: 'Subscription & usage' },
   { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
-] as const)('renders the $code card with its recovery actions and hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
-  const chat = {
-    ...chatWithCards([]),
-    state: 'failed' as const,
-    error: 'An opaque failure message',
-    pilotFailure,
-  };
+] as const)('shows $code actions only with usable billing and always hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
+  const chat = { ...chatWithCards([]), state: 'failed' as const, error: 'An opaque failure message', pilotFailure };
   const openSubscriptionSettings = vi.fn();
   const onChooseModel = vi.fn();
-  container = document.createElement('div');
-  document.body.appendChild(container);
+  container = document.body.appendChild(document.createElement('div'));
   root = createRoot(container);
-  await act(async () => {
-    root!.render(
-      <I18nProvider initialLocale="en">
-        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
-          <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} onChooseModel={onChooseModel} />
-        </WorkspaceChromeContext.Provider>
-      </I18nProvider>,
-    );
-  });
+  const render = () => act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+        <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} onChooseModel={onChooseModel} />
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>,
+  ));
+  const billing = vi.spyOn(availability, 'useGameBillingAvailable').mockReturnValue(false);
+  try {
+    await render();
+    expect(container.querySelector('.om-sa-action-card, .om-sa-continue-btn')).toBeNull();
+    expect(container.querySelector('.om-sa-error-card')).toBeTruthy();
+  } finally { billing.mockRestore(); }
+  await render();
   const card = container.querySelector('.om-sa-action-card');
   expect(card?.textContent).toContain('An opaque failure message');
   expect(container.querySelector('.om-sa-error-card')).toBeNull();

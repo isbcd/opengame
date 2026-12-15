@@ -9,6 +9,7 @@ import { useToast } from "../../../studio/src/hooks/useToast";
 import { StudioToastViewport } from "../../../studio/src/components/StudioToastViewport";
 import { gameApi } from "../../../studio/src/motion/game/gameCatalogRuntime";
 import { getRemixState, flushPendingRemixSaves } from "../../../studio/src/motion/game/gameSkins";
+import { retryGameSession, useGameBillingAvailable } from "./host/account/runtime";
 import { useGameHost } from "./host/context";
 import type { BoundGameHost } from "./host/types";
 import { workspaceLegacyProps } from "./host/chrome/workspaceLegacyProps";
@@ -102,6 +103,7 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
   // Keep an in-place guest handoff alive, but drop private composer and upload
   // state synchronously when leaving an authenticated workspace.
   const account = gameAccount();
+  const billingAvailable = useGameBillingAvailable();
   const version = useSyncExternalStore(account.subscribe, account.workspaceVersion);
   const { search, pathname } = useLocation();
   const { t } = useI18n();
@@ -145,9 +147,9 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
       onOpenProviderSettings: (provider?: string, source?: string) => settings("providers", provider, source),
       onOpenAccountSettings: () => settings("account"),
       onOpenMcp: () => settings("mcp"),
-      openSubscriptionSettings: () => settings("subscription"),
+      openSubscriptionSettings: billingAvailable ? () => settings("subscription") : undefined,
     };
-  }, [route, host, chrome, basePath, pathname, unavailable]);
+  }, [route, host, chrome, basePath, pathname, unavailable, billingAvailable]);
 
   useEffect(() => {
     feedback.ready = (chatId, title) => {
@@ -155,9 +157,15 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
     };
     feedback.unavailable = (kind) => {
       const billing = kind === "billing";
-      showToast(t("Could not load settings"), "error", "feedback", {
+      const retrySession = !billing && account.read().state === "unavailable";
+      showToast(retrySession ? t("Could not update account") : t("Could not load settings"), "error", "feedback", {
         key: "settings", label: t("Retry"),
-        onClick: billing ? callbacks.openSubscriptionSettings : callbacks.onOpenAccountSettings,
+        onClick: () => {
+          if (retrySession) void retryGameSession(account);
+          else if (!billing) callbacks.onOpenAccountSettings();
+          else if (account.billing.read().available) callbacks.openSubscriptionSettings?.();
+          else void account.billing.refresh();
+        },
       });
     };
     if (feedback.pending) {
@@ -168,7 +176,7 @@ export function GameWorkspace({ feedback }: { feedback: GameFeedback }) {
       delete feedback.ready;
       delete feedback.unavailable;
     };
-  }, [feedback, callbacks, showToast, t]);
+  }, [feedback, callbacks, showToast, t, account]);
 
   const reportResumeFailure = useEffectEvent(unavailable);
   useEffect(() => {

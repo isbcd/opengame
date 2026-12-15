@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { gameAccount, reportAuthFailure } from './index.ts';
 import type { GameAccount } from './session.ts';
 
@@ -28,6 +28,32 @@ export function subscribeCloudAuthHint(listener: (value: ReturnType<typeof hint>
 export function subscribeCloudDisklessMode(listener: (cloud: boolean) => void) {
   const account = gameAccount();
   return account.subscribe(() => listener(account.diskless()));
+}
+
+export function retryGameSession(account: GameAccount) {
+  return account.refresh(true).then(next => {
+    if (next.state === 'unavailable') account.unavailable('sign-in');
+  }, account.failureHandler('sign-in'));
+}
+
+export function useGameSessionRetry() {
+  const account = gameAccount();
+  const unavailable = useSyncExternalStore(account.subscribeView, () => account.read().state === 'unavailable');
+  const [pending, setPending] = useState(false);
+  if (!unavailable) return null;
+  return {
+    pending,
+    retry() {
+      if (pending) return;
+      setPending(true);
+      void retryGameSession(account).finally(() => setPending(false));
+    },
+  };
+}
+
+export function useGameBillingAvailable() {
+  const account = gameAccount();
+  return useSyncExternalStore(account.subscribeView, () => account.billing.read().available);
 }
 
 export function useIsKnownCloudGuest() {

@@ -49,10 +49,11 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
       let response: Response;
       if (url.origin === origin && apiRelativePath(url.pathname)) {
         const target = gateway(url);
-        const mapped = request ? new Request(target, request) : target;
-        const sent = send(mapped, { ...init, mode: 'same-origin', signal: scope });
         const guarded = !['GET', 'HEAD'].includes(method) &&
           /^\/(?:super-agent|assets)(?:\/|$)/.test(apiRelativePath(target.pathname)!);
+        if (guarded && !account.owner()) throw new Error('Game account required');
+        const mapped = request ? new Request(target, request) : target;
+        const sent = send(mapped, { ...init, mode: 'same-origin', signal: scope });
         response = await (guarded ? writes.track(sent, scope) : sent);
       } else {
         // Sample media, signed assets and files within a package are reads only.

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { serveRelease } from "./fixtures/release.mjs";
+import { checkAvailability } from "./fixtures/availability.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -23,6 +24,7 @@ import { checkDist } from "./check-dist.mjs";
 const entry = pkg.name + manifest.od.app.mount.expose.slice(1);
 const release = await serveRelease();
 after(() => release.close());
+checkAvailability({ browser, entry, manifest });
 
 function stubCssImports(directory) {
   return registerHooks({

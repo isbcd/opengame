@@ -132,14 +132,25 @@ export async function createGameAccount(host: AccountHost) {
     await summary;
   }
 
+  async function readSession(options?: { refresh: boolean }): Promise<SessionAccount> {
+    try {
+      const result = await session.getAccount(options);
+      if (result.ok) return result.data;
+    } catch {
+      // Keep the composer mounted for retry when the session bridge rejects a read.
+      signal.throwIfAborted();
+    }
+    return { state: 'unavailable' };
+  }
+
   async function refresh(forceBilling = false) {
     signal.throwIfAborted();
     const stamp = ++revision;
     const current = epoch;
-    const result = await session.getAccount({ refresh: forceBilling });
+    const next = await readSession({ refresh: forceBilling });
     signal.throwIfAborted();
     if (stamp === revision) {
-      const applying = apply(result.ok ? result.data : { state: 'unavailable' }, forceBilling);
+      const applying = apply(next, forceBilling);
       const appliedEpoch = epoch;
       await applying;
       if (epoch !== appliedEpoch) throw new Error('Game account changed');
@@ -179,9 +190,9 @@ export async function createGameAccount(host: AccountHost) {
 
   try {
     const initial = ++revision;
-    const result = await session.getAccount();
+    const next = await readSession();
     signal.throwIfAborted();
-    if (initial === revision) await apply(result.ok ? result.data : { state: 'unavailable' }, false);
+    if (initial === revision) await apply(next, false);
     signal.throwIfAborted();
   } catch (error) {
     if (!signal.aborted) dispose();

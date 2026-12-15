@@ -1,3 +1,4 @@
+import { useGameBillingAvailable } from '../account/runtime.ts';
 import { useEffect, useState } from 'react';
 import type { CampaignEntrySource } from '../../../../../studio/src/motion/campaignAttribution.ts';
 import { getGameHost } from '../binding.ts';
@@ -67,5 +68,5 @@ export function useBlackFridayActive() {
     const timer = setInterval(() => setActive(campaignActive()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return active;
+  return useGameBillingAvailable() && active;
 }

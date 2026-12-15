@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createGameApi } from '../api/index.ts';
 import { apiUrl } from '../api/paths.ts';
 import { readStorage, writeStorage } from '../storage/boundary.ts';
 import { openEntitlementModal } from '../billing/upgrade.ts';
@@ -134,4 +135,22 @@ test('a cancelled guest redirect consumes its interaction before a later login',
   assert.equal(account.workspaceVersion(), version);
   state.change(signedIn('other'));
   assert.notEqual(account.workspaceVersion(), version);
+});
+
+test('a failed session read blocks private writes until an account is confirmed', async t => {
+  const { host, account } = await mount(t);
+  let sends = 0;
+  const api = createGameApi({
+    account, signal: host.signal, origin: 'https://app.invalid',
+    sdk: { fetch: async () => { sends++; return new Response(); } },
+  });
+  host.session.getAccount = async () => { throw new Error('Disconnected'); };
+  assert.equal((await account.refresh(true)).state, 'unavailable');
+  const submit = () => api.request(apiUrl('/super-agent/chats'), { method: 'POST' });
+  await assert.rejects(submit(), /Game account required/);
+  assert.equal(sends, 0);
+  host.session.getAccount = async () => ok(signedIn());
+  await account.refresh(true);
+  await submit();
+  assert.equal(sends, 1);
 });

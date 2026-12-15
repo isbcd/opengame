@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
@@ -678,6 +679,7 @@ export function ConversationStream({
     return () => window.clearTimeout(timer);
   }, [activeViewerArtifactId, chat?.id]);
   const { t, locale } = useI18n();
+  const sessionRetry = useGameSessionRetry();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
@@ -1347,8 +1349,8 @@ export function ConversationStream({
   const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
-  const signInToSend = cloudGuest && !editingQueuedId;
-  const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
+  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, cloneUrl]);
@@ -2908,7 +2910,14 @@ export function ConversationStream({
       setGameExampleDraft(patch.gameGenre ? t(genrePlaceholders[patch.gameGenre]) : '');
     }
   };
-  const sendAction = !busy && (
+  const sendAction = !busy && (sessionRetry ? (
+    <IconButton
+      variant="plain" className="om-sa-send-btn"
+      aria-label={t('Retry')} title={t('Could not update account')}
+      disabled={sessionRetry.pending} onClick={sessionRetry.retry}
+      icon={<RemixIcon name={sessionRetry.pending ? 'loader-4-line' : 'refresh-line'} size={18} />}
+    />
+  ) : (
     <IconButton
       variant="plain"
       className="om-sa-send-btn"
@@ -2916,33 +2925,18 @@ export function ConversationStream({
       title={signInToSend ? t('Sign in to send') : undefined}
       data-ready={canSubmit || (signInToSend && hasDraft) || undefined}
       data-sending={(sending || scaffoldingGame || startingSignIn) || undefined}
-      aria-label={
-        signInToSend
-          ? t('Sign in to send')
-          : editingQueuedId
-            ? t('Save queued message')
-            : isRunning
-              ? t(followUpBehavior === 'queue' ? 'Queue message' : 'Steer')
-              : t('Send')
-      }
+      aria-label={signInToSend ? t('Sign in to send')
+        : editingQueuedId ? t('Save queued message')
+        : isRunning ? t(followUpBehavior === 'queue' ? 'Queue message' : 'Steer') : t('Send')}
       disabled={signInToSend ? startingSignIn : !canSubmit}
       onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit())}
-      icon={
-        <RemixIcon
-          name={
-            (sending || scaffoldingGame || startingSignIn)
-              ? 'loader-4-line'
-              : editingQueuedId
-                ? 'check-line'
-                : (activeMode?.id === 'design' || activeMode?.id === 'motion')
-                  ? 'arrow-up-line'
-                  : 'arrow-right-line'
-          }
-          size={18}
-        />
-      }
+      icon={<RemixIcon size={18} name={
+        (sending || scaffoldingGame || startingSignIn) ? 'loader-4-line'
+          : editingQueuedId ? 'check-line'
+          : (activeMode?.id === 'design' || activeMode?.id === 'motion') ? 'arrow-up-line' : 'arrow-right-line'
+      } />}
     />
-  );
+  ));
   const artifactCount = chat?.artifacts.length ?? 0;
 
 
