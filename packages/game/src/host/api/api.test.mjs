@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { bindGameHost } from '../binding.ts';
 import { gameFetch, getGameFetch, gamePageHideHandler, gameResourceUrl, onGameApiDispose } from './boundary.ts';
+import { flushForLeave } from './writes.ts';
 import { createGameApi } from './index.ts';
 import { apiRelativePath, apiUrl } from './paths.ts';
 import { assetMediaUrl } from '../../../../../shared/asset-library.ts';
@@ -199,4 +200,61 @@ test('named Agent events close once when their account changes', t => {
   assert.deepEqual(events, ['chat', 'chat-patch']);
   assert.equal(closed, 1);
   assert.throws(() => api.events(new URL('https://other.invalid/api/game/games'), assert.fail, assert.fail));
+});
+
+test('leave drains uploads and chat mutations, skips polling and releases stale writes', async t => {
+  const sends = [];
+  const { api, switchAccount } = mount(t, () => {
+    const pending = Promise.withResolvers();
+    sends.push(pending);
+    return pending.promise;
+  });
+  const chats = '/cloud-api/super-agent/chats';
+  const read = api.request(chats);
+  assert.equal(api.writes.pending(), false);
+  t.mock.method(globalThis, 'fetch', async () => new Response());
+  const upload = api.request('/cloud-api/super-agent/uploads', { method: 'POST', body: new Blob(['abc']) });
+  const edit = api.request(chats + '/chat', { method: 'PATCH' });
+  let left = false;
+  const leaving = api.writes.drain().then(() => { left = true; });
+  sends[1].resolve(Response.json({ uploadId: crypto.randomUUID(), uploadUrl: 'https://storage.invalid/file' }));
+  sends[2].resolve(new Response());
+  await edit;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(api.writes.pending(), 'Waiting for upload confirmation after the signed PUT');
+  assert.equal(left, false);
+  sends[3].resolve(new Response());
+  await Promise.all([upload, leaving]);
+  assert.equal(left, true);
+  assert.equal(api.writes.pending(), false);
+  sends[0].resolve(new Response());
+  await read;
+  const turn = api.request(chats + '/chat/turn', { method: 'POST' });
+  const failed = api.writes.drain();
+  sends[4].resolve(new Response('', { status: 403 }));
+  await assert.rejects(failed, /write failed/);
+  assert.equal((await turn).status, 403);
+  const stale = api.request(chats, { method: 'POST' });
+  switchAccount();
+  assert.equal(api.writes.pending(), false);
+  sends[5].resolve(new Response());
+  await assert.rejects(stale, { name: 'AbortError' });
+});
+
+test('leave withholds confirmation for a running turn and only reports genuine save failures', async t => {
+  const { api } = mount(t);
+  const storage = { hasChanges: () => false };
+  const host = { api, storage, signal: new AbortController().signal };
+  const flush = t.mock.fn(async () => {});
+  const notify = t.mock.fn();
+  await assert.rejects(flushForLeave(host, flush, true, notify), /in progress/);
+  assert.equal(flush.mock.callCount(), 1);
+  assert.equal(notify.mock.callCount(), 0);
+
+  storage.hasChanges = () => true;
+  await assert.rejects(flushForLeave(host, flush, true, notify), /still pending/);
+  assert.equal(notify.mock.callCount(), 1);
+  storage.hasChanges = () => false;
+  await flushForLeave(host, flush, false, notify);
+  assert.equal(notify.mock.callCount(), 1);
 });

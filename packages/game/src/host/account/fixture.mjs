@@ -41,7 +41,7 @@ export async function mount(t, initial = { state: 'signed-out' }) {
     signal: controller.signal,
     basePath: '/studios/game',
     route: { current: () => new URL('https://app.invalid/studios/game/play?game=a#details') },
-    storage: { flush: async () => {} },
+    storage: { flush: async () => {}, notify: t.mock.fn() },
     onUnavailable: kind => state.problems.push(kind),
     session: {
       on,

@@ -50,7 +50,7 @@ test("a binding belongs to one live mount and cannot release its successor", () 
 });
 
 test("public declarations only refer to host contracts", () => {
-  const source = readFileSync("npm/dist/App.d.ts", "utf8");
+  const source = readFileSync("dist/App.d.ts", "utf8");
   assert.doesNotMatch(source, /studio|host\/|from ["']\./i);
   assert.match(source, /from "@opendesignai\/contracts"/);
 });

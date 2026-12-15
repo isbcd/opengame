@@ -8,7 +8,6 @@ export type Service = "game" | "agent" | "media" | "catalog" | "publish";
 export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends readonly LanguageOption[] = readonly LanguageOption[]> {
   session: ShellSdk["session"];
   billing: ShellSdk["billing"];
-  billingAvailable: boolean;
   chrome: ShellSdk["chrome"];
   projects?: ShellSdk["projects"];
   config: { previewOrigin?: string; ready(): Promise<void>; market(): "cn" | "global" | undefined; subscribe(listener: () => void): Off };
@@ -34,6 +33,7 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
     read(area: Area, key: string): string | null;
     keys(area: Area, prefix: string): readonly string[];
     write(area: Area, key: string, value: string | null): void;
+    notify(area: Area, key: string): void;
     subscribe(area: Area, listener: (change: Change) => void): Off;
     /** Reject if any pending write failed. */
     flush(options?: { retryFailed: true }): Promise<void>;
@@ -43,6 +43,7 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
   };
   tracking: Pick<Tracker<E>, "track" | "send" | "flush">;
   api: {
+    writes: ReturnType<typeof import("./api/writes.ts").createWriteGuard>;
     url(service: Service, path: string): URL;
     request(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
     events(url: URL, onData: (event: MessageEvent) => void, onFailure: (error: unknown) => void): Off;

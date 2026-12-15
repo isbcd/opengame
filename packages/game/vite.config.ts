@@ -1,3 +1,6 @@
+import { auditPackage } from "./build/audit.ts";
+import { gameMedia, gameMediaCss } from "./build/media.ts";
+import { omitStudioSamples } from "./build/samples.ts";
 import { Features } from "lightningcss";
 import tailwindcss from "@tailwindcss/vite";
 import { hostedGame } from "./build/hosted.ts";
@@ -47,12 +50,13 @@ function gameCssImports(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const hosted = mode === "hosted";
+  const assets = new Set<string>();
   return {
     root: import.meta.dirname,
     base: "./",
     publicDir: false,
     css: {
-      postcss: { plugins: [productCss()] },
+      postcss: { plugins: [gameMediaCss(), productCss()] },
       modules: { generateScopedName: "game-[local]-[hash:base64:6]" },
       // The shell owns color-scheme. Keep light-dark() native as it does.
       lightningcss: { exclude: Features.LightDark },
@@ -60,12 +64,12 @@ export default defineConfig(({ mode }) => {
     define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: gameResolve,
     plugins: [
-      tailwindcss(), gameLocalePlugin(),
-      resolveHost(), gamePackageGraph(), hosted ? hostedGame() : gameCssImports(),
+      auditPackage(hosted, assets),
+      tailwindcss(), gameLocalePlugin(), omitStudioSamples(), gameMedia(),
+      resolveHost(), gamePackageGraph(assets), hosted ? hostedGame() : gameCssImports(),
       {
         name: "game:artwork-notices",
-        generateBundle(_options, bundle) {
-          if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
+        generateBundle() {
           for (const name of [
             "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
             "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",
@@ -88,7 +92,7 @@ export default defineConfig(({ mode }) => {
     worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
     build: {
       lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
-      outDir: hosted ? "dist" : "npm/dist",
+      outDir: hosted ? "out/hosted/dist" : "dist",
       cssCodeSplit: !hosted,
       rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
     },

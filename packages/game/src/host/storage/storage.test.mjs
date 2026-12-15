@@ -432,3 +432,19 @@ test("retrying failed storage writes never overwrites a newer edit or follows a 
   assert.equal(storage.hasChanges(), false);
   off();
 });
+
+test("unmount retries a quota failure that settles during the flush exactly once", async t => {
+  const f = fixture(t);
+  const { storage } = await f.mount();
+  const original = f.sdk.storage.set;
+  const gate = Promise.withResolvers();
+  let attempts = 0;
+  f.sdk.storage.set = params => ++attempts === 1 ? gate.promise : original(params);
+  storage.write("local", audio, "off");
+  const flush = storage.flush({ retryFailed: true });
+  gate.resolve(hostErr("QUOTA_EXCEEDED", "full"));
+  await flush;
+  assert.equal(attempts, 2);
+  assert.equal(f.data.get("local:feed.audio.v1"), "off");
+  assert.equal(storage.hasChanges(), false);
+});

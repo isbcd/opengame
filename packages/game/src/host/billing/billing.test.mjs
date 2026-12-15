@@ -190,3 +190,86 @@ test('plan-only summaries can unlock a gate without misclassifying a failed cont
   assert.equal(resumed, 1);
   assert.deepEqual(state.problems, []);
 });
+
+test('upgrade keeps the chat deep link and explicit scene, while checkout relies on shell focus', async t => {
+  const { host, state, account } = await mount(t, signedIn());
+  const path = '/studios/game?chat=old%20chat&mode=game#preview';
+  let route = path;
+  host.route.current = () => new URL(route, 'https://app.invalid');
+  rememberActiveTemplateAttribution({ gameId: 'stale' });
+  await openPlansDialogWith(campaignPlansAttribution('opengame_agent_upgrade', 'plans', { templateId: 'selected' }));
+  const upgrade = state.calls[0][1];
+  assert.equal(upgrade.returnTo, path);
+  assert.equal(upgrade.attribution.sceneId, 'selected');
+  assert.equal(upgrade.attribution.placement, 'opengame_agent_upgrade');
+  const resume = t.mock.fn();
+  openBalanceGate({ reason: 'insufficient_balance', entryId: 'balance', onRecovered: resume });
+  await settle();
+  const [method, checkout] = state.calls[1];
+  assert.equal(method, 'checkout');
+  assert.equal('returnTo' in checkout, false);
+  assert.equal(checkout.entryId, 'balance');
+  assert.equal(checkout.attribution.gateReason, 'insufficient_credits');
+  assert.equal(checkout.attribution.studioId, 'game');
+  route = '/studios/game?chat=new';
+  host.billing.getSummary = async ({ refresh }) => {
+    assert.ok(refresh);
+    return ok({ available: true, balance: '20' });
+  };
+  state.change(signedIn());
+  await settle();
+  assert.equal(account.read().balance, '20');
+  assert.equal(resume.mock.callCount(), 0);
+  route = path;
+  state.update({ available: true, balance: '30' });
+  await settle();
+  assert.equal(resume.mock.callCount(), 0);
+});
+
+test('a late checkout acknowledgement cannot replace the newer recovery', async t => {
+  const { host, state } = await mount(t, signedIn());
+  const slow = Promise.withResolvers();
+  host.billing.openCheckout = ({ entryId }) => entryId === 'old' ? slow.promise : Promise.resolve(ok({ opened: true }));
+  const calls = [];
+  for (const entryId of ['old', 'new']) {
+    openBalanceGate({ reason: 'insufficient_balance', entryId, onRecovered: () => calls.push(entryId) });
+  }
+  await settle();
+  slow.resolve(ok({ opened: true }));
+  await settle();
+  state.update({ available: true, balance: '9' });
+  await settle();
+  assert.deepEqual(calls, ['new']);
+});
+
+test('post-login gates use the first loaded summary even when recovery overtakes dialog acknowledgement', async t => {
+  for (const [reason, method, recovered] of [
+    ['insufficient_balance', 'openCheckout', { available: true, plan: 'go', balance: '12' }],
+    ['plan_not_included', 'openUpgrade', { available: true, plan: 'plus', balance: '0' }],
+  ]) {
+    const { host, state, abort } = await mount(t);
+    const first = Promise.withResolvers();
+    const dialog = Promise.withResolvers();
+    const resume = t.mock.fn();
+    host.billing.getSummary = () => first.promise;
+    host.billing[method] = t.mock.fn(() => dialog.promise);
+    state.change(signedIn());
+    openBalanceGate({ reason, onRecovered: resume });
+    await settle();
+    assert.equal(host.billing[method].mock.callCount(), 0);
+    first.resolve(ok({ available: true, plan: 'go', balance: '0' }));
+    await settle();
+    assert.equal(host.billing[method].mock.callCount(), 1);
+    state.update(recovered);
+    await settle();
+    assert.equal(resume.mock.callCount(), 0);
+    dialog.resolve(ok({ opened: true }));
+    await settle();
+    assert.equal(resume.mock.callCount(), 1);
+    assert.equal(host.billing[method].mock.calls[0].arguments[0].attribution.userPlan, 'go');
+    state.update(recovered);
+    await settle();
+    assert.equal(resume.mock.callCount(), 1);
+    abort();
+  }
+});

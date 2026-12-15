@@ -15,7 +15,7 @@ const rows = readFileSync(new URL('../../../../../docs/game-api-table.md', impor
 function fixture(t, fetch) {
   const controller = new AbortController();
   const listeners = new Set();
-  const account = { subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+  const account = { owner: () => 'owner', subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
   const api = createGameApi({ origin, account, sdk: { fetch }, signal: controller.signal });
   t.after(() => controller.abort());
   return { api, change: () => listeners.forEach(fn => fn()) };

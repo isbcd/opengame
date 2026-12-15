@@ -10,7 +10,7 @@ import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
 import { createRuntimeConfig } from './config.ts';
 import { createGameApi } from './index.ts';
-import { mount } from '../account/fixture.mjs';
+import { mount, signedIn } from '../account/fixture.mjs';
 
 test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
   const root = resolve(import.meta.dirname, '../../..');
@@ -50,7 +50,9 @@ test('mounted clients route account operations to the host and isolate late tuni
   const detachAccount = ui.bindGameHost(accountMount.host);
   try {
     await verifyChannelExport(t, ui, accountMount.host);
+    accountMount.state.change(signedIn());
     await verifyChatRequests(t, ui, accountMount.host);
+    accountMount.state.change({ state: 'signed-out' });
     assert.equal((await ui.gatewayRequest('settings/account?refresh=true')).state, 'signed-out');
     const login = await ui.gatewayRequest('settings/account/login', 'POST', { hookId: 'game_publish_signin' });
     assert.equal(login.state, 'authorizing');
@@ -63,8 +65,10 @@ test('mounted clients route account operations to the host and isolate late tuni
   await t.test('signed previews wait for the mounted account configuration without blocking other reads', async () => {
     const controller = new AbortController();
     const { signal } = controller;
+    let version = 0;
+    const storage = { generation: () => version };
     let change;
-    const account = { subscribe(fn) { change = fn; return () => {}; } };
+    const account = { subscribe(fn) { change = () => { version++; fn(); }; return () => {}; } };
     const configs = [];
     const api = {
       url: (_, path) => path,
@@ -78,7 +82,7 @@ test('mounted clients route account operations to the host and isolate late tuni
       },
     };
     const config = createRuntimeConfig(api, account, signal);
-    ui.bindGameHost({ signal, account, config, api });
+    ui.bindGameHost({ signal, account, config, api, storage });
     try {
       for (const query of ['', '?revision=one&kind=project']) {
         if (query) change();
@@ -100,7 +104,8 @@ test('mounted clients route account operations to the host and isolate late tuni
   });
   const controller = new AbortController();
   const subscribers = new Set();
-  const change = () => [...subscribers].forEach(fn => fn());
+  let generation = 0;
+  const change = () => { generation++; [...subscribers].forEach(fn => fn()); };
   const pending = [];
   const draft = Promise.withResolvers();
   const readingDraft = Promise.withResolvers();
@@ -109,6 +114,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const base = productApiPrefix('game');
   const release = ui.bindGameHost({
     signal: controller.signal,
+    storage: { generation: () => generation },
     route: { current: () => new URL('https://game.invalid/studios/game') },
     account: { subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); } },
     api: {

@@ -41,12 +41,13 @@ function declare(scope, name, value) {
 
 // Each minified function can reuse the same identifier for unrelated values.
 // Record declarations before checking reads, including references in closures.
-function usesWebStorage(program, source) {
+function usesWebStorage(program, source, file) {
   const scopes = new WeakMap();
   const calls = [], properties = [], writes = [];
   const stack = [[program, null, null, null]];
   while (stack.length) {
     const [node, outer, parent, enclosing] = stack.pop();
+    if (node.type === "ImportExpression") assert.equal(node.source.type, "Literal", "Computed import in " + file);
     if (node.type === "Identifier" && storageName.test(node.name)) return true;
     const fn = functionTypes.has(node.type);
     const boundary = fn || node.type === "Program";
@@ -241,7 +242,7 @@ async function checkCssScope(stylesheets) {
 
 export async function checkDist(directory, entryStyles = []) {
   directory = resolve(directory);
-  const entry = basename(pkg.exports["./App"].import);
+  const entry = basename(pkg.exports["./App"]);
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((file) => file.isFile() && (stylesheet.test(file.name) || /\.(?:[cm]?js|html)$/.test(file.name)))
     .map((file) => join(file.parentPath, file.name));
@@ -262,7 +263,7 @@ export async function checkDist(directory, entryStyles = []) {
       continue;
     }
     const program = parseAst(source);
-    assert.ok(!usesWebStorage(program, source), message);
+    assert.ok(!usesWebStorage(program, source, file), message);
     assert.doesNotMatch(source, bundledReact, file + " embeds a React or React Router runtime");
     const commonJS = file + " loads a host peer through CommonJS";
     assert.doesNotMatch(source, requiresPeer, commonJS);
@@ -287,6 +288,6 @@ export async function checkDist(directory, entryStyles = []) {
 }
 
 if (import.meta.main) {
-  const count = await checkDist(join(import.meta.dirname, "npm/dist"));
+  const count = await checkDist(join(import.meta.dirname, "dist"));
   console.log("Checked " + count + " Game artifact file(s) for host peers, browser isolation, and stylesheet references and scope.");
 }

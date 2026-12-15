@@ -113,8 +113,15 @@ export function createSignIn(
     }
   }
 
-  function deferConfirmation(next: SessionAccount) {
+  function deferConfirmation(next: SessionAccount, owner: (account: SessionAccount) => string | null) {
     if (!attempt || attempt.started) return false;
+    if (attempt.confirmation && owner(attempt.confirmation) !== owner(next)) {
+      // Two different owners overtook the prompt. Publish the latest account
+      // without granting it the first account's continuation.
+      attempt.confirmation = next;
+      void cancel().catch(() => console.warn('Could not discard conflicting Game sign-in'));
+      return true;
+    }
     attempt.confirmation = next;
     return true;
   }

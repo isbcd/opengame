@@ -7,14 +7,15 @@ import { test } from "node:test";
 import { checkHosted } from "./check-hosted.mjs";
 import { sharedRange } from "./build/hosted.ts";
 import { npmEntry } from "./build/install-hosted.mjs";
+import media from "./media.lock.json" with { type: "json" };
 import manifest from "./open-design.json" with { type: "json" };
 
-const dist = join(import.meta.dirname, "dist");
+const dist = join(import.meta.dirname, "out/hosted/dist");
 test("the browser entry resolves without a CSS loader and keeps the npm declaration separate", async () => {
-  const hosted = await import("./dist/App.js");
+  const hosted = await import("./out/hosted/dist/App.js");
   assert.equal(typeof hosted.mount, "function");
   assert.deepEqual(Object.keys(hosted), ["mount"]);
-  assert.match(readFileSync(join(import.meta.dirname, "npm/dist/App.d.ts"), "utf8"), /function mount\(/);
+  assert.match(readFileSync(join(import.meta.dirname, "dist/App.d.ts"), "utf8"), /function mount\(/);
   for (const family of ["platforms", "providers"]) {
     const original = join(import.meta.dirname, "../design-system", family, "NOTICE.md");
     assert.deepEqual(readFileSync(join(dist, "notices", family, "NOTICE.txt")), readFileSync(original));
@@ -96,6 +97,11 @@ test("hosted chunks and styles cannot reference missing assets, other roots or u
   }
   write("lazy.js", 'export const reservedRoute = "/editor-assets";');
   await checkHosted(dir);
+  const icon = media.files.find(file => file.contentType === "image/svg+xml");
+  write("App.css", 'a { mask-image: url("' + icon.url + '") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
+  write("App.css", 'a { background: url("https://releases.open-design.ai/open-game/media/sha256/' + "0".repeat(64) + '.svg") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
   write("App.css", 'a { background: url("/editor-assets/file.png") }');
   await assert.rejects(checkHosted(dir), /Non-relative/);
 });
@@ -114,7 +120,7 @@ test("classic URL scripts cannot import even peers already used by the entry", a
   }
 });
 
-test("only the model renderer's named Lottie loader can use its computed import", async t => {
+test("the model renderer cannot import a configurable Lottie loader", async t => {
   const { dir, write, chunks, metadata } = fixture(t);
   const file = "modelPreviewRenderer-test.js";
   chunks["lazy.js"].dynamicImports.push(file);
@@ -123,9 +129,8 @@ test("only the model renderer's named Lottie loader can use its computed import"
   const load = 'return import(this.lottieLoaderUrl);';
   const renderer = `class Renderer { async getLottieLoader() { ${load} } }`;
   write("lazy.js", `export const load = () => import("./${file}");`);
-  write(file, renderer);
-  await checkHosted(dir);
   for (const source of [
+    renderer,
     `class Renderer { [getLottieLoader]() { ${load} } }`,
     `class Renderer { other() { ${load} } }`,
     "class Renderer { getLottieLoader() { return import(this.other); } }",

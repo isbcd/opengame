@@ -59,7 +59,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     if (host) {
       const { storage, tracking } = host;
       const results = await Promise.allSettled([
-        Promise.resolve().then(() => storage.flush()), Promise.resolve().then(() => tracking.flush()),
+        Promise.resolve().then(() => storage.flush({ retryFailed: true })), Promise.resolve().then(() => tracking.flush()),
       ]);
       for (const result of results) if (result.status === "rejected") failures.push(result.reason);
     }
@@ -105,7 +105,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const { projects, models } = withInvokeOptions(sdk, { signal, timeoutMs: 3000 });
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
-      session, billing, chrome, basePath, signal,
+      session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"),
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);
         else feedback.pending = kind;
@@ -123,7 +123,6 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     });
     host = {
       session, billing, chrome, models, root, portalRoot, basePath,
-      billingAvailable: sdk.available("billing@1"),
       projects: sdk.available("projects@1") ? projects : undefined,
       config: createRuntimeConfig(api, account, signal),
       signal, account, storage, tracking, route, api, i18n: gameI18n, dispose: unmount,
@@ -137,6 +136,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     feedback.selectProject = project.select;
     cleanups.push(bindGameHost(host));
     workspace = await import("./GameWorkspace");
+    signal.throwIfAborted();
+    await workspace.restoreDraft().catch(() => account.unavailable("sign-in"));
     signal.throwIfAborted();
     const { GameWorkspace } = workspace;
     const missing = <MissingPage />;

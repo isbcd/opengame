@@ -9,9 +9,11 @@ import { satisfies } from "semver";
 import { parseAst } from "vite";
 import { sharedRange } from "./build/hosted.ts";
 import { checkDist } from "./check-dist.mjs";
+import media from "./media.lock.json" with { type: "json" };
 import manifest from "./open-design.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 
+const mediaUrls = new Set(media.files.map(file => file.url));
 const metadata = [".vite/manifest.json", ".vite/game.json"];
 const releaseFile = /^(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.[A-Za-z0-9]+$/;
 
@@ -54,6 +56,7 @@ function checkStyles(files, file, source) {
   css.walkDecls(decl => valueParser(decl.value).walk(node => {
     if (node.type !== "function" || node.value.toLowerCase() !== "url") return;
     const url = node.nodes[0]?.value;
+    if (/^background(?:-image)?$/i.test(decl.prop) && mediaUrls.has(url)) return;
     if (!url?.startsWith("data:") && !url?.startsWith("#")) resource(files, file, url);
   }));
 }
@@ -77,8 +80,6 @@ function checkModule(files, file, source, shared, scripts, classic = false) {
     }
   }
   const stack = [program];
-  let loaderMethod;
-  let usedLoader = false;
   while (stack.length) {
     const node = stack.pop();
     // Classic URL scripts cannot rely on the entry's import map or module syntax.
@@ -86,20 +87,9 @@ function checkModule(files, file, source, shared, scripts, classic = false) {
         node.type.startsWith("Export") || (node.type === "MetaProperty" && node.meta.name === "import"))) {
       assert.fail("Module syntax in standalone script: " + file);
     }
-    if (node.type === "MethodDefinition" && node.kind === "method" && !node.computed &&
-        node.key.type === "Identifier" && node.key.name === "getLottieLoader") loaderMethod = node;
     if (node.type === "ImportExpression") {
-      if (node.source.type === "Literal") dependency(node.source.value, dynamicImports);
-      else {
-        // model-viewer exposes an optional createLottieTexture API. Game never
-        // calls it. No Game module or other computed import may use this path.
-        assert.ok(/^modelPreviewRenderer-[\w-]+\.js$/.test(file) &&
-          !usedLoader && loaderMethod?.start < node.start && loaderMethod.end > node.end &&
-          node.source.type === "MemberExpression" && node.source.object.type === "ThisExpression" &&
-          !node.source.computed && node.source.property.name === "lottieLoaderUrl",
-          "Unexpected computed module import in " + file);
-        usedLoader = true;
-      }
+      assert.equal(node.source.type, "Literal", "Unexpected computed module import in " + file);
+      dependency(node.source.value, dynamicImports);
     }
     if (["ExportAllDeclaration", "ExportNamedDeclaration", "ImportDeclaration"].includes(node.type) && node.source) {
       dependency(node.source.value, imports);
@@ -181,6 +171,6 @@ export async function checkHosted(directory) {
 }
 
 if (import.meta.main) {
-  const result = await checkHosted(join(import.meta.dirname, "dist"));
+  const result = await checkHosted(join(import.meta.dirname, "out/hosted/dist"));
   console.log(`Verified ${result.files.length} hosted files, ${result.modules} modules and ${result.shared} shared imports.`);
 }

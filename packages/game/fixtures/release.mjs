@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import { once } from "node:events";
 
-export async function serveRelease(root = new URL("../npm/dist/", import.meta.url)) {
+export async function serveRelease(root = new URL("../dist/", import.meta.url)) {
   const requests = [];
   const server = createServer((request, response) => {
     response.setHeader("Connection", "close");
