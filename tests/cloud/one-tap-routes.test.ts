@@ -931,6 +931,111 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     }
   });
 
+  it('binds signed-in Pricing handoffs to the active AMR workspace while guest Pricing stays public (OPEND-6737)', async () => {
+    const config = makeConfig({
+      APP_PRODUCT: 'opengame',
+      OPENDESIGN_BILLING_RETURN_ENABLED: 'false',
+      OPENDESIGN_CONSOLE_URL: 'https://test.console.example/cloud',
+      OPENDESIGN_PRICING_URL: undefined,
+    });
+    const store = new InMemoryAuthStore();
+    const cache = new InMemoryAuthCache();
+    const profile = {
+      oidcSub: 'ba_pricing',
+      appUserId: 'usr_pricing',
+      email: 'pricing@example.com',
+      displayName: 'Pricing User',
+      avatarUrl: null,
+      role: 'owner' as const,
+    };
+    const personal = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'ws_default', workspaceName: 'Default',
+    });
+    const team = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'ws_active', workspaceName: 'Pro', workspaceType: 'team',
+    });
+    const session = await createBrowserSession(store, { userId: personal.user.id, workspaceId: personal.workspace.id });
+    await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
+    await cache.set(oneTapSessionProofCacheKey(session.tokenHash), 'test-proof', 3600);
+    const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
+    const destination = `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=pricing-ticket`;
+    const tickets: { targetPath: string; billingReturnTo?: string }[] = [];
+    const amrIdentity = new AmrIdentityClient({
+      apiUrl: AMR_API_URL,
+      internalToken: INTERNAL_TOKEN,
+      oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL,
+      oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
+      cache,
+      fetcher: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/internal/identity/ba_pricing') {
+          const workspaceId = url.searchParams.get('workspaceId');
+          return Response.json({
+            active: true, status: 'active', authUserId: 'ba_pricing', appUserId: 'usr_pricing',
+            workspace: {
+              workspaceId, workspaceName: 'Pro', workspaceType: 'team', workspaceMemberId: 'wm_pricing',
+              role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
+            },
+          });
+        }
+        if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
+          tickets.push(JSON.parse(String(init?.body)));
+          return Response.json({ ticket: 'pricing-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const app = createAuthRoutes({ config, store, cache, amrIdentity });
+
+    for (const pathname of ['/pricing', '/zh/pricing']) {
+      const link = (extra: Record<string, string> = {}) => '/auth/upgrade-handoff?' + new URLSearchParams({
+        targetPath: pathname,
+        od_entry_source: 'header_pricing',
+        od_entry_id: 'entry-pricing',
+        hook_id: 'pricing_cta',
+        workspaceId: 'ws_untrusted',
+        ...extra,
+      });
+
+      // A signed-in sidebar or account-menu click lands on Pricing with the session's AMR workspace, not AMR's current one.
+      const before = tickets.length;
+      const bound = await app.request(link({ requireAuth: '1', expectedAppUserId: 'usr_pricing', expectedExternalWorkspaceId: 'ws_active' }), { headers });
+      assert.equal(bound.status, 302);
+      assert.equal(bound.headers.get('location'), destination);
+      assert.equal(tickets.length, before + 1);
+      const target = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
+      assert.equal(target.pathname, pathname);
+      assert.deepEqual(target.searchParams.getAll('workspaceId'), ['ws_active']);
+      assert.equal(target.searchParams.get('od_entry_id'), 'entry-pricing');
+      assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
+      assert.equal(tickets.at(-1)!.billingReturnTo, undefined);
+
+      // Links without a workspace expectation (older tabs, campaign banners) still bind the session's workspace.
+      assert.equal((await app.request(link(), { headers })).status, 302);
+      assert.deepEqual(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.getAll('workspaceId'), ['ws_active']);
+
+      // A tab rendered for another workspace is stopped before AMR mints a ticket.
+      const stale = tickets.length;
+      const mismatch = await app.request(link({ requireAuth: '1', expectedExternalWorkspaceId: 'ws_default' }), { headers });
+      assert.equal(mismatch.status, 409);
+      assert.equal((await mismatch.json() as { code: string }).code, 'WORKSPACE_MISMATCH');
+      const mismatchHtml = await app.request(link({ requireAuth: '1', expectedExternalWorkspaceId: 'ws_default' }), { headers: { ...headers, Accept: 'text/html' } });
+      assert.equal(mismatchHtml.status, 409);
+      assert.match(await mismatchHtml.text(), /Active workspace changed/);
+      assert.equal(tickets.length, stale);
+
+      // Signed-out visitors keep the public Pricing page of this environment, with no login and no workspace.
+      const guest = await app.request(link());
+      assert.equal(guest.status, 302);
+      const guestUrl = new URL(guest.headers.get('location')!);
+      assert.equal(guestUrl.origin, 'https://test.console.example');
+      assert.equal(guestUrl.pathname, pathname);
+      assert.equal(guestUrl.searchParams.has('workspaceId'), false);
+      assert.equal(guestUrl.searchParams.get('od_entry_id'), 'entry-pricing');
+      assert.equal(tickets.length, stale);
+    }
+  });
+
   it('forwards od_placement_id through /auth/upgrade-handoff like the rest of the upgrade attribution', async () => {
     const config = makeConfig();
     const store = new InMemoryAuthStore();

@@ -5,7 +5,7 @@ import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHos
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
-import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
@@ -146,7 +146,16 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
 
   if (isUltra) return null;
 
-  const pricingHref = campaignPricingUrl(locale, productCampaignSource('bf_banner'), entryId, { studioId: 'header', modality: 'all' });
+  // Hosted web builds open Pricing through the same-origin upgrade handoff, as the sidebar upgrade entry does, so the
+  // claim stays in this deployment's environment and a signed-in click is bound to the active account and workspace.
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  const binding = account?.state === 'signed-in'
+    ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId }
+    : undefined;
+  const bannerHref = (id: string, persistAuthContext?: boolean) => handoff
+    ? campaignPricingHref(locale, productCampaignSource('bf_banner'), id, true, { ...binding, studioId: 'header', ...(persistAuthContext ? { persistAuthContext } : {}) })
+    : campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', ...(persistAuthContext ? { persistAuthContext } : {}) });
+  const pricingHref = bannerHref(entryId);
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryIdRef.current;
@@ -161,11 +170,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       entry_id: clickedEntryId,
     });
     // Stamp the click time on the address the browser is about to open, then replace the id for the next click under v1.
-    event.currentTarget.href = campaignPricingUrl(locale, productCampaignSource('bf_banner'), clickedEntryId, {
-      studioId: 'header',
-      modality: 'all',
-      persistAuthContext: true,
-    });
+    event.currentTarget.href = bannerHref(clickedEntryId, true);
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('bf_banner'), clickedEntryId, { context: { studioId: 'header', modality: 'all' }, report });
