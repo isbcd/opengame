@@ -12,7 +12,7 @@ import { getPrivateSwrIdentity } from '../swrCache';
 import type { GameCard } from '../../../../shared/game-contract';
 import { isValidCommunityItem, sanitizeCommunityItem } from '../../../../shared/game-community-contract';
 import { communityGeneratedLikes, communityPresetLikes, communityPresetReactions } from '../../../../shared/game-community-presets';
-import feedData from '../../../../shared/game-community-feed.json';
+import { feedData, pagedCommunity } from './gameCommunitySource';
 import {
   COMMUNITY_ENTRY_EVENT,
   COMMUNITY_SEEN_KEY,
@@ -139,9 +139,9 @@ export function readCommunitySeenIds(): Set<string> | null {
 }
 
 /** Remember the current feed as seen. Only ids in the feed are kept, so the record never outgrows it. */
-export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems): void {
+export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems, ids?: string[]): void {
   try {
-    writeStorage('local', COMMUNITY_SEEN_KEY, JSON.stringify(items.filter(isDisplayableCommunityItem).map(item => item.id)));
+    writeStorage('local', COMMUNITY_SEEN_KEY, JSON.stringify(ids ?? items.filter(isDisplayableCommunityItem).map(item => item.id)));
   } catch { /* Private mode: the marks simply do not persist. */ }
   clearCommunityTabVisitedHint();
 }
@@ -369,7 +369,7 @@ export function consumeCommunityEntryTarget(now = Date.now(), items: CommunityFe
   return consumePendingCommunityEntryTarget(now, parsed => {
     const postId = typeof parsed?.postId === 'string' ? parsed.postId : null;
     const topicId = typeof parsed?.topicId === 'string' ? parsed.topicId : null;
-    if (postId && items.some(item => item.id === postId && isDisplayableCommunityItem(item))) return { postId };
+    if (postId && (pagedCommunity || items.some(item => item.id === postId && isDisplayableCommunityItem(item)))) return { postId };
     if (topicId && topicId in communityTopics) return { topicId };
     return null;
   });

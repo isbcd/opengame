@@ -51,6 +51,7 @@ import type { Page, Browser, ElementHandle, HTTPRequest, KeyInput } from 'puppet
 import { assetHttp } from './gateway/asset-http.ts';
 import { CommunityFeedQueryError, searchCommunityFeed, type CommunityFeedItem, type CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { AssetLibrary } from './gateway/asset-library.ts';
+import { gameLocaleHttp } from './gateway/game-locales.ts';
 import { gameCommunityHttp, isCommunityFeedUnavailable, loadCommunityFeed } from './gateway/game-community.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import {
@@ -7894,6 +7895,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
   const json = (status: number, data: unknown) => { res.writeHead(status, { 'Content-Type':'application/json', 'Cache-Control':'no-store' }); res.end(JSON.stringify(data)); return true; };
   try {
     const service = gameProjectsFor(workspace, runtimeRoot), parts = url.pathname.slice(prefix.length).split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === 'locales' && parts.length === 2 && req.method === 'GET') return gameLocaleHttp(res, parts[1], pluginRoot);
     if (runtimeEnv.deploymentMode() === 'local' && await gameCommunityHttp(req, res, parts, workspace, input)) return true;
     if (parts.length === 1 && parts[0] === 'import' && req.method === 'POST') {
       if (runtimeEnv.deploymentMode() !== 'local' && !runtimeEnv.bool('gameArchiveImportEnabled', false)) {
@@ -7964,10 +7966,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         return json(201, created);
       }
     }
-    if (parts.length === 1 && parts[0] === 'external-feed' && req.method === 'GET') {
-      const feed = await loadExternalPlayableFeed();
-      return json(200, feed);
-    }
+    if (parts.length === 1 && parts[0] === 'external-feed' && req.method === 'GET') return json(200, await loadExternalPlayableFeed());
     if (parts.length === 1 && parts[0] === 'market-trends' && req.method === 'GET') {
       const trends = await loadMarketTrendsFeed();
       if (!trends) {

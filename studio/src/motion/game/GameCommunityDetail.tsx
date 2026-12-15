@@ -82,12 +82,13 @@ const sourceTypeLabels: Record<CommunityFeedItem['sourceType'], string> = {
  * One post opened inside the Community tab: its pictures, our summary and the way to the original on the left;
  * games to play right away and related posts on the right. Likes and emoji reactions are OpenGame's own.
  */
-export function GameCommunityDetail({ item, items, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn }: {
+export function GameCommunityDetail({ item, items, translations, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn }: {
   signedIn?: boolean;
   onRequireSignIn?: () => void;
   item: CommunityFeedItem;
   /** The whole feed, for related posts. */
   items?: CommunityFeedItem[];
+  translations?: import('./gameCommunityText').CommunityLocalePack;
   /** Playable games to suggest beside the post. */
   games?: GameCard[];
   getGameTitle?: (game: GameCard) => string;
@@ -101,7 +102,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   const { t: translate, locale } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'explore', scene: 'community', studio: 'none', workType: 'none' });
   const t = useMemo<Translate>(() => (key, vars) => translate(key, vars, 'game community'), [translate]);
-  const text = useCommunityText(locale);
+  const text = useCommunityText(locale, translations);
   const relatedPosts = useMemo(() => relatedCommunityPosts(item, items), [item, items]);
   const relatedGames = useMemo(() => relatedCommunityGames(item, games ?? []), [item, games]);
 
