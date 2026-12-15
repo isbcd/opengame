@@ -31,7 +31,7 @@ test("the npm build references the staged media objects and no inline Studio sam
   assert.deepEqual(JSON.parse(readFileSync(join(dist, "notices/media.lock.json"), "utf8")), lock);
   const files = readdirSync(dist, { recursive: true });
   const urls = new Set();
-  const masks = new Set();
+  const maskSelectors = new Set();
   for (const name of files) {
     assert.doesNotMatch(name, /\.(?:svg|webp|avif|m4a)$/);
     if (!/\.(?:js|css)$/.test(name)) continue;
@@ -41,7 +41,7 @@ test("the npm build references the staged media objects and no inline Studio sam
         if (!decl.value.includes("url(")) return;
         assert.ok(!decl.value.includes(mediaOrigin), decl.prop);
         assert.match(decl.value, /url\(["']?data:image\/svg\+xml/);
-        masks.add(decl.value);
+        maskSelectors.add(decl.parent.selector);
       });
     }
     assert.ok(!/data:(?:image\/(?:webp|avif)|audio\/[^;,]+);base64,[\w+/]{100}/.test(text), name);
@@ -49,7 +49,9 @@ test("the npm build references the staged media objects and no inline Studio sam
       urls.add(url);
     }
   }
-  assert.ok(masks.size >= 3, "The two application marks and the leaderboard mark must be inline");
+  const selectors = [...maskSelectors].join("\n");
+  assert.match(selectors, /\.om-opendesign-mark\b/);
+  assert.match(selectors, /\.om-game-board-thumb-placeholder\b/);
   assert.deepEqual(urls, new Set(lock.files.map(file => file.url)));
   const fetcher = async url => new Response(readFileSync(join(output, new URL(url).pathname)));
   for (const file of staged.files) {
