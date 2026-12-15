@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { productBasePath } from "@opendesignai/contracts";
+import { checkBuiltStyles } from "./build/check-styles.mjs";
 import { checkProduct } from "@opendesignai/contracts/testing";
 import { Window } from "happy-dom";
 import { parseAst } from "vite";
 import manifest from "./open-design.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 
+const stylesheet = /\.css$/i;
 const webStorage = /\b(?:localStorage|sessionStorage)\b/;
 const otherBrowserApis = /\b(?:indexedDB|serviceWorker|BroadcastChannel)\b|\bdocument\s*(?:(?:\?\.|\.)\s*cookie\b|(?:\?\.)?\[\s*["']cookie["']\s*\])/;
 const bundledReact = /react\.transitional\.element|Minified React error #|__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE|useNavigate\(\) may be used only in the context of a <Router>/;
@@ -242,7 +244,7 @@ export async function checkDist(directory, entryStyles = []) {
   directory = resolve(directory);
   const entry = basename(pkg.exports["./App"]);
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((file) => file.isFile() && /\.(?:[cm]?js|css|html)$/.test(file.name))
+    .filter((file) => file.isFile() && (stylesheet.test(file.name) || /\.(?:[cm]?js|html)$/.test(file.name)))
     .map((file) => join(file.parentPath, file.name));
   assert.ok(files.includes(join(directory, entry)), "Missing built mount entry");
 
@@ -253,7 +255,7 @@ export async function checkDist(directory, entryStyles = []) {
     const source = readFileSync(file, "utf8");
     const message = file + " uses a raw browser storage or messaging API";
     assert.doesNotMatch(source, otherBrowserApis, message);
-    if (file.endsWith(".css")) stylesheets.set(file, source);
+    if (stylesheet.test(file)) stylesheets.set(file, source);
     if (!/\.[cm]?js$/.test(file)) {
       assert.doesNotMatch(source, webStorage, message);
       continue;
@@ -268,7 +270,7 @@ export async function checkDist(directory, entryStyles = []) {
       if (node.type !== "ImportDeclaration") continue;
       const id = node.source.value;
       imports.add(id);
-      if (!id.endsWith(".css")) continue;
+      if (!stylesheet.test(id)) continue;
       assert.match(id, /^\.\.?\//, `Stylesheet import must be relative in ${file}: ${id}`);
       cssImports.add(resolve(dirname(file), id));
     }
@@ -278,6 +280,7 @@ export async function checkDist(directory, entryStyles = []) {
   }
   for (const css of cssImports) assert.ok(stylesheets.has(css), "Missing stylesheet " + css);
   for (const css of stylesheets.keys()) assert.ok(cssImports.has(css), "Unreferenced stylesheet " + css);
+  for (const [file, css] of stylesheets) checkBuiltStyles(file, css);
   await checkCssScope(stylesheets);
   return files.length;
 }

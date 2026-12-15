@@ -1,16 +1,54 @@
-import type { Plugin } from "postcss";
+import type { AtRule, Plugin } from "postcss";
 import selectorParser from "postcss-selector-parser";
 import valueParser from "postcss-value-parser";
+import tokens from "../../design-system/tokens.json" with { type: "json" };
 
 const scope = selectorParser().astSync(':where([data-od-product="game"])').first.first;
 const host = selectorParser().astSync("[data-motion-ui]").first.first;
+
+// Import shared recipes in their original order without the rest of Studio
+// (account, settings, navigation chrome, media workbenches and scrollbars).
+const controls = new Set([
+  "avatar", "badge", "button", "choice-tile", "control-row", "creation-icon", "creation-wave",
+  "dialog", "empty", "eyebrow", "field", "filter-pill", "icon-button", "label", "menu-label",
+  "menu-panel", "muted", "nav-item", "opendesign-mark", "parameter-choices", "parameter-popover",
+  "platform-icon", "provider-avatar", "search-field", "segmented", "select", "selection-panel",
+]);
+
+function retainControls(layer: AtRule) {
+  layer.walkAtRules(/keyframes$/, (rule) => {
+    if (rule.params !== "om-creation-wave") rule.remove();
+  });
+  layer.walkRules((rule) => {
+    if (rule.parent?.type === "atrule" && /keyframes$/.test(rule.parent.name)) return;
+    if (rule.some(node => node.type === "decl" && node.prop === "--design-card")) return;
+    const selectors = rule.selectors.filter(selector => {
+      if (selector.startsWith("[data-menu-panel]")) return true;
+      const name = selector.match(/\.om-([\w-]+)/)?.[1];
+      if (name) return controls.has(name) || name.startsWith("select-") || name.startsWith("choice-tile-");
+      return /:focus-visible|\.hf-od-field|\.studio-tooltip/.test(selector);
+    });
+    if (selectors.length) rule.selectors = selectors;
+    else rule.remove();
+  });
+  if (layer.nodes) layer.replaceWith(...layer.nodes);
+}
 
 export function productCss(): Plugin {
   return {
     postcssPlugin: "game:product-css",
     Once(root) {
+      root.walkAtRules("layer", (rule) => {
+        if (rule.params === "theme") rule.walkDecls(/^--timeline-/, decl => { decl.remove(); });
+        if (rule.params === "game-controls") retainControls(rule);
+      });
       const names = new Map<string, string>();
       root.walkAtRules((rule) => {
+        // Tailwind's legacy @property fallback emits a universal reset.
+        if (rule.name === "layer" && rule.params === "properties") {
+          rule.remove();
+          return;
+        }
         if (/^(?:-webkit-)?keyframes$/i.test(rule.name)) names.set(rule.params, "game-" + rule.params);
         else if (rule.name === "property") names.set(rule.params, "--game-" + rule.params.slice(2));
         else return;
@@ -22,6 +60,16 @@ export function productCss(): Plugin {
         const animation = /(?:^|-)animation(?:-name)?$/i.test(decl.prop);
         const parsed = valueParser(decl.value);
         parsed.walk((node) => {
+          // The shell alias table lacks these newer roles. Use the shared
+          // design source for them until the shell supplies their values.
+          if (node.type === "function" && node.value === "var" && node.nodes.length === 1) {
+            const role = node.nodes[0].value.match(/^--motion-(creation-home-[\w-]+|yearend-arcade-[\w-]+|radius-step-16|weight-step-650)$/)?.[1];
+            if (role && Object.hasOwn(tokens.shared, role)) {
+              const value = tokens.shared[role as keyof typeof tokens.shared];
+              node.nodes.push(...valueParser(", " + value).nodes);
+              return false;
+            }
+          }
           if (node.type !== "word" || !names.has(node.value)) return;
           if (animation || node.value.startsWith("--")) node.value = names.get(node.value)!;
         });
