@@ -981,24 +981,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
     if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-    setDraft(current => ({ ...current, model, parameters: undefined }));
-    if (studio) studio.chooseModel(model);
+    const next = isDock && model === 'auto' ? undefined : model;
+    setDraft(current => ({ ...current, model: next, parameters: undefined }));
+    studio?.chooseModel(next ?? null);
   };
-  const multiRatioCandidate = useMemo(() => {
-    if (!isDock) return undefined;
-    const pool = available.length > 0 ? available : compatible;
-    return pool.find(candidate => {
-      if (candidate.id === parameterModel?.id) return false;
-      const opts = (draft.references.length > 0 ? generationOptions(candidate, true) : undefined) ?? candidate.generationOptions ?? generationOptions(candidate, false);
-      return Boolean(opts?.fields.some(field => field.presentation === 'ratio' || field.key === 'aspect_ratio' || field.key === 'ratio'));
-    });
-  }, [isDock, available, compatible, parameterModel?.id, draft.references.length]);
-  const switchToMultiRatioModel = multiRatioCandidate
-    ? () => {
-        chooseModel(multiRatioCandidate.id);
-        onInfo?.(t('Switched to {to}.', { to: modelFamilyLabel(multiRatioCandidate) }));
-      }
-    : undefined;
   const nb3Notice = nb3FlagshipLocked ? subscriptionNotice : nb3GrantMessage
     ? <div role="status">
       <p className="om-muted">{t(nb3GrantMessage)}</p>
@@ -1053,11 +1039,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
-  const modelPicker = studio?.guestPreview
+  const renderModelPicker = (imageDock?: ComponentProps<typeof CreationModelPicker>['imageDock']) => studio?.guestPreview && !imageDock
     ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
-    : hostedGuest && cloudMediaLocked ? null
-    : gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
-    ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
+    : hostedGuest && cloudMediaLocked && !studio?.guestPreview ? null
+    : gateway && !failed && (!cloudModelsUnavailable || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
+    ? <CreationModelPicker imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
       onLockedModelClick={lockedModel => {
@@ -1115,15 +1101,21 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               : accountNotIncluded ? null : manageProvidersNotice}
   </>;
   const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const modelPicker = renderModelPicker();
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
-  const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
+  const generationSettings = parameterModel && <GenerationParameters key={isDock ? scene?.id : parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
     hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
-    onSwitchRatioModel={switchToMultiRatioModel}
+    renderImagePicker={isDock && studio ? settings => renderModelPicker({
+      ...settings,
+      automatic: resolvedModels.automatic,
+      autoSelected: !modelId,
+      preview: studio.guestPreview,
+    }) : undefined}
     onLockedResolutionClick={(_val, labelText, entryId) => {
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
@@ -1132,7 +1124,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       try {
         const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) };
         setDraft(current => {
-          if (selected && !hostedGuest) return { ...current, model: selected.id, parameters: nextParameters };
+          if (selected && !hostedGuest) return { ...current, model: isDock && !modelId ? undefined : selected.id, parameters: nextParameters };
           // In preview mode, keep current.model unpinned and avoid overwriting parameters belonging to a different pinned model.
           if (current.model && current.model !== parameterModel.id) return current;
           return { ...current, parameters: nextParameters };
@@ -1146,11 +1138,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const generateLabel = t(!hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
   const generate = !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
-  </Button> : isVideoSidebar ? <Button variant="primary" className="om-creation-submit-button" icon={<RemixIcon name="sparkling-fill" size={16} />} {...generateAction}>
+  </Button> : isVideoSidebar || isDock ? <Button
+    variant="primary"
+    size={isDock ? 'lg' : 'md'}
+    className="om-creation-submit-button"
+    icon={<RemixIcon name="sparkling-fill" size={16} />}
+    {...generateAction}
+  >
     {generateLabel}
-  </Button> : <Button variant="plain" className={cn('om-button om-creation-submit-button', isDock && 'om-emerald-cta')} data-primary {...generateAction}>
-    <RemixIcon name="sparkling-fill" size={isDock ? 16 : 19} />{generateLabel}
-    {!isDock && <RemixIcon name="arrow-right-line" size={18} />}
+  </Button> : <Button variant="plain" className="om-button om-creation-submit-button" data-primary {...generateAction}>
+    <RemixIcon name="sparkling-fill" size={19} />{generateLabel}
+    <RemixIcon name="arrow-right-line" size={18} />
   </Button>;
 
   const renderReferenceThumbnails = () => draft.references.length > 0 && (
@@ -1633,8 +1631,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   {renderLightingFields()}
                 </Popover>
               )}
-              <div className="om-creation-model om-dock-model-slot">{modelPicker}</div>
-              {generationSettings}
+              <div className="om-creation-model om-dock-model-slot">
+                {studio && generationSettings ? generationSettings : <>{modelPicker}{generationSettings}</>}
+              </div>
             </div>
             <div className="om-dock-actions">
               {generate}

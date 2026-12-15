@@ -129,6 +129,15 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   // The top-bar feedback dialog shares these labels with lazy feature modules.
   'Bilibili', 'Sending…',
+  // Shared by the Design Studio and image creation pickers.
+  'Auto (Recommended)',
+  'Uses {model}',
+  'Image model',
+  'Supports image reference & edit',
+  'Smart',
+  'Parameter settings',
+  'Reset to defaults',
+  'Default parameters',
   'Check account & plan',
   'Connect MCP',
   'Copy link',
