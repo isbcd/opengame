@@ -670,6 +670,53 @@ for (const ext of ['.jpg', '.jpeg', '.webp', '.png', '.avif', '.gif', '.svg', '.
   });
 }
 
+test('scoped SVG cover keeps the poster for invalid dimensions or excessive input', async t => {
+  for (const svg of [
+    '<svg width="160" height="90"/>',
+    '<svg width="8192" height="4608"/>',
+    '<svg width="1280" height="720">' + ' '.repeat(500_000) + '</svg>',
+  ]) {
+    const f = await scopedFixture(t);
+    const name = 'assets/cover.svg';
+    f.objects.set(f.prefix + 'game/game.json', Buffer.from(JSON.stringify({ cover: name })));
+    f.objects.set(f.prefix + 'game/' + name, Buffer.from(svg));
+    let poster: Buffer | undefined;
+    await f.consume({ record: async input => {
+      assert.equal(input.metadata.cover, null);
+      await input.read(name);
+      const result = await f.record(input);
+      poster = await readFile(result.cover.file);
+      return result;
+    } });
+    assert.ok(poster);
+    assert.deepEqual(f.objects.get(f.prefix + 'cover.png'), poster);
+  }
+});
+
+test('scoped static SVG cover retains its pixels without submitting SVG', {
+  skip: !process.env.TRAILER_TEST_SVG_BROWSER,
+}, async t => {
+  const f = await scopedFixture(t);
+  const name = 'assets/cover.svg';
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">' +
+    '<rect width="1280" height="720" fill="red"/><rect width="640" height="720" fill="blue"/></svg>';
+  f.objects.set(f.prefix + 'game/game.json', Buffer.from(JSON.stringify({ cover: name, orientation: 'landscape' })));
+  f.objects.set(f.prefix + 'game/' + name, Buffer.from(svg));
+  await f.consume({ record: async input => {
+    await input.read(name);
+    return f.record(input);
+  } });
+  const manifest = JSON.parse(f.objects.get(f.prefix + 'recording.json')!.toString());
+  assert.deepEqual(manifest.cover, { name: 'cover.png', path: 'assets/cover.png' });
+  const { default: sharp } = await import('sharp');
+  const image = sharp(f.objects.get(f.prefix + 'cover.png'));
+  assert.equal((await image.metadata()).format, 'png');
+  const { data, info } = await image.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [1280, 720]);
+  assert.deepEqual([...data.subarray(0, 3)], [0, 0, 255]);
+  assert.deepEqual([...data.subarray(-3)], [255, 0, 0]);
+});
+
 test('review: disguised and extensionless uploads do not reach storage or publish', async t => {
   for (const extension of ['.png', '', '.svg', '.ico', '.gif', '.avif', '.jpg', '.webp']) {
     const f = await noticeFixture(t);

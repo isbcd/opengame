@@ -24,12 +24,19 @@ export async function recordScopedTrailer(
   let submitted = false;
   try {
     const metadata = JSON.parse((await task.read('game.json')).toString('utf8'));
-    // Active SVG and icon containers never become project assets. Let the recorder use its clip poster.
+    // Keep the poster as a fallback. Only consider bytes already read for this revision.
+    const svgName: string | undefined = typeof metadata.cover === 'string' && /\.svg$/i.test(metadata.cover) ? metadata.cover : undefined;
+    let svg: Buffer | undefined;
     if (typeof metadata.cover === 'string' && /\.(svg|ico)$/i.test(metadata.cover)) metadata.cover = null;
     recorded = await (options.record ?? recordGameTrailerWithGameProjects)({
       gameId: task.gameId, runId: task.runId, mode: task.mode, metadata,
       files: task.files.filter(name => name !== 'game.json').map(path => ({ path })),
-      read: name => task.read(name), tmpDir: options.tmpDir ?? tmpdir(), runtimeRoot: options.runtimeRoot,
+      async read(name) {
+        const bytes = await task.read(name);
+        if (name === svgName) svg = bytes;
+        return bytes;
+      },
+      tmpDir: options.tmpDir ?? tmpdir(), runtimeRoot: options.runtimeRoot,
     });
     const clips: { index: number; bytes: Buffer }[] = [];
     for (const file of recorded.clips) {
@@ -37,10 +44,20 @@ export async function recordScopedTrailer(
       if (!index || clips.some(clip => clip.index === index)) throw new Error('Invalid trailer clip');
       clips.push({ index, bytes: await localOutput(recorded.root, path.join(recorded.root, file)) });
     }
-    const cover = {
+    const cover: { extension: string; bytes: Buffer } = {
       extension: path.extname(recorded.cover.file).toLowerCase(),
       bytes: await localOutput(recorded.root, recorded.cover.file),
     };
+    if (svg) {
+      try {
+        const games = await import(new URL('../../game-projects.ts', import.meta.url).href);
+        const png = await games.rasterizeTrailerSvg(svg, metadata.orientation === 'portrait' ? 'portrait' : 'landscape', options.runtimeRoot);
+        if (Buffer.isBuffer(png) && png.length && png.length <= MAX_TRAILER_FILE) {
+          cover.bytes = png;
+          cover.extension = '.png';
+        }
+      } catch { /* Keep the clip poster if this SVG cannot be safely rasterized. */ }
+    }
     // Keep the private upload format raster-only and compatible with older APIs.
     if (cover.extension === '.gif' || cover.extension === '.avif') {
       const signature = cover.bytes.toString('latin1', 0, 12);
