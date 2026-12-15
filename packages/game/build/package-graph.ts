@@ -14,6 +14,7 @@ export function gamePackageGraph(): Plugin {
   let building = true;
   function forbiddenInput(id: string) {
     const file = normalizePath(id.split("?")[0].replace(/^\0/, ""));
+    if (/\/node_modules\/(?:three|@google\/model-viewer)\//.test(file)) return "Isolated model renderer";
     if (isLegacyInput(file)) return "Legacy Studio, editor, auth, or campaign input";
     // The dev shell serves its own peers. Only the library bundle must externalize them.
     if (!building) return;
