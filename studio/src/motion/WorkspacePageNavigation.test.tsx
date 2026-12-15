@@ -1611,7 +1611,7 @@ it('keeps Agent Skills available while the 3D studio is pending and preserves th
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: 'three-js', community: '3d-motion' });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
   expect(container.querySelector('.om-specialty-intro .om-specialty-status')?.textContent).toBe('Coming soon');
-  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-specialty-intro .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
   expect(container.querySelector('.om-specialty-intro .om-specialty-actions')).toBeNull();
   expect(container.querySelector('.om-studio-template-shelf')).not.toBeNull();
   expect([...container.querySelectorAll('.om-skills-grid [data-skill-id]')].map(node => node.getAttribute('data-skill-id'))).toEqual([
@@ -1980,7 +1980,7 @@ it.each(['text-to-video', 'image-to-video'])('shows Coming soon for a direct 3D 
   expect(container.querySelector('.om-asset-tabs')).toBeNull();
   expect(container.querySelector('[aria-label="Asset draft"]')).toBeNull();
   expect(button('3D Creative Skills')).toBeDefined();
-  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/opengame');
+  expect(container.querySelector<HTMLAnchorElement>('.om-studio-coming-soon a')?.href).toBe('https://github.com/nexu-io/open-design');
   await click('3D Creative Skills');
   expect(page()).toMatchObject({ specialty: { id: '3d' }, skill: null });
   expect(container.querySelector('.om-studio-coming-soon')).toBeNull();
@@ -2025,9 +2025,9 @@ it.each(['three-js', 'babylon-js', 'lume', 'blender', 'openmotion-surreal-3d-pos
 });
 
 it.each([
-  ['gpt-image-2.6-sunburst', 'image', 'text-to-image'],
-  ['magi-2', 'video', 'text-to-video'],
-] as const)('opens the editor with the account model picked from the home model grid tile %s', async (modelId, modality, mode) => {
+  ['gpt-image-2.6-sunburst', 'image', 'text-to-image', 3],
+  ['magi-2', 'video', 'text-to-video', 1],
+] as const)('opens the editor with the account model picked from the home model grid tile %s', async (modelId, modality, mode, position) => {
   const baseFetch = fetcher.getMockImplementation()!;
   const account = (id: string, kind: 'image' | 'video', sceneMode: string) =>
     ({ id: 'account:' + id, provider: 'account', modelId: id, label: id, modality: kind, mode: sceneMode, source: 'live' });
@@ -2049,16 +2049,39 @@ it.each([
   await mount();
   const tile = () => container.querySelector<HTMLButtonElement>(`.om-explore-host:not([hidden]) .om-home-model-tile[data-model="${modelId}"]`);
   await waitForMount(tile, 'model grid tile');
-  // Only models the catalogue serves get a tile.
+  // Every visitor sees all six tiles, whatever the catalogue serves.
   expect([...container.querySelectorAll<HTMLElement>('.om-explore-host:not([hidden]) .om-home-model-tile')].map(node => node.dataset.model))
-    .toEqual(['magi-2', 'gpt-image-2.6-sunburst']);
+    .toEqual(['magi-2', 'doubao-seedance-2-5-260628', 'gpt-image-2.6-sunburst', 'doubao-seedance-2-5-flash-261115', 'seedream-5.5', 'nano-banana-2']);
   await act(async () => tile()!.click());
   expect(location.pathname).toBe('/create/' + mode);
   expect(page().studio).toMatchObject({ model: 'account:' + modelId, scene: { id: mode } });
   const clicks = trackMotion.mock.calls.filter(([event]) => event === 'ui_click').map(([, properties]) => properties);
   expect(clicks.at(-1)).toMatchObject({ page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',
-    medium: modality, position: modelId === 'magi-2' ? 1 : 2, model_provider: 'account', model_id: modelId });
+    medium: modality, position, model_provider: 'account', model_id: modelId });
   expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/generations') && init?.method === 'POST')).toBe(false);
+});
+
+it.each([
+  ['gpt-image-2.6-sunburst', 'text-to-image', 'account:gpt-image-2.6-sunburst'],
+  // Excluded from the signed-out placeholders, so the editor opens unpinned and picks its own default.
+  ['magi-2', 'text-to-video', null],
+  ['nano-banana-2', 'text-to-image', null],
+] as const)('shows every home model tile to a guest and opens %s where the editor can resolve it', async (modelId, mode, model) => {
+  const baseFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === '/motion-api/models') return Response.json({ models: [], nextOffset: null });
+    if (path === '/motion-api/models/capabilities') return Response.json({ providers: [{ id: 'account', available: false }], routes: {} });
+    return baseFetch(input, init);
+  });
+  history.replaceState(null, '', '/explore');
+  await mount();
+  const tile = () => container.querySelector<HTMLButtonElement>(`.om-explore-host:not([hidden]) .om-home-model-tile[data-model="${modelId}"]`);
+  await waitForMount(tile, 'model grid tile');
+  expect(container.querySelectorAll('.om-explore-host:not([hidden]) .om-home-model-tile')).toHaveLength(6);
+  await act(async () => tile()!.click());
+  expect(location.pathname).toBe('/create/' + mode);
+  expect(page().studio).toMatchObject({ model, scene: { id: mode } });
 });
 
 it('opens model cases with a compatible provider and the same prompt from both discovery entries', async () => {
@@ -2954,6 +2977,10 @@ it('opens the Community tab from the Explore News shelf', async () => {
   const selected = () => container.querySelector('.om-sa-game-showcase-tabs [aria-selected="true"]')?.textContent;
   await waitForMount(() => selected() === 'Community', 'selected Community tab');
   expect(selected()).toBe('Community');
+  await waitForMount(
+    () => container.querySelector('[data-community-detail] .om-game-community-post-title'),
+    'community post detail',
+  );
   expect(container.querySelector('[data-community-detail] .om-game-community-post-title')?.textContent).toBe(postTitle);
 });
 

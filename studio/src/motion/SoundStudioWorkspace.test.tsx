@@ -1025,7 +1025,7 @@ describe('SoundStudioWorkspace', () => {
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
-      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
 
       // Clicking pivot CTA routes to nearest live tab.
       const pivotBtn = host.querySelector<HTMLButtonElement>('.om-sound-soon-footer button')!;
@@ -1264,7 +1264,11 @@ describe('SoundStudioWorkspace', () => {
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
       expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
-      expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      if (models.length === 0) {
+        expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      } else {
+        expect(host.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
+      }
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
@@ -1676,19 +1680,19 @@ describe('SoundStudioWorkspace', () => {
 
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).toContain('Model gateway');
+    expect(buttonLabels()).toContain('Model settings');
 
     setCloudFeatureOverridesForTest({ modelProviders: false });
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
     expect(buttonLabels()).not.toContain('Model providers');
 
     // The BYOK setup notice keeps its guidance but drops the provider settings entry.
     await renderSound(makeStudio('music', null, [], []), { assets: [] });
     expect(host.textContent).toContain('Configure a provider or sign in to use media models.');
     expect(buttonLabels()).not.toContain('Model providers');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
   });
 
   it('shows low-balance composer warning and failed-row Top up balance action without Check original task', async () => {

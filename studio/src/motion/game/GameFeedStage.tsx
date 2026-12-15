@@ -20,6 +20,7 @@ import { Popover } from '../../components/ui/Popover';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useToast } from '../../hooks/useToast';
+import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -38,7 +39,7 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
+import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from '../githubRepository';
 import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
@@ -347,7 +348,7 @@ export function GameFeedStage({
     readSessionBool(NUDGE_DISMISSED_SESSION_KEY),
   );
   const [activeNudgeId, setActiveNudgeId] = useState<string | null>(null);
-  const [githubStars, setGithubStars] = useState<number | null>(null);
+  const [githubStars, setGithubStars] = useState<number | null>(peekRepositoryStars);
   const initialGameIdRef = useRef<string>(game.id);
   const [highIntentReached, setHighIntentReached] = useState(false);
   const [activeBackgroundLoading, setActiveBackgroundLoading] = useState(false);
@@ -560,16 +561,14 @@ export function GameFeedStage({
     };
   }, [accountEpoch, game.id, isCloudMode]);
 
-  // Read cached or live GitHub stars for the system nudge carousel.
-  useEffect(() => {
-    let cancelled = false;
-    void readRepositoryStars().then(value => {
-      if (!cancelled && value !== null) setGithubStars(value);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Keep the nudge carousel's GitHub stars live: pause polling in background tabs via shared visibility polling.
+  useVisibilityPolling(
+    async (signal) => {
+      const value = await readRepositoryStars();
+      if (!signal.aborted && value !== null) setGithubStars(value);
+    },
+    { intervalMs: STARS_REFRESH_MS },
+  );
 
   const readyForNudge = !useWarmFramePool || activeLoaded;
 
@@ -1158,7 +1157,7 @@ export function GameFeedStage({
       label: t('Star us on GitHub'),
       badge: githubStarsLabel,
       tone: 'github',
-      href: OPENGAME_GITHUB_REPOSITORY,
+      href: OPENDESIGN_GITHUB_REPOSITORY,
     });
     if (extraNudges?.length) {
       list.push(...extraNudges);

@@ -139,8 +139,12 @@ it('prefills the current composer from hosted News and Free assets, leaving both
   const harness = renderStream();
   await openShowcaseTab('news');
   const editor = container!.querySelector<HTMLElement>('.om-sa-composer [contenteditable="true"]')!;
-  const create = [...container!.querySelectorAll<HTMLButtonElement>('[data-community-item] button')].find(button => button.textContent?.includes('Make one like this'))!;
-  await act(async () => create.click());
+  let create: HTMLButtonElement | undefined;
+  await vi.waitFor(() => {
+    create = [...container!.querySelectorAll<HTMLButtonElement>(`[data-community-item="${post.id}"] button`)].find(button => button.textContent?.includes('Make one like this'));
+    expect(create).toBeDefined();
+  });
+  await act(async () => create!.click());
   expect(editor.textContent).toContain(post.sourceUrl);
   expect(harness.sends).toEqual([]);
 

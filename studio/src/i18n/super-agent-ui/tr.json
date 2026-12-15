@@ -97,6 +97,11 @@
   "Auto-approve tool runs": "Auto-approve tool runs",
   "Paid media generation is disabled for this message. No paid media request was sent.": "Bu mesaj için ücretli medya oluşturma devre dışıdır. Ücretli medya isteği gönderilmedi.",
   "Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.": "Ücretli medya onayı geçici olarak kullanılamıyor. Ücretli medya isteği gönderilmedi. Ücretleri kabul ediyorsanız otomatik medya oluşturmayı etkinleştirin ve araç çalıştırmalarını otomatik onaylamayı (Her zaman izin ver) seçin veya daha sonra tekrar deneyin.",
+  "Estimated cost: {credits} credits": "Tahmini maliyet: {credits} kredi",
+  "Paid media approval": "Ücretli medya onayı",
+  "Paid media approved.": "Ücretli medya oluşturma onaylandı.",
+  "Paid media declined.": "Ücretli medya oluşturma reddedildi.",
+  "Could not check paid media approvals. Try again in a moment.": "Ücretli medya onayları kontrol edilemedi. Biraz sonra tekrar deneyin.",
   "Auto-selects workspace resources": "Auto-selects workspace resources",
   "Brand Kit could not be found": "Brand Kit could not be found",
   "Brand Kit identity is missing": "Brand Kit identity is missing",
@@ -608,6 +613,7 @@
   "Build a minigame in minutes": "Dakikalar içinde bir mini oyun oluşturun",
   "Turn one sentence into a game you can play in your browser": "Tek bir cümleyle doğrudan tarayıcınızda oynayabileceğiniz bir oyun oluşturun",
   "Generate video": "Video oluştur",
+  "Generate audio": "Ses oluştur",
   "Send a prompt in Super Agent or copy the MCP instruction into Codex or Claude Code.": "Send a prompt in Super Agent or copy the MCP instruction into Codex or Claude Code.",
   "Brand Kits": "Brand Kit’ler",
   "Cinema Video": "Cinema Video",
@@ -1472,5 +1478,10 @@
   "Share what worked well or what went wrong in this session…": "Bu oturumda nelerin iyi gittiğini veya hangi sorunlarla karşılaştığınızı paylaşın…",
   "Include current session log for debugging": "Sorunları incelemek için geçerli oturumun günlüğünü ekle",
   "Download log ZIP": "Günlüğü ZIP olarak indir",
-  "Submit feedback": "Geri bildirim gönder"
+  "Submit feedback": "Geri bildirim gönder",
+  "Click again to start now": "Hemen başlatmak için tekrar tıklayın",
+  "Run": "Başlat",
+  "Request temporarily limited": "İstek geçici olarak sınırlandı",
+  "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "Bu durum model trafiği yüksek olduğunda veya mevcut plan kotanıza ulaşıldığında oluşabilir. Şimdi tekrar deneyin veya plan ve kredilerinizi kontrol edin.",
+  "Check plan & credits": "Plan ve kredileri kontrol et"
 }

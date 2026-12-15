@@ -1411,8 +1411,31 @@
   width: min(100%, 248px);
 }
 
+.om-design-template-grid-loading {
+  align-content: start;
+}
+
 .om-design-template-placeholder {
-  aspect-ratio: 16 / 11;
+  pointer-events: none;
+}
+
+.om-design-template-placeholder-title {
+  height: 18px;
+  width: 68%;
+  border-radius: var(--motion-radius-sm);
+}
+
+.om-design-template-placeholder-desc {
+  height: 32px;
+  width: 92%;
+  border-radius: var(--motion-radius-sm);
+}
+
+.om-design-template-placeholder-action {
+  height: var(--motion-control-sm);
+  width: 136px;
+  margin-top: auto;
+  border-radius: var(--motion-radius-pill);
 }
 
 .om-design-template-page .om-design-bottom-dock-wrap {
