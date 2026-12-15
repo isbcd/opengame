@@ -173,16 +173,16 @@ jobs:
                   conn.request('GET', route, headers={'X-Warp-Token': token})
                   response = conn.getresponse()
                   if response.status != 200:
-                      raise SystemExit(f'Warp SDK fetch failed (HTTP {response.status})')
+                      raise SystemExit(f'Warp fetch failed for {name} (HTTP {response.status})')
                   digest = hashlib.sha512()
                   with (private / f'{name}.tgz').open('xb') as output:
                       while chunk := response.read(65536):
                           digest.update(chunk)
                           output.write(chunk)
                   if 'sha512-' + base64.b64encode(digest.digest()).decode('ascii') != integrity:
-                      raise SystemExit('SDK tarball does not match locked integrity')
+                      raise SystemExit(f'{name} tarball does not match locked integrity')
               except Exception:
-                  raise SystemExit('Warp SDK fetch failed') from None
+                  raise SystemExit(f'Warp fetch failed for {name}') from None
               finally:
                   conn.close()
       - name: Setup pinned Node
