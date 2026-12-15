@@ -1,9 +1,15 @@
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
-import { intersectScopesWithRole, type AuthStore, type PatRecord } from './store.ts';
+import { intersectScopesWithRole, sha256Hex, type AuthStore, type PatRecord } from './store.ts';
 
-const TEST_ORIGIN = 'https://apps.open-design.powerformer.net';
-const FIXED_HOSTS = new Set([new URL(TEST_ORIGIN).hostname, 'apps.open-design.ai']);
+// Pin the exact HTTPS origin from the fixed Test chart without publishing an internal URL.
+// Changes require a coordinated chart review. Request headers and roster data cannot set this pin.
+export const fixedTestOrigin = {
+  matches(origin: string) {
+    return sha256Hex(origin) === '005285490eb0c954eab66669f8b7f9af93c69219d06b506fb62c7b633fe443a4';
+  },
+};
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 type Subject = Pick<PatRecord, 'userId' | 'workspaceId'>;
 export type PatConfig = Partial<Pick<AppConfig, 'APP_PRODUCT' | 'APP_DEPLOYMENT_MODE' | 'AUTH_MODE' |
@@ -34,12 +40,13 @@ function parseSubjects(raw: string | undefined): Map<string, number> | undefined
 
 export function patPolicy(config: PatConfig) {
   const origin = config.APP_PUBLIC_ORIGIN;
+  const host = origin && new URL(origin).hostname.replace(/\.$/, '');
   const fixed = config.APP_PRODUCT === 'opengame' && config.APP_DEPLOYMENT_MODE === 'cloud'
-    && !!origin && FIXED_HOSTS.has(new URL(origin).hostname.replace(/\.$/, ''));
+    && !!host && (host === 'apps.open-design.ai' || fixedTestOrigin.matches('https://' + host));
   const restricted = fixed || config.PAT_ALLOWLIST_REQUIRED !== undefined || config.PAT_ALLOWLIST !== undefined;
   const enabled = config.PAT_AUTH_ENABLED === true;
   const subjects = enabled && config.PAT_ALLOWLIST_REQUIRED === 'true' && fixed
-    && config.APP_TRACKING_ENV === 'test' && origin === TEST_ORIGIN && config.AUTH_MODE === 'oidc'
+    && config.APP_TRACKING_ENV === 'test' && origin && fixedTestOrigin.matches(origin) && config.AUTH_MODE === 'oidc'
     ? parseSubjects(config.PAT_ALLOWLIST) : undefined;
 
   function allows(subject: Subject, at: number): boolean {

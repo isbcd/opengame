@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { getRequestListener } from '@hono/node-server';
 import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
-import { patPolicy } from '../../src/auth/pat-policy.ts';
+import { fixedTestOrigin, patPolicy } from '../../src/auth/pat-policy.ts';
 import { createPat } from '../../src/auth/pat.ts';
 import {
   amrPilotPatCacheKey,
@@ -491,9 +491,10 @@ test('API app enforces PAT_AUTH_ENABLED declarative gate, integration discovery,
   }
 });
 
-const FIXED = 'https://apps.open-design.powerformer.net';
+const FIXED = 'https://fixed.example.test';
 
-test('fixed Test requires the whole explicit roster, exact deployment and a newer PAT for this pair', async () => {
+test('fixed Test requires the whole explicit roster, exact deployment and a newer PAT for this pair', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === FIXED);
   const { store, userId, workspaceId, pat } = await seedUserAndPat();
   const row = (await store.findActivePatById(pat.id))!;
   const subject = { userId, workspaceId, issuedAfter: '2026-01-01T00:00:00Z' };
@@ -527,6 +528,7 @@ test('fixed Test requires the whole explicit roster, exact deployment and a newe
 });
 
 test('fixed Test applies one policy to session management, discovery, Bearer, MCP and hot Pilot identity', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === FIXED);
   const root = await mkdtemp(path.join(tmpdir(), 'og-fixed-pat-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { store, workspaceId, userId, pat: old } = await seedUserAndPat();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { InMemoryAuthStore, createAuthRoutes } from '../../src/auth/index.ts';
+import { fixedTestOrigin } from '../../src/auth/pat-policy.ts';
 import { REFRESH_REUSE_GRACE_SEC } from '../../src/auth/oauth21.ts';
 import {
   createPilotTurnTokenIssuer,
@@ -330,13 +331,14 @@ describe('POST /oauth/token for the Pilot client (OPEND-6188)', () => {
   });
 });
 
-it('binds both signed tokens to the parent through rotation and rejects loss of the fixed Test roster', async () => {
+it('binds both signed tokens to the parent through rotation and rejects loss of the fixed Test roster', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === 'https://fixed.example.test');
   const store = new InMemoryAuthStore();
   const { user, workspace } = store.seedWorkspace({ displayName: 'Fixture' });
   const subject = { workspaceId: workspace.id, userId: user.id };
   const config = { ...routeConfig({
     APP_PRODUCT: 'opengame', APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test',
-    APP_PUBLIC_ORIGIN: 'https://apps.open-design.powerformer.net', PAT_AUTH_ENABLED: 'true',
+    APP_PUBLIC_ORIGIN: 'https://fixed.example.test', PAT_AUTH_ENABLED: 'true',
     PAT_ALLOWLIST_REQUIRED: 'true', PAT_ALLOWLIST: JSON.stringify([{ ...subject, issuedAfter: '2025-01-01T00:00:00Z' }]),
   }) };
   const row = await store.createPat({
