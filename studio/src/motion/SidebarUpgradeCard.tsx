@@ -102,7 +102,7 @@ export function SidebarUpgradeCard({
   const hidden = isUltraPlan && billingInterval !== 'month';
   const isYearEndActive = campaign;
 
-  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
     ? campaignPricingHref(locale, source, entryId, true, { ...binding, studioId: 'sidebar' })
     : campaignPricingUrl(locale, source, entryId, {

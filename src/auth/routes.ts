@@ -1,3 +1,4 @@
+import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -297,6 +298,7 @@ function extractUpgradeAttributionParams(reqUrl: string): URLSearchParams {
 function resolveSafeUpgradeTargetPath(
   rawTargetPath: string | undefined,
   attributionParams: URLSearchParams,
+  billingReturn = false,
 ): string {
   let pathname = '/dashboard';
   const merged = new URLSearchParams();
@@ -314,7 +316,7 @@ function resolveSafeUpgradeTargetPath(
       const allowed = UPGRADE_ALLOWED_TARGET_PREFIXES.some(
         (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
       );
-      if (allowed) {
+      if (allowed || (billingReturn && ['/wallet', '/subscription'].includes(parsed.pathname))) {
         pathname = parsed.pathname;
         for (const [key, value] of parsed.searchParams.entries()) {
           if (
@@ -1973,7 +1975,11 @@ function renderAuthPopupCallbackResponse(options: {
 
       const prefersHtml = prefersHtmlResponse(c.req.header('accept'));
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
-      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams);
+      // The deployment flag, not the client hint, selects the workspace-bound billing flow,
+      // so a Studio tab loaded before the rollout cannot fall back to unbound public pricing.
+      const billingReturnEnabled = deps.config.OPENDESIGN_BILLING_RETURN_ENABLED && deps.config.APP_PRODUCT === 'opengame';
+      const returnPage = billingReturnEnabled ? c.req.query('studioReturnPage') : undefined;
+      const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams, billingReturnEnabled);
       const parsedReqUrl = new URL(c.req.url);
       const expectedAppUserIdParam = c.req.query('expectedAppUserId')?.trim() || null;
       const expectedSessionParam = c.req.query('expectedSession')?.trim() || null;
@@ -1988,7 +1994,16 @@ function renderAuthPopupCallbackResponse(options: {
         Boolean(expectedAppUserIdParam) ||
         Boolean(expectedSessionParam) ||
         Boolean(expectedWorkspaceParam);
-      const consoleTarget = !isPublicPricingTargetPath(targetPath);
+      // The cookie-free branch below still sends genuine guests to public pricing.
+      // A session in another tab may have appeared since Studio rendered this link.
+      const ticketTarget = new URL(targetPath, 'https://example.invalid');
+      const publicPricing = isPublicPricingTargetPath(targetPath);
+      const campaign = billingReturnEnabled && publicPricing;
+      if (campaign) {
+        ticketTarget.pathname = '/dashboard';
+        ticketTarget.searchParams.set('billing', 'plan');
+      }
+      const consoleTarget = campaign || !publicPricing;
       let externalWorkspaceId: string | null = null;
 
       const cookies = parseCookies(c.req.header('cookie'));
@@ -2275,16 +2290,19 @@ function renderAuthPopupCallbackResponse(options: {
       // AMR Dashboard selects workspaces by its own ID, not our local UUID.
       // Only the verified session may supply that ID; client query parameters
       // are an expectation for detecting a changed workspace, never authority.
-      const ticketTarget = new URL(targetPath, 'https://example.invalid');
       if (consoleTarget && externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
+      const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
+        ? billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, returnPage)
+        : undefined;
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({
           authUserId,
           appUserId,
           sessionProof,
           targetPath: ticketTarget.pathname + ticketTarget.search,
+          ...(billingReturnTo ? { billingReturnTo } : {}),
         });
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);
@@ -2302,6 +2320,20 @@ function renderAuthPopupCallbackResponse(options: {
           }
           if (error.code === 'ACCOUNT_BANNED' || error.code === 'ACCOUNT_FROZEN') {
             return forbiddenResponse('Your OpenDesign account is no longer active, so billing cannot be opened.');
+          }
+          if (billingReturnTo && error.code === 'CHALLENGE_INVALID' && (error.status === 400 || error.status === 403)) {
+            const denied = error.status === 403;
+            // A 400 here means AMR rejected the return address or billing target, which a retry cannot fix.
+            if (!denied) oauthLog.warn('AMR rejected the OpenGame billing return handoff', { status: error.status, code: error.code });
+            const message = denied
+              ? 'You no longer have access to this workspace. Select another workspace in Studio.'
+              : 'Subscription management cannot be opened from Studio right now. Contact support if this continues.';
+            return prefersHtml
+              ? htmlNoticeResponse(error.status, renderUpgradeHandoffNoticeHtml({
+                  title: 'Subscription unavailable', heading: 'Subscription unavailable', message,
+                  primaryHref: '/settings/subscription', primaryLabel: 'Back to Studio',
+                }))
+              : c.json({ code: denied ? 'WORKSPACE_FORBIDDEN' : 'INVALID_BILLING_LINK', error: message }, error.status);
           }
         }
         // Transient failures (network, timeouts, 5xx, unknown errors) keep the session-bound retry page and

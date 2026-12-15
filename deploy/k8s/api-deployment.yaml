@@ -348,6 +348,12 @@ spec:
                   name: openmotion-config
                   key: OPENDESIGN_ASR_URL
                   optional: true
+            - name: OPENDESIGN_BILLING_RETURN_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OPENDESIGN_BILLING_RETURN_ENABLED
+                  optional: true
             - name: OPENDESIGN_BILLING_SYNC_ENABLED
               valueFrom:
                 configMapKeyRef:

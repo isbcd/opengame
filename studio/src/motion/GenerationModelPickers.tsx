@@ -336,9 +336,9 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const cloudWeb = useCloudWebMode();
   const pickerModality = selected?.modality === 'image' || selected?.modality === 'video' || selected?.modality === 'audio' ? selected.modality : 'all';
   const yearEndSource = productCampaignSource('header_pricing');
-  const cloudAccount = account as { authMode?: string; appUserId?: string | null } | null | undefined;
+  const cloudAccount = account as typeof liveAccount;
   const yearEndHandoff = cloudWeb && !isDesktopApp() && cloudAccount?.authMode !== 'dev';
-  const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: cloudAccount?.appUserId } : undefined;
+  const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: cloudAccount?.appUserId, expectedExternalWorkspaceId: cloudAccount?.activeWorkspace?.externalWorkspaceId } : undefined;
   const yearEndPricingHref = yearEndHandoff
     ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
     : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'model_picker', modality: pickerModality });

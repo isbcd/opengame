@@ -909,7 +909,7 @@ export function AgentModelPicker({
         {campaign && !isUltra && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
           const yearEndHref = yearEndHandoff
             ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
             : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });

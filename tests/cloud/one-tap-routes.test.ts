@@ -671,6 +671,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
     ]) {
       const config = makeConfig({
+        APP_PRODUCT: 'opengame',
+        OPENDESIGN_BILLING_RETURN_ENABLED: 'true',
         OPENDESIGN_API_URL: environment.api,
         OPENDESIGN_CONSOLE_URL: environment.console,
         OPENDESIGN_PRICING_URL: undefined,
@@ -697,8 +699,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
       const destination = `${environment.api}/api/auth/one-tap/handoff?ticket=test-ticket`;
       const targets: string[] = [];
+      const returnPages: (string | undefined)[] = [];
       let selectedWorkspace = 'ws_selected';
       let ticketBanned = false;
+      let rejection = 0;
+      let attempts = 0;
       const amrIdentity = new AmrIdentityClient({
         apiUrl: environment.api,
         internalToken: INTERNAL_TOKEN,
@@ -719,8 +724,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
             });
           }
           if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
+            attempts++;
+            if (rejection) return Response.json({ code: 'CHALLENGE_INVALID', message: 'internal detail' }, { status: rejection });
             if (ticketBanned) return Response.json({ code: 'ACCOUNT_BANNED', message: 'Account unavailable.' }, { status: 403 });
-            targets.push(JSON.parse(String(init?.body)).targetPath);
+            const payload = JSON.parse(String(init?.body));
+            targets.push(payload.targetPath);
+            returnPages.push(payload.billingReturnTo);
             return Response.json({ ticket: 'test-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
           }
           return new Response(null, { status: 404 });
@@ -730,6 +739,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const request = '/auth/upgrade-handoff?' + new URLSearchParams({
         targetPath: '/dashboard?workspaceId=ws_personal',
         billing: 'plan',
+        studioReturnPage: '/studios/game?game=original-project',
         expectedExternalWorkspaceId: 'ws_selected',
         workspaceId: 'ws_personal',
         return_to: 'https://example.com/other',
@@ -741,6 +751,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(target.pathname, '/dashboard');
       assert.equal(target.searchParams.get('workspaceId'), 'ws_selected');
       assert.equal(target.searchParams.get('billing'), 'plan');
+      assert.equal(returnPages[0], new URL('/studios/game?game=original-project&billingReturn=1', config.APP_PUBLIC_ORIGIN).href);
       assert.equal(target.searchParams.has('return_to'), false);
       assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
 
@@ -816,6 +827,73 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
       await cache.del(sessionCacheKey(session.tokenHash));
 
+      for (const pathname of ['/pricing', '/zh/pricing', '/wallet', '/subscription']) {
+        const link = '/auth/upgrade-handoff?' + new URLSearchParams({
+          targetPath: pathname, studioReturnPage: '/agent/project?chat=c1&utm_source=ignore',
+          od_entry_id: 'entry-1', workspaceId: 'ws_personal',
+        });
+        const pricing = pathname.endsWith('/pricing');
+        if (pricing) {
+          const guest = await app.request(link);
+          assert.equal(guest.status, 302);
+          const location = new URL(guest.headers.get('location')!);
+          assert.equal(location.pathname, pathname);
+          assert.equal(location.searchParams.has('studioReturnPage'), false);
+        }
+        const before = attempts;
+        const changed = await app.request(link + '&expectedExternalWorkspaceId=ws_personal', { headers });
+        assert.equal(changed.status, 409);
+        assert.equal(attempts, before);
+        // A guest-rendered link may be opened after another tab signs in.
+        for (const suffix of ['', '&expectedExternalWorkspaceId=ws_selected&requireAuth=1']) {
+          assert.equal((await app.request(link + suffix, { headers })).status, 302);
+          const url = new URL(targets.at(-1)!, environment.console);
+          assert.equal(url.pathname, pricing ? '/dashboard' : pathname);
+          if (pricing) assert.equal(url.searchParams.get('billing'), 'plan');
+          assert.deepEqual(url.searchParams.getAll('workspaceId'), ['ws_selected']);
+          assert.equal(url.searchParams.get('od_entry_id'), 'entry-1');
+          assert.equal(url.searchParams.has('studioReturnPage'), false);
+          assert.equal(returnPages.at(-1), PUBLIC_ORIGIN + '/agent/project?chat=c1&billingReturn=1');
+        }
+        // A Studio tab loaded before the rollout omits the page hint but must stay workspace-bound.
+        const stale = '/auth/upgrade-handoff?' + new URLSearchParams({ targetPath: pathname, od_entry_id: 'entry-1' });
+        assert.equal((await app.request(stale, { headers })).status, 302);
+        const staleTarget = new URL(targets.at(-1)!, environment.console);
+        assert.equal(staleTarget.pathname, pricing ? '/dashboard' : pathname);
+        assert.deepEqual(staleTarget.searchParams.getAll('workspaceId'), ['ws_selected']);
+        assert.equal(returnPages.at(-1), undefined);
+      }
+      for (const status of [400, 403, 503]) {
+        rejection = status;
+        for (const Accept of ['text/html', 'application/json']) {
+          const before = attempts;
+          const response = await app.request(request, { headers: { ...headers, Accept } });
+          assert.equal(attempts, before + 1);
+          if (status === 503) {
+            assert.equal(response.status, 303);
+            const bound = new URL(response.headers.get('location')!, PUBLIC_ORIGIN);
+            assert.ok(bound.searchParams.get('expectedSession'));
+            assert.equal(bound.searchParams.get('expectedExternalWorkspaceId'), 'ws_selected');
+            assert.equal((await app.request(bound.pathname + bound.search, { headers })).status, 503);
+            assert.equal(attempts, before + 1);
+          } else {
+            assert.equal(response.status, status);
+            assert.equal(response.headers.has('location'), false);
+            const text = await response.text();
+            assert.doesNotMatch(text, /internal detail/);
+            assert.match(text, status === 400 ? /cannot be opened from Studio/ : /no longer have access/);
+          }
+        }
+      }
+      rejection = 0;
+      const expectedTicketCount = targets.length + 2;
+      const inactive = createAuthRoutes({ config: { ...config, OPENDESIGN_BILLING_RETURN_ENABLED: false }, store, cache, amrIdentity });
+      assert.equal((await inactive.request(request, { headers })).status, 302);
+      assert.equal(returnPages.at(-1), undefined);
+      const unrelated = request.replace(encodeURIComponent('/studios/game?game=original-project'), encodeURIComponent('/login'));
+      assert.equal((await app.request(unrelated, { headers })).status, 302);
+      assert.equal(returnPages.at(-1), PUBLIC_ORIGIN + '/settings/subscription?billingReturn=1');
+
       await cache.del(oneTapSessionProofCacheKey(session.tokenHash));
       const needsSignIn = await app.request('/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', { headers });
       assert.equal(needsSignIn.status, 401);
@@ -828,7 +906,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const reauthNotice = await app.request(request, { headers: { ...headers, Accept: 'text/html' } });
       assert.equal(reauthNotice.status, 401);
       assert.match(await reauthNotice.text(), /select the intended workspace and reopen subscription management/);
-      assert.equal(targets.length, 2);
+      assert.equal(targets.length, expectedTicketCount);
 
       const fallback = createAuthRoutes({ config, store, cache });
       const guestPricing = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fpricing');
