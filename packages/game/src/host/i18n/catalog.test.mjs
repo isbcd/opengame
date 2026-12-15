@@ -32,6 +32,7 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     export { toastErrorMessage } from '../../../studio/src/components/ui/toastErrorMessage';
     export { errorNoticeMessage } from '../../../studio/src/components/ui/errorNoticeMessage';
     export { loaderFor } from '../../../studio/src/motion/game/gameCommunitySource';
+    export { usePublishMarket } from '../../../studio/src/super-agent/gamePublish/usePublishMarket';
   `);
   const [bundle] = await build({
     configFile: false, root, logLevel: 'silent',
@@ -61,7 +62,13 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     assert.match(url, /^\/cloud-api\/games\/locales\/[a-f0-9]{64}\.json$/);
     return offline ? new Response('stale') : new Response(readFileSync(resolve(dir, 'assets', url.split('/').pop())));
   } };
-  t.after(ui.bindGameHost({ root: { ownerDocument: {} }, signal: new AbortController().signal, api }));
+  let market = 'global';
+  const listeners = new Set();
+  const config = {
+    market: () => market,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  t.after(ui.bindGameHost({ root: { ownerDocument: {} }, signal: new AbortController().signal, api, config }));
   const tools = await import(pathToFileURL(resolve(dir, 'dist/workspace.mjs')));
   assert.equal(ui.readLocale(), 'en');
   const guidance = 'The active project changed. Refresh and try again.';
@@ -146,12 +153,18 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   const container = window.document.createElement('div');
   const view = createRoot(container);
   function CatalogLabel() {
-    const { t } = ui.useI18n();
-    return t('Game asset catalog') + ' / ' + t('All regions', {}, 'game community');
+    const { t, locale, localeExplicit } = ui.useI18n();
+    return createElement('span', {
+      'data-market': tools.usePublishMarket(locale, localeExplicit),
+      'data-explicit': tools.usePublishMarket(locale, true),
+      'data-fallback': tools.usePublishMarket(locale, false),
+    }, t('Game asset catalog') + ' / ' + t('All regions', {}, 'game community'));
   }
   await act(async () => view.render(createElement(ShellProvider, { context: host.context() },
     createElement(ui.I18nProvider, null, createElement(CatalogLabel)))));
   assert.equal(container.textContent, 'Game asset catalog / All regions');
+  const markets = () => container.firstElementChild.dataset;
+  assert.equal(markets().market, 'global');
   const before = requests.length;
   const loaded = new Promise(resolve => {
     const off = ui.subscribe(() => { off(); resolve(); });
@@ -161,6 +174,15 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.equal(requests.length, before + 1);
   assert.equal(container.textContent, '游戏素材库 / 全部地区');
   assert.equal(ui.readLocale(), 'zh-CN');
+  assert.equal(markets().market, 'cn');
+  assert.equal(markets().explicit, 'cn');
+  assert.equal(markets().fallback, 'global');
+  await act(async () => {
+    market = 'cn';
+    listeners.forEach(fn => fn());
+  });
+  assert.equal(markets().fallback, 'cn');
   await act(async () => view.unmount());
+  assert.equal(listeners.size, 0);
   assert.equal(ui.readLocale(), 'en');
 });
