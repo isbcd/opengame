@@ -43,11 +43,23 @@ function WorkspaceGuard({ showToast }: Pick<ReturnType<typeof useToast>, "showTo
   const { t } = useI18n();
   // The SDK confirms once all leave handlers resolve. Reject on a failed
   // flush so navigation stays blocked while the recovery notice is visible.
-  const dirty = useSyncExternalStore(host.storage.subscribeChanges, host.storage.hasChanges);
   const { writes } = host.api;
-  const writing = useSyncExternalStore(writes.subscribe, writes.pending);
+  const subscribe = useCallback((notify: () => void) => {
+    // A fresh composer can initialize preferences during render. Notify the
+    // guard after that render and discard callbacks from a retired workspace.
+    let active = true;
+    const update = () => queueMicrotask(() => { if (active) notify(); });
+    const offStorage = host.storage.subscribeChanges(update);
+    const offWrites = writes.subscribe(update);
+    return () => {
+      active = false;
+      offStorage();
+      offWrites();
+    };
+  }, [host, writes]);
+  const dirty = useSyncExternalStore(subscribe, () => writes.pending() || host.storage.hasChanges());
   const running = useOptionalAgentTasks()?.conversations.some(isTaskInProgress);
-  useLeaveGuard(dirty || writing || running ? t("Saving…") : null, {
+  useLeaveGuard(dirty || running ? t("Saving…") : null, {
     async onLeave() {
       try {
         await writes.drain();
