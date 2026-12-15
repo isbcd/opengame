@@ -2,7 +2,7 @@
 
 ## A–F integration with the split composer and alpha.4
 
-**Registration passed. L2 failed two teardown assertions on each of four routes.** All four mounts returned a handle. Editor and play now complete their checks without the late `Game host is not mounted` error. The [individual packaging candidate](opendesign-game-checks.md) has a different dependency graph.
+**L2 and registration passed on platform main.** The published dev-runtime 0.1.0-alpha.2 still reports two teardown failures per route on the same archive. All four mounts returned a handle. Editor and play now complete their checks without the late `Game host is not mounted` error. The [individual packaging candidate](opendesign-game-checks.md) has a different dependency graph.
 
 | Measurement | Gzip bytes | Limit | Result |
 | --- | ---: | ---: | --- |
@@ -16,7 +16,7 @@ Cold startup saved 760,682 bytes against the [pre-split baseline](#measured-base
 
 The local integration at `d663b92e5` started from `pilot/mfe` at `b9c747c1b`. It combined A #1131 `fb756f068`, B #1123 `4c261f63d`, C #1127 `cc8604a5d`, D #1129 `963c191a3`, E #1132 `bf6b63e47` and F #1128 `019da51f7`, then applied the local composer split `773db8654` and #1136 `63fc1cfbd`. Both remix callers use C's deduplicated on-demand loader. The build retains the media, locale, audit and scoped stylesheet plugins. G #1126 was inspected separately and is outside this integration.
 
-Node 26.11.1 ran `npm ci --prefix packages/game` and `npm run test:game` with all 172 tests passing. Use the published dev-runtime 0.1.0-alpha.2, contracts and shell-sdk 0.1.0-alpha.4 and [od-platform at `5a36ddbfe`](https://github.com/nexu-io/od-platform/tree/5a36ddbfe6ec7241c6e6b91467fd48c8243d67b6) for registration. Set `OD_PLATFORM` to that checkout and run from the integrated repository root.
+Node 26.11.1 ran `npm ci --prefix packages/game` and `npm run test:game` with all 172 tests passing. The recheck used [od-platform at `af2111c59`](https://github.com/nexu-io/od-platform/tree/af2111c596e267647fa8c148e7e166cb9c97cb50) for registration and the same contracts and shell-sdk 0.1.0-alpha.4 as #1136. The squash at `9e0c98fc1` has the same tree as `63fc1cfbd`. A now includes that squash at `4ccaef35c`. Rebuilding the integrated candidate reproduced the exact tarball integrity below. Set `OD_PLATFORM` to that checkout and run from the integrated repository root.
 
 ~~~sh
 candidate=$(mktemp -d "$TMPDIR/game-combined.XXXXXX")
@@ -33,12 +33,41 @@ done
 
 Three fresh Chromium 159.0.8154.6 launches each requested 11 product files totaling 148,905 gzip bytes through the first visible editor plus two animation frames. The local HTTP probe uses level 9 gzip, a signed-out fake bridge and shell-provided peers. It excludes shell bytes and backend data. Multiline typing loaded no workspace chunk. Enter transferred the draft to the workspace, requested sign-in once and left no bridge subscriptions after unmount. This measures the root route locally. Saved login drafts and direct project links load the full workspace.
 
+### Options for the 102,400-byte cold budget
+
+These are planning estimates for a signed-out home visit. The measured 148,905 bytes include 106,584 bytes in `models-C2MNm6Jg.js`. Grouping the emitted modules by source marker and recompressing at gzip level 9 leaves about 23,407 bytes in that chunk after excluding Lexical, its bindings, signals, the editor and handoff helpers. This gives a 65,728-byte starting estimate before adding the replacement input, transfer logic and styles. Bundling and compression can change the savings. No option has been implemented or benchmarked.
+
+| Option | Estimated cold gzip bytes | Input behavior and trade-offs | Effort including tests |
+| --- | ---: | --- | --- |
+| Keep a lightweight multiline input for ordinary typing (recommended) | 70,000–78,000 | Keep native IME, undo, text paste, selection and a stable accessible name through focus and typing. Load the rich composer for an attachment, rich paste, `@` or submission. Capture files and text during the paste event, queue the mention and transfer the current draft and selection after composition ends. Announce loading and restore focus. The first advanced action can pause and undo history may reset on transfer. | 3–5 engineer-days, medium risk |
+| Upgrade on deliberate focus or first input | 72,000–82,000 before focus, roughly 149,000–160,000 after upgrade | Accept typing and plain paste immediately. Buffer files and pending mentions. Restore the latest draft and caret only after IME composition ends. Replacing the focused node can interrupt screen readers, mobile keyboards and undo. Autofocus can erase the saving. | 4–6 engineer-days, medium to high risk |
+| Keep Lexical and defer only plugins | 137,000–146,000 | Keep focus, IME, undo, draft restoration and accessibility behavior. Defer mention lookup and rich clipboard processing, buffering the first trigger. Even removing all bindings and composer wrappers while retaining the core gives an optimistic 133,361 bytes. This alone misses the target. | 2–3 engineer-days, low to medium interaction risk |
+
+For the first two options, split the eager `ComposerPromptEditor` import in `packages/game/src/GameHome.tsx` and move `createEmptyHistoryState` in `studio/src/super-agent/ComposerHandoff.ts` behind the same boundary. Preserve draft ownership across sign-in and keep the direct workspace path for saved drafts in `App.tsx`. A failed download must leave the draft editable. Test three cold launches, immediate typing and focus, composition, paste, keyboard mentions, screen reader focus, sign-in recovery and single submission under slow or failed loading. Record the first advanced action's latency and bytes separately.
+
 ### L2 route results
 
-Each of home, explore, editor and play passed 15 of 17 assertions including `mount.handle`. The failures were `unmount.releases-listeners` and `unmount.releases-timers`. In a separate diagnostic run the same worker received an immediate local HTTP 503 from a fetch stub. All four timer failures disappeared and the listener failures remained. The official result below uses the unmodified worker. See [platform fixes](#remaining-lifecycle-checks).
+**Platform checker fixed, release pending.** Build the CLI from the platform checkout above and repeat both checks on the same extracted archive.
+
+~~~sh
+(
+  cd "$OD_PLATFORM" &&
+  pnpm install --frozen-lockfile &&
+  pnpm --filter @opendesignai/contracts build &&
+  pnpm --filter @opendesignai/shell-sdk build &&
+  pnpm --filter @opendesignai/dev-runtime build
+)
+main_cli="$OD_PLATFORM/packages/dev-runtime/dist/od-app.js"
+(cd "$candidate/package" && node "$main_cli" check --manifest open-design.json --tier L2)
+(cd "$candidate/package" && node "$main_cli" register --manifest open-design.json --platform "$OD_PLATFORM" --check)
+~~~
+
+At `af2111c596e267647fa8c148e7e166cb9c97cb50`, both commands exited 0. Registration passed schema and conflict checks. Each isolated route reported 18 passing checks, one first-mount Lexical warning and zero blocking failures. Timer cleanup, listener growth and remount checks passed. Home, explore, editor and play recorded 2, 14, 16 and 16 network diagnostics respectively. The development shell still produced the [capability warning](#what-the-negotiation-warning-means). The main build retained the alpha.2 version string, so use its commit to distinguish it from the published package.
+
+**Published dev-runtime 0.1.0-alpha.2.** Each of home, explore, editor and play passed 15 of 17 assertions including `mount.handle`. The failures were `unmount.releases-listeners` and `unmount.releases-timers`. In a separate diagnostic run the same worker received an immediate local HTTP 503 from a fetch stub. All four timer failures disappeared and the listener failures remained. The results below use the unmodified published worker. See [platform fixes](#remaining-lifecycle-checks).
 
 <details>
-<summary>Combined CLI and Chromium results</summary>
+<summary>Published alpha.2 CLI and Chromium results</summary>
 
 ```json
 {
@@ -392,7 +421,7 @@ The worker imports the entry through a file URL. In A, [App.tsx](../packages/gam
 ### Remaining lifecycle checks
 
 - **F, late lookup fixed in the refreshed integration.** #1128 contains `331d189ac`, which checks cancellation before evaluating the lookup fallback in both promise paths in `studio/src/super-agent/SuperAgentWorkspace.tsx`. Both deep links now return individual assertion results without reading the released host.
-- **Lexical, platform checker fix pending.** The first composer registers one window capture listener for `textInput` in Lexical 0.53.0 `initTextEntryListener`. The five-mount test in `packages/game/package.test.mjs` verifies reuse. Leave this singleton attached. Removing it can break input method composition because Lexical retains module-level initialization state. [od-platform #321](https://github.com/nexu-io/od-platform/pull/321) is on main but absent from dev-runtime 0.1.0-alpha.2. It warns only for a single window capture listener added during the first mount cycle. Additional listeners on subsequent cycles still fail. The split also exercises three cold-to-workspace cycles with the same listener.
-- **Network timers, platform checker fix pending.** The earlier home and explore probes identified a 499 ms timeout from Node Undici `setupConnectTimeout` and `FastTimer.refresh`. Returning an immediate local 503 from the worker fetch fixture removes the timer finding and the late lookup race, leaving the Lexical finding on all four routes. [od-platform #320](https://github.com/nexu-io/od-platform/pull/320) is pending. The worker will supply immediate deterministic responses for fetch and XHR and record requests as diagnostics. WebSocket traffic is still possible. Product timers left after unmount will still fail. The split tests abort in-flight home requests and verify that late responses cause no decoding, callbacks or new timers.
+- **Lexical, platform checker fixed, release pending.** The first composer registers one window capture listener for `textInput` in Lexical 0.53.0 `initTextEntryListener`. The five-mount test in `packages/game/package.test.mjs` verifies reuse. Leave this singleton attached. Removing it can break input method composition because Lexical retains module-level initialization state. [od-platform #321](https://github.com/nexu-io/od-platform/pull/321) landed at `293119b48` after the published alpha.2 build. It warns only for a single window capture listener added during the first mount cycle. Additional listeners on subsequent cycles still fail. The split also exercises three cold-to-workspace cycles with the same listener.
+- **Network timers, platform checker fixed, release pending.** The earlier home and explore probes identified a 499 ms timeout from Node Undici `setupConnectTimeout` and `FastTimer.refresh`. Returning an immediate local 503 from the worker fetch fixture removes the timer finding and the late lookup race, leaving the Lexical finding on all four routes. [od-platform #320](https://github.com/nexu-io/od-platform/pull/320) landed at `af2111c59`. The worker intercepts fetch, XHR, WebSocket, EventSource and beacon traffic locally and records diagnostics. Product timers left after unmount still fail. The split tests abort in-flight home requests and verify that late responses cause no decoding, callbacks or new timers.
 
 Repeat all four routes with a published checker containing both fixes before acceptance.

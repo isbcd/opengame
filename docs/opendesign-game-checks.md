@@ -4,17 +4,17 @@ This branch alone fails registration and both size targets for a cold mount. It 
 
 | Measurement | Gzip bytes | Limit | Result |
 | --- | ---: | ---: | --- |
-| Static entry graph | 138,909 | 196,608 | Within the temporary allowance |
-| Cold Game mount | 8,480,257 | 196,608 | Over budget |
-| Entire distribution | 12,895,119 | 2,000,000 | Over budget |
+| Static entry graph | 138,911 | 196,608 | Within the temporary allowance |
+| Cold Game mount | 8,480,264 | 196,608 | Over budget |
+| Entire distribution | 12,895,134 | 2,000,000 | Over budget |
 
 Three independent Chromium launches returned the same cold total. Each used the unpacked release, a fake platform bridge, shared peers and local HTTP gzip level 9. The probe counted Game response bodies requested through the first visible composer and two animation frames. It included the workspace dynamic import, its CSS and the community briefs. It excluded shell peers, HTTP headers, external services and backend data. This measures the product locally. Repeat on the signed composition before acceptance.
 
 ## Unpacked CLI results
 
-The published `@opendesignai/dev-runtime@0.1.0-alpha.2` accepts `od_origin=opengame` alongside `sourceProduct=opengame`. **Both commands still exit 1.** The release pins both shared packages at `0.1.0-alpha.3`. The checker and the platform require `@opendesignai/contracts` and `@opendesignai/shell-sdk` at `0.1.0-alpha.4`. Two stylesheets also fail product scoping, and the distribution exceeds its hard cap by 10,895,119 bytes. No source boundary or identity conflict was reported.
+The published `@opendesignai/dev-runtime@0.1.0-alpha.2` accepts `od_origin=opengame` alongside `sourceProduct=opengame`. **Both commands still exit 1.** After merging #1136 from `pilot/mfe` at `9e0c98fc1`, the checker accepts both shared packages at `0.1.0-alpha.4`. Two stylesheets fail product scoping and the distribution exceeds its hard cap by 10,895,134 bytes. No source boundary or identity conflict was reported.
 
-The run used Node 26.11.1 and [od-platform at `293119b48`](https://github.com/nexu-io/od-platform/tree/293119b4847426f60ca6b7a7a11c21d3b8b9f76b). The archive matches the SHA-512 integrity measured at `0d44fbca8`. The checker update changes development dependencies only. From the extracted `package/` directory with the installed Game peers available in its parent, run the following commands using the Game installation's `od-app` binary.
+The run used Node 26.11.1 and [od-platform at `af2111c59`](https://github.com/nexu-io/od-platform/tree/af2111c596e267647fa8c148e7e166cb9c97cb50). Repeating both checks with the CLI built from that platform commit produced the same failures. From the extracted `package/` directory with the installed Game peers available in its parent, run the following commands using the Game installation's `od-app` binary.
 
 ~~~sh
 od-app check --manifest open-design.json --tier L2
@@ -28,22 +28,22 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
 ```json
 {
   "package": "@opendesignai/game@0.1.0-alpha.2",
-  "archiveBytes": 17440552,
+  "archiveBytes": 17440549,
   "sourceCount": 495,
-  "integrity": "sha512-Ydxa4LXq1P3GBTjieN81A8/7xfpvY8INhn0VOGBozN6D2ebIgYXrZlRMU+aG/ErYETxmel45MHKL91xgdZRhfw==",
+  "integrity": "sha512-0E0TgDJeD6h+GTWcZpbgCtJUjBi4gHEr9EMK0w8hCsqJ5xLG6WiV9uQ8ExQ0UfD/A7YE8KbgO+rYTvzBJzPS/g==",
   "devRuntime": "0.1.0-alpha.2",
-  "platform": "293119b4847426f60ca6b7a7a11c21d3b8b9f76b",
-  "contracts": "0.1.0-alpha.3",
-  "shellSdk": "0.1.0-alpha.3",
+  "platform": "af2111c596e267647fa8c148e7e166cb9c97cb50",
+  "contracts": "0.1.0-alpha.4",
+  "shellSdk": "0.1.0-alpha.4",
   "check": {
     "status": 1,
     "stdout": "",
-    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
+    "stderr": "od-app: CSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895134 gzip bytes exceeds 2000000\ngame: first load 138911, dist 12895134 gzip bytes\n"
   },
   "register": {
     "status": 1,
     "stdout": "",
-    "stderr": "od-app: shared package range mismatch: @opendesignai/contracts\nshared package range mismatch: @opendesignai/shell-sdk\nCSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895119 gzip bytes exceeds 2000000\ngame: first load 138909, dist 12895119 gzip bytes\n"
+    "stderr": "od-app: CSS must be anchored to its own product root in ArtifactBrowserPane.css\nCSS must be anchored to its own product root in GameWorkspace.css\ndist budget: 12895134 gzip bytes exceeds 2000000\ngame: first load 138911, dist 12895134 gzip bytes\n"
   },
   "diagnostics": {
     "smokeRoutes": [
@@ -58,7 +58,7 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
         "status": 1,
         "extraDiagnostics": [
           "product schema: /delivery: must be equal to one of the allowed values",
-          "artifact budget: 138909 gzip bytes exceeds 102400"
+          "artifact budget: 138911 gzip bytes exceeds 102400"
         ]
       },
       {
@@ -66,7 +66,7 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
         "status": 1,
         "extraDiagnostics": [
           "routes must be unique literal paths inside the product base path",
-          "artifact budget: 138909 gzip bytes exceeds 102400"
+          "artifact budget: 138911 gzip bytes exceeds 102400"
         ]
       },
       {
@@ -81,22 +81,22 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
         "status": 1,
         "extraDiagnostics": [
           "product schema: /smoke/firstLoadBudget/gzip: must be >= 1",
-          "artifact budget: 138909 gzip bytes exceeds 102400"
+          "artifact budget: 138911 gzip bytes exceeds 102400"
         ]
       },
       {
         "name": "standard budget",
         "status": 1,
         "extraDiagnostics": [
-          "artifact budget: 138909 gzip bytes exceeds 102400"
+          "artifact budget: 138911 gzip bytes exceeds 102400"
         ]
       }
     ]
   },
   "coldGzipBytesByRun": [
-    8480257,
-    8480257,
-    8480257
+    8480264,
+    8480264,
+    8480264
   ],
   "cold": {
     "chromium": "159.0.8154.6",
@@ -104,11 +104,11 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
     "requests": [
       {
         "path": "/dist/App.js",
-        "gzipBytes": 6586
+        "gzipBytes": 6587
       },
       {
-        "path": "/dist/i18n-Dvlk-XqO.js",
-        "gzipBytes": 82941
+        "path": "/dist/i18n-CYLhU5qy.js",
+        "gzipBytes": 82942
       },
       {
         "path": "/dist/binding-DvMMK2c6.js",
@@ -143,8 +143,8 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
         "gzipBytes": 20547
       },
       {
-        "path": "/dist/GameWorkspace-8aemeYpD.js",
-        "gzipBytes": 8154134
+        "path": "/dist/GameWorkspace-y7Ndkpxu.js",
+        "gzipBytes": 8154139
       },
       {
         "path": "/dist/GameWorkspace.css",
@@ -155,19 +155,19 @@ Neither command reached the mount worker or printed JSON to stdout. The report b
         "gzipBytes": 579
       },
       {
+        "path": "/dist/google-ads.svg",
+        "gzipBytes": 346
+      },
+      {
         "path": "/dist/meta.svg",
         "gzipBytes": 989
       },
       {
         "path": "/dist/douyin.svg",
         "gzipBytes": 901
-      },
-      {
-        "path": "/dist/google-ads.svg",
-        "gzipBytes": 346
       }
     ],
-    "coldGzipBytes": 8480257
+    "coldGzipBytes": 8480264
   }
 }
 ```
