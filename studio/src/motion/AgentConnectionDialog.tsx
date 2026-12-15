@@ -131,7 +131,7 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
         {supported && (
           <Button variant="plain" type="button" className="om-conn-primary-copy-btn" onClick={() => void copy(prompt, true)}>
             <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />
-            <span>{copied ? t('Instruction copied') : t('Copy connection instruction')}</span>
+            <span>{copied ? t('Copied to clipboard') : t('Copy connection instruction')}</span>
           </Button>
         )}
 
@@ -156,8 +156,8 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
           </a>
         </div>
 
-        {promptExpanded && supported && (
-          <pre className="om-conn-code-preview">{prompt}</pre>
+        {supported && (
+          <pre className="om-conn-code-preview" hidden={!promptExpanded}>{prompt}</pre>
         )}
       </div>
 

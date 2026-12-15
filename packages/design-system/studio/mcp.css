@@ -746,6 +746,10 @@
   text-decoration: none;
 }
 
+.om-conn-code-preview[hidden] {
+  display: none;
+}
+
 .om-conn-code-preview {
   margin: 0;
   padding: 12px 14px;
