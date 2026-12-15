@@ -1,5 +1,6 @@
 import { shellFetch, type ShellSdk } from '@opendesignai/shell-sdk';
 import type { GameHost } from '../types.ts';
+import { uploadChatFile } from './upload.ts';
 import { apiRelativePath, apiUrl, serviceFor } from './paths.ts';
 
 type ApiOptions = Pick<GameHost, 'account' | 'signal'> & {
@@ -45,8 +46,14 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
       let response: Response;
       if (url.origin === origin && apiRelativePath(url.pathname)) {
         const target = gateway(url);
-        const mapped = request ? new Request(target, request) : target;
-        response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        if (apiRelativePath(target.pathname) === '/super-agent/uploads'
+          && (init?.method ?? request?.method)?.toUpperCase() === 'POST') {
+          if (!(init?.body instanceof Blob)) throw new Error('Expected a Game attachment file');
+          response = await uploadChatFile(send, target, init.body, new Headers(init.headers), scope);
+        } else {
+          const mapped = request ? new Request(target, request) : target;
+          response = await send(mapped, { ...init, mode: 'same-origin', signal: scope });
+        }
       } else {
         // Sample media, signed assets and files within a package are reads only.
         const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();

@@ -8,6 +8,7 @@ import { productApiPrefix } from '@opendesignai/contracts';
 import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
 import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
+import { createGameApi } from './index.ts';
 import { mount } from '../account/fixture.mjs';
 
 test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
@@ -16,6 +17,8 @@ test('mounted clients route account operations to the host and isolate late tuni
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = resolve(dir, 'entry.ts');
   writeFileSync(entry, `
+    export * as chats from '../../../studio/src/super-agent/superAgentClient';
+    export { wechatClient } from '../../../studio/src/super-agent/gamePublish/wechatClient';
     export { bindGameHost } from '../src/host/binding';
     export { gatewayRequest } from '../../../studio/src/motion/gatewayClient';
     export { assetRequest } from '../../../studio/src/motion/assetClient';
@@ -44,6 +47,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const accountMount = await mount(t);
   const detachAccount = ui.bindGameHost(accountMount.host);
   try {
+    await verifyChatRequests(t, ui, accountMount.host);
     assert.equal((await ui.gatewayRequest('settings/account?refresh=true')).state, 'signed-out');
     const login = await ui.gatewayRequest('settings/account/login', 'POST', { hookId: 'game_publish_signin' });
     assert.equal(login.state, 'authorizing');
@@ -162,3 +166,86 @@ test('mounted clients route account operations to the host and isolate late tuni
   assert.equal(session('same'), null);
   assert.equal(subscribers.size, 0);
 });
+
+async function verifyChatRequests(t, { chats, wechatClient }, host) {
+  const calls = [];
+  const conversation = { id: 'chat', messages: [], updatedAt: 1 };
+  host.api = {
+    async request(url, init) {
+      calls.push([init.method ?? 'GET', url, init.body ? JSON.parse(init.body) : undefined]);
+      if (init.body) assert.equal(new Headers(init.headers).get('Content-Type'), 'application/json');
+      return Response.json({ conversation, turnStarted: true, attachment: { id: 'file' } });
+    },
+    url(service, path) {
+      assert.equal(service, 'agent');
+      return new URL(path, host.route.current());
+    },
+  };
+  const turn = { message: 'Start' };
+  const prefix = productApiPrefix('game') + '/super-agent/chats';
+  const paths = [
+    ['POST', '', { turn }, () => chats.createSuperAgentChat({ turn })],
+    ['GET', '/chat', undefined, () => chats.getSuperAgentChat('chat', { fresh: true })],
+    ['PATCH', '/chat', { pinned: true }, () => chats.updateSuperAgentChat('chat', { pinned: true })],
+    ['POST', '/chat/turn', turn, () => chats.startSuperAgentTurn('chat', turn)],
+    ['POST', '/chat/queue', turn, () => chats.enqueueSuperAgentMessage('chat', turn)],
+    ['PATCH', '/chat/queue/item', turn, () => chats.updateSuperAgentQueuedMessage('chat', 'item', turn)],
+    ['DELETE', '/chat/queue/item', undefined, () => chats.deleteSuperAgentQueuedMessage('chat', 'item')],
+    ['POST', '/chat/queue/item/send', {}, () => chats.sendSuperAgentQueuedMessageNow('chat', 'item')],
+    ['POST', '/chat/model', { model: 'test' }, () => chats.switchSuperAgentChatModel('chat', 'test')],
+    ['POST', '/chat/approve', { approvalId: 'id', accepted: true }, () => chats.approveSuperAgentAction('chat', 'id', true)],
+    ['POST', '/chat/compact', {}, () => chats.compactSuperAgentChat('chat')],
+    ['POST', '/chat/stop', {}, () => chats.stopSuperAgentChat('chat')],
+  ];
+  for (const [method, suffix, payload, run] of paths) {
+    assert.deepEqual((await run()).conversation, conversation);
+    assert.deepEqual(calls.shift(), [method, prefix + suffix, payload]);
+  }
+  await chats.deleteSuperAgentChat('chat');
+  assert.deepEqual(calls.shift(), ['DELETE', prefix + '/chat', undefined]);
+  await wechatClient.preview('one');
+  assert.deepEqual(calls.shift(), ['POST', LEGACY_API_PREFIX + '/publish/wechat/state/one/preview', {}]);
+  const file = new File(['hello'], 'level one.txt', { type: 'text/plain' });
+  const chatId = 'a9aa9ac6-e1b1-4af0-a2b0-de3b47cbf6a9';
+  const uploadId = '73f4622b-92ac-429d-8044-19c41ef00eb0';
+  const uploadUrl = 'https://storage.invalid/object';
+  const uploads = productApiPrefix('game') + '/super-agent/uploads/';
+  const fetch = async (url, init) => {
+    assert.equal(init.method, 'POST');
+    if (url.pathname === uploads + 'tickets') {
+      assert.deepEqual(JSON.parse(init.body), {
+        name: file.name, relativePath: 'folder/' + file.name, chatId, sizeBytes: file.size, mimeType: file.type,
+      });
+      return Response.json({ uploadId, uploadUrl });
+    }
+    assert.equal(url.pathname, uploads + uploadId + '/confirm');
+    return Response.json({ attachment: { id: 'saved' } });
+  };
+  host.api = createGameApi({ ...host, origin: host.route.current().origin, sdk: { fetch } });
+  const put = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.href, uploadUrl);
+    assert.equal(init.body, file);
+    return new Response();
+  });
+  const attachment = await chats.uploadSuperAgentFile(file, 'folder/' + file.name, { chatId });
+  assert.deepEqual(attachment, { id: 'saved' });
+  assert.equal(put.mock.callCount(), 1);
+  put.mock.restore();
+  const previous = globalThis.EventSource;
+  let source;
+  globalThis.EventSource = class extends EventTarget {
+    constructor(url) { super(); this.url = url; source = this; }
+    close() { this.closed = true; }
+  };
+  t.after(() => {
+    if (previous) globalThis.EventSource = previous;
+    else delete globalThis.EventSource;
+  });
+  const received = [];
+  const unsubscribe = chats.subscribeSuperAgentChat('chat', value => received.push(value));
+  assert.equal(source.url.pathname, prefix + '/chat/events');
+  source.dispatchEvent(new MessageEvent('chat', { data: JSON.stringify(conversation) }));
+  assert.deepEqual(received, [conversation]);
+  unsubscribe();
+  assert.equal(source.closed, true);
+}

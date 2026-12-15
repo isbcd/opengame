@@ -1,5 +1,6 @@
 import type { Database } from '../db/client.ts';
 import { TextRevisionStorage } from './text-revisions.ts';
+import { uploadLifecycleRules } from './upload-lifecycle.ts';
 import { singleByteRange } from './byte-range.ts';
 import { Readable } from 'node:stream';
 import {
@@ -884,20 +885,10 @@ export class StorageService implements StoragePort {
   }
 
   private async putBucketLifecycle(abortIncompleteMultipartDays: number): Promise<void> {
-    const days = Math.max(1, Math.floor(abortIncompleteMultipartDays));
     await this.internalClient.send(
       new PutBucketLifecycleConfigurationCommand({
         Bucket: this.bucket,
-        LifecycleConfiguration: {
-          Rules: [
-            {
-              ID: 'abort-incomplete-multipart-uploads',
-              Status: 'Enabled',
-              Filter: { Prefix: '' },
-              AbortIncompleteMultipartUpload: { DaysAfterInitiation: days },
-            },
-          ],
-        },
+        LifecycleConfiguration: { Rules: uploadLifecycleRules(abortIncompleteMultipartDays) },
       }),
     );
   }
@@ -946,7 +937,7 @@ export class StorageService implements StoragePort {
         }),
       );
 
-      // Best-effort lifecycle rule for incomplete multipart uploads (supported by AWS S3, RustFS, MinIO, R2, OSS).
+      // Best-effort cleanup for incomplete multipart uploads and abandoned chat staging (supported by AWS S3, RustFS, MinIO, R2, OSS).
       await this.putBucketLifecycle(1).catch(() => {});
     });
   }
