@@ -13,7 +13,7 @@ import { createGameTracking, gameTrackingConfig } from "./index.ts";
 import { send } from "./reporting.ts";
 import * as v2 from "./trackingV2.ts";
 
-function mount(t, options, api = { bindGameHost, createGameTracking }) {
+function mount(t, { basePath = "/fixture/game", ...options } = {}, api = { bindGameHost, createGameTracking }) {
   const controller = new AbortController();
   const { signal } = controller;
   const calls = [];
@@ -26,12 +26,36 @@ function mount(t, options, api = { bindGameHost, createGameTracking }) {
   };
   const tracking = api.createGameTracking({ bridge }, signal, options);
   const account = { owner: () => "player" };
-  const basePath = "/fixture/game";
   const route = { current: () => new URL("https://example.test" + basePath + "?od_ref_share=link-1") };
   api.bindGameHost({ signal, tracking, account, route, basePath });
   const close = () => controller.abort();
   t.after(close);
   return { bridge, calls, close, tracking, account, route };
+}
+
+for (const basePath of ["/", "/fixture/game"]) {
+  test(`tracking follows the Game router under ${basePath}`, t => {
+    const { route, calls } = mount(t, { basePath });
+    const prefix = basePath === "/" ? "" : basePath;
+    for (const [path, page, scene] of [
+      ["/explore", "studio", "templates"],
+      ["/explore/?chat=ignored&view=news", "studio", "templates"],
+      ["/editor/draft?chat=ignored", "work_detail", "game"],
+      ["/play/demo/", "work_detail", "game"],
+      ["/?view=news", "studio", "community"],
+      ["/?id=demo", "work_detail", "game"],
+      ["/?chat=thread&game=demo", "chat", "game"],
+    ]) {
+      route.current = () => new URL("https://example.test" + prefix + path);
+      assert.deepEqual(v2.getV2ActivePageContext(), { page, scene, studio: "game", workType: "game" }, path);
+      assert.equal(v2.trackV2ElementClicked({ page, area: "header", element: "feedback" }), "queued");
+      assert.equal(calls.at(-1).properties.scene, scene, path);
+    }
+    if (prefix) {
+      route.current = () => new URL("https://example.test" + prefix + "-other/explore");
+      assert.equal(v2.getV2ActivePageContext(), null);
+    }
+  });
 }
 
 test("mounted Game producers send one bridge event per funnel step", async t => {

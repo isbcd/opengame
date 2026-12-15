@@ -3,9 +3,10 @@ import {
   type V2ElementClickedProps, type V2ElementViewedProps, type V2FieldSpec,
   type V2SearchFinishedProps, type V2WorkLoadFinishedProps,
 } from "../../../../../tracking/v2/contract.ts";
-import { isLegacyMirror } from "./routes.ts";
 import { getGameHost } from "../binding.ts";
+import { gamePage, relativeGamePath } from "../router/routes.ts";
 import { activeTracking, dispatch, type gameEvents } from "./index.ts";
+import { isLegacyMirror } from "./routes.ts";
 
 type Event = typeof gameEvents.v2[number];
 type Context = { viewKey?: string; traceId?: string; studio?: string; workType?: string };
@@ -16,13 +17,13 @@ export function getV2ActivePageContext() {
   if (!isTrackingV2Protocol()) return null;
   const { route, basePath } = getGameHost();
   const url = route.current();
-  if (url.pathname !== basePath && !url.pathname.startsWith(basePath + "/")) return null;
-  const query = url.searchParams;
+  const path = relativeGamePath(url.pathname, basePath);
+  if (path === null) return null;
+  const page = gamePage(url, path);
   const game = { studio: "game", workType: "game" } as const;
-  if (query.get("chat")) return { ...game, page: "chat", scene: "game" } as const;
-  if (sanitizeV2EntityId(query.get("game") || query.get("id"))) return { ...game, page: "work_detail", scene: "game" } as const;
-  const view = query.get("view");
-  return { ...game, page: "studio", scene: view === "news" ? "community" : view === "templates" ? "templates" : "game" } as const;
+  if (page.chatId) return { ...game, page: "chat", scene: "game" } as const;
+  if (sanitizeV2EntityId(page.requestedGameId)) return { ...game, page: "work_detail", scene: "game" } as const;
+  return { ...game, page: "studio", scene: page.browseGameNews ? "community" : page.browseGameTemplates ? "templates" : "game" } as const;
 }
 
 export function readV2ShareReferral(): { refShareId?: string } {
