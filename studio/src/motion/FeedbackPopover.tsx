@@ -143,6 +143,7 @@ export function FeedbackPopover({
       <Dialog.Portal>
         <Dialog.Viewport className={styles.backdrop} data-motion-ui="" data-motion-studio="">
           <Dialog.Popup
+            data-feedback-modal
             initialFocus={textareaRef}
             className={styles.dialog}
             aria-modal="true"

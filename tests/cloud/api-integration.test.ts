@@ -887,6 +887,17 @@ function createApiFixture(overrides: {
   };
 }
 
+it('returns 413 JSON for oversized user feedback through the Cloud error handler', async () => {
+  const { app } = createApiFixture();
+  const response = await app.request('/motion-api/user-feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'x'.repeat(16 * 1024) }),
+  });
+  assert.equal(response.status, 413);
+  assert.deepEqual(await response.json(), { code: 'PAYLOAD_TOO_LARGE' });
+});
+
 describe('Cloud read ownership', () => {
   async function connectMcp(app: ReturnType<typeof createApiFixture>['app'], headers: Record<string, string>) {
     let id = 0;
