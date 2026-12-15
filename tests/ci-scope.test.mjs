@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { Script } from 'node:vm';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -114,6 +115,34 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('drafts run the tracked source scan and ready events replay the normal PR checks', async () => {
+  for (const file of ['ci', 'connector-windows', 'device-identity-check']) {
+    const workflow = await readFile(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8');
+    assert(workflow.includes('pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]'));
+    assert(workflow.includes('github.event.pull_request.number'));
+    if (file === 'connector-windows') {
+      assert(workflow.includes('cancel-in-progress: true'));
+    } else {
+      assert(workflow.includes('github.event.pull_request.number || github.run_id'));
+      assert(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+    }
+    const firstJob = { ci: 'policy', 'connector-windows': 'connector', 'device-identity-check': 'native' }[file];
+    assert.match(jobBody(workflow, firstJob), /^    if: github\.event\.pull_request\.draft != true$/m);
+  }
+  const ci = await readFile(ciPath, 'utf8');
+  const gate = jobBody(ci, 'standalone');
+  for (const [name, anchor] of [['Install scanner', 'install-scanner'], ['Scan tracked source without publication credentials', 'scan-source']]) {
+    const step = stepBody(gate, name);
+    assert(step.includes('if: github.event.pull_request.draft == true'));
+    assert(step.includes(`run: *${anchor}`));
+    assert(stepBody(jobBody(ci, 'policy'), name).includes(`run: &${anchor} node .github/scripts/motion-scan.mjs`));
+  }
+  for (const name of ['Require every validation lane', 'Checkout CI timing and policy files',
+    'Write workflow timing summary and enforce PR critical-path budget']) {
+    assert(stepBody(gate, name).includes('github.event.pull_request.draft != true'));
+  }
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');
@@ -121,7 +150,9 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(policy.includes('run: node .github/scripts/ci-scope.mjs\n'));
   assert(policy.includes('full: ${{ steps.scope.outputs.full }}'));
   assert(policy.includes('fetch-depth: 0') && policy.includes('persist-credentials: false'));
-  assert.doesNotMatch(policy, /^    (if|needs):|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
+  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}"));
+  assert(policy.includes("if: steps.history.outputs.missing == 'true'"));
+  assert.doesNotMatch(policy, /^    needs:|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
 
   const validation = stepBody(policy, 'Validate scope outputs');
   assert(validation.includes('FULL: ${{ steps.scope.outputs.full }}'));
@@ -158,6 +189,12 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(cloud.includes('npm run test:cloud'));
   const cloudUnit = jobBody(ci, 'cloud-unit');
   assert.match(cloudUnit, /^    needs: policy$/m);
+  assert.match(cloudUnit, /^    if: needs.policy.outputs.full == 'true' && github.event_name == 'push' && /m);
+  const unitStep = stepBody(cloud, 'Run cloud unit and pilot regressions');
+  assert(unitStep.includes("if: github.event_name == 'pull_request'"));
+  assert(unitStep.includes('run: &cloud-unit-tests |'));
+  assert(unitStep.includes('tests/cloud-pilot-send.test.ts'));
+  assert(stepBody(cloudUnit, 'Run cloud unit and pilot regressions').includes('run: *cloud-unit-tests'));
   assert(!cloudUnit.includes('postgres:16-alpine'), 'cloud-unit must not start a PostgreSQL service container');
   assert(!cloudUnit.includes('npm run build:studio'), 'cloud-unit must not run Studio build');
   assert(!cloudUnit.includes('apt-get'), 'cloud-unit must not install apt packages');
@@ -182,7 +219,10 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(!stepBody(policy, name).includes('        if:'), name);
   }
   assert(!policy.includes('lfs pull') && !checks.includes('lfs pull'), 'Source checks must not download LFS media');
-  const mediaStep = stepBody(distribution, 'Download regression media');
+  const mediaStep = stepBody(distribution, 'Download regression media and install rendering test tools');
+  assert(mediaStep.includes('wait "$media_pid" || status=1'));
+  assert(mediaStep.includes('wait "$tools_pid" || status=1'));
+  assert(mediaStep.includes('exit "$status"'));
   assert(!mediaStep.includes('templates/games'), 'Runtime CI must not pull all on-demand game template LFS assets');
   assert(mediaStep.includes('--include="docs/readme/**,library/**,examples/**"'), 'LFS pull must stay aligned with the cached media-key trees');
   for (const command of ['scripts/package-npm.mjs', 'scripts/test-package.mjs', 'tests/npm-package.test.ts',
@@ -384,7 +424,7 @@ test('workflow critical-path budget excludes runner queue wait and enforces PR c
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
   const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
-  assert(gate.includes('if: ${{ always() }}'));
+  assert(gate.includes('if: ${{ always() && (github.event.pull_request.draft != true || !cancelled()) }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('actions: read'));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
@@ -392,16 +432,26 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
   assert(gate.includes("PR_TOTAL_RUNNER_BUDGET_SECONDS: '2700'"));
   assert(gate.includes('node .github/scripts/ci-timing.mjs --workflow-budget'));
   const script = gate.split("node --input-type=module <<'NODE'\n")[1].split('          NODE')[0];
-  const run = (results, event, target = { ref: 'refs/heads/main', baseRef: 'main' }) => spawnSync(process.execPath, ['--input-type=module'], {
-    input: script, encoding: 'utf8',
-    env: {
-      ...process.env,
+  // Exercise the actual module once per scenario. Isolate each negative case
+  // in a fresh context without starting hundreds of separate Node processes.
+  const compiled = new Script(script);
+  const run = (results, event, target, cli = false) => {
+    const env = {
       VALIDATION_RESULTS: JSON.stringify(results),
       GITHUB_EVENT_NAME: event,
       GITHUB_REF: target.ref ?? '',
       PR_BASE_REF: target.baseRef ?? '',
-    },
-  });
+    };
+    if (cli) return spawnSync(process.execPath, ['--input-type=module'], { input: script, encoding: 'utf8', env });
+    const proc = { env, exitCode: 0 };
+    const errors = [];
+    try {
+      compiled.runInNewContext({ process: proc, console: { error: message => errors.push(message) } });
+    } catch (error) {
+      return { status: 1, stderr: error.message };
+    }
+    return { status: proc.exitCode, stderr: errors.join('\n') };
+  };
   for (const target of [
     { label: 'main', ref: 'refs/heads/main', baseRef: 'main', cloud: true },
     { label: 'cloud/main', ref: 'refs/heads/cloud/main', baseRef: 'cloud/main', cloud: true },
@@ -412,12 +462,15 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
       results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
       if (gameRules === 'true') results.checks.result = 'success';
-      if (event === 'pull_request') results['platform-reliability'].result = 'skipped';
+      if (event === 'pull_request') {
+        results['platform-reliability'].result = 'skipped';
+        results['cloud-unit'].result = 'skipped';
+      }
       if (!target.cloud || event === 'workflow_dispatch') {
         results.cloud.result = 'skipped';
         results['cloud-unit'].result = 'skipped';
       }
-      assert.equal(run(results, event, target).status, 0, `${target.label} ${event}, full=${full}`);
+      assert.equal(run(results, event, target, true).status, 0, `${target.label} ${event}, full=${full}`);
       for (const job of jobs) {
         for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
           if (result === results[job].result) continue;
@@ -476,7 +529,7 @@ function jobCommands(job) {
       if (indent > blockIndent) { commands.push(line.trim()); continue; }
       blockIndent = null;
     }
-    const block = line.match(/^\s*(?:-\s+)?run:\s*\|\s*$/);
+    const block = line.match(/^\s*(?:-\s+)?run:\s*(?:&[\w-]+\s+)?\|\s*$/);
     if (block) { blockIndent = indent; continue; }
     const inline = line.match(/^\s*(?:-\s+)?run:\s*(\S.*)$/);
     if (inline) commands.push(inline[1].trim());
