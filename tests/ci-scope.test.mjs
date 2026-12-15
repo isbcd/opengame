@@ -150,7 +150,7 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(policy.includes('run: node .github/scripts/ci-scope.mjs\n'));
   assert(policy.includes('full: ${{ steps.scope.outputs.full }}'));
   assert(policy.includes('fetch-depth: 0') && policy.includes('persist-credentials: false'));
-  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}"));
+  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && 5 || 0 }}"));
   assert(policy.includes("if: steps.history.outputs.missing == 'true'"));
   assert.doesNotMatch(policy, /^    needs:|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
 
@@ -166,10 +166,10 @@ test('CI computes scope once without credentials and gates each full job before 
     assert.equal(validate(full, docs), 1, `${full}, ${docs}`);
   }
 
-  for (const job of ['checks', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
+  for (const job of ['checks', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert.match(lane, /^    needs: policy$/m, job);
-    const platform = job === 'platform-reliability' ? "github.event_name != 'pull_request' && " : '';
+    const platform = ['platform-reliability', 'studio'].includes(job) ? "github.event_name != 'pull_request' && " : '';
     const templateRules = job === 'checks' ? " || needs.policy.outputs.game_rules == 'true'" : '';
     assert(lane.includes(`\n    if: ${platform}needs.policy.outputs.full == 'true'${templateRules}\n`), job);
     assert(!lane.includes('steps.scope.'), job);
@@ -229,7 +229,30 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     'tests/packaged-game-download.mjs', 'tests/npm-installer.test.ts', 'tests/install-guide.test.ts', 'tests/stable-release.test.mjs']) {
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
-  assert(!distribution.includes('npm run test:studio'));
+  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main') && '3' || '2' }}"));
+  for (const [lane, shard, scope] of [
+    [checks, 1, " && needs.policy.outputs.full == 'true'"],
+    [distribution, 2, " && matrix.suite == 'runtime-core'"],
+    [jobBody(ci, 'cloud'), 3, ''],
+  ]) {
+    const shared = stepBody(lane, 'Studio regression on the shared install');
+    assert(shared.includes(`if: github.event_name == 'pull_request'${scope}\n`));
+    assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
+    assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
+  }
+  const gate = jobBody(ci, 'standalone');
+  assert(gate.includes("runs-on: ${{ needs.policy.outputs.full == 'true' && 'windows-2025' || 'ubuntu-24.04' }}"));
+  const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
+  assert(shim.includes("needs.policy.outputs.full == 'true'"));
+  assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
+  assert(gate.includes('WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}'));
+  const smoke = stepBody(checks, 'Studio regression on the shared install');
+  assert(stepBody(checks, 'Build standalone Chromium test image').includes('id: image'));
+  assert(smoke.includes('"${{ steps.image.outcome }}" == success'));
+  assert(smoke.includes('timeout 6m bash tests/compose-chromium-sandbox.sh &'));
+  assert(smoke.includes('wait "$smoke_pid" || status=1'));
+  assert(smoke.includes('exit "$status"'));
+  assert(stepBody(checks, 'Verify sandboxed Chromium in Docker Compose').includes("if: github.event_name != 'pull_request' && needs.policy.outputs.full == 'true'"));
   const docs = stepBody(policy, 'Check presentation documentation');
   assert(docs.includes("if: steps.scope.outputs.full == 'false' && steps.scope.outputs.documents != '[]'"));
   assert(docs.includes('ci-scope.mjs --check-docs'));
@@ -358,6 +381,18 @@ test('workflow critical-path budget excludes runner queue wait and enforces PR c
   assert.equal(slowCriticalPath.exceeded, true);
   assert(slowCriticalPath.summaryMarkdown.includes('EXCEEDED'));
 
+  const serialWindows = evaluateWorkflowBudget({
+    eventName: 'pull_request',
+    windowsSeconds: 21,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:00:00Z', '2026-12-15T07:01:20Z'),
+      mkJob('Source checks', '2026-12-15T07:01:20Z', '2026-12-15T07:01:20Z', '2026-12-15T07:09:40Z'),
+    ],
+  });
+  assert.equal(serialWindows.criticalPathSeconds, 601);
+  assert.equal(serialWindows.totalRunnerSeconds, 601);
+  assert.equal(serialWindows.criticalPathExceeded, true);
+
   // Many parallel lanes keep critical path under 600s (100s + 300s = 400s), but total runner time exceeds 2700s -> must fail pull_request.
   const runnerBloat = evaluateWorkflowBudget({
     eventName: 'pull_request',
@@ -464,6 +499,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       if (gameRules === 'true') results.checks.result = 'success';
       if (event === 'pull_request') {
         results['platform-reliability'].result = 'skipped';
+        results.studio.result = 'skipped';
         results['cloud-unit'].result = 'skipped';
       }
       if (!target.cloud || event === 'workflow_dispatch') {

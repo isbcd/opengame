@@ -43,7 +43,7 @@ export function evaluateBudget({
 }
 
 /**
- * Evaluate PR workflow-level execution duration on the critical path (`policy + max(downstream)`)
+ * Evaluate PR workflow-level execution duration on the critical path (`policy + max(downstream) + Windows validation`)
  * and total runner execution time, excluding GitHub Actions runner queue wait (`started_at - created_at`).
  */
 export function evaluateWorkflowBudget({
@@ -51,6 +51,7 @@ export function evaluateWorkflowBudget({
   eventName,
   criticalPathBudgetSeconds = 600,
   totalRunnerBudgetSeconds = 2700,
+  windowsSeconds = 0,
   policyJobName = 'Source policy checks',
   excludeJobNames = ['standalone'],
 }) {
@@ -108,7 +109,12 @@ export function evaluateWorkflowBudget({
     };
   }
 
-  const criticalPathSeconds = policySeconds + (slowestDownstream?.elapsedSeconds ?? 0);
+  // The Windows check now runs serially inside the still-active required gate.
+  const criticalPathSeconds = policySeconds + (slowestDownstream?.elapsedSeconds ?? 0) + windowsSeconds;
+  if (windowsSeconds > 0) {
+    totalRunnerSeconds += windowsSeconds;
+    measured.push({ name: 'Windows validation in standalone', elapsedSeconds: windowsSeconds, queueSeconds: null, conclusion: 'in progress' });
+  }
   const critBudget = Number(criticalPathBudgetSeconds);
   const runnerBudget = Number(totalRunnerBudgetSeconds);
   const enforced = eventName === 'pull_request';
@@ -118,10 +124,11 @@ export function evaluateWorkflowBudget({
 
   const critStatus = criticalPathExceeded ? 'EXCEEDED' : enforced ? 'within budget' : 'informational';
   const runnerStatus = totalRunnerExceeded ? 'EXCEEDED' : enforced ? 'within budget' : 'informational';
-  const bottleneck = slowestDownstream
+  const parallelPath = slowestDownstream
     ? `\`${policyJobName}\` (${formatDuration(policySeconds)}) + \`${slowestDownstream.name}\` (${formatDuration(slowestDownstream.elapsedSeconds)})`
     : `\`${policyJobName}\` (${formatDuration(policySeconds)})`;
 
+  const bottleneck = windowsSeconds ? `${parallelPath} + Windows (${formatDuration(windowsSeconds)})` : parallelPath;
   const sortedJobs = [...measured].sort((a, b) => b.elapsedSeconds - a.elapsedSeconds);
   const summaryMarkdown = [
     '### PR CI Critical-Path Execution Budget (Queue Time Excluded)',
@@ -223,7 +230,10 @@ async function runWorkflowBudgetCli() {
     return;
   }
 
+  const windowsStart = Number(process.env.WINDOWS_START_EPOCH);
+  const windowsSeconds = windowsStart > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - windowsStart) : 0;
   const result = evaluateWorkflowBudget({
+    windowsSeconds,
     jobs,
     eventName,
     criticalPathBudgetSeconds,
@@ -237,9 +247,10 @@ async function runWorkflowBudgetCli() {
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${result.summaryMarkdown}\n`);
   }
-  const bottleneckLabel = result.slowestDownstream
+  const upstreamLabel = result.slowestDownstream
     ? `policy ${result.policySeconds}s + ${result.slowestDownstream.name} ${result.slowestDownstream.elapsedSeconds}s`
     : `policy ${result.policySeconds}s`;
+  const bottleneckLabel = windowsSeconds ? `${upstreamLabel} + Windows ${windowsSeconds}s` : upstreamLabel;
   console.log(
     `[ci-timing] workflow critical-path=${result.criticalPathSeconds}s (${bottleneckLabel}), `
     + `total-runner=${result.totalRunnerSeconds}s (${result.jobs.length} lanes)`,
