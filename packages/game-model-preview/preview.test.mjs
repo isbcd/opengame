@@ -15,6 +15,10 @@ const media = 'https://media.invalid/';
 
 test('the separate inventory covers the renderer and local decoders', () => {
   const assets = JSON.parse(readFileSync(resolve(dist, 'assets.json')));
+  const notices = 'notices/model-preview-NOTICES.txt';
+  assert.ok(assets.some(asset => asset.path === notices));
+  assert.deepEqual(readFileSync(resolve(dist, notices)),
+    readFileSync(resolve(import.meta.dirname, '../../studio/public/editor-assets/model-preview-NOTICES.txt')));
   for (const part of ['index.html', 'draco_decoder-', 'basis_transcoder-', 'modelPreviewMeshopt-', 'modelPreviewRenderer-']) {
     assert.ok(assets.some(asset => asset.path.includes(part)), part);
   }

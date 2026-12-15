@@ -4,6 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import type { AuthEnv } from '../../auth/index.ts';
 import { hasScope } from '../../contracts/auth.ts';
+import { isCloudError } from '../../contracts/errors.ts';
+import type { AppConfig } from '../../infra/config.ts';
 import type { StoragePort } from '../../contracts/storage.ts';
 import type { AssetLibraryService } from '../../services/asset-library-service.ts';
 
@@ -23,6 +25,12 @@ type Dependencies = {
 
 const limit = 48 * 1024 ** 2;
 const lifetime = 90;
+
+export function modelPreviewExcludedOrigins(config: Pick<AppConfig,
+  'PREVIEW_PUBLIC_ORIGIN' | 'APP_GAME_PREVIEW_ORIGIN' | 'WEB_PUBLISH_PUBLIC_ORIGIN' | 'S3_PUBLIC_ENDPOINT' | 'S3_ENDPOINT'>) {
+  return [config.PREVIEW_PUBLIC_ORIGIN, config.APP_GAME_PREVIEW_ORIGIN, config.WEB_PUBLISH_PUBLIC_ORIGIN,
+    config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT];
+}
 
 function conversationFile(path: string): File | undefined {
   const upload = /^\/super-agent\/uploads\/([\w-]+)(?:\?.*)?$/.exec(path);
@@ -75,7 +83,24 @@ export function modelPreviewTickets(deps: Dependencies) {
       }
       bytes = Buffer.concat(chunks);
     } else if (file) {
-      bytes = await deps.read({ workspaceId, userId }, file, limit);
+      try {
+        bytes = await deps.read({ workspaceId, userId }, file, limit);
+      } catch (error) {
+        if (!(error instanceof Error) || isCloudError(error)) throw error;
+        // The legacy bridge puts file and conversation codes in plain Error objects.
+        // Translate them once here, including failures from agent.get before root resolution.
+        switch (error.message) {
+          case 'INVALID_FILE_PATH':
+          case 'INVALID_FILE_ROOT': return c.body(null, 400);
+          case 'UNAUTHORIZED_FILE_ROOT': return c.body(null, 403);
+          case 'CONVERSATION_NOT_FOUND':
+          case 'UPLOAD_NOT_FOUND':
+          case 'FILE_NOT_FOUND':
+          case 'FILE_ROOT_NOT_FOUND': return c.body(null, 404);
+          case 'GAME_FILES_UNAVAILABLE': return c.body(null, 503);
+          default: throw error;
+        }
+      }
     }
     if (!bytes?.length || bytes.length > limit) return c.body(null, 404);
 
@@ -88,6 +113,11 @@ export function modelPreviewTickets(deps: Dependencies) {
       const downloadUrl = await deps.storage.presignGet(key, {
         expiresInSec: lifetime, cacheWindowSec: 0, responseContentDisposition: 'attachment',
       });
+      // A virtual-hosted bucket can differ from the configured storage endpoint.
+      if (new URL(downloadUrl).origin === frame.origin) {
+        await remove();
+        return c.body(null, 204);
+      }
       setTimeout(remove, (lifetime + 30) * 1000).unref();
       return c.json({ frameUrl: frame.origin + '/model-preview/v1/index.html', downloadUrl });
     } catch (error) {

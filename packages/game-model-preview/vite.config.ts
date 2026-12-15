@@ -26,6 +26,9 @@ export default defineConfig({
       return source.replace(loader, 'Promise.reject(new Error("Unsupported model texture"))');
     },
     generateBundle(_, bundle) {
+      // The viewer distribution embeds libraries that have no separate chunk modules.
+      this.emitFile({ type: 'asset', fileName: 'notices/model-preview-NOTICES.txt',
+        source: readFileSync(resolve(root, '../../studio/public/editor-assets/model-preview-NOTICES.txt')) });
       const notices = new Set(['@google/model-viewer/LICENSE', 'three/LICENSE',
         'three/examples/jsm/libs/draco/README.md', 'three/examples/jsm/libs/basis/README.md']);
       for (const chunk of Object.values(bundle)) {

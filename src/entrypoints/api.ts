@@ -241,7 +241,7 @@ import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
 import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
-import { modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
+import { modelPreviewExcludedOrigins, modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
   GameInteractionService,
@@ -5828,7 +5828,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const modelPreview = modelPreviewTickets({
     auth: authMiddleware, appOrigin: appOriginUrl.origin, assets, storage,
     frameOrigin: cloudBridgeEnabled && config.objectStorageConfigured ? config.GAME_MODEL_PREVIEW_ORIGIN : undefined,
-    excludedOrigins: [config.PREVIEW_PUBLIC_ORIGIN, config.WEB_PUBLISH_PUBLIC_ORIGIN],
+    excludedOrigins: modelPreviewExcludedOrigins(config),
     allow: owner => requestRateLimiter.allow('game-model-preview', owner, { perKeyLimit: 300, globalLimit: 1800 }),
     read: async (owner, file, limit) => (await loadCloudBridge(config, authStore, authCache)).readModelFile(owner, file, limit),
     cleanupFailed: () => logger.warn('Could not remove a staged model preview'),
