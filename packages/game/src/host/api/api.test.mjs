@@ -117,12 +117,12 @@ test('retains request payloads, caller cancellation, HTTP failures and the mount
     return new Response('conflict', { status: 409 });
   });
   const captured = getGameFetch();
-  const file = new Blob(['abc']);
-  const response = await gameFetch('/cloud-api/super-agent/uploads', {
-    method: 'POST', keepalive: true, headers: { 'X-File-Name': 'a' }, body: file,
+  const body = JSON.stringify({});
+  const response = await gameFetch('/cloud-api/super-agent/chats/one/stop', {
+    method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body,
   });
   assert.equal(response.status, 409);
-  assert.equal(calls[0].init.body, file);
+  assert.equal(calls[0].init.body, body);
   assert.equal(calls[0].init.keepalive, true);
   assert.equal(calls[0].init.mode, 'same-origin');
   const caller = new AbortController();
