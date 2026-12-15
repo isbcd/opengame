@@ -2,6 +2,8 @@ import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { communityPackLocales } from '../../../../shared/game-community-page.ts';
+import { hashMessageKey } from '../../../../shared/message-key.ts';
 import { keyHash } from './key.ts';
 import { apiUrl } from '../../../../shared/api-paths.ts';
 import { communityFeed, defaultCommunityFilters } from '../../../../shared/game-community-feed.ts';
@@ -117,11 +119,19 @@ function compile(watch: Watch) {
   const files = new Map<string, string>();
   const boot: Record<string, Dictionary> = {};
   const versions: Record<string, string> = {};
+  const community: Record<string, string> = {};
+  const known = new Set<string>();
+  const translated = new Set<string>();
   function emit(value: unknown) {
     const body = JSON.stringify(value);
     const hash = createHash('sha256').update(body).digest('hex');
     files.set(hash + '.json', body);
     return hash;
+  }
+  for (const locale of communityPackLocales) {
+    const file = resolve(root, 'studio/src/motion/game/community-feed-locales', locale + '.json');
+    watch(file);
+    community[locale] = emit(JSON.parse(readFileSync(file, 'utf8')));
   }
   let reverse = {};
   for (const locale of NON_ENGLISH_LOCALES) {
@@ -131,6 +141,10 @@ function compile(watch: Watch) {
     const groups = new Map<string, Dictionary>();
     const routes = new Map<number, string>();
     for (const [key, value] of Object.entries(messages)) {
+      known.add(key);
+      for (const text of typeof value === 'string' ? [value] : Object.values(value)) {
+        if (text && text !== key) translated.add(text);
+      }
       const feature = features.get(key)!;
       const group = groups.get(feature) ?? Object.create(null);
       group[key] = value;
@@ -144,8 +158,16 @@ function compile(watch: Watch) {
     }));
     versions[locale] = emit({ messages: groups.get('core'), packs });
   }
-  const metadata = { languages, I18N_NAMESPACES, NON_ENGLISH_LOCALES, boot, versions, reverse, singular: singularForms(watch) };
-  return { metadata, files };
+  // Only ambiguous reverse labels affect translation at startup. The larger
+  // offline index belongs to the workspace's error and toast consumers.
+  const ambiguous = [...known].filter(key => translated.has(key));
+  const hashes = [...known].map(hashMessageKey).sort((a, b) => a - b);
+  const deltas = hashes.map((hash, i) => {
+    if (hash === hashes[i - 1]) throw new Error('Game message hash collision');
+    return i ? hash - hashes[i - 1] : hash;
+  });
+  const metadata = { languages, I18N_NAMESPACES, NON_ENGLISH_LOCALES, boot, versions, reverse, ambiguous, singular: singularForms(watch) };
+  return { metadata, files, community, deltas };
 }
 
 function writeLocales(result: ReturnType<typeof compile>, outDir: string) {
@@ -177,7 +199,7 @@ export function gameLocalePlugin(outDir = output, devPrefix?: string): Plugin {
       });
     },
     resolveId(id) {
-      if (id === prefix + 'catalog' || id === prefix + 'offline-feed') return '\0' + id;
+      if (['catalog', 'offline-feed', 'community', 'known'].some(name => id === prefix + name)) return '\0' + id;
     },
     load(id) {
       if (id === '\0' + prefix + 'offline-feed') {
@@ -186,8 +208,10 @@ export function gameLocalePlugin(outDir = output, devPrefix?: string): Plugin {
         const items = communityFeed(defaultCommunityFilters, JSON.parse(readFileSync(path, 'utf8')));
         return 'export default ' + JSON.stringify(items.slice(0, 3));
       }
-      if (id !== '\0' + prefix + 'catalog') return;
+      if (!id.startsWith('\0' + prefix)) return;
       result ??= compile(file => this.addWatchFile(file));
+      if (id === '\0' + prefix + 'known') return 'export default ' + JSON.stringify(result.deltas);
+      if (id === '\0' + prefix + 'community') return 'export default ' + JSON.stringify(result.community);
       const metadata = { ...result.metadata, base };
       return 'export const metadata = ' + JSON.stringify(metadata);
     },

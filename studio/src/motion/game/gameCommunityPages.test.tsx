@@ -6,14 +6,17 @@ import feed from '../../../../shared/game-community-feed.json';
 import { GameCommunityFeed } from './GameCommunityFeed';
 import { resetCommunityServerForTests } from './gameCommunityServer';
 
+const loadFallback = vi.hoisted(() => vi.fn());
+
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./gameCommunitySource', async () => {
   const { default: rows } = await import('../../../../shared/game-community-feed.json');
-  return { feedData: rows.slice(0, 3), pagedCommunity: true, loaderFor: () => undefined };
+  return { feedData: rows.slice(0, 3), pagedCommunity: true, loaderFor: (locale: string) => locale === 'ja' ? loadFallback : undefined };
 });
 vi.mock('../../i18n/I18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'ja' }) }));
 
 afterEach(() => {
+  loadFallback.mockReset();
   vi.unstubAllGlobals();
   resetCommunityServerForTests();
 });
@@ -49,14 +52,45 @@ it('retains offline cards, retries and requests only the missing filtered posts 
   try {
     await act(async () => root.render(<GameCommunityFeed />));
     expect(cards()).toHaveLength(3);
+    expect(loadFallback).not.toHaveBeenCalled();
     await click('Retry');
     expect(cards()).toHaveLength(10);
+    expect(loadFallback).not.toHaveBeenCalled();
     expect(requests.map(params => params.toString())).toEqual(['limit=10&locale=ja', 'limit=10&locale=ja']);
     await click('Platform programs');
     expect(cards()).toHaveLength(4);
     expect(cards()[0].textContent).toContain('Translated ' + rows[10].id);
     expect(requests[2].getAll('id')).toEqual(rows.slice(10).map(row => row.id));
     expect(requests.every(params => params.get('locale') === 'ja')).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('loads the active translation pack only after a paged request receives a legacy snapshot', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const rows = feed.slice(0, 6);
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input, 'https://game.invalid');
+    if (!url.pathname.endsWith('/community-feed')) return Response.json({});
+    requests.push(url.search);
+    return Response.json({ items: rows, authenticated: false });
+  });
+  loadFallback.mockResolvedValue({
+    locale: 'ja', topics: {}, items: Object.fromEntries(rows.map(row => [row.id, { title: 'Legacy ' + row.id }])),
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<GameCommunityFeed />));
+    expect(requests).toEqual(['?limit=10&locale=ja']);
+    expect(loadFallback).toHaveBeenCalledTimes(1);
+    const cards = container.querySelectorAll('[data-community-item]');
+    expect(cards).toHaveLength(rows.length);
+    expect(cards[0].textContent).toContain('Legacy ' + rows[0].id);
   } finally {
     await act(async () => root.unmount());
     container.remove();

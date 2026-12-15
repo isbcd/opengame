@@ -1,25 +1,68 @@
 import { readFile } from 'node:fs/promises';
 import { communityHotPosts, communityHotTopics, type CommunityFeedItem } from '../../shared/game-community-feed.ts';
-import type { CommunityLocalePack, CommunityPage } from '../../shared/game-community-page.ts';
+import { communityPackLocales, type CommunityLocalePack, type CommunityPage } from '../../shared/game-community-page.ts';
 import { CloudError } from '../contracts/errors.ts';
 
-const locales = new Set(['de', 'es', 'fr', 'it', 'ja', 'ko', 'pt-BR', 'ru', 'tr']);
-const dictionaries = new Map<string, Promise<CommunityLocalePack>>();
+const locales = new Set<string>(communityPackLocales);
+const maxEntries = 4;
+const maxBytes = 1024 * 1024;
+const maxPackBytes = 512 * 1024;
+const ttlMs = 5 * 60_000;
+
+type CachedPack = { pack: CommunityLocalePack; bytes: number; expires: number };
+
+// Charge UTF-8 bytes before parsing. Pending reads are bounded by the locale allowlist
+// and remain coalesced even when another completed read evicts an older pack.
+export function createCommunityPackReader(read: (locale: string) => Promise<Buffer>) {
+  const cache = new Map<string, CachedPack>();
+  const pending = new Map<string, Promise<CommunityLocalePack | undefined>>();
+  let bytes = 0;
+
+  async function load(locale: string) {
+    const body = await read(locale);
+    if (body.length > maxPackBytes) return;
+    const pack = JSON.parse(body.toString('utf8')) as CommunityLocalePack;
+    if (pack?.locale !== locale || !pack.items || !pack.topics) return;
+    while (cache.size >= maxEntries || bytes + body.length > maxBytes) {
+      const [oldest, entry] = cache.entries().next().value!;
+      cache.delete(oldest);
+      bytes -= entry.bytes;
+    }
+    cache.set(locale, { pack, bytes: body.length, expires: Date.now() + ttlMs });
+    bytes += body.length;
+    return pack;
+  }
+
+  return (locale: string) => {
+    if (!locales.has(locale)) return;
+    const entry = cache.get(locale);
+    if (entry) {
+      cache.delete(locale);
+      if (entry.expires > Date.now()) {
+        cache.set(locale, entry);
+        return entry.pack;
+      }
+      bytes -= entry.bytes;
+    }
+    const current = pending.get(locale);
+    if (current) return current;
+    const task = load(locale).finally(() => pending.delete(locale));
+    pending.set(locale, task);
+    return task;
+  };
+}
+
+const readPack = createCommunityPackReader(locale =>
+  readFile(new URL('../../studio/src/motion/game/community-feed-locales/' + locale + '.json', import.meta.url)));
 
 async function translations(locale: string, ids: Set<string>) {
-  if (!locales.has(locale)) return;
-  let pack = dictionaries.get(locale);
-  if (!pack) {
-    const file = new URL('../../studio/src/motion/game/community-feed-locales/' + locale + '.json', import.meta.url);
-    pack = readFile(file, 'utf8').then(body => JSON.parse(body) as CommunityLocalePack);
-    dictionaries.set(locale, pack);
-  }
   try {
-    const { topics, items } = await pack;
+    const pack = await readPack(locale);
+    if (!pack) return;
+    const { topics, items } = pack;
     return { locale, topics, items: Object.fromEntries([...ids].filter(id => Object.hasOwn(items, id)).map(id => [id, items[id]])) };
   } catch {
-    // A missing translation file must not take down the bilingual feed.
-    dictionaries.delete(locale);
+    // fail-open: Missing or invalid translations leave the bilingual feed available.
     return undefined;
   }
 }

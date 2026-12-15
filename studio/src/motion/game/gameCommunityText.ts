@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { communityGamePlatformLabels, communityTopics, type CommunityFeedItem } from './gameCommunityFeedData';
 
-import { loaderFor } from './gameCommunitySource';
+import { loaderFor, pagedCommunity } from './gameCommunitySource';
+import { useCommunityServer } from './gameCommunityServer';
 import type { CommunityLocalePack } from '../../../../shared/game-community-page';
 export type { CommunityLocalePack } from '../../../../shared/game-community-page';
 
@@ -248,9 +249,11 @@ export function communityPackFor(locale: string, pack: CommunityLocalePack | nul
 }
 
 export function useCommunityText(locale: string, pagePack?: CommunityLocalePack): CommunityText {
+  const server = useCommunityServer();
+  const fallback = !pagedCommunity || (server.status === 'ready' && !server.page);
   const [pack, setPack] = useState<CommunityLocalePack | null>(() => cache.get(locale) ?? null);
   useEffect(() => {
-    if (locale === 'en' || locale === 'zh-CN') { setPack(null); return; }
+    if (!fallback || locale === 'en' || locale === 'zh-CN') { setPack(null); return; }
     const cached = cache.get(locale);
     if (cached) { setPack(cached); return; }
     const load = loaderFor(locale);
@@ -261,6 +264,6 @@ export function useCommunityText(locale: string, pagePack?: CommunityLocalePack)
       if (live) setPack(value);
     }).catch(() => { /* Without the file the English text stays. */ });
     return () => { live = false; };
-  }, [locale]);
-  return useMemo(() => communityText(locale, communityPackFor(locale, pagePack ?? pack)), [locale, pack, pagePack]);
+  }, [locale, fallback]);
+  return useMemo(() => communityText(locale, communityPackFor(locale, pagePack ?? (fallback ? pack : null))), [locale, pack, pagePack, fallback]);
 }

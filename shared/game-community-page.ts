@@ -1,5 +1,7 @@
 import type { CommunityFeedItem, CommunityHotTopic } from './game-community-feed.ts';
 
+export const communityPackLocales = ['de', 'es', 'fr', 'it', 'ja', 'ko', 'pt-BR', 'ru', 'tr'] as const;
+
 export type CommunityLocalePack = {
   locale: string;
   items: Record<string, { title: string; summary: string; keyPoints?: string[] }>;

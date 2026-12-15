@@ -5,7 +5,9 @@ Each entry in `assets` gives the file name relative to the manifest, its public 
 SHA-256 and byte count. The `versions` table maps each non-English locale to its
 core JSON digest. Core JSON lists the feature digests and the hashed message keys
 that select them. The [compiler](src/locales/plugin.ts) applies the Studio manifest
-in declaration order. Translation and interpolation use full keys.
+in declaration order. Translation and interpolation use full keys. The workspace
+uses a separate offline index of authored message hashes to recognize product
+guidance before any locale loads, including on a cold English mount.
 
 The Game server ships the generated manifest and its JSON files. Build the server
 and the product from the same revision. The standalone client reads the manifest
@@ -29,7 +31,14 @@ IDs in batches of ten as readers scroll, filter or open a post. Only requested
 posts and board leads include translations. English and Simplified Chinese live
 on each post. Reads use the existing optional session and private no-store
 response policy. Writes still require sign-in. Unpaged requests retain the
-standalone Studio contract.
+standalone Studio contract. When a mounted request receives a full snapshot
+without a page index, the reader loads the active language's community JSON
+through the same verified locale route. Paged reads skip that extra download.
+
+The API coalesces concurrent translation reads per allowlisted locale. Its LRU
+cache holds up to four packs and 1 MiB of UTF-8 JSON in total, expires entries
+after five minutes and rejects individual packs larger than 512 KiB. Missing
+or oversized packs leave English and Simplified Chinese available.
 
 A failed first read keeps three offline posts or the previous public snapshot.
 Retry reloads the snapshot. External game remix briefs are a separate packaged

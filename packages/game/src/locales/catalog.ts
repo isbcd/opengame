@@ -2,15 +2,14 @@ import { metadata } from 'virtual:game-locale/catalog';
 import type { Locale, MessageValues } from '../../../../studio/src/i18n/manifest.ts';
 import { languages } from '../host/i18n/manifest.ts';
 import { dictionaries, ensureLocaleLoaded, isLocaleLoaded, lookup } from './packs.ts';
-import { keyHash } from './key.ts';
 
+export { isKnownMessage } from './known.ts';
 export { ensureLocaleLoaded, ensureLocaleNamespaces, isLocaleLoaded } from './packs.ts';
 const plurals = new Map(languages.map(({ locale }) => [locale, new Intl.PluralRules(locale)]));
-export const isKnownMessage = (key: string) => Object.hasOwn(metadata.boot['zh-CN'], key)
-  || [...dictionaries.values()].some(state => Object.hasOwn(state.messages, key) || state.routes.has(keyHash(key)));
+const ambiguous = new Set(metadata.ambiguous);
 
 export function sourceMessage(message: string, locale: Locale = 'zh-CN') {
-  if (isKnownMessage(message)) return message;
+  if (ambiguous.has(message)) return message;
   if (Object.hasOwn(metadata.reverse, message)) return metadata.reverse[message];
   const preferred = (locale !== 'en' ? dictionaries.get(locale)?.reverse.get(message) : undefined) ?? dictionaries.get('zh-CN')?.reverse.get(message);
   if (preferred) return preferred;

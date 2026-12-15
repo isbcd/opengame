@@ -19,24 +19,29 @@ const requests = new WeakMap<AbortSignal, Map<string, Promise<void>>>();
 const failed = new Map<string, number>();
 const queued = new Set<Pack>();
 
-async function read<T>(version: string, apply: (data: T) => void) {
+export async function fetchLocaleJson<T>(version: string): Promise<T> {
   const { signal, api } = getGameHost();
+  if (!/^[a-f0-9]{64}$/.test(version)) throw new Error('Invalid locale version');
+  const response = await api.request(metadata.base + version + '.json', {
+    credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error('Game translation unavailable');
+  const body = await response.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', body);
+  const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+  if (hash !== version) throw new Error('Stale Game translation');
+  signal.throwIfAborted();
+  return JSON.parse(new TextDecoder().decode(body)) as T;
+}
+
+async function read<T>(version: string, apply: (data: T) => void) {
+  const { signal } = getGameHost();
   const pending = requests.get(signal) ?? new Map<string, Promise<void>>();
   requests.set(signal, pending);
   const current = pending.get(version);
   if (current) return current;
   const task = (async () => {
-    if (!/^[a-f0-9]{64}$/.test(version)) throw new Error('Invalid locale version');
-    const response = await api.request(metadata.base + version + '.json', {
-      credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) throw new Error('Game translation unavailable');
-    const body = await response.arrayBuffer();
-    const digest = await crypto.subtle.digest('SHA-256', body);
-    const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
-    if (hash !== version) throw new Error('Stale Game translation');
-    signal.throwIfAborted();
-    apply(JSON.parse(new TextDecoder().decode(body)));
+    apply(await fetchLocaleJson<T>(version));
     failed.delete(version);
     revision++;
     listeners.forEach(listener => listener());

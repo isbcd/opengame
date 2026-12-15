@@ -19,18 +19,25 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = resolve(dir, 'entry.ts');
   writeFileSync(entry, `
-    export * from '../../../studio/src/i18n/I18n';
-    export { isKnownMessage } from '../../../studio/src/i18n/messages';
+    export { I18nProvider, useI18n, readLocale, languages, translate, ensureLocaleNamespaces,
+      sourceMessage } from '../../../studio/src/i18n/I18n';
     export { systemMessage } from '../../../studio/src/i18n/systemMessages';
     export { subscribe } from '../src/locales/packs';
     export { bindGameHost } from '../src/host/binding';
     export { catalog } from '../src/locales/catalog';
   `);
+  const workspace = resolve(dir, 'workspace.ts');
+  writeFileSync(workspace, `
+    export { isKnownMessage } from '../../../studio/src/i18n/messages';
+    export { toastErrorMessage } from '../../../studio/src/components/ui/toastErrorMessage';
+    export { errorNoticeMessage } from '../../../studio/src/components/ui/errorNoticeMessage';
+    export { loaderFor } from '../../../studio/src/motion/game/gameCommunitySource';
+  `);
   const [bundle] = await build({
     configFile: false, root, logLevel: 'silent',
     plugins: [await resolveHost(), gameLocalePlugin(resolve(dir, 'assets'))],
     build: {
-      outDir: resolve(dir, 'dist'), lib: { entry, formats: ['es'], fileName: () => 'locale.mjs' },
+      outDir: resolve(dir, 'dist'), lib: { entry: { locale: entry, workspace }, formats: ['es'], fileName: (_, name) => name + '.mjs' },
       rolldownOptions: { external: ['react', '@opendesignai/shell-sdk/react'] },
     },
   });
@@ -38,7 +45,9 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.ok(!modules.some(id => /studio\/src\/i18n\/(?!assetUploadMessages\.ts$)/.test(id)));
   assert.ok(!modules.some(id => id.includes('studioSaveDiagnostics')));
   assert.ok(!bundle.output.some(chunk => chunk.isDynamicEntry));
-  assert.ok(gzipSync(bundle.output[0].code).length < 30 * 1024);
+  const boot = bundle.output.filter(chunk => chunk.fileName !== 'workspace.mjs');
+  assert.ok(!boot.some(chunk => Object.keys(chunk.modules ?? {}).some(id => id.endsWith('game-locale/known'))));
+  assert.ok(boot.reduce((bytes, chunk) => bytes + gzipSync(chunk.code).length, 0) < 30 * 1024);
   const ui = await import(pathToFileURL(resolve(dir, 'dist/locale.mjs')));
   const manifest = JSON.parse(readFileSync(resolve(dir, 'assets/manifest.json'), 'utf8'));
   for (const asset of manifest.assets) {
@@ -53,7 +62,17 @@ test('mounted translations reuse Studio overrides, load by locale and include la
     return offline ? new Response('stale') : new Response(readFileSync(resolve(dir, 'assets', url.split('/').pop())));
   } };
   t.after(ui.bindGameHost({ root: { ownerDocument: {} }, signal: new AbortController().signal, api }));
+  const tools = await import(pathToFileURL(resolve(dir, 'dist/workspace.mjs')));
   assert.equal(ui.readLocale(), 'en');
+  const guidance = 'The active project changed. Refresh and try again.';
+  assert.equal(tools.isKnownMessage(guidance), true);
+  assert.equal(tools.isKnownMessage('Game asset catalog'), true);
+  assert.equal(tools.toastErrorMessage(guidance), guidance);
+  assert.equal(tools.errorNoticeMessage(guidance), guidance);
+  const unknown = 'Unrecognized internal diagnostic';
+  assert.equal(tools.isKnownMessage(unknown), false);
+  assert.notEqual(tools.toastErrorMessage(unknown), unknown);
+  assert.notEqual(tools.errorNoticeMessage(unknown), unknown);
   assert.equal(ui.translate('zh-CN', 'Game Studio'), '游戏工作室');
   assert.equal(requests.length, 0);
   await ui.catalog.ensureLocaleLoaded('zh-CN');
@@ -103,6 +122,18 @@ test('mounted translations reuse Studio overrides, load by locale and include la
       assert.equal(ui.translate(locale, key), dictionary[key] ?? key, locale + ' ' + key);
     }
   }
+  assert.equal(tools.isKnownMessage(guidance), true);
+  assert.equal(tools.isKnownMessage(unknown), false);
+  const beforeFallback = requests.length;
+  for (const locale of ['zh-CN', 'en', '../de', 'constructor']) assert.equal(tools.loaderFor(locale), undefined);
+  const loadJapanese = tools.loaderFor('ja');
+  assert.equal(requests.length, beforeFallback);
+  offline = true;
+  await assert.rejects(loadJapanese(), /Stale Game translation/);
+  offline = false;
+  assert.deepEqual(await loadJapanese(), JSON.parse(readFileSync(resolve(root,
+    '../../studio/src/motion/game/community-feed-locales/ja.json'))));
+  assert.equal(requests.length, beforeFallback + 2);
   const window = new Window({ url: 'https://game.invalid/studios/game' });
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   t.after(async () => {
