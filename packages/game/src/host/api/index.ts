@@ -5,10 +5,11 @@ import { apiRelativePath, apiUrl, serviceFor } from './paths.ts';
 type ApiOptions = Pick<GameHost, 'account' | 'signal'> & {
   sdk: Pick<ShellSdk, 'fetch'>;
   origin: string;
+  standalone?: boolean;
   openStream?: (url: URL) => EventSource;
 };
 
-export function createGameApi({ sdk, account, signal, origin, openStream = url => new EventSource(url) }: ApiOptions): GameHost['api'] {
+export function createGameApi({ sdk, account, signal, origin, standalone, openStream = url => new EventSource(url) }: ApiOptions): GameHost['api'] {
   signal.throwIfAborted();
   const send = sdk.fetch ?? shellFetch;
   let generation = new AbortController();
@@ -24,6 +25,8 @@ export function createGameApi({ sdk, account, signal, origin, openStream = url =
     if (target.origin !== origin || !relative || target.username || target.password) {
       throw new Error('Expected a same-origin Game API URL');
     }
+    // The independent hosted build reads the backend URL in the generated manifest directly.
+    if (standalone && /^\/cloud-api\/games\/locales\/[a-f0-9]{64}\.json$/.test(target.pathname)) return target;
     target.pathname = apiUrl(relative);
     return target;
   }

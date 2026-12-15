@@ -1,19 +1,25 @@
 # Game locale and community data delivery
 
-The npm and hosted builds write a separate `packages/game/locale-assets/manifest.json`.
+The Studio, npm and hosted builds write a separate `packages/game/locale-assets/manifest.json`.
 Each entry in `assets` gives the file name relative to the manifest, its public URL,
 SHA-256 and byte count. The `versions` table maps each non-English locale to its
 core JSON digest. Core JSON lists the feature digests and the hashed message keys
 that select them. The [compiler](src/locales/plugin.ts) applies the Studio manifest
 in declaration order. Translation and interpolation use full keys.
 
-For an authorized release, upload only the files listed in the manifest to their
-listed URLs before promoting the product. Serve JSON over HTTPS with anonymous
-CORS reads, immutable caching and no redirects. Keep previous digests available
-while earlier product versions can be mounted or rolled back. The Game dev server
-serves the same generated data locally at `/game-locales/`. The product verifies
-each digest before applying it. Offline, entry labels remain localized and other
-messages use the source text. Reconnection retries the active locale.
+The Game server ships the generated manifest and its JSON files. Build the server
+and the product from the same revision. The standalone client reads the manifest
+URLs directly. For mounted clients, forward anonymous
+`GET /api/game/games/locales/<sha256>.json` to
+`GET /cloud-api/games/locales/<sha256>.json` on the Game backend without a
+session or an assertion. Preserve the response bytes and the public one-year
+immutable cache policy. Only the listed files with matching lengths and
+SHA-256 digests are served. Missing or invalid files return an uncached 404.
+
+The Game dev server serves the same generated data at the product path. Both
+clients verify each digest before applying it. Offline or during a version
+mismatch, entry labels remain localized and other messages use the source text.
+Reconnection retries the active locale.
 
 The mounted community tab reads `GET /api/game/games/community-feed` through
 the Game client. Forward `locale`, `limit` (1–30), `offset` and repeated `id`

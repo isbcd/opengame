@@ -95,7 +95,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     });
     const storage = await createGameStorage(sdk, account, signal, doc.defaultView ?? undefined);
     const tracking = createGameTracking(ctx, signal);
-    const api = createGameApi({ sdk, signal, account, origin: doc.location.origin });
+    const api = createGameApi({ sdk, signal, account, origin: doc.location.origin, standalone: import.meta.env.MODE === "hosted" });
     const route = createGameRoute({
       root, basePath, chrome, signal,
       async navigate(relative, config) {

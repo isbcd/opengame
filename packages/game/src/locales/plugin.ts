@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { keyHash } from './key.ts';
+import { apiUrl } from '../../../../shared/api-paths.ts';
 import { communityFeed, defaultCommunityFilters } from '../../../../shared/game-community-feed.ts';
 import ts from 'typescript';
 import type { Plugin } from 'vite';
@@ -108,7 +109,8 @@ const startup = [
   'Could not open project', 'Failed to load templates', 'Something went wrong', 'You are offline',
 ];
 
-const base = 'https://releases.open-design.ai/products/game/locales/';
+const base = apiUrl('games/locales/');
+const output = resolve(root, 'packages/game/locale-assets');
 
 function compile(watch: Watch) {
   const keys = workspaceKeys(watch);
@@ -146,16 +148,28 @@ function compile(watch: Watch) {
   return { metadata, files };
 }
 
-export function gameLocalePlugin(outDir = resolve(root, 'packages/game/locale-assets')): Plugin {
+function writeLocales(result: ReturnType<typeof compile>, outDir: string) {
+  mkdirSync(outDir, { recursive: true });
+  const assets = [...result.files].map(([file, body]) => {
+    writeFileSync(resolve(outDir, file), body);
+    return { file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body) };
+  });
+  writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify({ versions: result.metadata.versions, assets }, null, 2));
+}
+
+// Cloud and local server images build Studio without installing the mounted package's peers.
+if (import.meta.main) writeLocales(compile(() => {}), output);
+
+export function gameLocalePlugin(outDir = output, devPrefix?: string): Plugin {
   let result: ReturnType<typeof compile> | undefined;
-  let dev = false;
   return {
     name: 'game:locale-json',
     buildStart() { result = undefined; },
     watchChange() { result = undefined; },
     configureServer(server) {
-      dev = true;
-      server.middlewares.use('/game-locales', (req, res, next) => {
+      const path = devPrefix ? devPrefix + '/games/locales' : base.slice(0, -1);
+      server.middlewares.use(path, (req, res, next) => {
+        if (req.method !== 'GET') return next();
         const body = result?.files.get(req.url?.slice(1) ?? '');
         if (!body) return next();
         res.setHeader('Content-Type', 'application/json');
@@ -174,17 +188,11 @@ export function gameLocalePlugin(outDir = resolve(root, 'packages/game/locale-as
       }
       if (id !== '\0' + prefix + 'catalog') return;
       result ??= compile(file => this.addWatchFile(file));
-      const metadata = { ...result.metadata, base: dev ? '/game-locales/' : base };
+      const metadata = { ...result.metadata, base };
       return 'export const metadata = ' + JSON.stringify(metadata);
     },
     writeBundle() {
-      if (!result) return;
-      mkdirSync(outDir, { recursive: true });
-      const assets = [...result.files].map(([file, body]) => {
-        writeFileSync(resolve(outDir, file), body);
-        return { file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body) };
-      });
-      writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify({ versions: result.metadata.versions, assets }, null, 2));
+      if (result) writeLocales(result, outDir);
     },
   };
 }

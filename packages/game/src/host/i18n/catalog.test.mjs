@@ -40,11 +40,16 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.ok(!bundle.output.some(chunk => chunk.isDynamicEntry));
   assert.ok(gzipSync(bundle.output[0].code).length < 30 * 1024);
   const ui = await import(pathToFileURL(resolve(dir, 'dist/locale.mjs')));
+  const manifest = JSON.parse(readFileSync(resolve(dir, 'assets/manifest.json'), 'utf8'));
+  for (const asset of manifest.assets) {
+    assert.equal(asset.url, '/cloud-api/games/locales/' + asset.file);
+    assert.equal(asset.file, asset.sha256 + '.json');
+  }
   const requests = [];
   let offline = true;
   const api = { async request(url) {
     requests.push(url);
-    assert.match(url, /\/[a-f0-9]{64}\.json$/);
+    assert.match(url, /^\/cloud-api\/games\/locales\/[a-f0-9]{64}\.json$/);
     return offline ? new Response('stale') : new Response(readFileSync(resolve(dir, 'assets', url.split('/').pop())));
   } };
   t.after(ui.bindGameHost({ root: { ownerDocument: {} }, signal: new AbortController().signal, api }));
