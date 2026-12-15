@@ -17,6 +17,7 @@ import {
 import { formatResolutionLabel } from '../../../shared/generation-options';
 import { isModelRunnableOnProvider, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
@@ -1470,8 +1471,8 @@ export function ModeComposerTopBar({
         aria-label={settingsTitle ?? title}
         tooltip={settingsTitle}
         className={imageSettings
-          ? 'om-sa-mode-popover om-sa-ssot-popover om-sa-creation-settings'
-          : 'om-sa-mode-popover om-sa-mode-model-popover'}
+          ? 'om-sa-mode-popover om-parameter-popover om-sa-creation-settings'
+          : cn('om-sa-mode-popover om-sa-mode-model-popover', modeId === 'design' && 'om-parameter-popover')}
         trigger={
           <Button
             variant="plain"
@@ -1735,10 +1736,16 @@ export function ModeComposerTopBar({
   );
 
   if (modeId === 'design') {
+    const settingsClass = 'om-sa-mode-popover om-parameter-popover om-sa-style-settings';
+    const pickerClass = 'om-sa-mode-popover om-parameter-popover om-sa-game-choice-popover';
     const isHtml = options.designFormat === 'html';
     const activeScenario = findDesignScenario(options.designScenario) ?? designScenarios[0];
     const showMotion = isHtml && hasDesignMotion(activeScenario.id);
     const activeViewport = DESIGN_VIEWPORT_CHOICES.find(v => v.id === options.designViewport) ?? DESIGN_VIEWPORT_CHOICES[0];
+    const hasCustomWebglSettings = activeScenario.id === 'webgl' && (
+      options.webglScene !== DEFAULT_MODE_COMPOSER_OPTIONS.webglScene
+      || options.webglInteraction !== DEFAULT_MODE_COMPOSER_OPTIONS.webglInteraction
+    );
 
     const slidesLabel = options.deckSlides === 'auto' ? t('Auto') : options.deckSlides;
     const docFormatLabel = DOC_PAPER_LABELS[options.docPaper];
@@ -1766,7 +1773,7 @@ export function ModeComposerTopBar({
     ) => (
       <div className="om-sa-mode-field">
         <span className="om-sa-popover-label">{label}</span>
-        <div className={groupClassName ? `om-sa-popover-pills ${groupClassName}` : 'om-sa-popover-pills'} role="group" aria-label={label}>
+        <div className={cn('om-sa-popover-pills om-parameter-choices', groupClassName)} role="group" aria-label={label}>
           {(Object.keys(labels) as Value[]).map(value => (
             <Button
               key={value}
@@ -1786,7 +1793,7 @@ export function ModeComposerTopBar({
 
     const renderMotionField = () => renderStyleField(
       t('Motion'), HTML_DESIGN_MOTION_LABELS, options.designMotion, designMotion => onChange({ designMotion }),
-      'om-sa-motion-choices',
+      'om-sa-two-column-choices',
     );
 
     const renderStyleMenu = () => (
@@ -1797,7 +1804,7 @@ export function ModeComposerTopBar({
         align="start"
         initialFocus={false}
         aria-label={styleTitle}
-        className="om-sa-mode-popover om-sa-ssot-popover om-sa-style-settings"
+        className={settingsClass}
         trigger={
           <Button
             variant="plain"
@@ -1863,16 +1870,16 @@ export function ModeComposerTopBar({
         align="start"
         initialFocus={false}
         aria-label={isWebClone ? t('Clone settings') : t('Viewport & layout')}
-        className="om-sa-mode-popover om-sa-ssot-popover om-sa-style-settings"
+        className={settingsClass}
         trigger={
           <Button
             variant="plain"
             type="button"
             className="om-sa-composer-top-pill"
             data-active={
-              options.designViewport !== 'responsive'
+              options.designViewport !== DEFAULT_MODE_COMPOSER_OPTIONS.designViewport
               || (isWebClone && (Boolean(cloneHost) || options.cloneFidelity !== DEFAULT_MODE_COMPOSER_OPTIONS.cloneFidelity))
-              || activeScenario.id === 'webgl'
+              || hasCustomWebglSettings
               || openMenu === 'design-viewport'
               || undefined
             }
@@ -1895,7 +1902,7 @@ export function ModeComposerTopBar({
             <>
               {renderStyleField(
                 t('3D scene'), WEBGL_SCENE_LABELS, options.webglScene, webglScene => onChange({ webglScene }),
-                'om-sa-webgl-scene-choices',
+                'om-sa-two-column-choices',
               )}
               {renderStyleField(
                 t('Interaction'), WEBGL_INTERACTION_LABELS, options.webglInteraction,
@@ -1931,7 +1938,7 @@ export function ModeComposerTopBar({
         align="start"
         initialFocus={false}
         aria-label={t('Image scene')}
-        className="om-sa-mode-popover om-sa-game-choice-popover"
+        className={pickerClass}
         trigger={
           <Button
             variant="plain"
@@ -2022,7 +2029,7 @@ export function ModeComposerTopBar({
         align="start"
         initialFocus={false}
         aria-label={t('Design module')}
-        className="om-sa-mode-popover om-sa-game-choice-popover"
+        className={pickerClass}
         trigger={
           <Button
             variant="plain"
@@ -2161,7 +2168,7 @@ export function ModeComposerTopBar({
               align="start"
               initialFocus={false}
               aria-label={t(activeScenario.id === 'deck' ? 'Slides' : 'Document')}
-              className="om-sa-mode-popover om-sa-ssot-popover om-sa-style-settings"
+              className={settingsClass}
               trigger={
                 <Button
                   variant="plain"
@@ -2229,7 +2236,7 @@ export function ModeComposerTopBar({
           align="start"
           initialFocus={false}
           aria-label={t('Design medium')}
-          className="om-sa-mode-popover om-sa-game-choice-popover"
+          className={pickerClass}
           trigger={
             <Button
               variant="plain"
@@ -2317,7 +2324,7 @@ export function ModeComposerTopBar({
               align="start"
               initialFocus={false}
               aria-label={t('Design module')}
-              className="om-sa-mode-popover om-sa-game-choice-popover"
+              className={pickerClass}
               trigger={
                 <Button
                   variant="plain"
@@ -2386,7 +2393,7 @@ export function ModeComposerTopBar({
                 align="start"
                 initialFocus={false}
                 aria-label={t(activeScenario.id === 'deck' ? 'Slides' : 'Document')}
-                className="om-sa-mode-popover"
+                className={settingsClass}
                 trigger={
                   <Button
                     variant="plain"
@@ -2411,7 +2418,7 @@ export function ModeComposerTopBar({
                     <>
                       <div className="om-sa-mode-field">
                         <span className="om-sa-popover-label">{t('Length')}</span>
-                        <div className="om-sa-popover-pills">
+                        <div className="om-sa-popover-pills om-parameter-choices om-sa-four-column-choices">
                           {(['5-7', '8-12', '12-16', 'auto'] as const).map(len => (
                             <Button
                               key={len}
@@ -2429,7 +2436,7 @@ export function ModeComposerTopBar({
                       </div>
                       <div className="om-sa-mode-field">
                         <span className="om-sa-popover-label">{t('Speaker notes')}</span>
-                        <div className="om-sa-popover-pills">
+                        <div className="om-sa-popover-pills om-parameter-choices om-sa-two-column-choices">
                           {([true, false] as const).map(include => (
                             <Button
                               key={String(include)}
@@ -2449,7 +2456,7 @@ export function ModeComposerTopBar({
                   ) : (
                     <div className="om-sa-mode-field">
                       <span className="om-sa-popover-label">{t('Page format')}</span>
-                      <div className="om-sa-popover-pills">
+                      <div className="om-sa-popover-pills om-parameter-choices">
                         {(['a4', 'letter', 'report'] as const).map(paper => (
                           <Button
                             key={paper}
@@ -2468,7 +2475,7 @@ export function ModeComposerTopBar({
                   )}
                   <div className="om-sa-mode-field">
                     <span className="om-sa-popover-label">{t('Density')}</span>
-                    <div className="om-sa-popover-pills">
+                    <div className="om-sa-popover-pills om-parameter-choices">
                       {(['visual', 'balanced', 'detailed'] as const).map(density => (
                         <Button
                           key={density}
@@ -2501,7 +2508,7 @@ export function ModeComposerTopBar({
               align="start"
               initialFocus={false}
               aria-label={t('Image scene')}
-              className="om-sa-mode-popover om-sa-game-choice-popover"
+              className={pickerClass}
               trigger={
                 <Button
                   variant="plain"
@@ -2612,6 +2619,7 @@ export function ModeComposerTopBar({
             {/* SSOT variable parameter pills derived from the active image model */}
             <ModelParameterPills
               modality="image"
+              popoverClassName="om-parameter-popover"
               model={effectiveImageModel}
               values={options.imageParams}
               hasInputImage={hasInputImage}

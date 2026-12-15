@@ -7779,6 +7779,16 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
   }
 });
 
+function expectDesignParameterChoices(panel: Element) {
+  expect(panel.classList.contains('om-parameter-popover')).toBe(true);
+  const choices = panel.querySelectorAll('.om-sa-popover-pills');
+  expect(choices.length).toBeGreaterThan(0);
+  for (const group of choices) {
+    expect(group.classList.contains('om-parameter-choices')).toBe(true);
+    expect(group.querySelector('button[aria-pressed]')).not.toBeNull();
+  }
+}
+
 it('switches Design modules from the deck and updates the footer without a duplicate module picker', async () => {
   setupDesignStudioMocks();
   const flushMore = async () => {
@@ -7859,6 +7869,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => slidesButton.click());
   await flushMore();
   const slides = document.querySelector<HTMLElement>('.om-sa-mode-popover[aria-label="Slides"]')!;
+  expectDesignParameterChoices(slides);
   const counts = slides.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Slide count"] button');
   const densities = slides.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Density"] button');
   const notes = slides.querySelector<HTMLElement>('[role="switch"][aria-label="Speaker notes"]')!;
@@ -7881,6 +7892,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => documentButton.click());
   await flushMore();
   const paper = document.querySelector<HTMLElement>('.om-sa-mode-popover[aria-label="Document"]')!;
+  expectDesignParameterChoices(paper);
   expect(paper.querySelector('[role="switch"]')).toBeNull();
   const formats = paper.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Page format"] button');
   expect(formats).toHaveLength(3);
@@ -7900,6 +7912,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => dashboardButton.click());
   await flushMore();
   const dashboard = document.querySelector<HTMLElement>('.om-sa-style-settings[aria-label="Viewport & layout"]')!;
+  expectDesignParameterChoices(dashboard);
   const views = dashboard.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Data layout"] button');
   const viewports = dashboard.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Viewport"] button');
   expect(views).toHaveLength(3);
@@ -7913,9 +7926,12 @@ it('switches Design modules from the deck and updates the footer without a dupli
 
   await pickModule('WebGL');
   const webglButton = footerControls().querySelector<HTMLButtonElement>('button')!;
+  expect(webglButton.hasAttribute('data-active')).toBe(false);
   await act(async () => webglButton.click());
   await flushMore();
+  expect(webglButton.hasAttribute('data-active')).toBe(true);
   const webgl = document.querySelector<HTMLElement>('.om-sa-mode-popover[aria-label="Viewport & layout"]')!;
+  expectDesignParameterChoices(webgl);
   const choices = (name: string) => webgl.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button`);
   expect(['3D scene', 'Interaction', 'Viewport'].map(name => choices(name).length)).toEqual([4, 3, 4]);
   await act(async () => choices('3D scene')[3].click());
@@ -7924,6 +7940,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   expect(webglButton.textContent).toContain('Interactive hero · Orbit');
   expect(choices('Viewport')[2].getAttribute('aria-pressed')).toBe('true');
   await act(async () => webglButton.click());
+  expect(webglButton.hasAttribute('data-active')).toBe(true);
   await pickModule('Prototype');
   expect(footerLabels()).toEqual(['Style & Theme']);
 });
@@ -7960,6 +7977,7 @@ it.each([
   await act(async () => styleButton.click());
   await flush();
   const panel = document.querySelector('.om-sa-mode-popover[aria-label="Style & Theme"]')!;
+  expectDesignParameterChoices(panel);
   expect([...panel.querySelectorAll('.om-sa-popover-label')].map(item => item.textContent)).toEqual([
     'Visual style', 'Theme', 'Motion',
   ]);
@@ -8036,6 +8054,7 @@ it('configures rich Image design scene/style/lighting/background options and sen
   const relightOption = [...document.querySelectorAll('.om-sa-game-choice-row')].find(
     b => b.querySelector('strong')?.textContent === 'Relight',
   ) as HTMLButtonElement;
+  expect(relightOption.closest('.om-parameter-popover [role="listbox"]')).not.toBeNull();
   await act(async () => relightOption.click());
   await flushMore();
   expect(footerControls.textContent).toContain('Relight');
@@ -8045,6 +8064,7 @@ it('configures rich Image design scene/style/lighting/background options and sen
   await act(async () => moodTrigger.click());
   await flush();
   const mood = document.querySelector('.om-sa-style-settings[aria-label="Style & Mood"]')!;
+  expectDesignParameterChoices(mood);
   const selected = () => [...mood.querySelectorAll('[aria-pressed="true"]')].map(el => el.textContent);
   expect([...mood.querySelectorAll('[role="group"]')].map(el => el.getAttribute('aria-label'))).toEqual([
     'Visual style', 'Lighting', 'Background',
@@ -8134,6 +8154,7 @@ async function renderWebsiteClone() {
   await act(async () => cloneButton.click());
   await flush();
   const panel = () => document.querySelector<HTMLElement>('.om-sa-style-settings[aria-label="Clone settings"]')!;
+  expectDesignParameterChoices(panel());
   const urlInput = () => panel().querySelector<HTMLInputElement>('input[aria-label="Reference website URL"]')!;
   const setUrl = async (value: string) => {
     await act(async () => {
@@ -8754,6 +8775,8 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   await act(async () => modelTrigger.click());
   await flush();
   const settings = document.querySelector('.om-sa-creation-settings[aria-label="Parameter settings"]')!;
+  expectDesignParameterChoices(settings);
+  expect(settings.querySelector('[role="listbox"] [aria-selected="true"]')).not.toBeNull();
   const choiceGroup = (label: string) => settings.querySelector<HTMLElement>(`[role="group"][aria-label="${label}"]`)!;
   const activeChoices = (label: string) => [...choiceGroup(label).querySelectorAll('[aria-pressed="true"]')]
     .map(button => button.textContent);
