@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import ts from "typescript";
 
 // The full graph has already passed tsc --noEmit. Emit the public boundary
@@ -19,4 +19,6 @@ const result = ts.transpileDeclaration(readFileSync(fileName, "utf8"), {
 if (result.diagnostics?.length) {
   throw new Error(result.diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
 }
-writeFileSync("npm/dist/App.d.ts", result.outputText);
+writeFileSync("dist/App.d.ts", result.outputText);
+rmSync("out/npm/dist", { recursive: true, force: true });
+cpSync("dist", "out/npm/dist", { recursive: true });

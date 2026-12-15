@@ -1,3 +1,4 @@
+import { auditPackage } from "./build/audit.ts";
 import { gameMedia, gameMediaCss } from "./build/media.ts";
 import { omitStudioSamples } from "./build/samples.ts";
 import { Features } from "lightningcss";
@@ -49,6 +50,7 @@ function gameCssImports(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const hosted = mode === "hosted";
+  const assets = new Set<string>();
   return {
     root: import.meta.dirname,
     base: "./",
@@ -62,8 +64,9 @@ export default defineConfig(({ mode }) => {
     define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: gameResolve,
     plugins: [
+      auditPackage(hosted, assets),
       tailwindcss(), gameLocalePlugin(), omitStudioSamples(), gameMedia(),
-      resolveHost(), gamePackageGraph(), hosted ? hostedGame() : gameCssImports(),
+      resolveHost(), gamePackageGraph(assets), hosted ? hostedGame() : gameCssImports(),
       {
         name: "game:artwork-notices",
         generateBundle() {
@@ -89,7 +92,7 @@ export default defineConfig(({ mode }) => {
     worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
     build: {
       lib: { entry: resolve(import.meta.dirname, "src/App.tsx"), formats: ["es"], fileName: "App" },
-      outDir: hosted ? "dist" : "npm/dist",
+      outDir: hosted ? "out/hosted/dist" : "dist",
       cssCodeSplit: !hosted,
       rolldownOptions: { external: (id, importer) => isPeer(id) && !storeReact(id, importer) },
     },

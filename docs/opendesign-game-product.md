@@ -40,9 +40,31 @@ The shell owns the public mount point and the alias rules. The product uses the 
 
 A cached 301 from `/game` can bypass the alias rule. Keep the canonical mount available during rollout and rollback. The standalone router handles historical bookmarks independently. Its exploration and editor aliases continue to use standalone destinations. Test old redirects with cold and warm caches. Only a verified object or trial counts as a successful reopen.
 
-Build the package with `npm run build:game`. It produces `packages/game/npm/dist/App.js` and its type declarations, then scans the artifacts. Consumers continue to import `@opendesignai/game/App`. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+Build the package with `npm run build:game`. It produces `packages/game/dist/App.js` and its type declarations, then scans the artifacts. Consumers continue to import `@opendesignai/game/App`. Run `npm run test:game` to rebuild and verify the package. The Game product contracts job runs the same tests with both sets of locked dependencies. React, React DOM, React Router, and the OpenDesign contract and SDK are host peers. [Build configuration](../packages/game/vite.config.ts) · [Package tests](../packages/game/package.test.mjs)
+
+## Pack and audit the platform product
+
+The platform consumes the bundled npm release. Increment the prerelease number for each candidate, keeping the package, lockfile, manifest and registration version in sync. The [packaging test](../packages/game/audit.test.mjs) checks the extracted runtime against `dist/`, including entry and lazy styles, and verifies the license and both manifests. The [audit plugin](../packages/game/build/audit.ts) retains first-party code and generated modules in `out/npm/src/` and records resolved edges, chunk membership and input digests in `out/npm/sources.json`. The tarball includes the complete `src/` tree for platform boundary checks. Only the audit index at the package root stays local. The distribution budget counts `dist/` files excluding source maps. Super Agent remains in Studio. The release retains the artwork notices in `dist/notices/`.
+
+After building, run the following commands from the repository root with an absolute path to a platform checkout in `OD_PLATFORM`. The first command packs and extracts the release before running both CLI checks. The remaining commands retain the tarball for measuring an actual cold mount in a fresh Playwright Chromium context. Install the matching Chromium binary if needed.
+
+~~~sh
+npm run check:platform --prefix packages/game -- "$OD_PLATFORM"
+candidate=$(mktemp -d "$TMPDIR/game-candidate.XXXXXX")
+npm pack ./packages/game/out/npm --pack-destination "$candidate" --json
+tar -xzf "$candidate"/*.tgz -C "$candidate"
+npm run measure:cold --prefix packages/game -- "$candidate/package"
+~~~
+
+The [registration draft](../packages/game/product.json) points local composition at the Game backend on port 4174 through the container host. Game reuses the platform session through `session@1`. The empty `session` object declares no additional cookie. The schema allows only an optional cookie name and the existing shared cookie already belongs to Motion. No environment beyond local is enabled. Roll back by disabling the Game registry entry.
+
+The initial owner is `heggria`. The draft pin is a placeholder. At registration, the platform team replaces the commit and SHA-512 integrity in `od-platform/products/game/product.json` with those of the real tarball built from the final `pilot/mfe` head. The archive cannot contain its own final integrity.
+
+The temporary first-load allowance is 196,608 gzip bytes. Restore the 102,400-byte limit and meet it before lane acceptance. The whole distribution must stay within 2,000,000 gzip bytes. The [candidate report](opendesign-game-checks.md) separates the static calculation from actual Game requests through the first visible composer. Both entry and deferred CSS must be scoped and the shell must load each imported stylesheet.
 
 ## Build a hosted browser release
+
+Game delivers this build independently for the standalone site. It is outside the platform checks.
 
 A hosted build needs the repository root dependencies for the existing Studio workspace, the design system and Tailwind. Installing only the Game subdirectory leaves those imports unresolved. In a clean checkout with the Node version pinned by CI, run these commands from the repository root.
 
@@ -53,7 +75,7 @@ npm run build:game:hosted
 
 The [hosted installer](../packages/game/build/install-hosted.mjs) stages the root lockfile and npm overrides in a temporary directory. It excludes the two private standalone runtime SDKs, checks public registry URLs and integrity metadata, and installs both dependency sets with lifecycle scripts disabled. It uses no registry credentials and leaves the tracked manifests and locks intact. Use a separate checkout for standalone runtime development.
 
-With the normal development dependencies already installed, run just `npm run build:game:hosted`. The two builds can coexist. The npm package owns `packages/game/npm/dist`. The platform consumes `packages/game/dist` and reads these files before serving a version.
+With the normal development dependencies already installed, run just `npm run build:game:hosted`. The two builds can coexist. The standalone browser release lives in `packages/game/out/hosted/dist`. Platform composition uses the npm tarball exclusively.
 
 - `.vite/manifest.json` identifies `App.js` as the only entry. Imports refer to chunk keys. The shell attaches `App.css` once for the entry and its lazy views.
 - `.vite/game.json` contains the complete product manifest and ranges for the shared specifiers used by the modules. The host supplies those modules through its import map.

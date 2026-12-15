@@ -81,7 +81,7 @@ test("the manifest maps to a built ESM mount with declarations for the pinned de
   const labels = JSON.parse(readFileSync(new URL("../../studio/src/i18n/game-studio-ui.json", import.meta.url)));
   assert.deepEqual(manifest.od.app.nav[0].label_i18n,
     Object.fromEntries(Object.entries(labels).map(([locale, terms]) => [locale, terms["Game Studio"]])));
-  assert.match(readFileSync(new URL(pkg.exports["./App"].types, import.meta.url), "utf8"), /function mount\(/);
+  assert.match(readFileSync(new URL(pkg.exports["./App"].replace(/\.js$/, ".d.ts"), import.meta.url), "utf8"), /function mount\(/);
   const module = await import(entry);
   assert.deepEqual(Object.keys(module), ["mount"]);
   assert.equal(typeof module.mount, "function");
@@ -92,7 +92,7 @@ test("the public declaration resolves with strict side-effect imports", () => {
   for (const [module, resolution] of [["ESNext", "Bundler"], ["NodeNext", "NodeNext"]]) {
     execFileSync(process.execPath, [tsc, "--noEmit", "--noUncheckedSideEffectImports", "--strict",
       "--types", "node", "--skipLibCheck", "false", "--target", "ES2022", "--module", module, "--moduleResolution", resolution,
-      "npm/dist/App.d.ts"], { cwd: import.meta.dirname });
+      "dist/App.d.ts"], { cwd: import.meta.dirname });
   }
 });
 
@@ -582,6 +582,7 @@ test("the artifact scan rejects shared runtimes and browser side effects in lazy
   writeFileSync(join(directory, "App.js"), "export {};");
   const lazy = join(directory, "lazy.js");
   const cases = [
+    ["import(this.lottieLoaderUrl);", /Computed import/],
     ["indexedDB.open('cache');", /raw browser/],
     ["navigator.serviceWorker.register('worker.js');", /raw browser/],
     ["new BroadcastChannel('account');", /raw browser/],
@@ -889,18 +890,4 @@ test("the Game graph rejects legacy assets inlined from import.meta.url", async 
   writeFileSync(join(directory, asset), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   writeFileSync(probe, `export const url = new URL("./${asset}", import.meta.url);`);
   await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*legacy-shell\/forbidden\.svg/s);
-});
-
-test("npm packs only the product manifest and built files", () => {
-  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], {
-    cwd: import.meta.dirname,
-    encoding: "utf8",
-  }));
-  const paths = archive.files.map((file) => file.path);
-  assert.deepEqual(paths.filter((file) => !file.startsWith("npm/dist/")).sort(), [
-    "open-design.json",
-    "package.json",
-  ]);
-  assert.ok(paths.includes("npm/dist/App.js"));
-  assert.ok(paths.includes("npm/dist/App.d.ts"));
 });
