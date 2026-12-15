@@ -188,13 +188,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     detailView.current = selected ? tracking.newTrackingId() : undefined;
     if (selected && detailView.current) tracking.reportSkillDetailShown(selected, detailView.current);
   }, [selected?.id]);
-  useEffect(() => {
-    if (!selected) return;
-    const timer = window.setTimeout(() => {
-      briefInput.current?.focus({ preventScroll: true });
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [selected?.id]);
+  useEffect(() => { if (selected) briefInput.current?.focus({ preventScroll: true }); }, [selected?.id]);
   // Any change to the query, category or interface language (which changes what matches) ends the previous search; a card opened before the new one settles carries no search id.
   const latestResultCount = useRef(visible.length);
   useEffect(() => { latestResultCount.current = visible.length; }, [visible.length]);
