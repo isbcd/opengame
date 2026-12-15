@@ -296,7 +296,5 @@ function openmotionStudioDevBackendPlugin(): Plugin {
 }
 
 export default mergeConfig(studioConfig, defineConfig({
-  // Keep relative media URLs anchored to the published showcase module in development.
-  optimizeDeps: { exclude: ['@powerformer-internal/auth-ui/showcase'] },
   plugins: [openmotionStudioDevBackendPlugin()],
 }));

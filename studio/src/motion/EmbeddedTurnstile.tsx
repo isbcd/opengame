@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { EmbeddedAuthFormProps } from '@powerformer-internal/auth-ui';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
 
-type ChallengeProps = Parameters<NonNullable<EmbeddedAuthFormProps['renderChallenge']>>[0];
+type ChallengeProps = { siteKey: string; resetKey: number; onTokenChange: (token: string | null) => void; appearance: "always" | "interaction-only" };
 type WidgetOptions = {
   sitekey: string;
   action: string;

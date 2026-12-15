@@ -248,9 +248,9 @@ it('keeps email sign-in with a missing required site key on the hosted page', as
   try {
     await render();
     expect(host.querySelector('input[type="email"]')).toBeNull();
-    const notice = host.querySelector('.amr-auth-notice');
+    const notice = host.querySelector('.om-auth-notice');
     expect(notice?.textContent).toBe('Email sign-in continues on OpenDesign.');
-    expect(host.querySelector('.amr-auth-heading')?.nextElementSibling).toBe(notice);
+    expect(host.querySelector('.om-auth-heading')?.nextElementSibling).toBe(notice);
     await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Continue on OpenDesign')!.click(); });
     expect(assign).toHaveBeenCalledOnce();
     expect(fetcher.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);

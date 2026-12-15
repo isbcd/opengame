@@ -6,13 +6,11 @@ import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
-import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from '@powerformer-internal/auth-ui';
-import '@powerformer-internal/auth-ui/styles.css';
-import { AuthRightShowcase } from '@powerformer-internal/auth-ui/showcase';
+import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
+import { SignInShowcase } from './SignInShowcase';
 import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
-import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import './EmbeddedLoginModal.css';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
@@ -155,12 +153,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     (props.onCompleted ?? props.onClose)();
   };
   const transport: EmbeddedAuthFormProps['transport'] = {
-    start: async ({ email, locale: language, turnstileToken, flowId }) => {
+    start: async ({ email, locale: language, turnstileToken, resend }) => {
       setEmailStarted(true);
       await completeGoogleAttempt('cancel', googleChallenge.current);
-      const result = await request<Start>(flowId ? 'resend' : 'start',
-        { ...(flowId ? {} : { email }), locale: language, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!);
-      return { ...result, ...(result.kind === 'password' ? {} : { flowId: activeId.current! }) };
+      return request<Start>(resend ? 'resend' : 'start',
+        { ...(resend ? {} : { email }), locale: language, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!);
     },
     verify: ({ otp }) => request<Verify>('verify', { otp }, activeId.current!),
     complete: ({ password, name }) => request('complete', { password, ...(name ? { name } : {}) }, activeId.current!),
@@ -188,13 +185,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
         }} transport={transport}
-          renderChallenge={challenge => <EmbeddedTurnstile {...challenge} theme={theme} />}
+          theme={theme} compact={!showcaseVisible}
           onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
-          hostedRecoveryLabel={t('Continue on OpenDesign')} compactEmailPlaceholder={!showcaseVisible}
-          hideSubtitle surfaceVariant="embedded"
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
-          redirectProviders={['google', 'github', 'apple']} termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
+          termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}
           renderGoogle={!emailStarted && supportsFedCM && <>
             {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
@@ -208,7 +203,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           onError={() => setGoogleError(true)} locale={locale} />}
       </div>
       {showcaseVisible && <div className="om-embedded-auth-showcase">
-        <AuthRightShowcase theme={theme} locale={locale} variant="opengame" />
+        <SignInShowcase dialog={dialog} />
       </div>}
     </div>
   </dialog>;

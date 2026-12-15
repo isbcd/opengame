@@ -134,7 +134,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - &warp-tarballs
-        name: Fetch locked internal package tarballs
+        name: Fetch the two locked SDK tarballs
         id: warp
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
@@ -159,7 +159,7 @@ jobs:
                   or base.path not in ('/w/opengame-ci-npm-read', '/w/opengame-ci-npm-read/')):
               raise SystemExit('Invalid Warp gateway or rule')
           packages = json.loads((Path(os.environ['GITHUB_WORKSPACE']) / 'package-lock.json').read_bytes())['packages']
-          for name in ('pilot-sdk', 'shelf-sdk', 'auth-ui'):
+          for name in ('pilot-sdk', 'shelf-sdk'):
               entry = packages[f'node_modules/@powerformer-internal/{name}']
               version, integrity = entry['version'], entry['integrity']
               if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?', version):
@@ -173,16 +173,16 @@ jobs:
                   conn.request('GET', route, headers={'X-Warp-Token': token})
                   response = conn.getresponse()
                   if response.status != 200:
-                      raise SystemExit(f'Warp fetch failed for {name} (HTTP {response.status})')
+                      raise SystemExit(f'Warp SDK fetch failed (HTTP {response.status})')
                   digest = hashlib.sha512()
                   with (private / f'{name}.tgz').open('xb') as output:
                       while chunk := response.read(65536):
                           digest.update(chunk)
                           output.write(chunk)
                   if 'sha512-' + base64.b64encode(digest.digest()).decode('ascii') != integrity:
-                      raise SystemExit(f'{name} tarball does not match locked integrity')
+                      raise SystemExit('SDK tarball does not match locked integrity')
               except Exception:
-                  raise SystemExit(f'Warp fetch failed for {name}') from None
+                  raise SystemExit('Warp SDK fetch failed') from None
               finally:
                   conn.close()
       - name: Setup pinned Node
@@ -200,7 +200,7 @@ jobs:
         run: |
           if [[ "$WARP_FETCHED" == true ]]; then
             sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
-            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz" --secret "id=warp_auth_ui,src=$sdk_dir/auth-ui.tgz")
+            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
           else
             sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
           fi

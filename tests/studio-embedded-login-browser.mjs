@@ -191,7 +191,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await submitButton.click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
-        await modal.locator('.amr-auth-surface').waitFor();
+        await modal.locator('.om-auth-surface').waitFor();
         if (protectedEmail) await modal.getByRole('button', { name: 'Complete fixture security check' }).waitFor();
         await page.waitForFunction(() => getComputedStyle(document.querySelector('dialog.om-embedded-auth')).opacity === '1');
         const geometry = await modal.evaluate(node => {
@@ -204,8 +204,8 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const wide = viewport.width >= 960;
         const showcase = modal.locator('.om-embedded-auth-showcase');
         assert.equal(await showcase.count(), wide ? 1 : 0, 'showcase only mounts on wide screens');
-        assert.equal(await modal.locator('.amr-auth-surface').getAttribute('data-surface-variant'), 'embedded');
-        assert.equal(await modal.locator('.amr-auth-heading p').count(), 0, 'email marketing subtitle is hidden in the embedded form');
+        assert.equal(await modal.locator('.om-auth-heading').textContent(), 'Welcome to OpenDesign');
+        assert.equal(await modal.locator('.om-auth-heading p').count(), 0, 'email marketing subtitle is hidden in the embedded form');
         assert.equal(await modal.getByText("After signing in you'll return to the page you came from.").count(), 0, 'return notice banner is hidden in embedded modal');
         const closeButton = modal.getByRole('button', { name: 'Close', exact: true });
         const closeBox = await closeButton.boundingBox();
@@ -225,7 +225,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           const marquee = showcase.getByAltText('Claude', { exact: true }).locator('..');
           assert.equal(await marquee.evaluate(node => getComputedStyle(node).animationName), 'none', 'model marquee respects reduced motion');
           assert.equal(await marquee.locator('img').first().evaluate(node => getComputedStyle(node).transitionDuration), '0s');
-          assert.ok(await showcase.locator('video').evaluateAll(videos => videos.length === 3 && videos.every(video => video.paused)), 'showcase videos are paused in reduced motion');
+          assert.ok(await showcase.locator('video').evaluateAll(videos => videos.length === 0), 'showcase uses still posters in reduced motion');
         }
         const overflow = await modal.evaluate(node => {
           const pane = node.querySelector('.om-embedded-auth-form-pane');
@@ -233,9 +233,9 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             || pane.scrollWidth > pane.clientWidth + 1 || pane.scrollHeight > pane.clientHeight + 1;
         });
         assert.equal(overflow, false, 'initial layout has no clipped or scrolling content');
-        const providerLayout = await modal.locator('.amr-auth-surface').evaluate(surface => {
+        const providerLayout = await modal.locator('.om-auth-surface').evaluate(surface => {
           const bounds = surface.getBoundingClientRect();
-          return Array.from(surface.querySelectorAll('.amr-auth-provider')).map(button => {
+          return Array.from(surface.querySelectorAll('.om-auth-provider')).map(button => {
             const rect = button.getBoundingClientRect();
             const text = button.querySelector('span');
             return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
@@ -270,13 +270,14 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           const submit = modal.getByRole('button', { name: 'Continue', exact: true });
           if (!protectedEmail) {
             await submit.hover();
+            await submit.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
             assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
-              theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'shared auth hover keeps its primary fill');
+              theme === 'dark' ? 'rgb(250, 250, 250)' : 'rgb(53, 53, 53)', 'Studio auth hover keeps its primary fill');
             await page.mouse.move(0, 0);
           }
         }
-        const themeInk = await modal.locator('.amr-auth-surface').evaluate(node => getComputedStyle(node).getPropertyValue('--amr-auth-text').trim());
-        assert.equal(themeInk, theme === 'dark' ? '#f2f4f0' : '#202020');
+        const themeInk = await modal.locator('.om-auth-surface').evaluate(node => getComputedStyle(node).color);
+        assert.equal(themeInk, theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(18, 18, 18)');
 
         if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
           await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}-${viewport.width}.png`) });
@@ -295,12 +296,12 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'initial document has no CSP violation');
           if (method === 'turnstile-missing') {
             assert.equal(await modal.getByLabel('Email address', { exact: true }).count(), 0);
-            const headingBeforeNotice = await modal.locator('.amr-auth-surface').evaluate(surface => {
+            const headingBeforeNotice = await modal.locator('.om-auth-surface').evaluate(surface => {
               const heading = surface.querySelector('h1');
-              const notice = surface.querySelector('.amr-auth-notice');
+              const notice = surface.querySelector('.om-auth-notice');
               return Boolean(heading && notice && heading.getBoundingClientRect().bottom <= notice.getBoundingClientRect().top);
             });
-            assert.equal(headingBeforeNotice, true, 'hosted-only guidance follows the shared heading');
+            assert.equal(headingBeforeNotice, true, 'hosted-only guidance follows the heading');
             await modal.getByRole('button', { name: 'Continue on OpenDesign', exact: true }).click();
           } else {
             const button = modal.getByRole('button', { name: 'Continue with ' + provider, exact: true });
@@ -329,8 +330,9 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             await challenge.click();
             const submit = modal.getByRole('button', { name: 'Continue', exact: true });
             await submit.hover();
+            await submit.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
             assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
-              theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'challenge enables the same primary hover fill');
+              theme === 'dark' ? 'rgb(250, 250, 250)' : 'rgb(53, 53, 53)', 'challenge enables the same primary hover fill');
           }
           await modal.getByRole('button', { name: 'Continue', exact: true }).click();
           if (method === 'restart') {
@@ -366,7 +368,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             assert.equal(await password.getAttribute('aria-invalid'), 'true');
             if (theme === 'dark') {
               const errorColor = await modal.getByRole('alert').getByText('Incorrect password.').evaluate(node => getComputedStyle(node).color);
-              assert.equal(errorColor, 'rgb(248, 113, 113)', 'dark auth error uses the shared error color');
+              assert.equal(errorColor, 'rgb(255, 122, 89)', 'dark auth error uses the shared error color');
               const border = () => password.evaluate(node => getComputedStyle(node).borderTopColor);
               await closeButton.focus();
               await page.mouse.move(0, 0);

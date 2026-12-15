@@ -14,8 +14,6 @@ export default mergeConfig({ ...viteConfig, plugins: [openmotionI18nPlugin()] },
     exclude: ['src/**/*.browser.test.ts'],
     globalSetup: ['./vitest-i18n-global-setup.ts'],
     setupFiles: ['src/test-setup.ts'],
-    // The shared auth showcase imports a package-owned CSS module.
-    server: { deps: { inline: ['@powerformer-internal/auth-ui'] } },
     maxWorkers: 4,
     pool: 'threads',
     // DOM environments own storage; Node 25+ otherwise shadows it with a server global.
