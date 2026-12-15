@@ -933,6 +933,15 @@
   box-sizing: border-box;
 }
 
+/* The landing galleries share this scroller with the conversation. */
+.om-sa-stream > .om-sa-messages:has(.om-sa-message-list) {
+  scrollbar-width: none;
+}
+
+.om-sa-stream > .om-sa-messages:has(.om-sa-message-list)::-webkit-scrollbar {
+  display: none;
+}
+
 .om-sa-loading,
 .om-sa-empty-state {
   min-height: 100%;
