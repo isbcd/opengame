@@ -138,7 +138,7 @@ export function GameBuildWaitStage({
   const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const yearEndHref = yearEndHandoff
     ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
   // Touchpoint 09: the speed-up strip while a game builds. "Play games while you wait" keeps its own game_build_wait click.
   const yearEnd = yearEndFields('ye_09', { account, campaign, targetInterval: 'year' });
   const v2Context = { studio: 'game', workType: 'game' } as const;
@@ -152,7 +152,7 @@ export function GameBuildWaitStage({
     const method = interactionMethod(event);
     event.currentTarget.href = yearEndHandoff
       ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
     // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
     if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
     else onCheckout?.(clickedId);

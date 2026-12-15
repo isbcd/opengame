@@ -341,7 +341,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: cloudAccount?.appUserId, expectedExternalWorkspaceId: cloudAccount?.activeWorkspace?.externalWorkspaceId } : undefined;
   const yearEndPricingHref = yearEndHandoff
     ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'model_picker', modality: pickerModality });
+    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'model_picker', modality: pickerModality, account: cloudAccount });
   // Touchpoint 05 (media pickers): the Year-End footer and the locked Plus / Pro tier badges.
   // Before the account summary loads, fall back to the provider plan the picker already uses for its tier badges.
   const yearEnd = yearEndFields('ye_05', { account, fallbackPlan: accountProviderPlan, campaign });
@@ -366,7 +366,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     const method = interactionMethod(event);
     event.currentTarget.href = yearEndHandoff
       ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'model_picker', modality: pickerModality, ...(cloudWeb ? { persistAuthContext: true } : {}) });
+      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'model_picker', modality: pickerModality, account: cloudAccount, ...(cloudWeb ? { persistAuthContext: true } : {}) });
     if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, pickerAttribution);
     else markYearEndCheckoutReturn(clickedId);
     reportYearEndClickV2('media_picker_footer', 'studio', clickedId);

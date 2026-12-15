@@ -5,7 +5,7 @@ import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHos
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
-import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
@@ -146,15 +146,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
 
   if (isUltra) return null;
 
-  // Hosted web builds open Pricing through the same-origin upgrade handoff, as the sidebar upgrade entry does, so the
-  // claim stays in this deployment's environment and a signed-in click is bound to the active account and workspace.
-  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-  const binding = account?.state === 'signed-in'
-    ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId }
-    : undefined;
-  const bannerHref = (id: string, persistAuthContext?: boolean) => handoff
-    ? campaignPricingHref(locale, productCampaignSource('bf_banner'), id, true, { ...binding, studioId: 'header', ...(persistAuthContext ? { persistAuthContext } : {}) })
-    : campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', ...(persistAuthContext ? { persistAuthContext } : {}) });
+  // Hosted web builds open Pricing through this deployment's upgrade handoff (bound to the account and workspace).
+  const bannerHref = (id: string, persistAuthContext?: boolean) =>
+    campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', account, ...(persistAuthContext ? { persistAuthContext } : {}) });
   const pricingHref = bannerHref(entryId);
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {

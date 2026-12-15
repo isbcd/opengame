@@ -240,7 +240,7 @@ export function StudioCommunityShowcase({
         expectedExternalWorkspaceId: account.account?.activeWorkspace?.externalWorkspaceId,
         persistAuthContext, studioId,
       })
-    : campaignPricingUrl(locale, source, entryId, { persistAuthContext, studioId, modality });
+    : campaignPricingUrl(locale, source, entryId, { persistAuthContext, studioId, modality, account: account.account });
   const reportOffer = (destination?: 'amr_plans' | 'landing_pricing' | 'sign_in') => {
     if (!selectedHub) return;
     reportHubClick(selectedHub.id, 'hub_header', 'claim_offer', {

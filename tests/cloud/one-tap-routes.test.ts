@@ -1024,7 +1024,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.match(await mismatchHtml.text(), /Active workspace changed/);
       assert.equal(tickets.length, stale);
 
+      // A Studio gate's recommended plan reaches Pricing; anything other than a known plan tier is dropped.
+      assert.equal((await app.request(link({ plan: 'pro' }), { headers })).status, 302);
+      assert.equal(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.get('plan'), 'pro');
+      assert.equal((await app.request(link({ plan: 'https://evil.example' }), { headers })).status, 302);
+      assert.equal(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.has('plan'), false);
+
       // Signed-out visitors keep the public Pricing page of this environment, with no login and no workspace.
+      const minted = tickets.length;
       const guest = await app.request(link());
       assert.equal(guest.status, 302);
       const guestUrl = new URL(guest.headers.get('location')!);
@@ -1032,7 +1039,8 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(guestUrl.pathname, pathname);
       assert.equal(guestUrl.searchParams.has('workspaceId'), false);
       assert.equal(guestUrl.searchParams.get('od_entry_id'), 'entry-pricing');
-      assert.equal(tickets.length, stale);
+      assert.equal(new URL((await app.request(link({ plan: 'plus' }))).headers.get('location')!).searchParams.get('plan'), 'plus');
+      assert.equal(tickets.length, minted);
     }
   });
 
