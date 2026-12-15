@@ -34,7 +34,7 @@ function mount(t, options, api = { bindGameHost, createGameTracking }) {
   return { bridge, calls, close, tracking, account, route };
 }
 
-test("publish and game clicks use a single protocol through the mounted graph", async t => {
+test("mounted Game producers send one bridge event per funnel step", async t => {
   const root = resolve(import.meta.dirname, "../../..");
   const dir = mkdtempSync(join(root, ".game-replay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -209,6 +209,7 @@ test("deduplicate by visit and account, discard unsafe fields and release impres
   assert.equal(v2.trackV2SearchFinished(search), "duplicate");
   assert.equal(calls.at(-1).properties.query_text, "hello [url]");
   assert.equal(calls.at(-1).properties.result_count, 0);
+  assert.equal(v2.trackV2SearchFinished({ ...search, search_scope: "work", search_id: "palette" }), "queued");
   const load = { load_id: "l1", work_id: "w1", load_scene: "gallery", outcome: "success", duration_ms: 42 };
   assert.equal(v2.trackV2WorkLoadFinished(load), "invalid");
   assert.equal(v2.trackV2WorkLoadFinished({ ...load, is_owner_view: false }), "queued");

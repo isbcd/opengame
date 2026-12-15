@@ -10,7 +10,7 @@ This is the **provisional** product routing table pending platform and data revi
 | --- | --- | --- |
 | `game_create_result` | Legacy brief/remix success or failure, once per `create_attempt_id`. No equivalent v2 completion. | Missing |
 | `game_action_result` | Legacy outcome. Suppress the settled instruction-copy and preview-refresh click mirrors and remix-ready/level-clear view mirrors. The producer owns each attempt. | Play, copy_instruction, like and favorite with success/failure fit Motion. Other actions or unavailable outcomes need schema expansion. |
-| `game_search_result` | Legacy settled market search per `search_id`, including sanitized keyword and counts. Suppress the paired work search. | Motion subset |
+| `game_search_result` | Legacy settled market search per `search_id`, including sanitized keyword and counts. The legacy call reserves the paired v2 ID synchronously. | Motion subset |
 | `ui_click` | Legacy market open/remix, detail remix, market search focus and collection open, host handoff prompt and agent clicks. | Market and detail subset. Host handoff needs registration. |
 | `surface_view` | Legacy game detail and collection banner impressions, keyed by game or collection. | Motion subset |
 | `studio_notice_shown` | Legacy notice from the producer. | Host handoff missing, event excluded by cloud policy |
@@ -19,7 +19,7 @@ This is the **provisional** product routing table pending platform and data revi
 | `upgrade_resume_open` | Legacy resumed upgrade with original entry and hook. | Missing |
 | `element_clicked` | V2 for other paired clicks such as leaderboard and publish, and v2-only controls. Repeat clicks remain distinct. | Missing |
 | `element_viewed` | V2 for other impressions, including the ID-only remix panel, once per view key. | Missing |
-| `search_finished` | V2 for other scopes such as asset, community and template, keyed by search ID. | Missing |
+| `search_finished` | V2 for independent work, asset, community and template searches, keyed by search ID. | Missing |
 | `work_load_finished` | V2 frame lifecycle per load ID, including cancellation. A load and a play outcome have different producers and cardinalities. | Missing |
 
 Reservations are in memory. Account changes, inactivity of 30 minutes, a local day change or unmount end the deduplication scope. A refused or failed admission releases its reservation for a future explicit report. There is no product queue or automatic replay.

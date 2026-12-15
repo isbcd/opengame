@@ -1,4 +1,5 @@
 import type { Fields } from "../../../../../tracking/core.ts";
+import { deterministicV2EventId } from "../../../../../tracking/v2/contract.ts";
 import type { gameEvents } from "./index.ts";
 import manifest from "./manifest.json" with { type: "json" };
 import clicks from "./pairs.json" with { type: "json" };
@@ -50,7 +51,8 @@ export function legacyPayload(event: Legacy, fields: Fields): Fields | undefined
 export function legacyKey(event: Legacy, fields: Fields) {
   switch (event) {
     case "game_create_result": return event + ":" + fields.create_attempt_id;
-    case "game_search_result": return event + ":" + fields.search_id;
+    // Market search sends legacy first. Other producers also use the v2 work scope.
+    case "game_search_result": return deterministicV2EventId("search_finished", String(fields.search_id));
     case "web_publish_result": return event + ":" + fields.publish_attempt_id;
     case "surface_view": return JSON.stringify([event, fields.area, fields.element, fields.game_id, fields.collection_id]);
   }
@@ -59,7 +61,6 @@ export function legacyKey(event: Legacy, fields: Fields) {
 // These are the companion calls in gameTracking.ts. Frame loads have their own lifecycle and load_id.
 export function isLegacyMirror(event: V2, fields: Fields) {
   const { area, element, option_value: option } = fields;
-  if (event === "search_finished") return fields.search_scope === "work";
   if (fields.page !== "studio") return false;
   if (event === "element_viewed") {
     return (area === "template_detail" && element === "detail") ||
