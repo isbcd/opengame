@@ -289,4 +289,27 @@ describe('Studio document CSP frame-src allowlist', () => {
     }
   });
 
+  it('adds exact Microsoft Clarity script hosts to CSP only when Clarity is enabled and validates PUBLIC_CLARITY_PROJECT_ID', () => {
+    const options = { appOrigin: 'https://app.open-design.ai', previewOrigin: 'https://preview.open-design.ai', enforce: true };
+    const withoutClarity = buildStudioDocumentSecurityHeaders(options)['Content-Security-Policy']!;
+    const withClarity = buildStudioDocumentSecurityHeaders({ ...options, clarityEnabled: true })['Content-Security-Policy']!;
+
+    const scriptsWithout = withoutClarity.split('; ').find((part) => part.startsWith('script-src '))!.split(' ').slice(1);
+    const scriptsWith = withClarity.split('; ').find((part) => part.startsWith('script-src '))!.split(' ').slice(1);
+
+    assert.ok(!scriptsWithout.includes('https://www.clarity.ms'));
+    assert.ok(!scriptsWithout.includes('https://scripts.clarity.ms'));
+    assert.ok(scriptsWith.includes('https://www.clarity.ms'));
+    assert.ok(scriptsWith.includes('https://scripts.clarity.ms'));
+    assert.ok(!scriptsWith.some((source) => source.includes('*')), 'No wildcard script host is introduced');
+
+    const validCfg = makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'og123456' });
+    assert.equal(validCfg.PUBLIC_CLARITY_PROJECT_ID, 'og123456');
+    const unsetCfg = makeConfig({});
+    assert.equal(unsetCfg.PUBLIC_CLARITY_PROJECT_ID, undefined);
+    const disabledCfg = makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'off' });
+    assert.equal(disabledCfg.PUBLIC_CLARITY_PROJECT_ID, 'off');
+    assert.throws(() => makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'bad<script>' }), /PUBLIC_CLARITY_PROJECT_ID/);
+  });
+
 });
