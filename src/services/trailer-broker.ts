@@ -63,7 +63,7 @@ export function createTrailerBroker(journal: TrailerJournal, storage: Staging, t
 
   // Only called behind the active-delivery check. A retry gets a different attempt nonce.
   async function channel(delivery: TrailerDelivery, attempt: string, action: 'claim' | 'read' | 'submit' | 'fail',
-    onStorageFailure?: () => Promise<void>) {
+    onTerminalFailure?: () => Promise<void>) {
     const { workspaceId, runId, dispatchId } = delivery;
     const run = await journal.resolve(workspaceId, runId);
     if (run.workspaceId !== workspaceId || run.runId !== runId) return denied();
@@ -98,22 +98,16 @@ export function createTrailerBroker(journal: TrailerJournal, storage: Staging, t
         if (!files.has('game.json')) denied();
       } catch (error) {
         await check('fail');
-        await onStorageFailure?.();
+        await onTerminalFailure?.();
         throw error;
       }
     }
 
-    let writeFailed = false;
     const put = async (name: string, data: Buffer, mime: string) => {
       const signal = AbortSignal.timeout(drainMs);
       await check('write');
       signal.throwIfAborted();
-      try {
-        await storage.putObject(prefix + name, data, mime, data.length, signal);
-      } catch (error) {
-        writeFailed = true;
-        throw error;
-      }
+      await storage.putObject(prefix + name, data, mime, data.length, signal);
     };
     return Object.freeze({
       ...task, runId: run.runId, files: Object.freeze([...files]),
@@ -153,8 +147,7 @@ export function createTrailerBroker(journal: TrailerJournal, storage: Staging, t
           // A lost acknowledgment can mean composing already committed. Never downgrade it to failure.
           if (!committing) {
             await check('abort');
-            // Invalid uploads also close the claim but must never trigger a notification.
-            if (writeFailed) await onStorageFailure?.();
+            await onTerminalFailure?.();
           }
           throw error;
         }

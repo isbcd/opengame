@@ -613,8 +613,32 @@ for (const target of ['list', '.mp4', 'cover.png', 'recording.json']) {
   });
 }
 
-test('confirmed failure notifications exclude unauthorized, invalid and unconfirmed submissions', async t => {
-  for (const fault of ['unauthorized', 'attempt', 'duplicate', 'truncated', 'failed', 'composing']) {
+for (const fault of ['truncated', 'malformed', 'mime']) {
+  test('aborted submit wakes the follower once despite replay for ' + fault, async t => {
+    const f = await noticeFixture(t);
+    await assert.rejects(f.consume({ fetchImpl: async (url, init) => {
+      if (!String(url).endsWith('/submit')) return f.fetchImpl(url, init);
+      const headers = new Headers(init?.headers);
+      if (fault === 'malformed') headers.set('x-recording', '{');
+      if (fault === 'mime') {
+        const layout = JSON.parse(headers.get('x-recording')!);
+        layout.cover.extension = '.jpg';
+        headers.set('x-recording', JSON.stringify(layout));
+      }
+      const body = fault === 'truncated' ? new Uint8Array([1]) : init?.body;
+      const request = new Request(url, { ...init, headers, body });
+      const response = await f.fetchImpl(request.clone());
+      assert.equal((await f.fetchImpl(request)).status, 403);
+      return response;
+    } }), /rejected/);
+    assert.deepEqual(f.notices, [[f.channel, { state: 'failed' }, 'failed', true, 'closed']]);
+    await f.gateway.runner.idle();
+    assert.equal(f.gateway.listeners.has(f.channel), false);
+  });
+}
+
+test('failure notifications exclude unauthorized, duplicate and unconfirmed submissions', async t => {
+  for (const fault of ['unauthorized', 'attempt', 'duplicate', 'failed', 'composing']) {
     const f = await noticeFixture(t);
     const update = f.journal.update;
     f.journal.update = async (run, decide) => {
@@ -633,9 +657,12 @@ test('confirmed failure notifications exclude unauthorized, invalid and unconfir
         layout.clips[1].index = layout.clips[0].index;
         headers.set('x-recording', JSON.stringify(layout));
       }
-      return f.fetchImpl(url, { ...init, headers, body: fault === 'truncated' ? new Uint8Array([1]) : init?.body });
+      const request = new Request(url, { ...init, headers });
+      const response = await f.fetchImpl(request.clone());
+      assert.equal((await f.fetchImpl(request)).status, 403, fault);
+      return response;
     } }), /rejected/);
-    assert.equal(f.row.status, ['unauthorized', 'attempt'].includes(fault) ? 'recording' :
+    assert.equal(f.row.status, ['unauthorized', 'attempt', 'duplicate'].includes(fault) ? 'recording' :
       fault === 'composing' ? 'composing' : 'failed', fault);
     assert.deepEqual(f.notices, [], fault);
   }
@@ -717,7 +744,7 @@ test('scoped static SVG cover retains its pixels without submitting SVG', {
   assert.deepEqual([...data.subarray(-3)], [255, 0, 0]);
 });
 
-test('review: disguised and extensionless uploads do not reach storage or publish', async t => {
+test('disguised and extensionless uploads notify failure without writing output', async t => {
   for (const extension of ['.png', '', '.svg', '.ico', '.gif', '.avif', '.jpg', '.webp']) {
     const f = await noticeFixture(t);
     await assert.rejects(f.consume({ fetchImpl: (url, init) => {
@@ -731,7 +758,9 @@ test('review: disguised and extensionless uploads do not reach storage or publis
       return f.fetchImpl(url, { ...init, headers, body });
     } }), /rejected/);
     assert.equal(f.row.status, 'failed');
-    assert.deepEqual(f.notices, []);
+    assert.deepEqual(f.notices, [[f.channel, { state: 'failed' }, 'failed', true, 'closed']]);
+    await f.gateway.runner.idle();
+    assert.equal(f.gateway.listeners.has(f.channel), false);
     assert.ok(![...f.objects.keys()].some(k => k.endsWith('.mp4') || k.endsWith('recording.json')));
   }
 });

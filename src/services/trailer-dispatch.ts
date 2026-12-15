@@ -12,8 +12,15 @@ const layout = z.object({
   hasAudio: z.boolean(),
 }).strict();
 
-async function decode(request: Request) {
-  const meta = layout.parse(JSON.parse(request.headers.get('x-recording') ?? ''));
+function readLayout(request: Request) {
+  try {
+    return layout.parse(JSON.parse(request.headers.get('x-recording') ?? ''));
+  } catch {
+    return undefined;
+  }
+}
+
+async function decode(request: Request, meta: z.infer<typeof layout>) {
   const length = meta.clips.reduce((sum, clip) => sum + clip.size, meta.cover.size);
   if (Number(request.headers.get('content-length')) !== length || !request.body) throw new Error('Invalid size');
   const reader = request.body.getReader();
@@ -65,6 +72,9 @@ export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBro
       const announce = async (state: 'completed' | 'failed') => {
         await events.publish(gameTrailerRecordChannel(runId), { state }).catch(() => {});
       };
+      // Reject duplicate indices before consuming the claim. Other decode errors abort the submit.
+      const meta = action === 'submit' ? readLayout(request) : undefined;
+      if (meta && new Set(meta.clips.map(clip => clip.index)).size !== meta.clips.length) return reject();
       const task = await broker.channel(delivery, attempt, action, () => announce('failed'));
       if (action === 'claim') return Response.json({ gameId: task.gameId, mode: task.mode, files: task.files }, { headers });
       if (action === 'read') {
@@ -73,7 +83,8 @@ export function createTrailerDispatch(broker: ReturnType<typeof createTrailerBro
       }
       if (action === 'submit') {
         await task.receive(async () => {
-          const output = await decode(request);
+          if (!meta) throw new Error('Invalid recording layout');
+          const output = await decode(request, meta);
           if (await active() !== 1) throw new Error('Delivery expired during upload');
           return output;
         });
