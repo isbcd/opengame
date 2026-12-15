@@ -778,3 +778,19 @@ it('forwards details.currentTitle from a 409 VERSION_CONFLICT response and respe
     expectedTitle: 'Initial V1',
   });
 });
+
+it('hands off blank creations after saving without creating projects in the old workspace', async () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/assets'), { assign }));
+  const wait = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
+  await mount(wait, first);
+  await act(async () => { expect(await workspace.create()).toBe(false); });
+  expect(assign).not.toHaveBeenCalled();
+  await act(async () => { expect(await workspace.create()).toBe(true); });
+  await act(async () => { expect(await workspace.startSession()).toBe(true); });
+  expect(assign).toHaveBeenCalledTimes(2);
+  expect(assign).toHaveBeenCalledWith('/motion?returnTo=%2Fassets');
+  expect(writes()).toHaveLength(0);
+  await act(async () => { await workspace.open('projects', second); });
+  expect(writes()[0][0]).toContain('/projects/' + second + '/open');
+});

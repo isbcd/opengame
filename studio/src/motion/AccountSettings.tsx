@@ -1,4 +1,5 @@
 import { takeBillingAccountRefresh } from './billingReturn';
+import { motionLaneEnabled } from '../utils/motionLane';
 import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
@@ -12,7 +13,7 @@ import {
   useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -393,7 +394,8 @@ const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
-    resetOdSilentSignInAfterSignIn();
+    // A cached summary or focus refresh cannot undo a lane logout.
+    if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
   }
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
@@ -716,18 +718,20 @@ subscribeRemoteAccountChange(change => {
 });
 
 /**
- * Sign out of the hosted cloud session via `/auth/logout` and clear all client-side
+ * Sign out of the hosted cloud session and clear all client-side
  * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
  */
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
+  const pending = beginLaneLogout();
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  if (!response.ok) throw new Error('Could not sign out');
+  if (!response.ok || (pending && (await response.json())?.ok !== true)) throw new Error('Could not sign out');
   suppressOneTapAfterConfirmedLogout();
   markAuthenticatedSession(false);
   markHostedAccountSignedOut();
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
+  finishLaneLogout(pending);
   // The hosted web root is the existing guest landing. Replace the private
   // page only after the session and client-side account state are retired.
   if (!isDesktopApp()) window.location.replace('/');
@@ -764,6 +768,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
       userId: value.userId ?? value.user?.email ?? 'signed-in',
       workspaceId: value.activeWorkspace?.id ?? 'default',
     });
+    if (motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     publishHostedAccount(value);
     notifyProvidersChanged();
     return value;
@@ -864,6 +869,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       updateAccount(value); setError(false);
       if (identityChanged) {
+        if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
+          resetOdSilentSignInAfterSignIn();
+        }
         hostedAccountChange++;
         invalidateCloudAccountSummary();
         invalidateCloudBillingSummary();
