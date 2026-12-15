@@ -1,3 +1,4 @@
+import { Features } from "lightningcss";
 import tailwindcss from "@tailwindcss/vite";
 import { hostedGame } from "./build/hosted.ts";
 import { gameLocalePlugin } from "./src/locales/plugin.ts";
@@ -50,7 +51,12 @@ export default defineConfig(({ mode }) => {
     root: import.meta.dirname,
     base: "./",
     publicDir: false,
-    css: { postcss: { plugins: [productCss()] }, modules: { generateScopedName: "game-[local]-[hash:base64:6]" } },
+    css: {
+      postcss: { plugins: [productCss()] },
+      modules: { generateScopedName: "game-[local]-[hash:base64:6]" },
+      // The shell owns color-scheme. Keep light-dark() native as it does.
+      lightningcss: { exclude: Features.LightDark },
+    },
     define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: gameResolve,
     plugins: [

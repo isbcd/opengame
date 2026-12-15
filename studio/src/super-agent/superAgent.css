@@ -5251,8 +5251,7 @@
   color: var(--motion-strong);
 }
 
-.om-sa-game-studio-actions:has(.om-sa-publish-trigger) .om-sa-share-trigger:not(.om-sa-publish-trigger):hover,
-.om-sa-game-studio-actions:has(.om-sa-publish-trigger) .om-sa-share-trigger:not(.om-sa-publish-trigger)[data-active] {
+.om-sa-game-studio-actions:has(.om-sa-publish-trigger) .om-sa-share-trigger:not(.om-sa-publish-trigger):is(:hover, [data-active]) {
   background: color-mix(in srgb, var(--motion-text) 14%, transparent);
   color: var(--motion-strong);
 }
@@ -8869,6 +8868,8 @@
     gap: 2px;
   }
 
+  .om-sa-game-target-trigger:has(.om-sa-game-target-icon) .om-sa-device-caret { display: none; }
+
   .om-sa-game-target-trigger {
     width: 24px;
     padding: 0;
@@ -8876,7 +8877,6 @@
   }
 
   .om-sa-game-target-trigger .om-sa-game-target-label,
-  .om-sa-game-target-trigger:has(.om-sa-game-target-icon) .om-sa-device-caret,
   .om-sa-game-studio-actions .om-sa-toolbar-divider {
     display: none;
   }
