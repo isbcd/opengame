@@ -533,6 +533,31 @@ for (const basePath of [productBasePath(manifest.name), "/custom/game", "/"]) {
   });
 }
 
+for (const [route, status] of [["editor", 200], ["play", 503]]) {
+  test(`unmount ignores a late ${status === 200 ? "empty" : "failed"} lookup on the ${route} route`, async t => {
+    const id = "catch-goose-3d";
+    const { document } = browser(t, productBasePath(manifest.name) + "/" + route + "/" + id);
+    const element = document.body.appendChild(document.createElement("div"));
+    const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
+    // Hold the body after the transport's abort check so lookup can settle after host release.
+    const body = Promise.withResolvers();
+    const card = Response.json(null, { status });
+    const read = t.mock.method(card, "json", () => body.promise);
+    const fetch = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (input, init) =>
+      String(input).endsWith(productApiPrefix(manifest.name) + "/games/" + id + "/card") ? card : fetch(input, init));
+    const { mount } = await import(entry);
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    await act(async () => handle.unmount());
+    assert.equal(read.mock.callCount(), 1);
+    body.resolve(status === 200 ? null : { error: "Unavailable" });
+    await delay(0);
+    assert.equal(element.childElementCount, 0);
+    assert.equal(host.activeSubscriptions(), 0);
+  });
+}
+
 for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%88%8F", "editor/a%20b"]) {
   test(`the mounted ${path} route keeps the shell basename and the original publication`, async (t) => {
     const basePath = "/custom/game";

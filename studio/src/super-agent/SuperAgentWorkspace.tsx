@@ -3562,8 +3562,8 @@ export function SuperAgentWorkspace({
     } else {
       const fallback = () => !pin && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === requestedGameId) : undefined;
       void gameApi.lookup(requestedGameId, pin, Boolean(pin)).then(
-        found => open(found ?? fallback()),
-        () => open(fallback()),
+        found => { if (!cancelled) open(found ?? fallback()); },
+        () => { if (!cancelled) open(fallback()); },
       );
     }
     return () => { cancelled = true; };
