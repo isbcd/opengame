@@ -1,6 +1,12 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
+  { from: "studio/src/motion/soundPresets.ts", to: "./samples.ts", exports: ["deterministicWaveform", "resampleWaveform"] },
+  { from: "studio/src/motion/brandStoryData.ts", to: "./samples.ts", exports: ["groupBrandSeries", "rankDiscoverySeries"] },
+  { from: "studio/src/motion/cinemaTemplates.ts", to: "./samples.ts", exports: ["cinemaTemplates"] },
+  { from: "studio/src/motion/exploreModelStories.ts", to: "./samples.ts", exports: ["gptImageStory", "seedanceStory"] },
+  { from: "studio/src/motion/sceneShowcase.ts", to: "./samples.ts", exports: ["sceneExamples"] },
+  { from: "studio/src/motion/skillCatalog.ts", to: "./samples.ts", exports: ["motionSkills", "skillCategories"] },
   { from: "packages/design-system/index.js", to: "./designAssets.ts", exports: ["designSystemAsset", "brand", "platformIcons", "providerIcons", "modelBrandId"] },
   { from: "shared/community-game-briefs.json", to: "./briefs.ts", exports: ["default"] },
   { from: "studio/src/motion/game/gameBundledCatalog.ts", to: "./catalog.ts", exports: ["bundledGames", "loadBundledGameHtml"] },

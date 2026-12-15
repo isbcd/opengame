@@ -1,3 +1,4 @@
+import { omitStudioSamples } from "./build/samples.ts";
 import { productBasePath } from "@opendesignai/contracts";
 import manifest from "./open-design.json" with { type: "json" };
 import tailwindcss from "@tailwindcss/vite";
@@ -22,7 +23,7 @@ export default defineConfig({
   worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   optimizeDeps: { entries: [entry] },
   plugins: [
-    tailwindcss(), gameLocalePlugin(),
+    tailwindcss(), gameLocalePlugin(), omitStudioSamples(),
     resolveHost(),
     gamePackageGraph(),
     react(),

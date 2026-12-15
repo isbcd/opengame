@@ -96,6 +96,8 @@ test("hosted chunks and styles cannot reference missing assets, other roots or u
   }
   write("lazy.js", 'export const reservedRoute = "/editor-assets";');
   await checkHosted(dir);
+  write("App.css", 'a { background: url("https://releases.open-design.ai/open-game/media/sha256/' + "0".repeat(64) + '.svg") }');
+  await assert.rejects(checkHosted(dir), /Non-relative/);
   write("App.css", 'a { background: url("/editor-assets/file.png") }');
   await assert.rejects(checkHosted(dir), /Non-relative/);
 });
