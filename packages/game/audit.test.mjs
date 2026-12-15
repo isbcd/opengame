@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { unpackGame } from "./build/check-platform.mjs";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,20 +7,38 @@ import { join } from "node:path";
 import { test } from "node:test";
 import pkg from "./package.json" with { type: "json" };
 
-test("the packed Game includes the exact distribution and its resolved source graph", t => {
+test("the Game tarball contains the exact runtime and registration with audit sources kept local", t => {
   const dir = mkdtempSync(join(tmpdir(), "game-pack-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const [archive] = JSON.parse(execFileSync("npm", ["pack", "./out/npm", "--json", "--pack-destination", dir],
-    { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }));
-  const tarball = join(dir, archive.filename);
+  const { archive, tarball, root } = unpackGame(dir);
   assert.equal(archive.integrity, "sha512-" + createHash("sha512").update(readFileSync(tarball)).digest("base64"));
-  execFileSync("tar", ["-xzf", tarball, "-C", dir]);
-  const read = file => readFileSync(join(dir, "package", file));
+  const read = file => readFileSync(join(root, file));
   const packed = JSON.parse(read("package.json"));
   assert.equal(packed.exports["./App"], "./dist/App.js");
   assert.deepEqual(packed.exports, pkg.exports);
   assert.deepEqual(packed.peerDependencies, pkg.peerDependencies);
   assert.deepEqual(read("open-design.json"), readFileSync("open-design.json"));
+  assert.deepEqual(read("product.json"), readFileSync("product.json"));
+  assert.deepEqual(read("LICENSE"), readFileSync("../../LICENSE"));
+  assert.equal(packed.license, "Apache-2.0");
+  const product = JSON.parse(read("product.json"));
+  assert.equal(product.pin.version, packed.version);
+  assert.equal(JSON.parse(read("open-design.json")).version, packed.version);
+  assert.match(packed.version, /^\d+\.\d+\.\d+-alpha\.[1-9]\d*$/);
+  assert.equal(product.delivery, "bundled");
+  assert.equal(product.aliases.od_origin, product.aliases.sourceProduct);
+  const paths = ["package.json", "open-design.json", "product.json", "LICENSE"];
+  for (const file of readdirSync("dist", { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    const name = join(file.parentPath, file.name).replaceAll("\\", "/");
+    paths.push(name);
+    assert.deepEqual(read(name), readFileSync(name), name);
+  }
+  assert.deepEqual(archive.files.map(file => file.path).sort(), paths.sort());
+});
+
+test("the local audit records the original workspace and resolved imports", () => {
+  const read = file => readFileSync(join("out/npm", file));
   const { sources, media, graph, dependencies, chunks } = JSON.parse(read("sources.json"));
   const entry = "packages/game/src/App.tsx";
   const workspace = "packages/game/src/GameWorkspace.tsx";
@@ -43,12 +61,4 @@ test("the packed Game includes the exact distribution and its resolved source gr
     assert.equal(createHash("sha256").update(bytes).digest("hex"), hash, name);
     if (!name.startsWith("virtual/")) assert.deepEqual(bytes, readFileSync(join("../..", name)), name);
   }
-  const paths = ["package.json", "open-design.json", "sources.json", ...Object.keys(sources).map(name => "src/" + name)];
-  for (const file of readdirSync("dist", { recursive: true, withFileTypes: true })) {
-    if (!file.isFile()) continue;
-    const name = join(file.parentPath, file.name).replaceAll("\\", "/");
-    paths.push(name);
-    assert.deepEqual(read(name), readFileSync(name), name);
-  }
-  assert.deepEqual(archive.files.map(file => file.path).sort(), paths.sort());
 });

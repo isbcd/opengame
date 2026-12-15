@@ -84,11 +84,15 @@ export function auditPackage(hosted: boolean, assets: Set<string>): Plugin {
       const json = (file: string, value: unknown) => writeFileSync(resolve(root, file), JSON.stringify(value, null, 2) + "\n");
       json("sources.json", { sources, media, dependencies, locks, graph, chunks });
       json("package.json", {
-        name: pkg.name, version: pkg.version, private: pkg.private, type: pkg.type,
+        name: pkg.name, version: pkg.version, private: pkg.private, type: pkg.type, license: pkg.license,
         exports: pkg.exports, peerDependencies: pkg.peerDependencies,
-        files: ["dist", "open-design.json", "src", "sources.json"],
+        files: pkg.files,
       });
       writeFileSync(resolve(root, "open-design.json"), readFileSync(resolve(game, "open-design.json")));
+      if (!hosted) {
+        writeFileSync(resolve(root, "product.json"), readFileSync(resolve(game, "product.json")));
+        writeFileSync(resolve(root, "LICENSE"), readFileSync(resolve(repo, "LICENSE")));
+      }
     },
   };
 }

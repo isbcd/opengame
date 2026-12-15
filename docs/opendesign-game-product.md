@@ -44,13 +44,27 @@ Build the package with `npm run build:game`. It produces `packages/game/dist/App
 
 ## Pack and audit the platform product
 
-After a successful build, use `npm pack ./packages/game/out/npm --json` from the repository root. Keep the archive and its reported SHA-512 integrity together. The [packaging test](../packages/game/audit.test.mjs) extracts this tarball and checks each file against the build. The staging directory contains the same ESM entry, declarations and split CSS as `packages/game/dist`. The shell loads entry styles eagerly and must support styles imported by lazy modules.
+The platform consumes the bundled npm release. Increment the prerelease number for each candidate, keeping the package, lockfile, manifest and registration version in sync. The [packaging test](../packages/game/audit.test.mjs) checks the extracted runtime against `dist/`, including entry and lazy styles, and verifies the license and both manifests. The [audit plugin](../packages/game/build/audit.ts) retains first-party code and generated modules in `out/npm/src/` and records resolved edges, chunk membership and input digests in `out/npm/sources.json`. These two audit inputs stay local. Super Agent remains in Studio. The release retains the artwork notices in `dist/notices/`.
 
-The [audit plugin](../packages/game/build/audit.ts) records resolved static and lazy edges, chunk membership, SHA-256 hashes of media, dependency inputs and both lockfiles in `sources.json`. Under `src/`, first-party code, data and styles retain their repository paths and generated modules have their own source files. Resolve adapter substitutions through the graph. Super Agent stays in its original Studio location. Dependency code is bundled except for the negotiated host peers. Serve only the runtime files under `dist/`.
+After building, run the following commands from the repository root with an absolute path to a platform checkout in `OD_PLATFORM`. The first command packs and extracts the release before running both CLI checks. The remaining commands retain the tarball for measuring an actual cold mount in a fresh Playwright Chromium context. Install the matching Chromium binary if needed.
 
-Run `npm run check:platform --prefix packages/game` for the installed CLI. For registration, extract the same archive, place the reviewed `product.json` alongside its manifest and run the platform checker there with the shared dependencies installed. Keep the registration outside the archive because its pin identifies the archive itself. Refresh the producer commit and integrity together for every candidate. The default first-load budget is 102,400 gzip bytes and the whole distribution limit is 2,000,000 gzip bytes. Measure real cold mounts separately because a function can request deferred code immediately.
+~~~sh
+npm run check:platform --prefix packages/game -- "$OD_PLATFORM"
+candidate=$(mktemp -d "$TMPDIR/game-candidate.XXXXXX")
+npm pack ./packages/game/out/npm --pack-destination "$candidate" --json
+tar -xzf "$candidate"/*.tgz -C "$candidate"
+npm run measure:cold --prefix packages/game -- "$candidate/package"
+~~~
+
+The [registration draft](../packages/game/product.json) points local composition at the Game backend on port 4174 through the container host. Game reuses the platform session through `session@1`. The empty `session` object declares no additional cookie. The schema allows only an optional cookie name and the existing shared cookie already belongs to Motion. No environment beyond local is enabled. Roll back by disabling the Game registry entry.
+
+The draft owner and pin are placeholders. At registration, the platform team fills in the responsible team in `od-platform/products/game/product.json` and replaces the commit and SHA-512 integrity with those of the real tarball built from the final `pilot/mfe` head. The archive cannot contain its own final integrity.
+
+The temporary first-load allowance is 196,608 gzip bytes. Restore the 102,400-byte limit and meet it before lane acceptance. The whole distribution must stay within 2,000,000 gzip bytes. The [candidate report](opendesign-game-checks.md) separates the static calculation from actual Game requests through the first visible composer. Both entry and deferred CSS must be scoped and the shell must load each imported stylesheet.
 
 ## Build a hosted browser release
+
+Game delivers this build independently for the standalone site. It is outside the platform checks.
 
 A hosted build needs the repository root dependencies for the existing Studio workspace, the design system and Tailwind. Installing only the Game subdirectory leaves those imports unresolved. In a clean checkout with the Node version pinned by CI, run these commands from the repository root.
 

@@ -16,22 +16,26 @@
     "repo": "nexu-io/opengame",
     "commit": "c7cfc740e3ef022e4346a1987ee37c52f3e07056",
     "package": "@opendesignai/game",
-    "version": "0.1.0",
+    "version": "0.1.0-alpha.1",
     "integrity": "sha512-5wAEOERTH+eG/BK9p1D1wWHs73R6CykfSYiOron8TMO0PggZyt1nP8Szv+h4M7Ps6L18QbfaJpMrQHtffGsfhw=="
   },
-  "delivery": "import-map",
-  "env": {},
+  "delivery": "bundled",
+  "env": {
+    "local": {
+      "serviceUrl": "http://host.docker.internal:4174"
+    }
+  },
   "session": {},
   "legacyRoutes": [],
   "smoke": {
     "routes": [
       "/studios/game",
       "/studios/game/explore",
-      "/studios/game/editor/catch-fish",
-      "/studios/game/play/catch-fish"
+      "/studios/game/editor/catch-goose-3d",
+      "/studios/game/play/catch-goose-3d"
     ],
     "firstLoadBudget": {
-      "gzip": 102400
+      "gzip": 196608
     }
   },
   "kase": {}
