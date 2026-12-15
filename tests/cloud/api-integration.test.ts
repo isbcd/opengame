@@ -887,15 +887,19 @@ function createApiFixture(overrides: {
   };
 }
 
-it('returns 413 JSON for oversized user feedback through the Cloud error handler', async () => {
-  const { app } = createApiFixture();
+it('returns an uncacheable 413 for oversized user feedback without an unhandled API error', async () => {
+  const lines: string[] = [];
+  const logger = createLogger({ sink: (_, line) => lines.push(line) });
+  const { app } = createApiFixture({ deps: { logger } });
   const response = await app.request('/motion-api/user-feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: 'x'.repeat(16 * 1024) }),
   });
   assert.equal(response.status, 413);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await response.json(), { code: 'PAYLOAD_TOO_LARGE' });
+  assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
 describe('Cloud read ownership', () => {

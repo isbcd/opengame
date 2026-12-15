@@ -72,7 +72,7 @@ export function createUserFeedbackRoutes(deps: {
   };
   app.post('/', bodyLimit({
     maxSize: 16 * 1024,
-    onError: c => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413),
+    onError: c => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413, { 'Cache-Control': 'no-store' }),
   }), optionalAuth, async (c) => {
     if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
       return c.json({ code: 'UNSUPPORTED_MEDIA_TYPE' }, 415);
