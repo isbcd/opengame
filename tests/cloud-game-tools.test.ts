@@ -1879,10 +1879,18 @@ describe('cloud game tools', () => {
       assert.equal(readDesign.studio, 'design');
       assert.equal(readDesign.projectId, design.id);
       assert.equal(readDesign.title, 'Slide Deck');
-      await assert.rejects(
-        tools.getDesign(isolatedClaims(), 'unmounted-design'),
-        (error: Error & { status?: number }) => error.status === 403,
-      );
+      const otherChat = claims({ chatId: randomUUID() });
+      for (const [actor, id] of [
+        [isolatedClaims(), 'unmounted-design'],
+        [isolatedClaims(), game.id],
+        [otherChat, design.id],
+      ] as const) {
+        await assert.rejects(tools.getDesign(actor, id), { status: 403, code: 'project_not_mounted' });
+      }
+      await projects.forOwner(OWNER).add(otherChat.chatId, { studio: 'design', projectId: design.id, shelfProjectId: designShelfId, access: 'ro' });
+      const reference = await tools.getDesign(otherChat, design.id);
+      assert.equal(reference.access, 'ro');
+      assert.deepEqual(reference.mount, { path: `/workspace/refs/${design.id}/`, writable: false });
     } finally {
       setLibraryAccess(store.directory, undefined);
     }

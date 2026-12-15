@@ -23,7 +23,7 @@ import {
 import {
   handlePilotAssetRead,
   handlePilotAssetWrite,
-  handlePilotGameProjectReadExtra,
+  handlePilotProjectReadExtra,
   handlePilotPresent,
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
@@ -683,11 +683,11 @@ export class McpToolDispatcher {
 
         if (
           name === 'opendesign_project_read'
-          && argsObj.studio === 'game'
-          && (argsObj.action === 'list' || argsObj.action === 'versions')
+          && (argsObj.studio === 'design'
+            || (argsObj.studio === 'game' && (argsObj.action === 'list' || argsObj.action === 'versions')))
         ) {
           accepted = true;
-          const { result: rawResult, workId } = await handlePilotGameProjectReadExtra(
+          const { result: rawResult, workId } = await handlePilotProjectReadExtra(
             ctx,
             this.ports,
             argsObj,
