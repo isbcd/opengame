@@ -21,7 +21,7 @@ export const isCloudWebMode = () => getGameHost().account.diskless();
 // The legacy hosted-web branch navigates an anchor directly. Select the routed branch
 // for shell-owned checkout and sign-in, independently of diskless storage mode.
 export const useCloudWebMode = () => false;
-export const hasEntitlementModalListeners = () => gameAccount().read().state !== 'unavailable';
+export const hasEntitlementModalListeners = () => getGameHost().billingAvailable && gameAccount().read().state !== 'unavailable';
 
 export function openEntitlementModal(request: EntitlementModalRequest) {
   const account = gameAccount();

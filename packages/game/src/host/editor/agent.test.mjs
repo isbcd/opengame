@@ -163,6 +163,10 @@ test("lazy editor imports use the mounted views and ignore late shell failures",
   await act(async () => document.querySelector("button").click());
   assert.deepEqual(openProject.mock.calls[0].arguments, ["design", "p"]);
   assert.equal(onNotify.mock.callCount(), 1);
+  openProject.mock.mockImplementationOnce(async () => {});
+  await act(async () => document.querySelector("button").click());
+  assert.deepEqual(openProject.mock.calls[1].arguments, ["design", "p"]);
+  assert.equal(onNotify.mock.callCount(), 1);
   await act(async () => {
     document.querySelector("button").click();
     controller.abort();

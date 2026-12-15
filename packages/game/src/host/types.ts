@@ -8,6 +8,7 @@ export type Service = "game" | "agent" | "media" | "catalog" | "publish";
 export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends readonly LanguageOption[] = readonly LanguageOption[]> {
   session: ShellSdk["session"];
   billing: ShellSdk["billing"];
+  billingAvailable: boolean;
   chrome: ShellSdk["chrome"];
   projects?: ShellSdk["projects"];
   config: { previewOrigin?: string; market(): "cn" | "global" | undefined; subscribe(listener: () => void): Off };

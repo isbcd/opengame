@@ -2,6 +2,7 @@ import { StudioPortalProvider } from "../../../studio/src/components/ui/PortalCo
 import { isBasePath, type MountContext, type MountHandle } from "@opendesignai/contracts";
 import { connectShell } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, useLocation } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -16,7 +17,6 @@ import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage } from "./host/router/routes";
-import { flushSync } from "react-dom";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
 import "./game.css";
 
@@ -53,7 +53,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       try { await workspace?.flushWorkspace(host); } catch (error) { failures.push(error); }
     }
     attempt(() => renderer?.unmount());
-    await project?.dispose();
+    try { await project?.dispose(); } catch (error) { failures.push(error); }
     attempt(() => router?.dispose());
     attempt(() => workspace?.clearWorkspace());
     if (host) {
@@ -99,7 +99,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       },
     });
     const storage = await createGameStorage(sdk, account, signal, doc.defaultView ?? undefined);
-    const tracking = createGameTracking(ctx, signal);
+    const tracking = sdk.available("tracking@1") ? createGameTracking(ctx, signal) : { flush: async () => "disabled" as const };
     const api = createGameApi({ sdk, signal, account, origin: doc.location.origin });
     const route = createGameRoute({
       root, basePath, chrome, signal,
@@ -110,6 +110,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     });
     host = {
       session, billing, chrome, models, root, portalRoot, basePath,
+      billingAvailable: sdk.available("billing@1"),
       projects: sdk.available("projects@1") ? projects : undefined,
       config: createRuntimeConfig(api, account, signal),
       signal, account, storage, tracking, route, api, i18n: gameI18n, dispose: unmount,

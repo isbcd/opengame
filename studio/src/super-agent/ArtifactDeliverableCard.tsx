@@ -1,3 +1,4 @@
+import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
 import { Button } from 'open-design-ui/button';
@@ -331,6 +332,7 @@ export function appendDownloadParam(rawUrl: string): string {
 }
 
 export async function triggerFetchDownload(url: string, fallbackFilename: string): Promise<string> {
+  const root = gamePortalRoot();
   const res = await gameFetch(url);
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
@@ -349,14 +351,9 @@ export async function triggerFetchDownload(url: string, fallbackFilename: string
   const filename = utf8Match?.[1]
     ? decodeURIComponent(utf8Match[1])
     : plainMatch?.[1] || fallbackFilename;
+  if (!root.isConnected) throw new DOMException('Download cancelled', 'AbortError');
   const href = URL.createObjectURL(blob);
-  const root = gamePortalRoot();
-  const link = root.ownerDocument.createElement('a');
-  link.href = href;
-  link.download = filename;
-  root.appendChild(link);
-  link.click();
-  link.remove();
+  downloadGameFile(href, filename, root);
   setTimeout(() => URL.revokeObjectURL(href), 1500);
   return filename;
 }

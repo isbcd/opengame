@@ -1,5 +1,5 @@
 import type { ModelCatalog } from '@opendesignai/contracts';
-import type { AgentRuntimeDirectory } from '../../../../../shared/agent-runtimes.ts';
+import { PILOT_RUNTIME_ID, PILOT_AGENT_ID, type AgentRuntimeDirectory } from '../../../../../shared/agent-runtimes.ts';
 import type { Model } from '../../../../../shared/gateway.ts';
 import type { GameHost } from '../types.ts';
 
@@ -9,7 +9,7 @@ export async function shellCatalog(models: GameHost['models'], refresh: boolean)
     const result = await models.listModels({ refresh });
     if (result.ok && result.data.status !== 'unavailable') return result.data;
   } catch {
-    // The Game service also supports deployments without a shared catalog.
+    // fail-open: The Game service also supports deployments without a shared catalog.
   }
 }
 
@@ -20,9 +20,9 @@ export function applyPilotModels(directory: AgentRuntimeDirectory, catalog?: Mod
   const text = new Map(catalog.models.filter(item => item.kind === 'text')
     .map(item => [item.provider + '/' + item.modelId, item]));
   for (const runtime of directory.runtimes) {
-    if (runtime.id !== 'service:pilot') continue;
+    if (runtime.id !== PILOT_RUNTIME_ID) continue;
     for (const agent of runtime.agents) {
-      if (agent.id !== 'pilot') continue;
+      if (agent.id !== PILOT_AGENT_ID) continue;
       agent.models = agent.models.flatMap(model => {
         const info = text.get(model.id);
         if (!info) return [model];

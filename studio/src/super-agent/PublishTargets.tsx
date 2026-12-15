@@ -1,4 +1,4 @@
-import { usePublishMarket } from '../gameHostBoundary/editor';
+import { usePublishMarket } from './gamePublish/usePublishMarket';
 import { brand, designSystemAsset, platformIcons } from '../../../packages/design-system/index.js';
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';

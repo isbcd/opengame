@@ -29,7 +29,7 @@ export function createRuntimeConfig(api: GameHost['api'], account: GameHost['acc
       if (data?.publishMarket === 'cn' || data?.publishMarket === 'global') market = data.publishMarket;
       listeners.forEach(listener => listener());
     } catch {
-      // The locale remains usable and no isolated origin is authorized.
+      // fail-open: The locale remains usable and no isolated origin is authorized.
     }
   }
   const off = account.subscribe(refresh);

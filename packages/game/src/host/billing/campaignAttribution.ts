@@ -67,5 +67,5 @@ export function useBlackFridayActive() {
     const timer = setInterval(() => setActive(campaignActive()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return active;
+  return active && getGameHost().billingAvailable;
 }

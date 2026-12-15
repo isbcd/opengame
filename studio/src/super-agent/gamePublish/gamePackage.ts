@@ -1,4 +1,4 @@
-import { gamePortalRoot } from '../../gameHostBoundary/chrome';
+import { downloadGameFile } from '../gameDownload';
 /**
  * Builds real packages in the browser from the game's own files:
  *  - prefers `/motion-api/games/:id/export` for platform zips so workspace library assets
@@ -3033,13 +3033,7 @@ export function gameSlug(title: string, gameId: string): string {
 /** Saves the package with the browser's download. */
 export function downloadPackage(result: Pick<GamePackageResult, 'blob' | 'fileName'>) {
   const url = URL.createObjectURL(result.blob);
-  const root = gamePortalRoot();
-  const anchor = root.ownerDocument.createElement('a');
-  anchor.href = url;
-  anchor.download = result.fileName;
-  root.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  downloadGameFile(url, result.fileName);
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 

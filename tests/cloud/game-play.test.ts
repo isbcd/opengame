@@ -635,7 +635,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
 
   it('returns only market and trusted preview configuration for a mounted game', async () => {
     const play = new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN });
-    const router = createGamesRouter({ play, previewOrigin: PREVIEW_ORIGIN });
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN, previewOrigin: PREVIEW_ORIGIN }) });
     const res = await router.request('/runtime-config?previewOrigin=https://other.example', { headers: { 'cf-ipcountry': 'CN' } });
     assert.equal(res.headers.get('cache-control'), 'private, no-store');
     assert.deepEqual(await res.json(), { publishMarket: 'cn', previewOrigin: PREVIEW_ORIGIN });

@@ -2,7 +2,8 @@ import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
-import { currentGameUrl, gameArtifactPath, gamePortalRoot, replaceGameUrl } from '../gameHostBoundary/chrome';
+import { downloadGameFile } from './gameDownload';
+import { currentGameUrl, gameArtifactPath, replaceGameUrl } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -2804,10 +2805,8 @@ export function SuperAgentWorkspace({
     return current.id.startsWith('game:') ? current.id.slice('game:'.length).split('@')[0] : null;
   }, [viewerOpen, activeTabId, viewerArtifacts]);
 
-  useEffect(() => {
-    onActiveGameChange?.(active ? playingGameId : null);
-    return () => onActiveGameChange?.(null);
-  }, [active, playingGameId, onActiveGameChange]);
+  useEffect(() => { onActiveGameChange?.(active ? playingGameId : null); }, [active, playingGameId, onActiveGameChange]);
+  useEffect(() => () => onActiveGameChange?.(null), [onActiveGameChange]);
 
   const openedGame = cloud && !cloudGuest && isGameStudioRoute && !chatId && playingGameId
     && playingGameId === requestedGameId && localPreviewArtifactIds.has(activeTabId)
@@ -3899,15 +3898,7 @@ export function SuperAgentWorkspace({
       showToast(t('Start a conversation first to export its session log.'), 'info', 'feedback');
       return;
     }
-    const url = superAgentSessionExportUrl(activeChat.id);
-    const root = gamePortalRoot();
-    const link = root.ownerDocument.createElement('a');
-    link.href = url;
-    link.download = `openmotion-session-${activeChat.id.slice(0, 12)}.zip`;
-    link.rel = 'noopener';
-    root.appendChild(link);
-    link.click();
-    link.remove();
+    downloadGameFile(superAgentSessionExportUrl(activeChat.id), `openmotion-session-${activeChat.id.slice(0, 12)}.zip`);
     showToast(t('Downloading session log ZIP…'), 'info', 'feedback');
   }, [activeChat, showToast, t]);
 

@@ -5832,7 +5832,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
 
   const gamesRouter = createGamesRouter({
-    previewOrigin: isolatedPreviewOrigin(config)?.origin,
     community: new GameCommunityService(db),
     interactions: gameInteractions,
     play: gamePlay,

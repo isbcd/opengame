@@ -54,7 +54,7 @@ import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, SlidersHorizontal } from '../icons/RemixIcons';
 import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
@@ -80,9 +80,7 @@ import {
 } from '../motion/game/gameCatalog';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import {
-  clampVolume,
-  readGameAudioPref,
-  writeGameAudioPref,
+  clampVolume, readGameAudioPref, writeGameAudioPref,
   type GameAudioPref,
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
@@ -121,7 +119,6 @@ import { buildGamePublishOpenInput, isTrialGameArtifact, resolveGameCloudTarget,
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { GameTuningDrawer } from './GameTuningDrawer';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
-import { SlidersHorizontal } from '../icons/RemixIcons';
 import { GamePreviewAudioControl } from './GamePreviewAudioControl';
 import { readyShelfRevision, useGamePreviewDelivery } from './useGamePreviewDelivery';
 import { GameStudioTopbar, type GameStudioTabId } from './GameStudioTopbar';
@@ -3985,8 +3982,8 @@ export function ArtifactBrowserPane({
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
   const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
-  const canCloudShare = !linkOnly && !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
+  const canCloudShare = !showNewTab && (
+    (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
     || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
@@ -4930,7 +4927,7 @@ export function ArtifactBrowserPane({
     </div>
   );
 
-  const motionToolsNode = embeddedEditors && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
+  const motionToolsNode = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
       {!compactMotionTools && <Tooltip label={t('Capture frame')}>
         <IconButton

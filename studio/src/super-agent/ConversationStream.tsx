@@ -1,3 +1,4 @@
+import { gameOptionsDifferFrom } from './gameRemixOptions';
 import { prepareCommunityRemix } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { gameFetch } from '../gameHostBoundary/api';
@@ -358,18 +359,6 @@ export type AgentSelection = {
 };
 
 /** True when composer game parameters differ from a game's own genre, style, setting or layout. */
-function gameOptionsDifferFrom(
-  options: { gameGenre?: GameCard['genre'] | null; gameStyle?: GameCard['style'] | null; gameSetting?: GameCard['setting'] | null; gameOrientation?: GameCard['orientation'] | null },
-  game: GameCard,
-): boolean {
-  return Boolean(
-    (options.gameGenre && options.gameGenre !== game.genre)
-    || (options.gameStyle && options.gameStyle !== game.style)
-    || (options.gameSetting && options.gameSetting !== game.setting)
-    || (options.gameOrientation && options.gameOrientation !== (game.orientation ?? 'landscape')),
-  );
-}
-
 /**
  * True when the selected Agent runtime/engine is ready enough to pre-scaffold a workspace project
  * before starting Turn 1. When an engine is offline, uninstalled, or known signed-out, skip

@@ -1,16 +1,17 @@
 import { useSyncExternalStore } from 'react';
+import { loadCommunityBriefs } from '../chrome/briefs.ts';
 import { getGameHost } from '../binding.ts';
 
 export const embeddedEditors = false;
-export function usePublishMarket(locale: string) {
+export function usePublishMarket() {
   const { config } = getGameHost();
-  const market = useSyncExternalStore(config.subscribe, config.market);
-  return locale === 'zh-CN' ? 'cn' : market ?? 'global';
+  return useSyncExternalStore(config.subscribe, config.market) ?? 'global';
 }
 
 export async function prepareCommunityRemix() {
   const host = getGameHost();
-  const { loadCommunityBriefs } = await import('../chrome/briefs.ts');
-  host.signal.throwIfAborted();
+  const generation = host.storage.generation();
   await loadCommunityBriefs(host);
+  host.signal.throwIfAborted();
+  if (host.storage.generation() !== generation) throw new DOMException('Account changed', 'AbortError');
 }

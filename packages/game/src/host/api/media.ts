@@ -42,16 +42,16 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
       }
     };
     void read(changed || attempt > 0);
-    const document = root.ownerDocument;
+    const doc = root.ownerDocument;
     const off = models?.on('catalogChanged', retry);
-    const resume = () => { if (!document.hidden && current()) void read(false); };
-    document.defaultView?.addEventListener('focus', resume);
-    document.addEventListener('visibilitychange', resume);
+    const resume = () => { if (!doc.hidden && current()) void read(false); };
+    doc.defaultView?.addEventListener('focus', resume);
+    doc.addEventListener('visibilitychange', resume);
     return () => {
       controller.abort();
       off?.();
-      document.defaultView?.removeEventListener('focus', resume);
-      document.removeEventListener('visibilitychange', resume);
+      doc.defaultView?.removeEventListener('focus', resume);
+      doc.removeEventListener('visibilitychange', resume);
     };
   }, [active, owner, account, attempt, resolveAccountPlan, root, models, retry]);
   return { catalog: active && state.owner === owner ? state.catalog : undefined, failed: state.failed, retry };

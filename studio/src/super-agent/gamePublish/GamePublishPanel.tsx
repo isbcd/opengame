@@ -1,4 +1,4 @@
-import { usePublishMarket } from '../../gameHostBoundary/editor';
+import { usePublishMarket } from './usePublishMarket';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { getGameFetch } from '../../gameHostBoundary/api';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
