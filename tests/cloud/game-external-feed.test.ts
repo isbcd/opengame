@@ -221,6 +221,15 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       const feed = await res.json();
       assert.equal(feed.authenticated, false);
       assert.deepEqual(feed.items.map((entry: { id: string }) => entry.id), state.ids);
+      const paged = await app.request(prefix + '/games/community-feed?limit=1&locale=ja');
+      assert.equal(paged.status, 200);
+      assert.match(paged.headers.get('cache-control') ?? '', /no-store/);
+      const page = await paged.json();
+      assert.equal(page.authenticated, false);
+      assert.equal(page.translations.locale, 'ja');
+      assert.deepEqual(page.items, feed.items);
+      const denied = await app.request(prefix + '/games/community-feed?limit=1', { headers: { authorization: 'Bearer invalid-token' } });
+      assert.equal(denied.status, 401);
       const result = await query({});
       assert.equal(result.status, 200);
       const mcp = await result.json();

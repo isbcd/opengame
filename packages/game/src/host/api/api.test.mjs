@@ -52,6 +52,24 @@ test('pagehide stops silent work only for the live owner and reattaches after re
   assert.equal(stops, 2);
 });
 
+test('locale JSON uses the product gateway when mounted and the backend path when hosted', async () => {
+  const path = '/games/locales/' + 'a'.repeat(64) + '.json';
+  const origin = 'https://game.invalid';
+  for (const standalone of [false, true]) {
+    const signal = new AbortController().signal;
+    const account = { subscribe: () => () => {} };
+    const sdk = { async fetch(url, init) {
+      assert.equal(String(url), origin + (standalone ? '/cloud-api' : base) + path);
+      assert.equal(init.mode, 'same-origin');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      return new Response('{}');
+    } };
+    const api = createGameApi({ sdk, signal, account, origin, standalone });
+    await api.request('/cloud-api' + path, { credentials: 'omit', redirect: 'error' });
+  }
+});
+
 test('routes registered groups once and rejects account, project and unregistered APIs', async t => {
   const requests = [];
   const { api } = mount(t, async url => {
@@ -99,12 +117,12 @@ test('retains request payloads, caller cancellation, HTTP failures and the mount
     return new Response('conflict', { status: 409 });
   });
   const captured = getGameFetch();
-  const file = new Blob(['abc']);
-  const response = await gameFetch('/cloud-api/super-agent/uploads', {
-    method: 'POST', keepalive: true, headers: { 'X-File-Name': 'a' }, body: file,
+  const body = JSON.stringify({});
+  const response = await gameFetch('/cloud-api/super-agent/chats/one/stop', {
+    method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body,
   });
   assert.equal(response.status, 409);
-  assert.equal(calls[0].init.body, file);
+  assert.equal(calls[0].init.body, body);
   assert.equal(calls[0].init.keepalive, true);
   assert.equal(calls[0].init.mode, 'same-origin');
   const caller = new AbortController();

@@ -10,6 +10,7 @@ import { createGameInteractionRoutes } from './interactions.ts';
 import { createGamePlayRoutes, type GamePlayRoutesLogger } from './play.ts';
 import { createGameSearchRoutes } from './search.ts';
 
+import type { GameExportStorage } from '../../services/game-export-download.ts';
 import { gameFileRoutes, gameRequestContext } from './publication.ts';
 import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
@@ -20,6 +21,7 @@ import type { GameCommunityService } from '../../services/game-community.ts';
 export interface GamesRouterDeps {
   readonly community?: GameCommunityService;
   readonly publication?: GameWebPublishService;
+  readonly exportStorage?: GameExportStorage;
   readonly play: GamePlayService;
   readonly interactions?: GameInteractionService;
   readonly search?: GameSearchService;
@@ -65,7 +67,7 @@ export function createGamesRouter(deps: GamesRouterDeps): Hono<AuthEnv> {
   router.use('*', gameRequestContext);
   router.route('/', createGameExternalRoutes());
   if (deps.community) router.route('/', createCommunityRoutes(deps.community, deps.requireAuth ?? FAIL_CLOSED_AUTH, deps.optionalAuth));
-  if (deps.publication) router.route('/', gameFileRoutes(deps.publication, deps.requireAuth, { cloudTracking: deps.cloudTracking }));
+  if (deps.publication) router.route('/', gameFileRoutes(deps.publication, deps.requireAuth, deps));
   if (deps.search) {
     router.route(
       '/',

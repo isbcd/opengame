@@ -115,33 +115,31 @@ test("the development shell serves only recognized local draft preview paths", a
   assert.notEqual(nested.type, "video/mp4");
 });
 
-test("a failed catalog load can retry before the synchronous community consumer is evaluated", async (t) => {
+test("the workspace can evaluate before brief demand and a failed read can retry", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "game-briefs-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, [
-    'export { loadGameWorkspace } from "' + resolve("src/host/chrome/briefs.ts") + '";',
+    'export { prepareCommunityBriefs } from "' + resolve("src/host/chrome/briefs.ts") + '";',
     'export const load = () => import("' + resolve("../../shared/community-games.ts") + '");',
   ].join("\n"));
   await build({ logLevel: "silent", build: { outDir: join(dir, "dist"), lib: { entry, formats: ["es"] } } });
-  const { loadGameWorkspace, load } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
+  const { prepareCommunityBriefs, load } = await import(pathToFileURL(join(dir, "dist/App.js")).href);
   const signal = new AbortController().signal;
-  const evaluate = t.mock.fn(load);
+  const { COMMUNITY_GAME_BRIEFS, hasCommunityShowcaseBrief } = await load();
+  assert.deepEqual(Object.keys(COMMUNITY_GAME_BRIEFS), []);
   const unavailable = { request: async () => new Response(null, { status: 503 }) };
-  await assert.rejects(loadGameWorkspace({ api: unavailable, signal }, evaluate), /Failed to load templates/);
-  assert.equal(evaluate.mock.callCount(), 0);
+  await assert.rejects(prepareCommunityBriefs({ api: unavailable, signal }), /Failed to load templates/);
   const invalid = { request: async () => Response.json([]) };
-  await assert.rejects(loadGameWorkspace({ api: invalid, signal }, evaluate), /Invalid community template catalog/);
-  assert.equal(evaluate.mock.callCount(), 0);
+  await assert.rejects(prepareCommunityBriefs({ api: invalid, signal }), /Invalid community template catalog/);
   const api = { request: t.mock.fn(async (url) => new Response(readFileSync(url))) };
-  const { COMMUNITY_GAME_BRIEFS, hasCommunityShowcaseBrief } = await loadGameWorkspace({ api, signal }, evaluate);
+  await Promise.all([prepareCommunityBriefs({ api, signal }), prepareCommunityBriefs({ api, signal })]);
   const original = JSON.parse(readFileSync(resolve("../../shared/community-game-briefs.json"), "utf8"));
   const id = Object.keys(original)[0];
   assert.equal(hasCommunityShowcaseBrief("community-" + id), true);
   assert.deepEqual(COMMUNITY_GAME_BRIEFS[id], original[id]);
-  await assert.rejects(loadGameWorkspace({ api, signal: AbortSignal.abort() }, evaluate), { name: "AbortError" });
-  assert.equal(evaluate.mock.callCount(), 1);
-  await loadGameWorkspace({ api, signal }, evaluate);
+  await assert.rejects(prepareCommunityBriefs({ api, signal: AbortSignal.abort() }), { name: "AbortError" });
+  await prepareCommunityBriefs({ api, signal });
   assert.equal(api.request.mock.callCount(), 1);
 });
 

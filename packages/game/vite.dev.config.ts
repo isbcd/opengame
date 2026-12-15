@@ -1,5 +1,5 @@
 import { omitStudioSamples } from "./build/samples.ts";
-import { productBasePath } from "@opendesignai/contracts";
+import { productApiPrefix, productBasePath } from "@opendesignai/contracts";
 import manifest from "./open-design.json" with { type: "json" };
 import tailwindcss from "@tailwindcss/vite";
 import { gameLocalePlugin } from "./src/locales/plugin.ts";
@@ -23,7 +23,7 @@ export default defineConfig({
   worker: { plugins: () => [resolveHost(), gamePackageGraph()] },
   optimizeDeps: { entries: [entry] },
   plugins: [
-    tailwindcss(), gameLocalePlugin(), omitStudioSamples(),
+    tailwindcss(), gameLocalePlugin(undefined, productApiPrefix(manifest.name)), omitStudioSamples(),
     resolveHost(),
     gamePackageGraph(),
     react(),

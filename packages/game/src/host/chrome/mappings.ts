@@ -7,6 +7,8 @@ export default [
   { from: "studio/src/motion/exploreModelStories.ts", to: "./samples.ts", exports: ["gptImageStory", "seedanceStory"] },
   { from: "studio/src/motion/sceneShowcase.ts", to: "./samples.ts", exports: ["sceneExamples"] },
   { from: "studio/src/motion/skillCatalog.ts", to: "./samples.ts", exports: ["motionSkills", "skillCategories"] },
+  { from: "studio/src/motion/game/gameCommunitySource.ts", to: "./community.ts", exports: ["feedData", "pagedCommunity", "loaderFor"] },
+  { from: "studio/src/gameHostBoundary/briefs.ts", to: "./briefs.ts", exports: ["prepareCommunityBriefs"] },
   { from: "packages/design-system/index.js", to: "./designAssets.ts", exports: ["designSystemAsset", "brand", "platformIcons", "providerIcons", "modelBrandId"] },
   { from: "shared/community-game-briefs.json", to: "./briefs.ts", exports: ["default"] },
   { from: "studio/src/motion/game/gameBundledCatalog.ts", to: "./catalog.ts", exports: ["bundledGames", "loadBundledGameHtml"] },
