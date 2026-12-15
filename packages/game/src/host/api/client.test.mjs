@@ -8,6 +8,7 @@ import { productApiPrefix } from '@opendesignai/contracts';
 import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
 import { webPublishRoutes } from '../../../../../shared/web-publish.ts';
 import { resolveHost } from '../../../build/resolve-host.ts';
+import { createRuntimeConfig } from './config.ts';
 import { mount } from '../account/fixture.mjs';
 
 test('mounted clients route account operations to the host and isolate late tuning commits', async t => {
@@ -53,6 +54,44 @@ test('mounted clients route account operations to the host and isolate late tuni
     detachAccount();
     accountMount.abort();
   }
+  await t.test('signed previews wait for the mounted account configuration without blocking other reads', async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let change;
+    const account = { subscribe(fn) { change = fn; return () => {}; } };
+    const configs = [];
+    const api = {
+      url: (_, path) => path,
+      async request(url) {
+        if (url === '/games/runtime-config') {
+          const task = Promise.withResolvers();
+          configs.push(task);
+          return task.promise;
+        }
+        return Response.json({ url: 'https://preview.example/games/demo/play' });
+      },
+    };
+    const config = createRuntimeConfig(api, account, signal);
+    ui.bindGameHost({ signal, account, config, api });
+    try {
+      for (const query of ['', '?revision=one&kind=project']) {
+        if (query) change();
+        let resolved = false;
+        const preview = ui.motionApi('/games/demo/preview-url' + query).then(() => {
+          resolved = true;
+          return config.previewOrigin;
+        });
+        await ui.motionApi('/games/demo');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(resolved, false);
+        assert.equal(config.previewOrigin, undefined);
+        configs.at(-1).resolve(Response.json({ previewOrigin: 'https://preview.example' }));
+        assert.equal(await preview, 'https://preview.example');
+      }
+    } finally {
+      controller.abort();
+    }
+  });
   const controller = new AbortController();
   const subscribers = new Set();
   const change = () => [...subscribers].forEach(fn => fn());

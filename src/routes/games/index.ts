@@ -1,5 +1,6 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { detectRequestCountry } from '../../../shared/runtime-country.ts';
 import type { AuthEnv } from '../../auth/index.ts';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';
 import type { GameInteractionService } from '../../services/game-interaction-service.ts';
@@ -65,7 +66,7 @@ export function createGamesRouter(deps: GamesRouterDeps): Hono<AuthEnv> {
   router.use('*', gameRequestContext);
   router.get('/runtime-config', c => {
     // Only expose the presentation choice, never the visitor's location.
-    const country = (c.req.header('cf-ipcountry') ?? c.req.header('x-vercel-ip-country'))?.trim().toUpperCase();
+    const country = detectRequestCountry(c.req.raw);
     c.header('Cache-Control', 'private, no-store');
     return c.json({ publishMarket: country === 'CN' ? 'cn' : 'global', previewOrigin: deps.play.hasIsolatedPreviewOrigin ? deps.play.previewOrigin : null });
   });

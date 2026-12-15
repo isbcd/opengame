@@ -643,6 +643,20 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.deepEqual(await fallback.json(), { publishMarket: 'global', previewOrigin: null });
   });
 
+  it('uses the first valid trusted country hint for the publishing market', async () => {
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN }) });
+    for (const [headers, publishMarket] of [
+      [{ 'CloudFront-Viewer-Country': ' cn ' }, 'cn'],
+      [{ 'CF-IPCountry': 'XX', 'X-Vercel-IP-Country': 'T1', 'X-Country-Code': 'CN' }, 'cn'],
+      [{ 'CF-IPCountry': 'US', 'CloudFront-Viewer-Country': 'CN' }, 'global'],
+      [{ 'X-Vercel-IP-Country': 'CN', 'X-Country-Code': 'US' }, 'cn'],
+      [{ 'X-Country-Code': 'XX' }, 'global'],
+    ] as const) {
+      const res = await router.request('/runtime-config', { headers });
+      assert.deepEqual(await res.json(), { publishMarket, previewOrigin: null });
+    }
+  });
+
   it('preserves CloudError HTTP statuses (400/401/404) instead of 500 when nested under createGamesRouter', async () => {
     const play = new GamePlayService({
       sources: [

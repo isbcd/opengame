@@ -42,7 +42,11 @@ async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery
 export async function motionApi<T>(path: string, init: RequestInit & Pick<Options, 'suppressAuthRecovery'> = {}, projectId?: string) {
   const { suppressAuthRecovery, ...options } = init;
   const query = projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : '';
-  return json<T>(apiUrl(path) + query, options, suppressAuthRecovery);
+  const request = json<T>(apiUrl(path) + query, options, suppressAuthRecovery);
+  if (!/^\/games\/[^/?]+\/preview-url(?:\?|$)/.test(path)) return request;
+  // Fetch in parallel, but don't let the catalog validate a signed URL before its origin is known.
+  const [preview] = await Promise.all([request, getGameHost().config.ready()]);
+  return preview;
 }
 
 export async function gatewayRequest<T>(path: string, method = 'GET', body?: unknown, options: Options = {}): Promise<T> {

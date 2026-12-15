@@ -33,7 +33,7 @@ export function applyPilotModels(directory: AgentRuntimeDirectory, catalog?: Mod
 }
 
 export function mediaModels(details: Model[], catalog?: ModelCatalog) {
-  if (!catalog) return details;
+  if (!catalog || catalog.status === 'empty') return details;
   if (catalog.status !== 'ready') return [];
   const entries = new Map(catalog.models.map(info => [info.id, info]));
   return details.flatMap(model => {
