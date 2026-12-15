@@ -135,8 +135,9 @@ export function markOdSilentSignInResolved(): void {
 }
 
 /** A signed-in summary re-enables the sync for the next time this browser is signed out of Studio. */
-export function resetOdSilentSignInAfterSignIn(): void {
+export function resetOdSilentSignInAfterSignIn(pending?: ReturnType<typeof pendingGameLogout>, userId?: string): void {
   if (typeof window === 'undefined') return;
+  if (pending?.userId && userId && pending.userId !== userId) finishLaneLogout(pending.raw);
   if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
@@ -144,12 +145,26 @@ export function resetOdSilentSignInAfterSignIn(): void {
 const LOGOUT_PENDING = 'ogsd.logoutPending.v1';
 
 /** A failed or superseded logout must not re-enable automatic sign-in. */
-export function beginLaneLogout(): string | null {
+export function beginLaneLogout(userId?: string): string | null {
   if (!motionLaneEnabled()) return null;
-  const pending = JSON.stringify({ revision: crypto.randomUUID(), startedAt: Date.now(), from: 'game' });
+  const pending = JSON.stringify({ revision: crypto.randomUUID(), startedAt: Date.now(), from: 'game', userId });
   optOutOfOdSilentSignIn();
   writeStorage(LOGOUT_PENDING, pending);
   return pending;
+}
+
+// Snapshot before the account request. Its result must not settle a later logout or a Motion logout.
+export function pendingGameLogout(): { raw: string; userId?: string } | null {
+  if (!motionLaneEnabled()) return null;
+  const raw = readStorage(LOGOUT_PENDING);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (value?.from !== 'game' || typeof value.revision !== 'string') return null;
+    return { raw, userId: typeof value.userId === 'string' ? value.userId : undefined };
+  } catch {
+    return null;
+  }
 }
 
 export function finishLaneLogout(pending: string | null): void {
