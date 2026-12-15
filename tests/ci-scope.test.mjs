@@ -424,7 +424,7 @@ test('workflow critical-path budget excludes runner queue wait and enforces PR c
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
   const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
-  assert(gate.includes('if: ${{ always() && (github.event.pull_request.draft != true || !cancelled()) }}'));
+  assert(gate.includes("if: ${{ github.event_name != 'pull_request' || !cancelled() }}"));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('actions: read'));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));

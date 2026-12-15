@@ -791,7 +791,8 @@ jobs:
 
   # Keep the existing required check while every independent lane runs in parallel.
   standalone:
-    if: ${{ always() && (github.event.pull_request.draft != true || !cancelled()) }}
+    # Run after skips and failures, but release the PR concurrency group on cancellation.
+    if: ${{ github.event_name != 'pull_request' || !cancelled() }}
     needs: [policy, checks, cloud, cloud-unit, platform-reliability, studio, distribution]
     permissions:
       contents: read
