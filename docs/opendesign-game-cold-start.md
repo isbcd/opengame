@@ -1,6 +1,144 @@
 # Game cold start and mount diagnostics
 
-## Split composer with dev-runtime 0.1.0-alpha.2
+## A–F integration with the split composer and alpha.4
+
+**Registration passed. L2 failed two teardown assertions on each of four routes.** All four mounts returned a handle. Editor and play now complete their checks without the late `Game host is not mounted` error. The [individual packaging candidate](opendesign-game-checks.md) has a different dependency graph.
+
+| Measurement | Gzip bytes | Limit | Result |
+| --- | ---: | ---: | --- |
+| Static entry, preloads, imports and CSS | 38,308 | 102,400 | Pass |
+| Cold mount through visible input | 148,905 | 196,608 | Pass under the temporary allowance |
+| Entire dist excluding maps | 1,403,583 | 2,000,000 | Pass |
+
+Cold startup saved 760,682 bytes against the [pre-split baseline](#measured-baseline-before-splitting-the-composer). It fits the temporary allowance by 47,703 bytes and needs a further 46,505 bytes of savings before lane acceptance. The static checker used the registered 196,608-byte limit. Its static total also fits the normal limit. The 106,584-byte shared JavaScript chunk includes the Lexical editor.
+
+### Inputs and method
+
+The local integration at `d663b92e5` started from `pilot/mfe` at `b9c747c1b`. It combined A #1131 `fb756f068`, B #1123 `4c261f63d`, C #1127 `cc8604a5d`, D #1129 `963c191a3`, E #1132 `bf6b63e47` and F #1128 `019da51f7`, then applied the local composer split `773db8654` and #1136 `63fc1cfbd`. Both remix callers use C's deduplicated on-demand loader. The build retains the media, locale, audit and scoped stylesheet plugins. G #1126 was inspected separately and is outside this integration.
+
+Node 26.11.1 ran `npm ci --prefix packages/game` and `npm run test:game` with all 172 tests passing. Use the published dev-runtime 0.1.0-alpha.2, contracts and shell-sdk 0.1.0-alpha.4 and [od-platform at `5a36ddbfe`](https://github.com/nexu-io/od-platform/tree/5a36ddbfe6ec7241c6e6b91467fd48c8243d67b6) for registration. Set `OD_PLATFORM` to that checkout and run from the integrated repository root.
+
+~~~sh
+candidate=$(mktemp -d "$TMPDIR/game-combined.XXXXXX")
+npm pack ./packages/game/out/npm --pack-destination "$candidate" --json
+tar -xzf "$candidate"/*.tgz -C "$candidate"
+ln -s "$PWD/packages/game/node_modules" "$candidate/node_modules"
+cli="$PWD/packages/game/node_modules/.bin/od-app"
+(cd "$candidate/package" && "$cli" check --manifest open-design.json --tier L2)
+(cd "$candidate/package" && "$cli" register --manifest open-design.json --platform "$OD_PLATFORM" --check)
+for run in 1 2 3; do
+  node packages/game/fixtures/cold-mount.mjs "$candidate/package"
+done
+~~~
+
+Three fresh Chromium 159.0.8154.6 launches each requested 11 product files totaling 148,905 gzip bytes through the first visible editor plus two animation frames. The local HTTP probe uses level 9 gzip, a signed-out fake bridge and shell-provided peers. It excludes shell bytes and backend data. Multiline typing loaded no workspace chunk. Enter transferred the draft to the workspace, requested sign-in once and left no bridge subscriptions after unmount. This measures the root route locally. Saved login drafts and direct project links load the full workspace.
+
+### L2 route results
+
+Each of home, explore, editor and play passed 15 of 17 assertions including `mount.handle`. The failures were `unmount.releases-listeners` and `unmount.releases-timers`. In a separate diagnostic run the same worker received an immediate local HTTP 503 from a fetch stub. All four timer failures disappeared and the listener failures remained. The official result below uses the unmodified worker. See [platform fixes](#remaining-lifecycle-checks).
+
+<details>
+<summary>Combined CLI and Chromium results</summary>
+
+```json
+{
+  "integrity": "sha512-ipuCkOHZ6+n+yxYT/8Ww7CRdsYe5M/wmhOAgQdzTEfSKb5S7cyO55C0POsakPhAYesKmiQioht7/fLgdVW7+Og==",
+  "check": {
+    "exit": 1,
+    "ok": false,
+    "tier": "L2",
+    "schema": "pass",
+    "boundary": "pass",
+    "css": "pass",
+    "negotiation": {
+      "load": true,
+      "outcome": "load",
+      "missingRequired": [],
+      "missingOptional": [
+        "models@1"
+      ],
+      "degraded": [
+        "session@1",
+        "billing@1"
+      ],
+      "ignoredFields": [],
+      "ignoredHostCapabilities": [
+        "campaigns@1",
+        "events@1"
+      ],
+      "problems": []
+    },
+    "artifact": {
+      "gzipBytes": 38308,
+      "budget": 196608,
+      "totalGzipBytes": 1403583,
+      "totalBudget": 2000000,
+      "scope": "entry, preloads, static imports and CSS"
+    },
+    "routes": [
+      {
+        "route": "/studios/game",
+        "passed": 15,
+        "failed": [
+          "unmount.releases-listeners",
+          "unmount.releases-timers"
+        ]
+      },
+      {
+        "route": "/studios/game/explore",
+        "passed": 15,
+        "failed": [
+          "unmount.releases-listeners",
+          "unmount.releases-timers"
+        ]
+      },
+      {
+        "route": "/studios/game/editor/catch-goose-3d",
+        "passed": 15,
+        "failed": [
+          "unmount.releases-listeners",
+          "unmount.releases-timers"
+        ]
+      },
+      {
+        "route": "/studios/game/play/catch-goose-3d",
+        "passed": 15,
+        "failed": [
+          "unmount.releases-listeners",
+          "unmount.releases-timers"
+        ]
+      }
+    ]
+  },
+  "register": {
+    "exit": 0,
+    "schema": "pass",
+    "conflicts": "pass",
+    "product": "game"
+  },
+  "coldGzipBytesByRun": [
+    148905,
+    148905,
+    148905
+  ]
+}
+```
+
+</details>
+
+### What the negotiation warning means
+
+The checker reads the development shell's advertised capabilities. It permits loading when every required major version is offered. An absent optional capability and a degraded offer both produce guidance to check `serviceUrl` and `services.product` for backend-dependent capabilities. A degraded offer remains callable and the SDK reports it as available. This warning does not fail the route assertions. The mount worker uses a separate fake host, so we also exercised these capability combinations in Chromium against the extracted package.
+
+| Capability | Negotiation and observed behavior | Follow-up |
+| --- | --- | --- |
+| `models@1` | Optional and missing. The SDK returns no models client. The root still accepted input with no catalog calls or subscriptions. `host/api/models.ts` keeps Game model metadata for an absent, failed, unavailable or empty catalog. Ready entries annotate exact matches and remove explicitly disabled models. | F owns model fallback. The empty-catalog regression test passed. No model fix was indicated by this warning. The platform can supply the shared catalog when needed. |
+| `session@1` | Required and offered as degraded. Removing it in the negotiation probe blocked loading with `missingRequired: ["session@1"]`. With a signed-out account, Enter requested sign-in once. With an unavailable account, `host/account/runtime.ts` returns an unknown auth hint and no owner. The cold composer still displayed Send. Enter retained the draft and made no sign-in request in the local fixture. | G should distinguish unavailable from authenticated in the send path, preserve the draft and gate account-dependent actions until recovery. The shell owns the required session offer. This probe had no live backend and does not establish that an authenticated request would succeed. |
+| `billing@1` | Optional and offered as degraded. A signed-in user with `available: false` had no billing flow opened. `host/billing/summary.ts` blocks checkout without an available summary. `GameWorkspace.tsx` gates subscription settings on the advertised capability. With billing removed entirely, A–F hid the subscription callback but still attempted `summaryChanged` and `getSummary`. | G should retain the `billingEnabled` guard from #1126 (`548cb0f0d`) when integrating and verify that offers with unusable summaries hide billing-only actions until recovery. F's capability guard alone cannot distinguish a degraded offer from a usable summary. |
+
+All four loaded browser scenarios released their subscriptions and produced no page errors. The signed-in probes opened workspace options. They did not perform a purchase or use an external account.
+
+## Earlier split before the dependency and deep-link updates
 
 The local A–F split at `773db8654` reached the first usable input in **148,685 gzip bytes**. It saves 760,902 bytes against the [earlier baseline](#measured-baseline-before-splitting-the-composer). It leaves 47,923 bytes under the temporary allowance and needs another 46,285 bytes of savings before lane acceptance. The [individual packaging candidate](opendesign-game-checks.md) excludes the split.
 
@@ -112,7 +250,7 @@ The split probe measured three fresh Chromium launches using the same local HTTP
 
 ### Isolated alpha.4 compatibility assessment
 
-Two temporary source copies aligned the contracts and shell-sdk development and peer pins, the lockfile and the manifest schema URL to alpha.4. Both used the published dev-runtime alpha.2. The PR keeps Game's direct dependencies at alpha.3. The new checker installs its own nested contracts alpha.4.
+Two temporary source copies aligned the contracts and shell-sdk development and peer pins, the lockfile and the manifest schema URL to alpha.4. Both used the published dev-runtime alpha.2. The packaging PR keeps Game's direct dependencies at alpha.3. The new checker installs its own nested contracts alpha.4.
 
 | Temporary build | Static gzip | Cold gzip, one run | Total gzip | L2 check | Registration dry run |
 | --- | ---: | ---: | ---: | --- | --- |
@@ -121,7 +259,7 @@ Two temporary source copies aligned the contracts and shell-sdk development and 
 
 The split passed schema, boundary, CSS and both budgets. Negotiation allowed loading with no missing required capability. It warned about missing optional `models@1` and degraded `session@1` and `billing@1` in the development shell. Home and explore passed `mount.handle` and failed `unmount.releases-listeners` and `unmount.releases-timers`. Editor and play exited with `Game host is not mounted` before returning individual assertions. See [remaining lifecycle checks](#remaining-lifecycle-checks).
 
-The public contract types, manifest schema and SDK declarations match alpha.3. The testing entry adds `scanCss`. The SDK shares release mismatch state across copies and supports the shell asset prefix for feature requests and events. No Game bridge field changes were needed. Both temporary builds passed type checking and their respective 150 and 162 Game tests. Align the two shared dependencies together in a separate change.
+The public contract types, manifest schema and SDK declarations match alpha.3. The testing entry adds `scanCss`. The SDK shares release mismatch state across copies and supports the shell asset prefix for feature requests and events. No Game bridge field changes were needed. Both temporary builds passed type checking and their respective 150 and 162 Game tests. The refreshed integration above includes the separate shared dependency update in #1136.
 
 ## Measured baseline before splitting the composer
 
@@ -253,7 +391,7 @@ The worker imports the entry through a file URL. In A, [App.tsx](../packages/gam
 
 ### Remaining lifecycle checks
 
-- **F, late lookup.** Open `/studios/game/editor/catch-goose-3d` or `/studios/game/play/catch-goose-3d` and unmount before lookup settles. In `studio/src/super-agent/SuperAgentWorkspace.tsx`, the effect calling `gameApi.lookup` evaluates `fallback()` before `open()` checks cancellation. The fallback reads cloud diskless mode from a released host and throws `Game host is not mounted`. Guard both promise paths before evaluating the fallback. Test late empty fulfillment and late rejection.
+- **F, late lookup fixed in the refreshed integration.** #1128 contains `331d189ac`, which checks cancellation before evaluating the lookup fallback in both promise paths in `studio/src/super-agent/SuperAgentWorkspace.tsx`. Both deep links now return individual assertion results without reading the released host.
 - **Lexical, platform checker fix pending.** The first composer registers one window capture listener for `textInput` in Lexical 0.53.0 `initTextEntryListener`. The five-mount test in `packages/game/package.test.mjs` verifies reuse. Leave this singleton attached. Removing it can break input method composition because Lexical retains module-level initialization state. [od-platform #321](https://github.com/nexu-io/od-platform/pull/321) is on main but absent from dev-runtime 0.1.0-alpha.2. It warns only for a single window capture listener added during the first mount cycle. Additional listeners on subsequent cycles still fail. The split also exercises three cold-to-workspace cycles with the same listener.
 - **Network timers, platform checker fix pending.** The earlier home and explore probes identified a 499 ms timeout from Node Undici `setupConnectTimeout` and `FastTimer.refresh`. Returning an immediate local 503 from the worker fetch fixture removes the timer finding and the late lookup race, leaving the Lexical finding on all four routes. [od-platform #320](https://github.com/nexu-io/od-platform/pull/320) is pending. The worker will supply immediate deterministic responses for fetch and XHR and record requests as diagnostics. WebSocket traffic is still possible. Product timers left after unmount will still fail. The split tests abort in-flight home requests and verify that late responses cause no decoding, callbacks or new timers.
 
