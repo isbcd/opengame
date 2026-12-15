@@ -19,7 +19,6 @@ export type GameEvents = Record<typeof gameEvents[Protocol][number], Record<stri
 type State = {
   tracking: Tracker<GameEvents>;
   readAttribution?: ReadAttribution;
-  protocol: Protocol;
   seen: Set<string>;
   owner: string | null;
   lastActive: number;
@@ -27,12 +26,13 @@ type State = {
 const connections = new WeakMap<Pick<GameHost["tracking"], "flush">, State>();
 
 export function createGameTracking(
-  ctx: Pick<MountContext, "bridge">, signal: AbortSignal, protocol: Protocol = "v2", readAttribution?: ReadAttribution,
+  ctx: Pick<MountContext, "bridge">, signal: AbortSignal, options: { available?: boolean; readAttribution?: ReadAttribution } = {},
 ) {
   signal.throwIfAborted();
   const tracker = createTracker<GameEvents>();
+  if (options.available === false) return tracker;
   const disconnect = tracker.connect(ctx);
-  connections.set(tracker, { tracking: tracker, protocol, readAttribution, seen: new Set(), owner: null, lastActive: Date.now() });
+  connections.set(tracker, { tracking: tracker, readAttribution: options.readAttribution, seen: new Set(), owner: null, lastActive: Date.now() });
   signal.addEventListener("abort", () => {
     connections.delete(tracker);
     disconnect();
@@ -58,4 +58,17 @@ export function activeTracking() {
     // fail-open: A late report after unmount must not interrupt the workspace.
     return;
   }
+}
+
+// Reserve before invoking the bridge. A rejected event never falls back to another protocol.
+export function dispatch(active: State, event: keyof GameEvents, fields: GameEvents[typeof event], key?: string) {
+  const { seen, tracking } = active;
+  if (key && seen.has(key)) return "duplicate";
+  if (key) seen.add(key);
+  void tracking.track(event, fields).then(receipt => {
+    if (key && receipt !== "queued" && receipt !== "duplicate") seen.delete(key);
+  }, () => {
+    if (key) seen.delete(key);
+  });
+  return "queued";
 }
