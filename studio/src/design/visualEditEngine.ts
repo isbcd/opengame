@@ -19,6 +19,7 @@ export type VisualSelectedElement = {
   text: string;
   hasElementChildren: boolean;
   isImage: boolean;
+  isTextEditable?: boolean;
   imageSrc?: string;
   imageAlt?: string;
   isLinkOrButton: boolean;
@@ -28,6 +29,9 @@ export type VisualSelectedElement = {
     color: string;
     backgroundColor: string;
     fontSize: string;
+    fontWeight?: string;
+    textAlign?: string;
+    lineHeight?: string;
     padding: string;
     margin: string;
     borderRadius: string;
@@ -44,6 +48,9 @@ export type VisualElementPatch = {
   color?: string;
   backgroundColor?: string;
   fontSize?: string;
+  fontWeight?: string;
+  textAlign?: string;
+  lineHeight?: string;
   padding?: string;
   margin?: string;
   borderRadius?: string;
@@ -248,6 +255,9 @@ export function applyVisualPatchToHtml(
   if (patch.color !== undefined) htmlEl.style.color = patch.color;
   if (patch.backgroundColor !== undefined) htmlEl.style.backgroundColor = patch.backgroundColor;
   if (patch.fontSize !== undefined) htmlEl.style.fontSize = patch.fontSize;
+  if (patch.fontWeight !== undefined) htmlEl.style.fontWeight = patch.fontWeight;
+  if (patch.textAlign !== undefined) htmlEl.style.textAlign = patch.textAlign;
+  if (patch.lineHeight !== undefined) htmlEl.style.lineHeight = patch.lineHeight;
   if (patch.padding !== undefined) htmlEl.style.padding = patch.padding;
   if (patch.margin !== undefined) htmlEl.style.margin = patch.margin;
   if (patch.borderRadius !== undefined) htmlEl.style.borderRadius = patch.borderRadius;
@@ -255,6 +265,8 @@ export function applyVisualPatchToHtml(
 
   return { html: serializeDocument(doc, sourceHtml), applied: true };
 }
+
+const NON_TEXT_EDITABLE_TAGS = new Set(['img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'hr', 'br', 'input', 'select', 'textarea']);
 
 /**
  * Re-inspect a previously selected element inside updated source HTML (used after Undo/Redo so
@@ -270,14 +282,17 @@ export function inspectElementInHtml(
   if (!target || target === doc.documentElement || target === doc.body) return null;
   const tagName = target.tagName.toLowerCase();
   const isImage = tagName === 'img';
+  const isTextEditable = !NON_TEXT_EDITABLE_TAGS.has(tagName);
   const link = tagName === 'a' ? target : target.closest('a');
   const isLinkOrButton = tagName === 'a' || tagName === 'button' || Boolean(link);
   let text = '';
-  if (target.children.length > 0) {
-    const firstText = Array.from(target.childNodes).find(n => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length > 0);
-    text = (firstText?.nodeValue ?? target.textContent ?? '').trim();
-  } else {
-    text = (target.textContent ?? '').trim();
+  if (isTextEditable) {
+    if (target.children.length > 0) {
+      const firstText = Array.from(target.childNodes).find(n => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length > 0);
+      text = (firstText?.nodeValue ?? target.textContent ?? '').trim();
+    } else {
+      text = (target.textContent ?? '').trim();
+    }
   }
   const htmlEl = target as HTMLElement;
   return {
@@ -287,6 +302,7 @@ export function inspectElementInHtml(
     text,
     hasElementChildren: target.children.length > 0,
     isImage,
+    isTextEditable,
     ...(isImage ? { imageSrc: target.getAttribute('src') ?? '', imageAlt: target.getAttribute('alt') ?? '' } : {}),
     isLinkOrButton,
     ...(isLinkOrButton ? { href: link ? (link.getAttribute('href') ?? '') : (target.getAttribute('data-href') ?? '') } : {}),
@@ -294,6 +310,9 @@ export function inspectElementInHtml(
       color: htmlEl.style.color || previous.styles.color,
       backgroundColor: htmlEl.style.backgroundColor || previous.styles.backgroundColor,
       fontSize: htmlEl.style.fontSize || previous.styles.fontSize,
+      fontWeight: htmlEl.style.fontWeight || previous.styles.fontWeight || '',
+      textAlign: htmlEl.style.textAlign || previous.styles.textAlign || '',
+      lineHeight: htmlEl.style.lineHeight || previous.styles.lineHeight || '',
       padding: htmlEl.style.padding || previous.styles.padding,
       margin: htmlEl.style.margin || previous.styles.margin,
       borderRadius: htmlEl.style.borderRadius || previous.styles.borderRadius,

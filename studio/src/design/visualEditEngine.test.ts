@@ -157,4 +157,36 @@ describe('visualEditEngine', () => {
     expect(formatVisualColorInput('rgba(0, 0, 0, 0)')).toBe('transparent');
     expect(formatVisualColorInput('#63FE13')).toBe('#63fe13');
   });
+
+  it('applies typography styles (fontWeight, textAlign, lineHeight, opacity), handles SVG non-text and escapes XSS payloads', () => {
+    const svgHtml = '<!DOCTYPE html><html><body><h1 class="h">Title</h1><svg id="ico"><path d="M0 0" /></svg></body></html>';
+    const typo = applyVisualPatchToHtml(svgHtml, 'h1.h', {
+      text: '<script>window.__xss=1</script> "quotes" & 🚀 中文',
+      fontWeight: '800',
+      textAlign: 'center',
+      lineHeight: '1.8',
+      opacity: '0.85',
+    });
+    expect(typo.applied).toBe(true);
+    expect(typo.html).toContain('&lt;script&gt;window.__xss=1&lt;/script&gt;');
+    expect(typo.html).not.toContain('<script>window.__xss=1</script>');
+    expect(typo.html).toContain('font-weight: 800');
+    expect(typo.html).toContain('text-align: center');
+    expect(typo.html).toContain('line-height: 1.8');
+    expect(typo.html).toContain('opacity: 0.85');
+
+    const inspectedSvg = inspectElementInHtml(svgHtml, {
+      selector: '#ico',
+      elementId: 'ico',
+      tagName: 'svg',
+      label: 'svg',
+      text: '',
+      hasElementChildren: true,
+      isImage: false,
+      isLinkOrButton: false,
+      styles: { color: '', backgroundColor: '', fontSize: '', padding: '', margin: '', borderRadius: '', opacity: '1' },
+      rect: { x: 0, y: 0, width: 24, height: 24 },
+    });
+    expect(inspectedSvg?.isTextEditable).toBe(false);
+  });
 });

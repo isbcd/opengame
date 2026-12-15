@@ -195,7 +195,7 @@ export function VisualEditPanel({
               </nav>
             )}
 
-            {!selected.isImage && (
+            {selected.isTextEditable !== false && !selected.isImage && (
               <div className="om-design-visual-field">
                 <label htmlFor="om-vis-text">{t('Text')}</label>
                 <textarea
@@ -372,6 +372,60 @@ export function VisualEditPanel({
               </div>
 
               <div className="om-design-visual-field">
+                <label htmlFor="om-vis-font-weight">{t('Font weight')}</label>
+                <select
+                  id="om-vis-font-weight"
+                  className="om-design-visual-input"
+                  disabled={disabled}
+                  value={selected.styles.fontWeight ?? ''}
+                  onChange={e => onApplyPatch({ fontWeight: e.target.value })}
+                >
+                  <option value="">{t('Default')}</option>
+                  <option value="400">400</option>
+                  <option value="500">500</option>
+                  <option value="600">600</option>
+                  <option value="700">700</option>
+                  <option value="800">800</option>
+                </select>
+              </div>
+
+              <div className="om-design-visual-field om-design-visual-field-full">
+                <label>{t('Text align')}</label>
+                <div className="om-design-segmented om-design-visual-align-group" role="group" aria-label={t('Text align')}>
+                  {([
+                    { id: 'left', icon: 'align-left', label: 'Left' },
+                    { id: 'center', icon: 'align-center', label: 'Center' },
+                    { id: 'right', icon: 'align-right', label: 'Right' },
+                  ] as const).map(item => (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      size="sm"
+                      disabled={disabled}
+                      variant={selected.styles.textAlign === item.id ? 'secondary' : 'ghost'}
+                      icon={<RemixIcon name={item.icon} size={13} />}
+                      onClick={() => onApplyPatch({ textAlign: item.id })}
+                    >
+                      {t(item.label)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="om-design-visual-field">
+                <label htmlFor="om-vis-line-height">{t('Line height')}</label>
+                <input
+                  id="om-vis-line-height"
+                  type="text"
+                  className="om-design-visual-input"
+                  disabled={disabled}
+                  value={selected.styles.lineHeight ?? ''}
+                  placeholder="1.5"
+                  onChange={e => onApplyPatch({ lineHeight: e.target.value })}
+                />
+              </div>
+
+              <div className="om-design-visual-field">
                 <label htmlFor="om-vis-radius">{t('Border radius')}</label>
                 <input
                   id="om-vis-radius"
@@ -381,6 +435,19 @@ export function VisualEditPanel({
                   value={selected.styles.borderRadius}
                   placeholder="8px"
                   onChange={e => onApplyPatch({ borderRadius: e.target.value })}
+                />
+              </div>
+
+              <div className="om-design-visual-field">
+                <label htmlFor="om-vis-opacity">{t('Opacity')}</label>
+                <input
+                  id="om-vis-opacity"
+                  type="text"
+                  className="om-design-visual-input"
+                  disabled={disabled}
+                  value={selected.styles.opacity}
+                  placeholder="1"
+                  onChange={e => onApplyPatch({ opacity: e.target.value })}
                 />
               </div>
 

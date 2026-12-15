@@ -904,6 +904,9 @@ export function DesignProjectEditor({
           ...(patch.color !== undefined ? { color: patch.color } : {}),
           ...(patch.backgroundColor !== undefined ? { backgroundColor: patch.backgroundColor } : {}),
           ...(patch.fontSize !== undefined ? { fontSize: patch.fontSize } : {}),
+          ...(patch.fontWeight !== undefined ? { fontWeight: patch.fontWeight } : {}),
+          ...(patch.textAlign !== undefined ? { textAlign: patch.textAlign } : {}),
+          ...(patch.lineHeight !== undefined ? { lineHeight: patch.lineHeight } : {}),
           ...(patch.padding !== undefined ? { padding: patch.padding } : {}),
           ...(patch.margin !== undefined ? { margin: patch.margin } : {}),
           ...(patch.borderRadius !== undefined ? { borderRadius: patch.borderRadius } : {}),
@@ -1049,6 +1052,8 @@ export function DesignProjectEditor({
       return true;
     } catch (err) {
       if (err instanceof DesignApiError && err.code === 'VERSION_CONFLICT') {
+        // Keep the user's unsaved visual edits rendered on canvas while project.revision refreshes for conflict resolution.
+        setVisualSyncOverrideHtml(visualHistory.present);
         await refresh();
         setVisualConflict(true);
         showToast(t('Project changed externally. Reload to get the latest revision.'), 'error', 'feedback');
@@ -1187,25 +1192,30 @@ export function DesignProjectEditor({
     }
   };
 
-  const handleRestoreVersion = async (versionId: string) => {
+  const handleRestoreVersion = (versionId: string) => {
     if (!project || restoringVersion) return;
-    setRestoringVersion(true);
-    try {
-      const { project: updated, version, changed } = await designClient.restoreVersion(project.id, versionId, project.revision);
-      setProject(updated);
-      setPreviewVersionId(null);
-      if (changed || previewVersion) {
-        setActiveSlide(0);
-        setSlideCount(0);
-        setReloadNonce(n => n + 1);
-      }
-      await refresh();
-      showToast(t(changed ? 'Set {label} as the current version' : '{label} is already the current version.', { label: version.label }), 'info', 'feedback');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not restore version'), 'error', 'feedback');
-    } finally {
-      setRestoringVersion(false);
-    }
+    requestGuardedAction(() => {
+      exitVisualEditClean();
+      void (async () => {
+        setRestoringVersion(true);
+        try {
+          const { project: updated, version, changed } = await designClient.restoreVersion(project.id, versionId, project.revision);
+          setProject(updated);
+          setPreviewVersionId(null);
+          if (changed || previewVersion) {
+            setActiveSlide(0);
+            setSlideCount(0);
+            setReloadNonce(n => n + 1);
+          }
+          await refresh();
+          showToast(t(changed ? 'Set {label} as the current version' : '{label} is already the current version.', { label: version.label }), 'info', 'feedback');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : t('Could not restore version'), 'error', 'feedback');
+        } finally {
+          setRestoringVersion(false);
+        }
+      })();
+    });
   };
 
   const handlePreviewVersion = (versionId: string) => {
@@ -1866,7 +1876,10 @@ export function DesignProjectEditor({
               </span>
             )}
             {htmlFiles.length > 1 && htmlFiles.slice(0, 4).map(file => (
-              <Button key={file.path} type="button" size="sm" variant={activeFile === file.path ? 'secondary' : 'ghost'} onClick={() => setActiveFile(file.path)}>
+              <Button key={file.path} type="button" size="sm" variant={activeFile === file.path ? 'secondary' : 'ghost'} onClick={() => {
+                if (file.path === activeFile) return;
+                requestGuardedAction(() => { exitVisualEditClean(); setActiveFile(file.path); });
+              }}>
                 {file.path}
               </Button>
             ))}
@@ -2009,7 +2022,10 @@ export function DesignProjectEditor({
               onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
             />
             {htmlFiles.length > 1 && htmlFiles.slice(0, 3).map(file => (
-              <Button key={file.path} type="button" size="sm" variant={activeFile === file.path ? 'secondary' : 'ghost'} onClick={() => setActiveFile(file.path)}>
+              <Button key={file.path} type="button" size="sm" variant={activeFile === file.path ? 'secondary' : 'ghost'} onClick={() => {
+                if (file.path === activeFile) return;
+                requestGuardedAction(() => { exitVisualEditClean(); setActiveFile(file.path); });
+              }}>
                 {file.path}
               </Button>
             ))}
@@ -2156,7 +2172,7 @@ export function DesignProjectEditor({
               <IconButton aria-label={t('Toggle panel')} icon={<RemixIcon name="side-bar-line" size={15} />} onClick={() => setSidebarOpen(v => !v)} />
             </Tooltip>
             <Tooltip label={t('Reload preview')}>
-              <IconButton aria-label={t('Reload preview')} icon={<RemixIcon name="refresh-line" size={15} />} onClick={() => { setReloadNonce(n => n + 1); void refresh(); }} />
+              <IconButton aria-label={t('Reload preview')} icon={<RemixIcon name="refresh-line" size={15} />} onClick={() => requestGuardedAction(() => { exitVisualEditClean(); setReloadNonce(n => n + 1); void refresh(); })} />
             </Tooltip>
 
             <div className="om-design-segmented" role="group" aria-label={t('View mode')}>
@@ -2223,7 +2239,7 @@ export function DesignProjectEditor({
             </Popover.Root>
 
             {project.scenario === 'live-artifact' && (
-              <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => setReloadNonce(n => n + 1)}>
+              <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => requestGuardedAction(() => { exitVisualEditClean(); setReloadNonce(n => n + 1); })}>
                 {t('Refresh data')}
               </Button>
             )}
@@ -2339,7 +2355,14 @@ export function DesignProjectEditor({
                       size="sm"
                       variant="plain"
                       className="om-design-file-row"
-                      onClick={() => { setActiveFile(file.path); if (file.kind !== 'html') setEffectiveViewMode('code'); }}
+                      onClick={() => {
+                        if (file.path === activeFile && (file.kind === 'html' || effectiveViewMode === 'code')) return;
+                        requestGuardedAction(() => {
+                          exitVisualEditClean();
+                          setActiveFile(file.path);
+                          if (file.kind !== 'html') setEffectiveViewMode('code');
+                        });
+                      }}
                     >
                       <span className="om-design-file-name">
                         <RemixIcon name={file.kind === 'html' ? 'file-code-line' : file.kind === 'image' ? 'file-image-line' : 'file-text-line'} size={14} />
@@ -2361,7 +2384,14 @@ export function DesignProjectEditor({
                   <Button key={file.path} type="button" size="sm" variant={activeFile === file.path ? 'secondary' : 'ghost'}
                     className="om-design-file-row"
                     aria-current={activeFile === file.path || undefined}
-                    onClick={() => { setActiveFile(file.path); if (file.kind !== 'html') setEffectiveViewMode('code'); }}>
+                    onClick={() => {
+                      if (file.path === activeFile && (file.kind === 'html' || effectiveViewMode === 'code')) return;
+                      requestGuardedAction(() => {
+                        exitVisualEditClean();
+                        setActiveFile(file.path);
+                        if (file.kind !== 'html') setEffectiveViewMode('code');
+                      });
+                    }}>
                     <span className="om-design-file-name">
                       <RemixIcon name={file.kind === 'html' ? 'file-code-line' : file.kind === 'image' ? 'file-image-line' : 'file-text-line'} size={14} />
                       <span title={file.path}>{file.path}</span>
@@ -2484,15 +2514,22 @@ export function DesignProjectEditor({
                     const targetText = element?.text?.trim() || element?.label.trim();
                     const viewportLabel = designViewports.find(item => item.id === viewport.id)?.label ?? 'Desktop';
                     const focusComment = async () => {
-                      const request = ++commentFocusRequest.current;
-                      const targetSlide = legacyDeckComment ? (await resolveCommentSlide(comment.id)) ?? slideIndex : slideIndex;
-                      if (request !== commentFocusRequest.current) return;
-                      setSelectedCommentId(comment.id);
-                      setEffectiveViewMode('preview');
-                      if (filePath && filePath !== activeFile) setActiveFile(filePath);
-                      if (isDeck && targetSlide !== undefined && targetSlide !== activeSlide) {
-                        sendDeckCommand('go', targetSlide);
+                      const runFocus = async () => {
+                        const request = ++commentFocusRequest.current;
+                        const targetSlide = legacyDeckComment ? (await resolveCommentSlide(comment.id)) ?? slideIndex : slideIndex;
+                        if (request !== commentFocusRequest.current) return;
+                        setSelectedCommentId(comment.id);
+                        setEffectiveViewMode('preview');
+                        if (filePath && filePath !== activeFile) setActiveFile(filePath);
+                        if (isDeck && targetSlide !== undefined && targetSlide !== activeSlide) {
+                          sendDeckCommand('go', targetSlide);
+                        }
+                      };
+                      if (filePath && filePath !== activeFile && visualDirty) {
+                        requestGuardedAction(() => { exitVisualEditClean(); void runFocus(); });
+                        return;
                       }
+                      await runFocus();
                     };
                     return (
                       <div
