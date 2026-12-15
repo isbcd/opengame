@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
+      daily_sdk: ${{ steps.daily.outputs.trusted }}
       full: ${{ steps.scope.outputs.full }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
@@ -27,6 +28,24 @@ jobs:
       - name: Record job start
         id: timing
         run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      # Resolve the target from GitHub metadata before running any checked-out code.
+      - name: Verify protected daily SDK target
+        id: daily
+        if: github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.base_ref, 'daily/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_BASE_REF" =~ ^daily/([0-9]{6})$ ]] || exit 0
+          # Require QA-only updates, PRs and the normal CI gate. Exclude frozen lanes.
+          gh api "repos/nexu-io/opengame/rules/branches/daily%2F${BASH_REMATCH[1]}" |
+            jq -e 'any(.[]; .type=="update" and .ruleset_id==29571411) and
+              any(.[]; .type=="pull_request" and .ruleset_id==29571432) and
+              any(.[]; .type=="required_status_checks" and .ruleset_id==29571432 and
+                any(.parameters.required_status_checks[]; .context=="standalone")) and
+              all(.[]; .ruleset_id!=29571429)' >/dev/null
+          echo 'trusted=true' >> "$GITHUB_OUTPUT"
       - name: Checkout source and contribution history without LFS media
         uses: actions/checkout@v6.0.2
         with:
@@ -117,9 +136,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository PRs into main, cloud/main, or the OpenDesign 2.0 integration branch, plus main/cloud/main pushes, may read the SDK archives during CI.
+    # Same-repository PRs into main, cloud/main, the OpenDesign 2.0 integration branch, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
@@ -136,7 +155,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: /usr/bin/python3 -I {0}
         working-directory: ${{ runner.temp }}
