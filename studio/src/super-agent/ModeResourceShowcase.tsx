@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -1732,7 +1733,7 @@ export function ModeResourceShowcase({
           setDesignProjects([]);
           return;
         }
-        if (mode.id === 'design' && !designStudioEnabled) {
+        if (!embeddedEditors || (mode.id === 'design' && !designStudioEnabled)) {
           if (kind === 'design-template') setDesignTemplates([]);
           if (kind === 'design-skill') setDesignSkills([]);
           return;

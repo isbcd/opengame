@@ -21,6 +21,7 @@ export interface GamesRouterDeps {
   readonly community?: GameCommunityService;
   readonly publication?: GameWebPublishService;
   readonly play: GamePlayService;
+  readonly previewOrigin?: string | null;
   readonly interactions?: GameInteractionService;
   readonly search?: GameSearchService;
   readonly requireAuth?: MiddlewareHandler<AuthEnv>;
@@ -63,6 +64,12 @@ export function createGamesRouter(deps: GamesRouterDeps): Hono<AuthEnv> {
   });
 
   router.use('*', gameRequestContext);
+  router.get('/runtime-config', c => {
+    // Only expose the presentation choice, never the visitor's location.
+    const country = (c.req.header('cf-ipcountry') ?? c.req.header('x-vercel-ip-country'))?.trim().toUpperCase();
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ publishMarket: country === 'CN' ? 'cn' : 'global', previewOrigin: deps.previewOrigin ?? null });
+  });
   router.route('/', createGameExternalRoutes());
   if (deps.community) router.route('/', createCommunityRoutes(deps.community, deps.requireAuth ?? FAIL_CLOSED_AUTH, deps.optionalAuth));
   if (deps.publication) router.route('/', gameFileRoutes(deps.publication, deps.requireAuth, { cloudTracking: deps.cloudTracking }));

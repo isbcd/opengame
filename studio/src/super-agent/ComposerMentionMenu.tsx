@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
@@ -245,8 +246,8 @@ async function enrichCloudMentionCatalog(
   const { category, query, locale } = options;
   const guest = isKnownCloudGuest();
   const wantAssets = !guest && (category === 'all' || category === 'asset');
-  const wantTemplates = category === 'all' || category === 'template';
-  const wantProjects = !guest && (category === 'all' || category === 'projects');
+  const wantTemplates = embeddedEditors && (category === 'all' || category === 'template');
+  const wantProjects = embeddedEditors && !guest && (category === 'all' || category === 'projects');
 
   const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes] = await Promise.allSettled([
     wantAssets
@@ -261,7 +262,7 @@ async function enrichCloudMentionCatalog(
     wantProjects
       ? designClient.listProjects({ trashed: false })
       : Promise.resolve(null),
-    wantProjects || (!guest && category === 'motion-project')
+    wantProjects || (embeddedEditors && !guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
       : Promise.resolve(null),
   ]);

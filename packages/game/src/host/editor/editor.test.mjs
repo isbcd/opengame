@@ -30,16 +30,19 @@ test("only an isolated configured origin can authorize a preview", (t) => {
   const window = new Window({ url: "https://shell.example/studios/game" });
   t.after(() => window.close());
   const { document } = window;
-  t.after(bindGameHost({ root: document.body, signal: new AbortController().signal }));
+  const config = {};
+  t.after(bindGameHost({ config, root: document.body, signal: new AbortController().signal }));
   assert.equal(isolatedPreviewOrigin(), undefined);
   const meta = document.head.appendChild(document.createElement("meta"));
   meta.name = "openmotion-preview-origin";
   for (const url of ["https://shell.example", "https://preview.example/path", "http://preview.example",
     "https://user@preview.example", "javascript:void(0)"]) {
-    meta.content = url;
+    config.previewOrigin = url;
     assert.equal(isolatedPreviewOrigin(), undefined);
   }
   meta.content = "https://preview.example/";
+  assert.equal(isolatedPreviewOrigin(), undefined);
+  config.previewOrigin = meta.content;
   assert.equal(isolatedPreviewOrigin(), "https://preview.example");
   assert.equal(externalPage("https://www.example/page"), "https://www.example/page");
   assert.equal(externalPage("data:text/html,test"), undefined);

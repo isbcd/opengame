@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
@@ -3979,11 +3980,12 @@ export function ArtifactBrowserPane({
     : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = studioMode === 'game';
+  const isGameStudio = !embeddedEditors || studioMode === 'game';
   const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
-  const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
-  const canCloudShare = !showNewTab && (
+  const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
+  const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
+  const canCloudShare = !linkOnly && !showNewTab && (
     (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
@@ -4928,7 +4930,7 @@ export function ArtifactBrowserPane({
     </div>
   );
 
-  const motionToolsNode = !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
+  const motionToolsNode = embeddedEditors && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
       {!compactMotionTools && <Tooltip label={t('Capture frame')}>
         <IconButton
@@ -5030,10 +5032,10 @@ export function ArtifactBrowserPane({
               onChangeVolume={volume => applyGameAudioPref({ muted: volume <= 0.001, volume })}
             />
           ) : null}
-          viewportNode={viewportPopoverNode}
-          annotateNode={annotateButtonNode}
-          screenshotNode={useGameAnnotationTools ? null : screenshotButtonNode}
-          consoleNode={consoleButtonNode}
+          viewportNode={linkOnly ? null : viewportPopoverNode}
+          annotateNode={linkOnly ? null : annotateButtonNode}
+          screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
+          consoleNode={linkOnly ? null : consoleButtonNode}
           extraToolsNode={tuningTriggerNode || motionToolsNode ? (
             <>
               {tuningTriggerNode}
@@ -5041,7 +5043,7 @@ export function ArtifactBrowserPane({
             </>
           ) : null}
           gameBuildStatusNode={gameBuildStatusNode}
-          browserMenuNode={hasTrialActionRail ? null : browserMenuPopoverNode}
+          browserMenuNode={linkOnly || hasTrialActionRail ? null : browserMenuPopoverNode}
           remixNode={remixButtonNode}
           shareNode={sharePopoverNode}
           runtimeErrorsNode={runtimeErrorsNode}

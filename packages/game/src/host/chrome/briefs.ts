@@ -2,11 +2,12 @@ import href from "../../../../../shared/community-game-briefs.json?url&no-inline
 import type { GameHost } from "../types.ts";
 
 // Community prompts are immutable release data, shared by all accounts.
-// Load the exact JSON before importing the synchronous community card builder.
+// The synchronous prompt builder reads this map only after a remix is requested.
 const briefs: Record<string, unknown> = Object.create(null);
 export default briefs;
 
-async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">) {
+export async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">) {
+  host.signal.throwIfAborted();
   if (Object.keys(briefs).length) return;
   const response = await host.api.request(new URL(href, import.meta.url), {
     credentials: "omit", redirect: "error", signal: host.signal,
@@ -18,10 +19,4 @@ async function loadCommunityBriefs(host: Pick<GameHost, "api" | "signal">) {
     throw new Error("Invalid community template catalog");
   }
   Object.assign(briefs, data);
-}
-
-export async function loadGameWorkspace<T>(host: Pick<GameHost, "api" | "signal">, load: () => Promise<T>) {
-  await loadCommunityBriefs(host);
-  host.signal.throwIfAborted();
-  return load();
 }

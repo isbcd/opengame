@@ -9,7 +9,8 @@ export interface GameHost<E extends TrackedEvents = TrackedEvents, L extends rea
   session: ShellSdk["session"];
   billing: ShellSdk["billing"];
   chrome: ShellSdk["chrome"];
-  projects: ShellSdk["projects"];
+  projects?: ShellSdk["projects"];
+  config: { previewOrigin?: string; market(): "cn" | "global" | undefined; subscribe(listener: () => void): Off };
   models?: ShellSdk["models"];
   basePath: MountContext["basePath"];
   root: HTMLElement;

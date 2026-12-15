@@ -4,6 +4,7 @@ import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
 import { assetUseTool } from '../../../../../shared/asset-tools.ts';
 import type { AssetListArgs, AssetListResult } from '../../../../../studio/src/motion/assetCache.ts';
 import { getGameHost } from '../binding.ts';
+import { mediaModels, shellCatalog } from './models.ts';
 import { apiUrl } from './paths.ts';
 
 type Options = { signal?: AbortSignal; timeoutMs?: number; suppressAuthRecovery?: boolean };
@@ -59,13 +60,14 @@ export async function gatewayRequest<T>(path: string, method = 'GET', body?: unk
 
 export async function loadGateway({ refresh = false } = {}) {
   const query = refresh ? '?refresh=true' : '';
-  const { account, signal } = getGameHost();
+  const { account, signal, models: directory } = getGameHost();
   const controller = new AbortController();
   const off = account.subscribe(() => controller.abort());
   const scope = AbortSignal.any([signal, controller.signal]);
   const read = <T>(path: string) => retryOnTimeout(() => gatewayRequest<T>(path, 'GET', undefined, { signal: scope }), { signal: scope });
   try {
-    const [status, catalog] = await Promise.all([
+    const [summary, status, catalog] = await Promise.all([
+      shellCatalog(directory, refresh),
       read<GatewayStatus>('models/status' + query),
       read<{ models?: Model[]; mode?: string }>('models/catalog' + query),
     ]);
@@ -79,7 +81,7 @@ export async function loadGateway({ refresh = false } = {}) {
       } while (offset !== null && models.length < 5000);
     }
     scope.throwIfAborted();
-    return { status: { ...status, providers: status.providers ?? [], routes: status.routes ?? {} }, models, mode: catalog.mode };
+    return { status: { ...status, providers: status.providers ?? [], routes: status.routes ?? {} }, models: mediaModels(models, summary), mode: catalog.mode };
   } finally {
     off();
   }

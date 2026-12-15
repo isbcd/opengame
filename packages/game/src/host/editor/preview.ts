@@ -1,10 +1,10 @@
-import previewConfig from "./preview-config.json" with { type: "json" };
 import { getGameHost } from "../binding.ts";
 
 export function isolatedPreviewOrigin(): string | undefined {
-  const doc = getGameHost().root.ownerDocument;
+  const { root, config } = getGameHost();
+  const doc = root.ownerDocument;
   if (!doc.location) return undefined;
-  const value = doc.querySelector<HTMLMetaElement>(`meta[name="${previewConfig.isolatedOriginMeta}"]`)?.content;
+  const value = config.previewOrigin;
   if (!value || !URL.canParse(value)) return undefined;
   const url = new URL(value);
   if (url.origin === doc.location.origin || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;

@@ -1,6 +1,7 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
+  { from: "studio/src/gameHostBoundary/editor.ts", to: "./boundary.ts", exports: ["embeddedEditors", "usePublishMarket", "prepareCommunityRemix"] },
   { from: "studio/src/motion/MotionEditorLink.tsx", to: "./views.tsx", exports: ["MotionEditorLink"] },
   { from: "studio/src/motion/AgentSettings.tsx", to: "./agent.tsx", exports: ["AgentLaunchDialog"] },
   { from: "studio/src/design/designClient.ts", to: "./design.ts", exports: ["designClient"] },

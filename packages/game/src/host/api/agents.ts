@@ -3,6 +3,7 @@ import type { AgentRuntimeDirectory } from '../../../../../shared/agent-runtimes
 import type { AgentDirectory, LocalAgent } from '../../../../../shared/local-agents.ts';
 import { getGameHost } from '../binding.ts';
 import { gatewayRequest } from './client.ts';
+import { applyPilotModels, shellCatalog } from './models.ts';
 
 const listeners = new Set<() => void>();
 
@@ -25,7 +26,7 @@ export async function inspectBridgeAgent(runtimeId: string, agentId: string) {
 }
 
 function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: string, key: 'agents' | 'runtimes') {
-  const { account } = getGameHost();
+  const { account, models } = getGameHost();
   const owner = useSyncExternalStore(account.subscribe, account.owner);
   const [revision, bump] = useState(0);
   const freshUntil = useRef(0);
@@ -38,8 +39,9 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
   });
   useEffect(() => {
     listeners.add(refresh);
-    return () => { listeners.delete(refresh); };
-  }, [refresh]);
+    const off = key === 'runtimes' ? models?.on('catalogChanged', () => refresh()) : undefined;
+    return () => { off?.(); listeners.delete(refresh); };
+  }, [refresh, models, key]);
   useEffect(() => {
     if (!owner && key === 'agents') {
       setState({ data: null, owner, error: false, loading: false });
@@ -51,9 +53,13 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (retry: boolean) => {
       try {
-        const data = await gatewayRequest<T & Record<typeof key, unknown>>(path, 'GET', undefined, { signal });
+        const [data, catalog] = await Promise.all([
+          gatewayRequest<T & Record<typeof key, unknown>>(path, 'GET', undefined, { signal }),
+          key === 'runtimes' ? shellCatalog(models, revision > 0) : undefined,
+        ]);
         if (!Array.isArray(data?.[key])) throw new Error('Invalid Agent directory');
         if (signal.aborted) return;
+        if ('runtimes' in data) applyPilotModels(data as AgentRuntimeDirectory, catalog);
         freshUntil.current = Date.now() + 5000;
         setState({ data, owner, loading: false, error: false });
       } catch {
@@ -64,7 +70,7 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
     };
     void read(key === 'runtimes');
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [owner, path, key, revision]);
+  }, [owner, path, key, revision, models]);
   return { ...state, data: state.owner === owner ? state.data : null, refresh };
 }
 

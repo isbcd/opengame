@@ -5,7 +5,7 @@ import { gatewayRequest, loadGateway } from './client.ts';
 type Catalog = Awaited<ReturnType<typeof loadGateway>>;
 
 export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
-  const { account } = getGameHost();
+  const { account, root, models } = getGameHost();
   const owner = useSyncExternalStore(account.subscribe, account.owner);
   const previous = useRef(owner);
   const [state, setState] = useState<{ owner: string | null; catalog?: Catalog; failed: boolean }>({ owner, failed: false });
@@ -42,14 +42,17 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
       }
     };
     void read(changed || attempt > 0);
+    const document = root.ownerDocument;
+    const off = models?.on('catalogChanged', retry);
     const resume = () => { if (!document.hidden && current()) void read(false); };
-    window.addEventListener('focus', resume);
+    document.defaultView?.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
     return () => {
       controller.abort();
-      window.removeEventListener('focus', resume);
+      off?.();
+      document.defaultView?.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [active, owner, account, attempt, resolveAccountPlan]);
+  }, [active, owner, account, attempt, resolveAccountPlan, root, models, retry]);
   return { catalog: active && state.owner === owner ? state.catalog : undefined, failed: state.failed, retry };
 }

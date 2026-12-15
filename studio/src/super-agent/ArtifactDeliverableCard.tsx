@@ -1,3 +1,5 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
+import { gamePortalRoot } from '../gameHostBoundary/chrome';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -348,13 +350,14 @@ export async function triggerFetchDownload(url: string, fallbackFilename: string
     ? decodeURIComponent(utf8Match[1])
     : plainMatch?.[1] || fallbackFilename;
   const href = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const root = gamePortalRoot();
+  const link = root.ownerDocument.createElement('a');
   link.href = href;
   link.download = filename;
-  document.body.appendChild(link);
+  root.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1500);
+  setTimeout(() => URL.revokeObjectURL(href), 1500);
   return filename;
 }
 
@@ -765,7 +768,7 @@ export function ArtifactDeliverableCard({
         </Button>
       )}
 
-      {artifact.kind === 'design-project' && artifact.projectId && (
+      {embeddedEditors && artifact.kind === 'design-project' && artifact.projectId && (
         <Popover
           open={exportMenuOpen}
           onOpenChange={setExportMenuOpen}

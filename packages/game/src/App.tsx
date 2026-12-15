@@ -12,9 +12,11 @@ import type { BoundGameHost } from "./host/types";
 import { createGameAccount } from "./host/account/session";
 import { createGameStorage } from "./host/storage";
 import { createGameTracking } from "./host/tracking";
+import { activeGameProject } from "./host/chrome/projects";
+import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage } from "./host/router/routes";
-import { loadGameWorkspace } from "./host/chrome/briefs";
+import { flushSync } from "react-dom";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
 import "./game.css";
 
@@ -38,6 +40,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   let router: ReturnType<typeof createBrowserRouter> | undefined;
   let disposing: Promise<void> | undefined;
   let host: BoundGameHost | undefined;
+  let project: ReturnType<typeof activeGameProject> | undefined;
   let workspace: typeof import("./GameWorkspace") | undefined;
   const cleanups: Array<() => void> = [];
 
@@ -50,6 +53,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       try { await workspace?.flushWorkspace(host); } catch (error) { failures.push(error); }
     }
     attempt(() => renderer?.unmount());
+    await project?.dispose();
     attempt(() => router?.dispose());
     attempt(() => workspace?.clearWorkspace());
     if (host) {
@@ -105,7 +109,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       },
     });
     host = {
-      session, billing, chrome, projects, models, root, portalRoot, basePath,
+      session, billing, chrome, models, root, portalRoot, basePath,
+      projects: sdk.available("projects@1") ? projects : undefined,
+      config: createRuntimeConfig(api, account, signal),
       signal, account, storage, tracking, route, api, i18n: gameI18n, dispose: unmount,
       async notifyBuild(chatId, title) {
         if (signal.aborted || !feedback.ready) return false;
@@ -113,8 +119,10 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
         return true;
       },
     };
+    project = activeGameProject(host);
+    feedback.selectProject = project.select;
     cleanups.push(bindGameHost(host));
-    workspace = await loadGameWorkspace(host, () => import("./GameWorkspace"));
+    workspace = await import("./GameWorkspace");
     const { GameWorkspace } = workspace;
     const missing = <MissingPage />;
     function WorkspaceRoute() {
@@ -130,17 +138,20 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       { path: "*", element: missing },
     ], { basename: basePath, window: doc.defaultView ?? undefined });
     renderer = createRoot(viewport);
-    renderer.render(
+    const view = renderer;
+    const activeHost = host;
+    const activeRouter = router;
+    flushSync(() => view.render(
       <ShellProvider context={ctx} sdk={sdk}>
-        <GameHostProvider value={host}>
+        <GameHostProvider value={activeHost}>
           <gameI18n.I18nProvider initialLocale={isLocale(ctx.locale) ? ctx.locale : undefined}>
             <StudioPortalProvider value={portalRoot}>
-              <RouterProvider router={router} />
+              <RouterProvider router={activeRouter} />
             </StudioPortalProvider>
           </gameI18n.I18nProvider>
         </GameHostProvider>
       </ShellProvider>,
-    );
+    ));
   } catch (error) {
     try { await unmount(); } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "Game mount and cleanup failed");

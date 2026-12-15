@@ -1,3 +1,4 @@
+import { prepareCommunityRemix } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
@@ -2229,6 +2230,14 @@ export function ConversationStream({
       const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
         ? pickedGameTemplate
         : null;
+      if (canScaffoldGame && selectedGameTemplate?.external && prepareCommunityRemix) {
+        try {
+          await prepareCommunityRemix();
+        } catch (error) {
+          if (!(error instanceof Error && error.name === 'AbortError')) onError(t('Failed to load templates'));
+          return;
+        }
+      }
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
