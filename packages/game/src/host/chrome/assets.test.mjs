@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import postcss from "postcss";
 import { build } from "vite";
+import media from "../../../media.lock.json" with { type: "json" };
 import { productCss } from "../../../build/product-css.ts";
 import { isLegacyInput } from "../../../build/legacy-inputs.ts";
 import { bundledGames, loadBundledGameHtml } from "./catalog.ts";
@@ -33,7 +34,7 @@ test("only exact reviewed inputs enter the graph and local templates cannot be s
   const motion = resolve("../../studio/src/motion");
   assert.equal(isLegacyInput(join(motion, "gameAssetPreview/formats.ts")), false);
   assert.equal(isLegacyInput(join(motion, "gameAssetPreview/extra.ts")), true);
-  assert.equal(isLegacyInput(join(motion, "bf-upgrade-background.webp")), false);
+  assert.equal(isLegacyInput(join(motion, "bf-upgrade-background.webp")), true);
   assert.equal(isLegacyInput(join(motion, "bf-upgrade-background.ts")), true);
   assert.equal(isLegacyInput(join(motion, "editorTracking.ts")), true);
   assert.equal(isLegacyInput(join(motion, "studioTracking.ts")), true);
@@ -41,7 +42,16 @@ test("only exact reviewed inputs enter the graph and local templates cannot be s
   await assert.rejects(loadBundledGameHtml("bundled:example"), /Failed to load templates/);
 });
 
-test("Game ships original artwork, attribution and inert brief data with the product release", async (t) => {
+test("the loading animation uses an inline wordmark for its WebGL texture", async () => {
+  const entry = resolve("../design-system/loading.ts");
+  const [result] = await build({ logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } });
+  const chunk = result.output.find(item => item.type === "chunk" && item.isEntry);
+  assert.match(chunk.code, /texImage2D/);
+  assert.ok(chunk.code.includes("data:image/svg+xml"), "The canvas source must be origin-clean");
+  assert.ok(!media.files.some(item => item.path === "packages/design-system/brand/loading-wordmark.svg"));
+});
+
+test("Game pins external artwork and ships attribution and inert brief data", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "game-artwork-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = join(dir, "entry.ts");
@@ -54,7 +64,16 @@ test("Game ships original artwork, attribution and inert brief data with the pro
   const [result] = await build({ logLevel: "silent", build: { lib: { entry, formats: ["es"] }, write: false } });
   const files = result.output.filter((item) => item.type === "asset");
   const chunks = result.output.filter((item) => item.type === "chunk");
-  for (const path of ["platforms/meta.svg", "platforms/NOTICE.md", "providers/NOTICE.md", "providers/models/flux.svg", "brand/loading-mark.svg"]) {
+  assert.ok(!files.some(item => item.fileName.endsWith(".svg")));
+  for (const path of ["platforms/meta.svg", "providers/models/flux.svg"]) {
+    const asset = media.files.find(item => item.path === "packages/design-system/" + path);
+    assert.ok(chunks.some(item => item.code.includes(asset.url)), path);
+  }
+  for (const path of ["brand/loading-mark.svg", "brand/openmotion-logo.svg", "providers/opendesign.svg"]) {
+    assert.ok(!media.files.some(item => item.path === "packages/design-system/" + path), path);
+  }
+  assert.ok(chunks.some(item => item.code.includes("data:image/svg+xml")));
+  for (const path of ["platforms/NOTICE.md", "providers/NOTICE.md"]) {
     const source = readFileSync(resolve("../design-system", path));
     assert.ok(files.some((item) => source.equals(Buffer.from(item.source))), path);
   }

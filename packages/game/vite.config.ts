@@ -1,3 +1,5 @@
+import { gameMedia, gameMediaCss } from "./build/media.ts";
+import { omitStudioSamples } from "./build/samples.ts";
 import { Features } from "lightningcss";
 import tailwindcss from "@tailwindcss/vite";
 import { hostedGame } from "./build/hosted.ts";
@@ -52,7 +54,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     publicDir: false,
     css: {
-      postcss: { plugins: [productCss()] },
+      postcss: { plugins: [gameMediaCss(), productCss()] },
       modules: { generateScopedName: "game-[local]-[hash:base64:6]" },
       // The shell owns color-scheme. Keep light-dark() native as it does.
       lightningcss: { exclude: Features.LightDark },
@@ -60,12 +62,11 @@ export default defineConfig(({ mode }) => {
     define: { ...gameDefines, "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: gameResolve,
     plugins: [
-      tailwindcss(), gameLocalePlugin(),
+      tailwindcss(), gameLocalePlugin(), omitStudioSamples(), gameMedia(),
       resolveHost(), gamePackageGraph(), hosted ? hostedGame() : gameCssImports(),
       {
         name: "game:artwork-notices",
-        generateBundle(_options, bundle) {
-          if (!Object.keys(bundle).some((name) => name.endsWith(".svg"))) return;
+        generateBundle() {
           for (const name of [
             "platforms/NOTICE.md", "platforms/CC0-LICENSE.txt", "platforms/remix-icon-LICENSE.txt", "platforms/sources.json",
             "providers/NOTICE.md", "providers/lobe-icons-LICENSE.txt", "providers/cherry-ui-LICENSE.txt", "providers/sources.json",

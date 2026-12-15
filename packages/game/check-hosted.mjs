@@ -9,9 +9,11 @@ import { satisfies } from "semver";
 import { parseAst } from "vite";
 import { sharedRange } from "./build/hosted.ts";
 import { checkDist } from "./check-dist.mjs";
+import media from "./media.lock.json" with { type: "json" };
 import manifest from "./open-design.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 
+const mediaUrls = new Set(media.files.map(file => file.url));
 const metadata = [".vite/manifest.json", ".vite/game.json"];
 const releaseFile = /^(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.[A-Za-z0-9]+$/;
 
@@ -54,6 +56,7 @@ function checkStyles(files, file, source) {
   css.walkDecls(decl => valueParser(decl.value).walk(node => {
     if (node.type !== "function" || node.value.toLowerCase() !== "url") return;
     const url = node.nodes[0]?.value;
+    if (/^background(?:-image)?$/i.test(decl.prop) && mediaUrls.has(url)) return;
     if (!url?.startsWith("data:") && !url?.startsWith("#")) resource(files, file, url);
   }));
 }
