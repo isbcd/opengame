@@ -16,7 +16,15 @@ const upload = z.object({
   chatId: z.string().uuid().optional(),
   mimeType: z.string().max(255),
   sizeBytes: z.number().int().positive(),
-}).strict();
+}).strict().refine(({ name, relativePath }) => {
+  // The conversation store replaces the last segment with the sanitized filename.
+  if (name === '.' || name === '..' || /[\\/]/.test(name)
+    || [...name + relativePath].some(char => char.charCodeAt(0) < 32)) return false;
+  const parts = relativePath.replace(/\\/g, '/').split('/').map(part => part.trim()).filter(part => part && part !== '.');
+  if (parts.includes('..')) return false;
+  parts.pop();
+  return [...parts, name.slice(0, 180)].join('/').length <= 260;
+});
 
 interface Dependencies {
   auth: MiddlewareHandler<AuthEnv>;
@@ -75,8 +83,14 @@ export function gameChatUploads(deps: Dependencies) {
     try {
       const bytes = await deps.storage.getObjectBuffer(key, file.sizeBytes);
       if (bytes.length !== file.sizeBytes) return c.json({ error: 'Upload size mismatch' }, 400);
-      const attachment = await deps.save({ workspaceId, userId }, file, bytes);
-      return c.json({ attachment });
+      try {
+        const attachment = await deps.save({ workspaceId, userId }, file, bytes);
+        return c.json({ attachment });
+      } catch (error) {
+        const status = (error as { status?: unknown } | null)?.status;
+        if (status !== 400 && status !== 413 && status !== 503) throw error;
+        return c.json({ error: error instanceof Error ? error.message : 'Upload failed' }, status);
+      }
     } finally {
       await deps.storage.deleteObject(key).catch(() => deps.cleanupFailed());
     }

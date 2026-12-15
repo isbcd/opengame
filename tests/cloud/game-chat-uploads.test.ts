@@ -8,7 +8,7 @@ import { gameChatUploads } from '../../src/routes/game-chat-uploads.ts';
 const origin = 'https://game.invalid';
 const file = { name: 'a.json', relativePath: 'levels/a.json', sizeBytes: 2, mimeType: 'application/json', chatId: randomUUID() };
 
-function fixture() {
+function fixture(saveError?: Error) {
   const auth: AuthContext = {
     authMode: 'oidc', authMethod: 'session_cookie', role: 'editor',
     workspaceId: randomUUID(), userId: randomUUID(), scopes: ['projects:write'],
@@ -42,6 +42,7 @@ function fixture() {
       async deleteObject(key) { deleted.push(key); },
     },
     async save(owner, metadata, bytes) {
+      if (saveError) throw saveError;
       saved.push({ owner, metadata, bytes });
       return { id: 'attachment' };
     },
@@ -95,4 +96,24 @@ test('chat uploads reject untrusted or oversized requests and discard incomplete
   assert.equal((await post('/' + uploadId + '/confirm')).status, 400);
   assert.equal(deleted.length, 1);
   assert.equal(saved.length, 0);
+});
+
+test('invalid folder paths are rejected before ticket issuance', async () => {
+  const { post, pending } = fixture();
+  for (const relativePath of ['../a.json', 'folder\\..\\a.json', 'a'.repeat(130) + '/' + 'b'.repeat(130) + '/x']) {
+    assert.equal((await post('/tickets', { ...file, relativePath })).status, 400);
+  }
+  assert.equal(pending.size, 0);
+});
+
+test('confirmation preserves attachment rejection statuses and cleans up the consumed ticket and bytes', async () => {
+  for (const status of [400, 413, 503]) {
+    const { post, deleted, pending } = fixture(Object.assign(new Error('Attachment rejected'), { status }));
+    const { uploadId } = await (await post('/tickets', file)).json();
+    const response = await post('/' + uploadId + '/confirm');
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error: 'Attachment rejected' });
+    assert.equal(pending.size, 0);
+    assert.deepEqual(deleted, ['game-chat-staging/' + uploadId]);
+  }
 });

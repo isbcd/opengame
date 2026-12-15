@@ -4,7 +4,7 @@
 
 The OIDC matcher at od-platform `e930e8e` accepts 37 of the 128 gateway rows below. Only three allow anonymous requests today. Eight other matches need anonymous access for public content. The separate anonymous mount accepts three general reads and two pinned template requests.
 
-The remaining 91 rows comprise 60 missing rules, 21 signed resource reads, six local operations, three legacy paths and one proposed preview ticket. Each row represents a method, path and response variant. The table includes conditional actions and historical artifact readers.
+The remaining 91 rows comprise 61 missing rules, 20 signed resource reads, six local operations, three legacy paths and one proposed preview ticket. Each row represents a method, path and response variant. The table includes conditional actions and historical artifact readers.
 
 ## Direct requests
 
@@ -13,6 +13,7 @@ Use the returned URL without the `/api/game` prefix. Never forward session cooki
 | Target | Method | Request and headers | Response | Requirements and gaps |
 | --- | --- | --- | --- | --- |
 | `uploadUrl` from the chat ticket | PUT | File bytes, `Content-Type: application/octet-stream`, browser-generated `Content-Length` equal to `sizeBytes` | Empty 2xx | Cross-origin HTTPS, 600 seconds, 50 MiB maximum. Allow PUT in CORS and the storage origin in `connect-src`. Omit credentials and referrer. Reject redirects. |
+| `downloadUrl` from the export report | GET | No body. Set `X-Game-Export-Proof` to the report's `downloadProof` | BIN package, `application/octet-stream` | One private object per authorized request, valid for 60 seconds. Allow cross-origin HTTPS GET and the proof header in storage CORS and the storage origin in `connect-src`. Omit credentials and referrer. Reject redirects. |
 | `downloadUrl` from the model preview ticket | GET | No body or shell headers | Model bytes | Game must authorize each file and issue a short-lived cross-origin HTTPS URL with CORS. Reject redirects. |
 | `frameUrl` from the model preview ticket | GET | No body | HTML preview page | Allow the fixed isolated HTTPS origin in `frame-src`. Require `/model-preview/v1/index.html`. |
 | `url` from `/games/:id/preview-url` | GET | Preserve revision and template query parameters | Game HTML and related resources | Enforce the trusted preview origin, path and template pin. |
@@ -27,13 +28,14 @@ Use the returned URL without the `/api/game` prefix. Never forward session cooki
 
 | Method | Relative path | Request | Response | Headers | Upstream | OIDC | Anonymous mount |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GET | /games/runtime-config | – | {publishMarket:cn/global,previewOrigin:string/null} (F, anonymous) | G | C | owner+ | no |
+| GET | /games/locales/:sha256.json | – | Locale dictionary (anonymous JSON) | – | C | missing | no |
+| GET | /games/runtime-config | – | {publishMarket:cn/global,previewOrigin:string/null} (anonymous) | G | C | owner+ | no |
 | GET | /games | ?locale | GameCatalog | – | C | public | yes |
 | GET | /games/external-feed | – | External playable feed | A | C | public | yes |
 | GET | /games/external-cover/:id | – | BIN image | – | C | signed | no |
 | GET | /games/market-trends | – | Market trends or 204 | A | C | owner+ | no |
 | GET | /games/trend-board | – | Trend board | A | C | owner+ | no |
-| GET | /games/community-feed | ?limit,offset,locale,id | CommunityFeedResponse + CommunityPage (C, repeatable id) | A | C | owner+ | no |
+| GET | /games/community-feed | ?limit,offset,locale,id,id | CommunityFeedResponse + CommunityPage | A | C | owner+ | no |
 | PUT | /games/community-feed/:id/like | {liked} | Like totals | JA | C | missing | no |
 | PUT | /games/community-feed/:id/reactions | {reaction,on} | Reaction totals | JA | C | missing | no |
 | PUT | /games/community-follows | {communities,topics} | Follows | JA | C | missing | no |
@@ -55,7 +57,7 @@ Use the returned URL without the `/api/game` prefix. Never forward session cooki
 | POST | /games/:id/reaction | {value,source?} | GameCard or GameInteractionSummary | J | C | owner | no |
 | POST | /games/:id/favorite | {favorite,source?} | GameCard or GameInteractionSummary | J | C | owner | no |
 | GET | /games/:id/tuning | – | GameTuningState | – | C | owner | no |
-| PUT | /games/:id/tuning/draft | {patch,source?} | GameTuningState | J | C | owner | no |
+| PUT | /games/:id/tuning/draft | {patch,activePreset?,source?} | GameTuningState | J | C | owner | no |
 | POST | /games/:id/tuning/commit | {patch?,expectedRevision?} | GameTuningState | J | C | owner | no |
 | POST | /games/:id/tuning/reset | – | GameTuningState | – | C | owner | no |
 | GET | /games/:id/mechanic | – | MechanicAvailability<MechanicMetadata> | – | C | owner | no |
@@ -69,9 +71,8 @@ Use the returned URL without the `/api/game` prefix. Never forward session cooki
 | GET | /games/:id/playtests/:file | – | BIN playtest screenshot | – | C | signed | no |
 | GET | /games/:id/play/*file | ?r,rev,revision,templatePublicationId | BIN source, HTML or media | R | C | signed | no |
 | GET | /games/:id/compliance-audit | ?revision,chinaStore,refresh | GameComplianceAuditSummary | – | C | missing | no |
-| GET | /games/:id/export | ?report=1,revision,format,orientation,network,ios,android | {fileName,bytes,checks,downloadUrl} | – | C | missing | no |
-| GET | /games/:id/export | ?revision,target,bundle,format,orientation,network,ios,android | BIN ZIP | – | C | signed | no |
-| POST | /games/model-preview-ticket | {path} | {frameUrl,downloadUrl} or 204/404 (D) | J | C | new | no |
+| GET | /games/:id/export | ?report=1,revision,target,bundle,format,orientation,network,ios,android,ctaText,startLevel,mode,difficulty,lang,rewardedUnitId,interstitialUnitId,bannerUnitId | {revision,fileName,mimeType,bytes,limitBytes?,passed,checks,downloadUrl,downloadProof} | – | C | missing | no |
+| POST | /games/model-preview-ticket | {path} | {frameUrl,downloadUrl} or 204/404 | J | C | new | no |
 | GET | /agent-runtimes | – | AgentRuntimeDirectory | – | C | public | yes |
 | GET | /settings/agents | – | AgentDirectory | – | C | owner | no |
 | POST | /settings/agents/check | {} | Agent check result | J | C | local | no |
@@ -158,7 +159,12 @@ Use the returned URL without the `/api/game` prefix. Never forward session cooki
 
 ## Gateway gaps
 
+- **Unused POST rules.** Mounted Game does not use `POST /games/:id/update-meta`, `POST /games/:id/tuning/draft` or `POST /games/:id/tuning/presets`. Remove all three from the mounted gateway allowlist. Keep the backend handlers for other clients.
+  - At integration commit `815aea0e3`, searching non-test sources in `packages/game/src`, `studio/src` and `shared` for `update-meta`, `tuning/draft` and `tuning/presets` found no metadata or presets HTTP calls. The metadata matches are unrelated timeline events and desktop styles. All three draft calls use PUT with JSON, including preset application (`studio/src/super-agent/gameTuningStore.ts` lines 298, 386 and 478). The built Game JavaScript likewise contains three draft paths and no metadata or presets paths.
+  - The backend accepts both PUT and POST for draft updates, POST for proposing presets (`game-projects.ts` lines 8040–8052) and POST for metadata updates (lines 8249–8260). Only the PUT draft rule is needed here.
+- **Export reports.** Allow only authenticated owner GET requests with `report=1` on `/games/:id/export`. Preserve the requested revision and format options. Game checks the user, workspace and project before packaging. Both ZIP and channel exports return JSON with `Cache-Control: private, no-store`. The separate proof is bound to the requesting user, workspace, game, revision and staged object. The signed URL alone cannot download the file. Treat the pair as a short-lived credential and omit both values from logs. Never proxy the binary response. Missing signing storage returns 503.
+- **Locales.** Allow anonymous `GET /api/game/games/locales/:sha256.json` without a session or assertion. Forward to `/cloud-api/games/locales/:sha256.json`, which the standalone client reads directly. The filename contains 64 lowercase hexadecimal characters followed by `.json`. Preserve `Cache-Control: public, max-age=31536000, immutable` on success and `no-store` on 404.
 - **Public reads.** The generic game ID rule matches `GET /games/runtime-config` but still requires an owner. Add an anonymous read and supply only trusted region headers. The default market is `global`. Return `Cache-Control: private, no-store`. Limit anonymous card and preview access to public templates. Game also accepts guest POST requests for random trials and play counts.
-- **Uploads.** Forward the two JSON operations for tickets and confirmation. Limit ticket metadata to 32 KiB. Confirmation consumes the ticket once for the issuing user and workspace. Keep PNG annotation JSON separate. The legacy file POST relies on `X-File-Name`, `X-File-Path` and optional `X-Super-Agent-Chat-Id`, which the gateway drops. Mounted uploads use the signed PUT above.
+- **Uploads.** Forward the two JSON operations for tickets and confirmation through the OIDC Game session. Preserve the Game cookie, Origin and Sec-Fetch-Site. The fixed Test assertion bridge does not handle these routes. Limit ticket metadata to 32 KiB and normalized paths to 260 characters. Confirmation consumes the ticket once for the issuing user and workspace. Keep PNG annotation JSON separate. The legacy file POST relies on `X-File-Name`, `X-File-Path` and optional `X-Super-Agent-Chat-Id`, which the gateway drops. Mounted uploads use the signed PUT above.
 - **Downloads.** The response filter accepts chat SSE but returns 502 for raw attachments and ZIP files. Game must issue signed URLs for binary readers. Keep JSON variants such as `format=json` and `report=1` separate from raw reads such as `raw=1`. A 204 or 404 on the model preview ticket disables that preview.
 - **Conditional operations.** Restrict `/phase1/call` to the Game asset actions list, get, generate, status, retry_save and cancel. Confirm anonymous model and catalog reads separately. Review cross-product sharing in historical chats and sensitive WeChat operations before enabling them. Omit credential bodies from logs. Saved brand kits remain deferred.

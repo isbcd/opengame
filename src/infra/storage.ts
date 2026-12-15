@@ -22,6 +22,7 @@ import {
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
+import { gameExportDownload } from '../../shared/game-export-download.ts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CloudError } from '../contracts/errors.ts';
 import { observeDependencyOp } from '../observability/metrics.ts';
@@ -349,8 +350,6 @@ export interface StoragePresignGetOptions extends PresignGetOptions {
   cacheWindowSec?: number;
   /** Explicitly mark the target key as immutable (auto-detected for CAS keys when omitted). */
   immutable?: boolean;
-  /** Override `ResponseCacheControl` sent by S3 on GET responses. */
-  responseCacheControl?: string;
   /** Optional epoch millisecond clock override for deterministic tests. */
   nowMs?: number;
 }
@@ -732,12 +731,7 @@ export class StorageService implements StoragePort {
     const address = revisionAddress(key);
     if (address) key = workspaceBlobKey(address[0], await this.ensureTextCheckpoint(...address));
     const immutable = options.immutable ?? isImmutableCasKey(key);
-    const rawWindowSec =
-      options.cacheWindowSec !== undefined
-        ? options.cacheWindowSec
-        : immutable
-          ? this.defaultPresignCacheWindowSec
-          : 0;
+    const rawWindowSec = options.cacheWindowSec ?? (immutable ? this.defaultPresignCacheWindowSec : 0);
     const windowSec = Math.max(0, Math.floor(rawWindowSec));
     const requestedExpiresIn = options.expiresInSec ?? this.defaultPresignGetTtlSec;
     const useAlignedWindow = windowSec > 0 && (immutable || options.cacheWindowSec !== undefined);
@@ -760,12 +754,17 @@ export class StorageService implements StoragePort {
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
-      ...(options.responseContentDisposition
-        ? { ResponseContentDisposition: options.responseContentDisposition }
-        : {}),
+      ResponseContentDisposition: options.responseContentDisposition,
       ...(options.responseContentType ? { ResponseContentType: options.responseContentType } : {}),
       ...(responseCacheControl ? { ResponseCacheControl: responseCacheControl } : {}),
     });
+    const proof = options.gameExportProof;
+    if (proof) {
+      command.middlewareStack.add(next => async args => {
+        (args.request as { headers: Record<string, string> }).headers[gameExportDownload.header] = proof;
+        return next(args);
+      }, { step: 'build', name: 'gameExportProof' });
+    }
     return getSignedUrl(this.signerClient, command, {
       expiresIn,
       ...(signingDate ? { signingDate } : {}),

@@ -54,8 +54,20 @@ test('all documented Game routes preserve the product prefix, query, method, bod
     assert.deepEqual([...result.headers], [...init.headers]);
     assert.equal(await result.text(), init.body ?? '');
   }
-  for (const route of ['GET /games/runtime-config –', 'POST /games/model-preview-ticket {path}',
+  for (const route of ['GET /games/locales/:sha256.json –', 'GET /games/runtime-config –', 'POST /games/model-preview-ticket {path}',
     'GET /super-agent/chats/:id/events –', 'POST /super-agent/uploads/:id/confirm –']) assert.ok(keys.has(route), route);
+});
+
+test('locale dictionaries preserve the digest, anonymous request and immutable response', async t => {
+  const path = '/games/locales/' + 'a'.repeat(64) + '.json';
+  const cache = 'public, max-age=31536000, immutable';
+  const { api } = fixture(t, (url, init) => {
+    assert.equal(url.href, base + path);
+    assert.equal(init.method ?? 'GET', 'GET');
+    assert.deepEqual([...new Headers(init.headers)], []);
+    return Response.json({}, { headers: { 'Cache-Control': cache } });
+  });
+  assert.equal((await api.request('/cloud-api' + path)).headers.get('cache-control'), cache);
 });
 
 test('runtime configuration is read anonymously without supplying a region from the product', async t => {
@@ -133,4 +145,48 @@ test('ticket failures, invalid storage targets, failed PUT and account changes n
   ticket = Response.json({ uploadId, uploadUrl });
   await assert.rejects(upload(api), { name: 'AbortError' });
   assert.equal(calls, 5);
+});
+
+const downloadUrl = 'https://storage.invalid/game-export-staging/one?X-Amz-SignedHeaders=host%3Bx-game-export-proof&X-Amz-Expires=60&X-Amz-Signature=fixture';
+const downloadProof = 'b'.repeat(64);
+
+test('mounted ZIP reads exchange only the authorized report through the gateway', async t => {
+  const { api } = fixture(t, (url, init) => {
+    assert.equal(url.href, base + '/games/demo/export?revision=rev1&bundle=es2017&report=1');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    return Response.json({ downloadUrl, downloadProof });
+  });
+  const get = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.href, downloadUrl);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.referrerPolicy, 'no-referrer');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+    assert.deepEqual([...new Headers(init.headers)], [['x-game-export-proof', downloadProof]]);
+    return new Response('package');
+  });
+  const result = await api.request(LEGACY_API_PREFIX + '/games/demo/export?revision=rev1&bundle=es2017');
+  assert.equal(await result.text(), 'package');
+  assert.equal(get.mock.callCount(), 1);
+});
+
+test('failed export reports, unsigned targets and account changes cannot start a download', async t => {
+  let report;
+  const { api, change } = fixture(t, () => report);
+  const get = t.mock.method(globalThis, 'fetch', () => new Response());
+  const read = () => api.request(base + '/games/demo/export');
+  report = Response.json({}, { status: 403 });
+  assert.equal((await read()).status, 403);
+  for (const url of [downloadUrl.replace('https:', 'http:'), downloadUrl.replace('storage.invalid', 'game.invalid'),
+    downloadUrl.replace('60', '3600'), downloadUrl.replace('x-game-export-proof', 'other'), base + '/games/demo/export']) {
+    report = Response.json({ downloadUrl: url, downloadProof });
+    await assert.rejects(read(), /Invalid Game export ticket/);
+  }
+  report = Response.json({ downloadUrl });
+  await assert.rejects(read(), /Invalid Game export ticket/);
+  report = { ok: true, async json() { change(); return { downloadUrl, downloadProof }; } };
+  await assert.rejects(read(), { name: 'AbortError' });
+  assert.equal(get.mock.callCount(), 0);
 });

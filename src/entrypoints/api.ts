@@ -5817,6 +5817,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
 
   const gamesRouter = createGamesRouter({
+    exportStorage: config.objectStorageConfigured ? storage : undefined,
     community: new GameCommunityService(db),
     interactions: gameInteractions,
     play: gamePlay,

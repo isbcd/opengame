@@ -18,6 +18,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const entry = resolve(dir, 'entry.ts');
   writeFileSync(entry, `
     export * as chats from '../../../studio/src/super-agent/superAgentClient';
+    export { buildHostedChannelPackage } from '../../../studio/src/super-agent/gamePublish/gamePackage';
     export { wechatClient } from '../../../studio/src/super-agent/gamePublish/wechatClient';
     export { bindGameHost } from '../src/host/binding';
     export { gatewayRequest } from '../../../studio/src/motion/gatewayClient';
@@ -47,6 +48,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   const accountMount = await mount(t);
   const detachAccount = ui.bindGameHost(accountMount.host);
   try {
+    await verifyChannelExport(t, ui, accountMount.host);
     await verifyChatRequests(t, ui, accountMount.host);
     assert.equal((await ui.gatewayRequest('settings/account?refresh=true')).state, 'signed-out');
     const login = await ui.gatewayRequest('settings/account/login', 'POST', { hookId: 'game_publish_signin' });
@@ -79,6 +81,7 @@ test('mounted clients route account operations to the host and isolate late tuni
         calls.push({ url, init });
         if (url.endsWith('/tuning')) return Promise.resolve(Response.json(state));
         if (url.endsWith('/tuning/draft')) {
+          assert.equal(init.method, 'PUT');
           return Promise.resolve({ ok: true, json() { readingDraft.resolve(); return draft.promise; } });
         }
         if (url.endsWith('/tuning/commit')) {
@@ -248,4 +251,34 @@ async function verifyChatRequests(t, { chats, wechatClient }, host) {
   assert.deepEqual(received, [conversation]);
   unsubscribe();
   assert.equal(source.closed, true);
+}
+
+async function verifyChannelExport(t, ui, host) {
+  const origin = host.route.current().origin;
+  const before = globalThis.location;
+  globalThis.location = new URL(origin);
+  const downloadUrl = 'https://storage.invalid/game-export-staging/item?X-Amz-SignedHeaders=host%3Bx-game-export-proof&X-Amz-Expires=60&X-Amz-Signature=fixture';
+  const downloadProof = 'd'.repeat(64);
+  const fetch = async url => {
+    assert.equal(url.href, origin + productApiPrefix('game') + '/games/demo/export?format=taptap&revision=rev1&report=1');
+    return Response.json({ fileName: 'demo.zip', bytes: 3, checks: [], downloadUrl, downloadProof });
+  };
+  host.api = createGameApi({ ...host, origin, sdk: { fetch } });
+  const direct = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.href, downloadUrl);
+    assert.deepEqual([...new Headers(init.headers)], [['x-game-export-proof', downloadProof]]);
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    return new Response('zip');
+  });
+  try {
+    const pkg = await ui.buildHostedChannelPackage('demo', new URLSearchParams('format=taptap&revision=rev1'));
+    assert.equal(pkg.fileName, 'demo.zip');
+    assert.equal(await pkg.blob.text(), 'zip');
+    assert.equal(direct.mock.callCount(), 1);
+  } finally {
+    direct.mock.restore();
+    if (before) globalThis.location = before;
+    else delete globalThis.location;
+  }
 }
