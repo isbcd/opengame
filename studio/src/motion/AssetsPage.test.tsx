@@ -2865,6 +2865,8 @@ it('keeps sidebar composer layout and visible edit job tracking inside Image Stu
 });
 
 it('remixes Community templates into their destination scene with a fresh draft and guards multi-reference fallback matching', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
   const { mediaEditorDestination } = await import('./creativeStudios');
   const nanoBanana3 = {
     id: 'opendesign:nano-banana-3',
@@ -2934,6 +2936,18 @@ it('remixes Community templates into their destination scene with a fresh draft 
   expect(nextDraft.target).toBeUndefined();
   expect(nextDraft.capabilityOptions).toBeUndefined();
   expect(nextDraft.relight).toBeUndefined();
+
+  // Only the destination editor owns the choice. A later remount cannot replay it.
+  expect(edit).not.toHaveBeenCalled();
+  for (const key of ['landed', 'restored']) {
+    await act(async () => root.render(<AssetsPage key={key} active studio={{
+      destination: mediaEditorDestination('text-to-image'), initialDraft: nextDraft,
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: vi.fn(), chooseModel: vi.fn(),
+    }} />));
+    await flush();
+    expect(edit.mock.calls.map(([props]) => props.input_kind)).toEqual(['selection']);
+  }
 
   // 2. Starting on text-to-image with an active edit target and references:
   // remix replaces the draft in place cleanly without carrying over target or references.
@@ -3044,6 +3058,8 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
 });
 
 it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community remix has no catalog match', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
   const { mediaEditorDestination } = await import('./creativeStudios');
   const chooseModel = vi.fn();
   const remember = vi.fn();
@@ -3068,6 +3084,7 @@ it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community 
   await act(async () => remixBtn.click());
   await flush();
 
+  expect(edit.mock.calls.map(([props]) => props.input_kind)).toEqual(['selection']);
   const remixed = remember.mock.lastCall?.[0];
   expect(remixed?.model).toBeUndefined();
   expect(remixed?.preferredModel).toBe('hub:nano-banana-3');

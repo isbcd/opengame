@@ -106,6 +106,10 @@ function hasUnseenJobOutput(
   return false;
 }
 
+// A community choice follows the exact in-memory draft through a scene change.
+// Serialized drafts, account switches and later remounts must not replay a choice.
+const pendingCommunityChoices = new WeakMap<AssetDraft, number>();
+
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
   const cloudWeb = useCloudWebMode();
@@ -633,7 +637,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     startDraft(next);
   };
   useLayoutEffect(() => {
-    if (pendingSelection.current === draft) draftEdit.edit('selection');
+    const communityEpoch = pendingCommunityChoices.get(draft);
+    pendingCommunityChoices.delete(draft);
+    if (pendingSelection.current === draft || communityEpoch === getPrivateCacheEpoch()) draftEdit.edit('selection');
     pendingSelection.current = null;
   }, [draft, draftEdit]);
   const edit = () => {
@@ -1204,6 +1210,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         promptEdited,
       },
     };
+    if (trimmedPrompt) pendingCommunityChoices.set(nextDraft, getPrivateCacheEpoch());
     if (!sameScene && studio.reuseInScene) {
       studio.reuseInScene(targetScene.id, nextDraft, nextModelId ?? null);
       setMobileView('create');
