@@ -9,7 +9,7 @@ import {
   blackFridayActive,
   localDay,
 } from './campaignAttribution';
-import { appendV2CheckoutParams } from './trackingV2';
+import { appendV2CheckoutParams, getV2ActivePageContext } from './trackingV2';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { parseLandingAttribution } from '../../../tracking/landing-attribution';
 
@@ -466,10 +466,18 @@ export function buildMagi2ConsolePlanUrl(
     }
   }
 
+  let activeStudio: string | undefined;
+  try {
+    const studio = typeof getV2ActivePageContext === 'function' ? getV2ActivePageContext()?.studio : undefined;
+    if (studio && studio !== 'none') activeStudio = studio;
+  } catch {
+    // Ignore when trackingV2 is partially mocked in unit tests.
+  }
+
   appendV2CheckoutParams(target.searchParams, {
     hookId: 'campaign_cta',
     entryId,
-    studio: 'game',
+    studio: activeStudio ?? 'game',
     persistAuthContext: options?.persistAuthContext,
   });
 

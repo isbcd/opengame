@@ -49,6 +49,7 @@ import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
@@ -3178,7 +3179,14 @@ export function ExecutionTimeline({
         />
       )}
 
-      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} onChooseModel={onChooseModel} />}
+      {pilotFailure && (
+        <PilotFailureCard
+          failure={pilotFailure}
+          message={chat.error}
+          handoffKey={`pilot-failure:${chat.id}:${chat.updatedAt}`}
+          onChooseModel={onChooseModel}
+        />
+      )}
 
       {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(chat.error, chat.errorCode);
@@ -3300,17 +3308,87 @@ function isQuotaOrRateLimitedTurnError(
   return null;
 }
 
-function PilotFailureCard({ failure, message, onChooseModel }: {
+const autoOpenedPilotQuotaKeys = new Set<string>();
+
+export function resetPilotFailureAutoOpened() {
+  autoOpenedPilotQuotaKeys.clear();
+}
+
+function PilotFailureCard({ failure, message, handoffKey, onChooseModel }: {
   failure: SuperAgentPilotFailure;
   message?: string;
+  handoffKey?: string;
   onChooseModel?: () => void;
 }) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
+  const routeCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
   const topUp = failure.guidance === 'top_up';
+  const hookId = topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade';
+  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const reportedRef = useRef(false);
+  const gateKey = handoffKey ?? `${failure.code}:${message ?? ''}`;
+
+  useEffect(() => {
+    if (reportedRef.current || routeCtx.suppressed) return;
+    reportedRef.current = true;
+    reportEntitlementGateView('creative_studio', hookId, {
+      studio_id: resolvedStudio,
+      entry_id: entryId,
+    });
+    trackV2ElementViewed(
+      {
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId(hookId),
+        entry_id: entryId,
+      },
+      { studio: resolvedStudio },
+    );
+  }, [hookId, entryId, resolvedStudio, routeCtx.suppressed]);
+
+  useEffect(() => {
+    if (!topUp || failure.code !== 'quota_exceeded' || routeCtx.suppressed) return;
+    if (autoOpenedPilotQuotaKeys.has(gateKey)) return;
+    autoOpenedPilotQuotaKeys.add(gateKey);
+    openBalanceGate({
+      reason: 'insufficient_balance',
+      pageName: 'creative_studio',
+      studioId: resolvedStudio,
+      entryId,
+      hookId: 'failure_card_topup',
+    });
+  }, [topUp, failure.code, gateKey, resolvedStudio, entryId, routeCtx.suppressed]);
+
   const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
   const primaryAction = topUp
-    ? () => openBalanceGate({ reason: 'insufficient_balance', hookId: 'failure_card_topup' })
+    ? () => {
+        const clickedId = entryId;
+        reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
+          studio_id: resolvedStudio,
+          entry_id: clickedId,
+        });
+        trackV2ElementClicked(
+          {
+            page: 'chat',
+            area: 'entitlement_gate',
+            element: 'recharge',
+            hook_id: normalizeHookId('failure_card_topup'),
+            entry_id: clickedId,
+          },
+          { studio: resolvedStudio },
+        );
+        openBalanceGate({
+          reason: 'insufficient_balance',
+          pageName: 'creative_studio',
+          studioId: resolvedStudio,
+          entryId: clickedId,
+          hookId: 'failure_card_topup',
+        });
+        setEntryId(newCampaignEntryId());
+      }
     : onChooseModel;
   return (
     <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
@@ -3619,6 +3697,8 @@ export function GateActionCard({
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const meta = actionCardMeta(card);
@@ -3649,7 +3729,7 @@ export function GateActionCard({
     if (!hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
-      studio_id: 'game',
+      studio_id: resolvedStudio,
       entry_id: entryId,
       ...yearEnd,
     });
@@ -3661,9 +3741,9 @@ export function GateActionCard({
         hook_id: normalizeHookId(hookId),
         entry_id: entryId,
       },
-      { studio: 'game' },
+      { studio: resolvedStudio },
     );
-  }, [hookId, entryId, campaign, recovered]);
+  }, [hookId, entryId, campaign, recovered, resolvedStudio]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
@@ -3716,7 +3796,7 @@ export function GateActionCard({
         'creative_studio',
         isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3726,7 +3806,7 @@ export function GateActionCard({
           hook_id: normalizeHookId(hookId),
           entry_id: entryId,
         },
-        { studio: 'game' },
+        { studio: resolvedStudio },
       );
     }
     if (isTopUp) {
@@ -3734,7 +3814,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'insufficient_balance',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3747,7 +3827,7 @@ export function GateActionCard({
       openConcurrencyGate({
         reason: 'concurrency_limit',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
@@ -3762,7 +3842,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'plan_not_included',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3775,7 +3855,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'billing_past_due',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3792,7 +3872,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3802,7 +3882,7 @@ export function GateActionCard({
           hook_id: normalizeHookId(hookId),
           entry_id: entryId,
         },
-        { studio: 'game' },
+        { studio: resolvedStudio },
       );
     }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
