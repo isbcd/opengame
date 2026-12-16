@@ -1,4 +1,4 @@
-import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { globSync, lstatSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -170,17 +170,42 @@ function compile(watch: Watch) {
   return { metadata, files, community, deltas };
 }
 
+function releaseFiles(current: Map<string, string>) {
+  const files = new Map(current);
+  const archive = resolve(root, 'packages/game/locale-archive');
+  const { digests } = JSON.parse(readFileSync(resolve(archive, 'manifest.json'), 'utf8'));
+  if (!Array.isArray(digests) || !digests.length) throw new Error('Missing rollback locale digests');
+  for (const digest of digests) {
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid rollback locale digest');
+    const file = digest + '.json';
+    if (files.has(file)) continue;
+    const path = resolve(archive, file);
+    if (!lstatSync(path).isFile()) throw new Error('Expected a regular rollback locale file: ' + file);
+    const body = readFileSync(path, 'utf8');
+    if (createHash('sha256').update(body).digest('hex') !== digest) throw new Error('Invalid rollback locale: ' + file);
+    files.set(file, body);
+  }
+  return files;
+}
+
 function writeLocales(result: ReturnType<typeof compile>, outDir: string) {
   mkdirSync(outDir, { recursive: true });
-  const assets = [...result.files].map(([file, body]) => {
+  const assets = [...releaseFiles(result.files)].map(([file, body]) => {
     writeFileSync(resolve(outDir, file), body);
-    return { file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body) };
+    return {
+      file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body),
+      rollbackOnly: result.files.has(file) ? undefined : true,
+    };
   });
   writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify({ versions: result.metadata.versions, assets }, null, 2));
 }
 
 // Cloud and local server images build Studio without installing the mounted package's peers.
-if (import.meta.main) writeLocales(compile(() => {}), output);
+export function buildGameLocales(outDir = output) {
+  writeLocales(compile(() => {}), outDir);
+}
+
+if (import.meta.main) buildGameLocales();
 
 export function gameLocalePlugin(outDir = output, devPrefix?: string): Plugin {
   let result: ReturnType<typeof compile> | undefined;
