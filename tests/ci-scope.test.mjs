@@ -655,7 +655,7 @@ const unscheduledSuites = [
   'prebuilt-bootstrap.test.ts', 'recreate-rendering.test.ts', 'registry-download.test.mjs', 'registry-material-compat.test.ts', 'registry.test.ts',
   'release-notes.test.mjs', 'release-workflows.test.mjs', 'shared-editor.test.ts', 'slacking-and-fruit-gym.test.ts',
   'source-native-runtime.test.ts',
-  'stable-release.test.mjs', 'studio-history-availability.test.ts',
+  'stable-release.test.mjs', 'studio-csp-previews-browser.test.mjs', 'studio-history-availability.test.ts',
   'template-metadata.test.ts', 'template-playback.test.ts', 'template-registry-consumer.test.mjs',
   'templates.test.ts', 'test-package.test.ts', 'tracking-task-ledger.test.ts',
   'verify-export.test.ts', 'video-compare.test.ts', 'vision-runtime-native.test.mjs', 'vision-runtime.test.mjs',

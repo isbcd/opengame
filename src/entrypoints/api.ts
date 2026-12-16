@@ -1,3 +1,4 @@
+import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import {
@@ -372,7 +373,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
 import { StorageService, resolveCorsAllowedOrigins } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
   CloudImportAssetsService,
@@ -470,53 +471,6 @@ function normalizeHostForOrigin(rawHost: string, expectedOrigin: URL): string {
     return lower.slice(0, -3);
   }
   return lower;
-}
-
-function applyIsolatedPreviewHeaders(
-  response: Response,
-  appOrigin: string,
-  allowedCorsOrigins: ReadonlySet<string>,
-  requestOrigin: string | null,
-): Response {
-  const apply = (headers: Headers): void => {
-    const existingCsp = headers.get('Content-Security-Policy');
-    if (existingCsp && existingCsp.trim()) {
-      if (!/\bframe-ancestors\b/i.test(existingCsp)) {
-        headers.set(
-          'Content-Security-Policy',
-          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors ${appOrigin}`,
-        );
-      }
-    } else {
-      headers.set('Content-Security-Policy', `frame-ancestors ${appOrigin};`);
-    }
-    headers.set('Referrer-Policy', 'no-referrer');
-    headers.set('X-Content-Type-Options', 'nosniff');
-    headers.set('Origin-Agent-Cluster', '?1');
-    headers.delete('Set-Cookie');
-    if (requestOrigin && allowedCorsOrigins.has(requestOrigin)) {
-      headers.set('Access-Control-Allow-Origin', requestOrigin);
-      const existingVary = headers.get('Vary');
-      if (!existingVary) {
-        headers.set('Vary', 'Origin');
-      } else if (!existingVary.toLowerCase().includes('origin')) {
-        headers.set('Vary', `${existingVary}, Origin`);
-      }
-    }
-  };
-
-  try {
-    apply(response.headers);
-    return response;
-  } catch {
-    const clonedHeaders = new Headers(response.headers);
-    apply(clonedHeaders);
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: clonedHeaders,
-    });
-  }
 }
 
 const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
@@ -4530,6 +4484,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       return rejectIsolated(`Method ${method} is blocked on the isolated preview origin.`);
+    }
+
+    if (pathname === '/api/motion-guide-preview.html' && method !== 'OPTIONS') {
+      return applyIsolatedPreviewHeaders(
+        motionGuidePreview(appOriginUrl.origin, c.req.query('file'), method === 'HEAD'),
+        appOriginUrl.origin, corsAllowedOriginSet, requestOrigin,
+      );
     }
 
     const isPublicPreviewAsset =
