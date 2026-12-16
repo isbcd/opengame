@@ -1,11 +1,13 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Outlet,
+  useLocation,
   RouterProvider,
   createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
 } from 'react-router';
+import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
 import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
 import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
@@ -52,7 +54,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
-        leaf('motion', 'motion'),
+        ...(motionLaneEnabled() ? [] : [leaf('motion', 'motion')]),
         leaf('cinema', 'cinema'),
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
@@ -131,6 +133,15 @@ const ShellSlotContext = createContext<ReactNode>(null);
 
 function ShellSlot() {
   const children = useContext(ShellSlotContext);
+  const route = useLocation();
+  const target = motionLaneEnabled()
+    ? motionLaneTarget(new URL(route.pathname + route.search + route.hash, location.origin), new URL(location.href))
+    : null;
+  useLayoutEffect(() => {
+    // Replace direct bookmarks so Back cannot bounce between the alias and the shell.
+    if (target && target !== location.pathname + location.search + location.hash) location.replace(target);
+  }, [target]);
+  if (target) return null;
   return (
     <>
       {children}

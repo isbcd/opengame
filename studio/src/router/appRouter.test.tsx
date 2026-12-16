@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
@@ -730,5 +731,52 @@ describe('LegacyQueryRedirect', () => {
     expect(isWorkspaceSettingsPage('?page=create&scene=upscale-4k', '', liveCatalog)).toBe(true);
     expect(resolveLegacyQueryRedirect('/', '?page=create&scene=upscale-4k', '', liveCatalog)).toBe('/create/upscale-4k');
     expect(readWorkspacePage('', '', '/create/upscale-4k', liveCatalog).studio?.scene.id).toBe('upscale-4k');
+  });
+});
+
+describe('Motion lane navigation', () => {
+  beforeEach(installMotionLane);
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('waits for saves and keeps the old page mounted if navigation fails', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/explore'), { assign }));
+    const save = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
+    const error = vi.fn();
+    function Harness() {
+      useWorkspaceBlocker({ enabled: true, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
+      return <span>{useLocation().pathname}</span>;
+    }
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/explore']}><Harness /></StudioRouterProvider>,
+    ));
+    await act(async () => navigateWorkspaceHistory('/agent?mode=motion'));
+    expect(error).toHaveBeenCalledWith('Not saved');
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => navigateWorkspaceHistory('/motion'));
+    expect(assign).toHaveBeenCalledWith('/motion?returnTo=%2Fexplore');
+    expect(container.textContent).toBe('/explore');
+  });
+
+  it('does not refresh a Motion page repeatedly if the gateway returns the Game shell', async () => {
+    const replace = vi.fn();
+    const path = '/motion?returnTo=%2Fexplore';
+    vi.stubGlobal('location', Object.assign(new URL(path, 'https://game-ogsd.example.test'), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
+  });
+
+  it('replaces the legacy bookmark before mounting the workspace', async () => {
+    const replace = vi.fn();
+    const href = 'https://game-ogsd.example.test/?page=motion&returnTo=%2Fassets#demo';
+    vi.stubGlobal('location', Object.assign(new URL(href), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/?page=motion&returnTo=%2Fassets#demo']}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).toHaveBeenCalledWith('/motion?returnTo=%2Fassets#demo');
+    expect(container.textContent).toBe('');
   });
 });
