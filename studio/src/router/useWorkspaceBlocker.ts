@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { useBlocker, useLocation } from 'react-router';
+import { useBlocker, useLocation, type NavigationType } from 'react-router';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
+import { gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { requestedProject } from '../motion/workspaceRouting';
@@ -63,7 +64,12 @@ export function useWorkspaceBlocker({
       : null;
   }
 
+  const gameAction = useRef<NavigationType | null>(null);
   const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
+    if (gameShellTarget(nextLocation)) {
+      gameAction.current = historyAction;
+      return true;
+    }
     if (externalTarget(nextLocation)) return true;
     if (!enabled || historyAction !== 'POP') return false;
     const sameProject = isSameProjectAndSession(currentLocation, nextLocation);
@@ -98,6 +104,19 @@ export function useWorkspaceBlocker({
         await latestWait.current();
         if (cancelled || attempt !== attemptRef.current) return;
         latestOnError.current(null);
+        const game = gameShellTarget(blocker.location);
+        if (game) {
+          // Replay a traversal at its original index. The route boundary
+          // replaces that entry with the shell document after the POP.
+          if (gameAction.current === 'POP') {
+            blocker.proceed();
+          } else {
+            blocker.reset();
+            if (gameAction.current === 'REPLACE') location.replace(game);
+            else location.assign(game);
+          }
+          return;
+        }
         const target = externalTarget(blocker.location);
         if (target) {
           blocker.reset();

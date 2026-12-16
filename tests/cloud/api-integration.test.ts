@@ -3920,11 +3920,11 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
-      // Without a data disk the game studio stays hidden (OPEND-5989).
-      assert.doesNotMatch(spaHtml, /cloud-features/);
-      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data' } });
+      assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
+      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
       const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
+      assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
       assert.match(spaEtag, /^"sha256:[a-f0-9]{64}"$/);
       const spaNotModified = await app.request('/editor/client-route', {
