@@ -633,7 +633,7 @@ describe('DesignProjectEditor', () => {
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'v1')).toBe(true);
   });
 
-  it('previews a cloud project on its signed preview address, without allow-same-origin', async () => {
+  it.each([false, true])('uses the signed cloud preview and bridge without inheriting CSP (embedded=%s)', async embedded => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
     try {
@@ -647,7 +647,7 @@ describe('DesignProjectEditor', () => {
       const base = (tok: string) => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/`;
       let project = { ...mockProject, previewBase: base(token('t1')) };
       const firstBase = project.previewBase;
-      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ editors: [] }));
       vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
       vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
         revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
@@ -659,10 +659,12 @@ describe('DesignProjectEditor', () => {
       const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
       await act(async () => {
-        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
+        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded={embedded} /></I18nProvider>);
       });
       await advance(0);
       expect(frame()?.getAttribute('src')).toContain(`${firstBase}index.html?r=0`);
+      expect(frame()?.hasAttribute('srcdoc')).toBe(false);
+      expect(new URL(frame()!.getAttribute('src')!).searchParams.get('omBridge')).toMatch(/^bridge-/);
       expect(frame()?.getAttribute('sandbox')).not.toContain('allow-same-origin');
 
       // Reloads that only rotate the token keep the open page where it is: a new comment after two minutes, the
