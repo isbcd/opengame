@@ -1,3 +1,4 @@
+import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 
@@ -56,6 +57,8 @@ export function buildStudioDocumentSecurityHeaders(
     'blob:',
     'https://accounts.google.com/gsi/',
     preview,
+    // A published guide can fall back to sandboxed navigation when CORS blocks reads.
+    prismGuideFiles,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
   ]);
@@ -105,4 +108,51 @@ export function buildStudioDocumentSecurityHeaders(
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
   };
+}
+
+export function applyIsolatedPreviewHeaders(
+  response: Response,
+  appOrigin: string,
+  allowedCorsOrigins: ReadonlySet<string>,
+  requestOrigin: string | null,
+): Response {
+  const apply = (headers: Headers): void => {
+    const existingCsp = headers.get('Content-Security-Policy');
+    if (existingCsp && existingCsp.trim()) {
+      if (!/\bframe-ancestors\b/i.test(existingCsp)) {
+        headers.set(
+          'Content-Security-Policy',
+          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors ${appOrigin}`,
+        );
+      }
+    } else {
+      headers.set('Content-Security-Policy', `frame-ancestors ${appOrigin};`);
+    }
+    headers.set('Referrer-Policy', 'no-referrer');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Origin-Agent-Cluster', '?1');
+    headers.delete('Set-Cookie');
+    if (requestOrigin && allowedCorsOrigins.has(requestOrigin)) {
+      headers.set('Access-Control-Allow-Origin', requestOrigin);
+      const existingVary = headers.get('Vary');
+      if (!existingVary) {
+        headers.set('Vary', 'Origin');
+      } else if (!existingVary.toLowerCase().includes('origin')) {
+        headers.set('Vary', `${existingVary}, Origin`);
+      }
+    }
+  };
+
+  try {
+    apply(response.headers);
+    return response;
+  } catch {
+    const clonedHeaders = new Headers(response.headers);
+    apply(clonedHeaders);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: clonedHeaders,
+    });
+  }
 }

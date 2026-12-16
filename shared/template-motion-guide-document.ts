@@ -1,3 +1,5 @@
+import guideMessages from './template-guide-messages.json' with { type: 'json' };
+
 export type GuideAppearance = {
   theme: 'light' | 'dark';
   background: string;
@@ -7,8 +9,18 @@ export type GuideAppearance = {
   border: string;
 };
 
-// These selectors affect the guide's chrome, never the artwork in its nested demo frames.
-const guideStyles = `
+export function motionGuidePreviewUrl(origin: string, file: string): string {
+  const url = new URL('api/motion-guide-preview.html', origin);
+  url.searchParams.set('file', file);
+  return url.href;
+}
+
+export const prismGuideFiles = 'https://r.open-design.ai/files/';
+
+/** The preview serializes this function and supplies the message registry explicitly. */
+export function prepareMotionGuide(source: string, url: string, appearance: GuideAppearance, locale?: string, forwardEscape = false, messages = guideMessages): string {
+  // These selectors affect the guide's chrome, never the artwork in its nested demo frames.
+  const guideStyles = `
 html[data-openmotion-guide] { color-scheme: var(--om-guide-scheme); }
 html[data-openmotion-guide] body { background: var(--om-guide-background) !important; }
 html[data-openmotion-guide="dark"] {
@@ -23,8 +35,6 @@ html[data-openmotion-guide="dark"] :is(.type-sheet, .palette, .overview, .shell,
 html[data-openmotion-guide="dark"] :is(.identity, .palette, .overview, .type-baseline, .quiet, .shell, .rule, .roles, .roles span, .timeline-sheet, .beats, .beat, .production, .production-rules, footer, th, td, .demo, .demo-controls, .demo-params, .demo-presets button, .demo-params input) { border-color: var(--om-guide-border) !important; }
 `;
 
-/** Keep the remote document and its resource base intact inside the existing opaque-origin sandbox. */
-export function prepareMotionGuide(source: string, url: string, appearance: GuideAppearance, locale?: string, forwardEscape = false): string {
   const doc = new DOMParser().parseFromString(source, 'text/html');
   const base = doc.querySelector<HTMLBaseElement>('base[href]') ?? doc.createElement('base');
   base.href = new URL(base.getAttribute('href') ?? url, url).href;
@@ -46,11 +56,11 @@ export function prepareMotionGuide(source: string, url: string, appearance: Guid
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.fullscreenElement) return;
         event.preventDefault();
-        parent.postMessage('openmotion:guide-escape', '*');
+        parent.postMessage(${JSON.stringify(messages.escape)}, '*');
       });
     }
     window.addEventListener('message', event => {
-      if (event.source !== parent || event.data?.type !== 'openmotion:guide-appearance') return;
+      if (event.source !== parent || event.data?.type !== ${JSON.stringify(messages.appearance)}) return;
       const value = event.data.appearance;
       if (!value || !['light', 'dark'].includes(value.theme)) return;
       const root = document.documentElement;
