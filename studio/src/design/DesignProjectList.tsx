@@ -21,6 +21,9 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
+import { DesktopMigrationModal } from './migration/DesktopMigrationModal';
+import { ArchivedProjectPreviewModal } from './migration/ArchivedProjectPreviewModal';
+import type { MigratedCloudItem } from './migration/migrationAdapter';
 import './design.css';
 
 const DESIGN_GRID_MIN_COL = 276;
@@ -46,6 +49,8 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename,
   onRestore,
   onDelete,
+  onOpenMigration,
+  hasMigrated,
 }: {
   filtered: DesignProject[];
   compact: boolean;
@@ -60,6 +65,8 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename: () => void;
   onRestore: (project: DesignProject) => void;
   onDelete: (project: DesignProject) => void;
+  onOpenMigration?: () => void;
+  hasMigrated?: boolean;
 }) {
   const { t } = useI18n();
   const shouldVirtualize = !compact && !loading && filtered.length > DEFAULT_VIRTUALIZE_THRESHOLD;
@@ -164,11 +171,17 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
     return <div className="om-design-muted">{t('Loading design projects…')}</div>;
   }
   if (filtered.length === 0) {
+    if (!trashed && hasMigrated) return null;
     return (
-      <div className="om-design-item-card" style={{ padding: 28, alignItems: 'center', textAlign: 'center' }}>
+      <div className="om-design-item-card" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 12 }}>
         <p className="om-design-muted" style={{ margin: 0 }}>
           {trashed ? t('Trash is empty.') : t('No design projects yet. Create one, import an Open Design ZIP, or send a brief to your MCP Agent.')}
         </p>
+        {!trashed && onOpenMigration && (
+          <Button type="button" size="sm" variant="secondary" icon={<RemixIcon name="computer-line" size={14} />} onClick={onOpenMigration}>
+            从旧客户端导入历史项目
+          </Button>
+        )}
       </div>
     );
   }
@@ -237,6 +250,9 @@ export function DesignProjectList({
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; original: string; draft: string } | null>(null);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+  const [migrationOpen, setMigrationOpen] = useState(false);
+  const [migratedItems, setMigratedItems] = useState<MigratedCloudItem[]>([]);
+  const [archivedPreview, setArchivedPreview] = useState<MigratedCloudItem | null>(null);
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -483,6 +499,9 @@ export function DesignProjectList({
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
+            <Button type="button" size="sm" variant="secondary" icon={<RemixIcon name="computer-line" size={14} />} onClick={() => setMigrationOpen(true)}>
+              从旧客户端导入
+            </Button>
             <Button type="button" size="sm" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
@@ -530,7 +549,46 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
+        onOpenMigration={() => setMigrationOpen(true)}
+        hasMigrated={migratedItems.length > 0}
       />}
+
+      {!compact && !trashed && migratedItems.length > 0 && (
+        <section className="om-mig-section" aria-label="已从旧桌面端导入的项目">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <strong>已从旧桌面端导入（{migratedItems.length}）</strong>
+            <span className="om-mig-muted">网页与演示稿可直接编辑；其余作品支持预览和下载原文件</span>
+          </div>
+          <div className="om-design-grid">
+            {migratedItems.map(item => (
+              <article key={item.id} className="om-design-card">
+                <div className="om-design-card-body" style={{ gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span className="om-mig-badge">{item.editable ? '可在线编辑' : '已备份'}</span>
+                    <span className="om-design-muted">{item.workspaceName}</span>
+                  </div>
+                  <strong className="om-design-card-title">{item.title}</strong>
+                  <span className="om-design-muted">{item.formatLabel} · {item.migratedAt}</span>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
+                    {item.editable ? (
+                      <Button type="button" size="sm" variant="primary" onClick={() => showToast(`正在打开「${item.title}」`, 'info', 'feedback')}>
+                        打开编辑
+                      </Button>
+                    ) : (
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setArchivedPreview(item)}>
+                        预览与下载
+                      </Button>
+                    )}
+                    <Button type="button" size="sm" variant="ghost" onClick={() => showToast(`已复制「${item.title}」到我的个人空间，修改不影响原稿`, 'info', 'feedback')}>
+                      复制一份自己改
+                    </Button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <Popover.Root
         handle={actionsHandle}
         modal={false}
@@ -600,6 +658,16 @@ export function DesignProjectList({
                     >
                       {t('Export ZIP')}
                     </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled
+                      style={{ justifyContent: 'flex-start', opacity: 0.6 }}
+                      icon={<RemixIcon name="file-ppt-2-line" size={14} />}
+                    >
+                      导出 PPTX / PDF（即将上线，暂可在旧桌面端导出）
+                    </Button>
                     {editors.slice(0, 3).map(ed => (
                       <Button
                         key={ed.id}
@@ -636,6 +704,17 @@ export function DesignProjectList({
           </Popover.Portal>
         )}
       </Popover.Root>
+      <DesktopMigrationModal
+        open={migrationOpen}
+        onClose={() => setMigrationOpen(false)}
+        onCompleted={items => setMigratedItems(items)}
+        onNotify={(msg, variant) => showToast(msg, variant ?? 'info', 'feedback')}
+      />
+      <ArchivedProjectPreviewModal
+        item={archivedPreview}
+        onClose={() => setArchivedPreview(null)}
+        onDownloadRaw={item => showToast(`正在下载「${item.title}」原始文件包（.zip）`, 'info', 'feedback')}
+      />
       <StudioToastViewport {...toast} />
     </div>
   );
