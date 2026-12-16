@@ -363,7 +363,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             ));
           }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
           {externalAgentSetup && <>
-            <Button variant="ghost" className="om-button h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
+            <Button variant="ghost" className="om-button om-skill-copy-action h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
             <Popover open={commandOpen} onOpenChange={open => { setCommandOpen(open); setManualCopy(null); if (open) tracking.reportSkillDetailClick(selected, 'open_command', detailView.current); }} side="top" align="end" aria-label={t('Use in another AI Agent')} className="om-skill-shortcut"
               trigger={<Button variant="ghost" className="om-button h-auto"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</Button>}>
               <strong>{t('Use in another AI Agent')}</strong>

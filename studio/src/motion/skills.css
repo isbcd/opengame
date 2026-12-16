@@ -288,14 +288,8 @@ a.om-skill-source { color: var(--motion-strong); }
   align-items: flex-start;
   justify-content: flex-start;
   gap: 4px;
-  padding: 0 2px;
+  padding: 0 8px;
   min-width: 0;
-  transition: padding 160ms ease;
-}
-
-[data-motion-studio] .om-skills-library:not(.om-plugins-page) .om-skill-gallery-card:hover .om-skill-card-meta,
-[data-motion-studio] .om-skills-library:not(.om-plugins-page) .om-skill-gallery-card:focus-visible .om-skill-card-meta {
-  padding: 0 10px;
 }
 
 [data-motion-studio] .om-skills-library:not(.om-plugins-page) .om-skill-card-heading {
@@ -400,7 +394,7 @@ a.om-skill-source { color: var(--motion-strong); }
   color: var(--motion-muted);
 }
 
-[data-motion-studio] .om-skill-detail > :is(.om-skill-media-large, .om-gallery-cover, figure, .om-skill-media) {
+[data-motion-studio] .om-skill-detail > :is(.om-skill-media-large, .om-skill-cover, .om-gallery-cover, figure, .om-skill-media) {
   order: 3;
   border-radius: var(--motion-radius-lg);
   overflow: hidden;
@@ -470,7 +464,7 @@ a.om-skill-source { color: var(--motion-strong); }
   box-shadow: none;
 }
 
-[data-motion-studio] .om-skill-form textarea {
+[data-motion-studio] .om-skill-form .om-field textarea {
   font-size: var(--motion-text-sm);
   line-height: 1.45;
   padding: 8px 12px;
@@ -566,9 +560,18 @@ a.om-skill-source { color: var(--motion-strong); }
   gap: var(--motion-space-8);
 }
 
-[data-motion-studio] .om-skill-actions > .om-button[data-primary] {
+[data-motion-studio] .om-skill-actions > :only-child,
+[data-motion-studio] .om-skill-actions > .om-skill-copy-action,
+[data-motion-studio] .om-skill-actions > .om-button[data-primary],
+[data-motion-studio] .om-skill-actions:has(> :is(.om-skill-copy-action, .om-button[data-primary])):has(> :nth-child(2):last-child) > :not(.om-skill-copy-action):not([data-primary]) {
   grid-column: 1 / -1;
+}
+
+[data-motion-studio] .om-skill-actions > :is(.om-skill-copy-action, .om-button[data-primary]) {
   order: -1;
+}
+
+[data-motion-studio] .om-skill-actions > .om-button[data-primary] {
   height: 40px;
   min-height: 40px;
   border-radius: 10px;

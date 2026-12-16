@@ -450,19 +450,19 @@
   max-width: 480px;
 }
 
-[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) .om-dialog-header {
+[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) > header.om-settings-row {
   border-bottom: none;
   padding-bottom: var(--motion-space-4);
 }
 
-[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) .om-dialog-header :is(.om-icon-button, .om-button) {
+[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) > header.om-settings-row .motion-icon-button {
   border: none;
   background: transparent;
   color: var(--motion-muted);
   border-radius: var(--motion-radius-md);
 }
 
-[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) .om-dialog-header :is(.om-icon-button, .om-button):hover {
+[data-motion-studio] :is(dialog, [role='dialog']):has(.om-agent-connection-v2) > header.om-settings-row .motion-icon-button:hover {
   background: var(--motion-hover);
   color: var(--motion-strong);
 }

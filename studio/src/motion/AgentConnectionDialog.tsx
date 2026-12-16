@@ -2,7 +2,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   integrationConfig,
   integrationHost,
@@ -38,6 +38,21 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
   const [selectedClientId, setSelectedClientId] = useState<McpClient>(initialClientMeta?.id ?? 'codex');
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopied(false);
+  }, [selectedClientId]);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+  }, []);
   const activeClientMeta = mcpClients.find(item => item.id === selectedClientId) ?? mcpClients[0];
   const host = activeClientMeta.host;
   const { info, failed, retry } = useIntegrationInfo();
@@ -61,8 +76,14 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
       if (!(await copyTextToClipboard(value))) throw new Error('Clipboard copy failed');
       toast.showToast(t('Copied to clipboard'), 'info', 'feedback');
       if (markPrimary) {
+        if (copiedTimerRef.current !== null) {
+          window.clearTimeout(copiedTimerRef.current);
+        }
         setCopied(true);
-        window.setTimeout(() => setCopied(false), 1800);
+        copiedTimerRef.current = window.setTimeout(() => {
+          copiedTimerRef.current = null;
+          setCopied(false);
+        }, 1800);
       }
     } catch { toast.showToast(t('Could not copy. Select and copy the text manually.'), 'error', 'feedback'); }
   }

@@ -289,14 +289,8 @@
   align-items: flex-start;
   justify-content: flex-start;
   gap: 4px;
-  padding: 0 2px;
+  padding: 0 8px;
   min-width: 0;
-  transition: padding 160ms ease;
-}
-
-[data-motion-studio] .om-plugins-skills-grid .om-skill-gallery-card:hover .om-skill-card-meta,
-[data-motion-studio] .om-plugins-skills-grid .om-skill-gallery-card:focus-visible .om-skill-card-meta {
-  padding: 0 12px;
 }
 
 [data-motion-studio] .om-plugins-skills-grid .om-skill-card-heading {
