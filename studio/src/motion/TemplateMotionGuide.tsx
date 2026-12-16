@@ -13,7 +13,8 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
   const { locale } = useI18n();
   const latestTheme = useRef(theme);
   latestTheme.current = theme;
-  const previewOrigin = isolatedPreviewOrigin();
+  // Vite copies the cloud meta tag, but the remote host accepts only the cloud Studio parent.
+  const previewOrigin = import.meta.env.DEV ? undefined : isolatedPreviewOrigin();
   const file = url.startsWith(prismGuideFiles) ? url.slice(prismGuideFiles.length) : '';
   const previewSrc = previewOrigin && /^[a-f0-9]{64}$/.test(file)
     ? new URL(motionGuidePreviewPath + '?file=' + file, previewOrigin).href : undefined;

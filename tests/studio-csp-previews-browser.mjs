@@ -22,7 +22,7 @@ test('enforced Studio CSP leaves the design deck and Motion guide interactive in
         contents: 'export const knownMessageDeltas = [], legacyZhReverse = {}; export default {};',
       }));
     } }],
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}', 'import.meta.glob': 'emptyGlob' },
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{"DEV":false}', 'import.meta.glob': 'emptyGlob' },
     banner: { js: 'const emptyGlob = () => ({});' },
     stdin: { loader: 'tsx', resolveDir: process.cwd(), contents: `
       import { createRoot } from 'react-dom/client';

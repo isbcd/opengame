@@ -53,6 +53,7 @@ it('syncs theme without re-fetching or replacing the guide document and keeps th
 });
 
 it.each([false, true])('loads a published guide on the isolated preview host (expanded=%s)', async expanded => {
+  vi.stubEnv('DEV', false);
   const preview = document.createElement('meta');
   preview.name = 'openmotion-preview-origin';
   preview.content = 'https://preview.example.test';
@@ -72,12 +73,32 @@ it.each([false, true])('loads a published guide on the isolated preview host (ex
     const post = vi.fn();
     Object.defineProperty(frame, 'contentWindow', { value: { postMessage: post }, configurable: true });
     frame.dispatchEvent(new Event('load'));
-    frame.dispatchEvent(new Event('load'));
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'openmotion:guide-appearance', expanded }), '*');
     frame.focus();
     window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin: 'null', data: 'openmotion:guide-escape' }));
     expect(onEscape).toHaveBeenCalledTimes(expanded ? 1 : 0);
   } finally {
+    vi.unstubAllEnvs();
+    preview.remove();
+  }
+});
+
+it('adapts published guides locally when Vite copies the remote preview meta tag', async () => {
+  vi.stubEnv('DEV', true);
+  const preview = document.createElement('meta');
+  preview.name = 'openmotion-preview-origin';
+  preview.content = 'https://preview.example.test';
+  document.head.append(preview);
+  try {
+    const guide = 'https://r.open-design.ai/files/' + 'a'.repeat(64);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(source, { headers: { 'content-type': 'text/html' } })));
+    await act(async () => root.render(<TemplateMotionGuide expanded url={guide} title="Guide" />));
+    const frame = host.querySelector('iframe')!;
+    expect(frame.srcdoc).toContain(`<base href="${guide}">`);
+    expect(frame.hasAttribute('src')).toBe(false);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  } finally {
+    vi.unstubAllEnvs();
     preview.remove();
   }
 });

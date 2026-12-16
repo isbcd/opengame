@@ -139,6 +139,7 @@ describe('DesignProjectEditor', () => {
   afterEach(() => {
     act(() => { root.unmount(); });
     container.remove();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -633,7 +634,23 @@ describe('DesignProjectEditor', () => {
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'v1')).toBe(true);
   });
 
+  it('keeps proxied cloud HTML in srcdoc when Vite cannot frame the remote preview host', async () => {
+    vi.stubEnv('DEV', true);
+    const previewBase = 'https://preview.example.test/motion-api/design/raw/project/~t/test/';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+      project: { ...mockProject, previewBase }, editors: [], content: '<h1>Preview</h1>',
+    }));
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} /></I18nProvider>);
+    });
+    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
+    expect(frame.getAttribute('srcdoc')).toContain(`<base href="${previewBase}"`);
+    expect(frame.hasAttribute('src')).toBe(false);
+    expect(frame.sandbox.contains('allow-same-origin')).toBe(false);
+  });
+
   it.each([false, true])('uses the signed cloud preview and bridge without inheriting CSP (embedded=%s)', async embedded => {
+    vi.stubEnv('DEV', false);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
     try {

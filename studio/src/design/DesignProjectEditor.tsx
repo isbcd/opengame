@@ -1369,7 +1369,8 @@ export function DesignProjectEditor({
     return { comment, clip: scope?.clip, offset: previewScrollOffset(capturedScroll, previewScroll, scope?.offset) };
   });
 
-  const useSrcDoc = !previewProject?.previewBase && !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion;
+  // Vite can proxy cloud projects, but the remote frame-ancestors excludes the local dev server.
+  const useSrcDoc = (import.meta.env.DEV || !previewProject?.previewBase) && !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion;
   const baseHref = useMemo(() => {
     if (!project) return '';
     const relDir = activeFile.includes('/') ? activeFile.slice(0, activeFile.lastIndexOf('/') + 1) : '';
