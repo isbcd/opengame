@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import type { GameCard } from '../../../../shared/game-contract';
 import { Select, type SelectOption } from '../../components/ui/Select';
@@ -103,7 +103,7 @@ export type CommunityCreateRequest = { item: CommunityFeedItem; prompt: string }
  * a reader can follow. Each post is our own short summary linking to the original, with one action that starts a
  * new game from it.
  */
-export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn, suppressed = false }: {
+export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn, suppressed = false, footer }: {
   /** Whether the reader is signed in; `false` sends a like or reaction to sign-in first. Unknown is treated as signed in. */
   signedIn?: boolean;
   onRequireSignIn?: () => void;
@@ -116,6 +116,8 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   items?: CommunityFeedItem[];
   /** Suppresses view/load-more tracking while the enclosing surface or KeepAlive slot is inactive. */
   suppressed?: boolean;
+  /** Optional footer rendered at the end of the scrollable feed column. */
+  footer?: ReactNode;
 }) {
   const routeCtx = useV2RouteContext({ page: 'explore', scene: 'community', studio: 'none', workType: 'none' });
   const effectiveSuppressed = suppressed || routeCtx.suppressed;
@@ -216,9 +218,11 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     setType('all'); setCommunity('all'); setRegion('all'); setTopicId('all'); resetPage();
     reportCommunityFilter('type', 'reset', trackingRouteContext);
   };
+  const mainRef = useRef<HTMLDivElement>(null);
   const openPost = (item: CommunityFeedItem, position: number) => {
     reportCommunityPostOpen(item, position, trackingRouteContext);
     setOpenId(item.id);
+    if (mainRef.current) mainRef.current.scrollTop = 0;
     rootRef.current?.scrollIntoView?.({ block: 'start' });
   };
   const openItem = useMemo(() => (openId ? communityFeed(undefined, source).find(item => item.id === openId) ?? null : null), [openId, source, server.version]);
@@ -270,12 +274,15 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   useEffect(() => {
     const node = moreRef.current;
     if (!node || !hasMore || effectiveSuppressed || typeof IntersectionObserver === 'undefined') return;
+    const main = mainRef.current;
+    const mainOverflow = main && typeof getComputedStyle === 'function' ? getComputedStyle(main).overflowY : '';
+    const scrollRoot = main && (mainOverflow === 'auto' || mainOverflow === 'scroll') ? main : null;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         setVisibleCount(count => count + PAGE_SIZE);
         reportCommunityShowMore(trackingRouteContext);
       }
-    }, { rootMargin: '600px 0px' });
+    }, { root: scrollRoot, rootMargin: '600px 0px' });
     observer.observe(node);
     return () => observer.disconnect();
   // The list unmounts while a post is open, so the observer is rebound to the new sentinel when it returns.
@@ -309,6 +316,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
           onPlayGame={onPlayGame}
           signedIn={signedIn}
           onRequireSignIn={onRequireSignIn}
+          footer={footer}
         />
       ) : openId ? (
         <div className="om-game-community-empty" data-community-missing={openId} role="status">
@@ -320,7 +328,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
         </div>
       ) : (
       <div className="om-game-community-layout">
-        <div className="om-game-community-main">
+        <div ref={mainRef} className="om-game-community-main">
           <div className="om-game-community-toolbar">
             <ChipRail className="om-game-community-chips" role="group" aria-label={t('Content type')}>
               <Button variant="plain" type="button" className="om-game-community-chip" aria-pressed={type === 'all'}
@@ -479,6 +487,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               )}
             </div>
           )}
+          {footer}
         </div>
 
         <aside className="om-game-community-rail">

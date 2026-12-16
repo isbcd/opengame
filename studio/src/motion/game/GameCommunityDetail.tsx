@@ -81,7 +81,7 @@ const sourceTypeLabels: Record<CommunityFeedItem['sourceType'], string> = {
  * One post opened inside the Community tab: its pictures, our summary and the way to the original on the left;
  * games to play right away and related posts on the right. Likes and emoji reactions are OpenGame's own.
  */
-export function GameCommunityDetail({ item, items, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn }: {
+export function GameCommunityDetail({ item, items, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn, footer }: {
   signedIn?: boolean;
   onRequireSignIn?: () => void;
   item: CommunityFeedItem;
@@ -96,6 +96,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   onToggleLike: () => void;
   onCreate?: () => void;
   onPlayGame?: (game: GameCard) => void;
+  footer?: ReactNode;
 }) {
   const { t: translate, locale } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'explore', scene: 'community', studio: 'none', workType: 'none' });
@@ -110,6 +111,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
 
   return (
     <div className="om-game-community-layout" data-community-detail={item.id}>
+      <div className="om-game-community-main">
       <article className="om-game-community-post">
         <div className="om-game-community-post-bar">
           <Button variant="plain" type="button" className="om-game-community-action" onClick={onBack}>
@@ -185,6 +187,8 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
         </div>
         </DockedBar>
       </article>
+      {footer}
+      </div>
 
       <aside className="om-game-community-rail">
         {relatedGames.length > 0 && onPlayGame && (
