@@ -14,6 +14,7 @@ import { findOutputIteration, SCENARIO_LIMITS, type ScenarioBundleReceipt, type 
 import { findScenarioStep, type ScenarioDefinition } from '../shared/scenarios.ts';
 import { sessionPath } from '../shared/workspace-url.ts';
 import type { ScenarioHost } from './scenario-runs.ts';
+import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 export type ScenarioBundleOptions = {
   requestId: string;
@@ -68,6 +69,7 @@ export async function buildScenarioBundle(
   run: ScenarioRun,
   scenario: ScenarioDefinition,
   options: ScenarioBundleOptions,
+  records?: ScenarioRecordStore,
 ): Promise<ScenarioBundleReceipt> {
   if (typeof options.requestId !== 'string' || !/^[\w-]{1,100}$/.test(options.requestId)) {
     throw new BundleBuildError('INVALID_ARGUMENT', 'Stable requestId is required for export');
@@ -117,10 +119,13 @@ export async function buildScenarioBundle(
   const root = path.join(path.resolve(dataDirectory), 'scenarios');
   const bundlesDir = path.join(root, 'bundles');
   const requestsDir = path.join(root, 'requests');
-  await mkdir(bundlesDir, { recursive: true, mode: 0o700 });
-  await mkdir(requestsDir, { recursive: true, mode: 0o700 });
+  if (!records) {
+    await mkdir(bundlesDir, { recursive: true, mode: 0o700 });
+    await mkdir(requestsDir, { recursive: true, mode: 0o700 });
+  }
 
-  const receiptPath = path.join(requestsDir, `${sha256(`bundle:${run.id}:${options.requestId}`)}.json`);
+  const receiptScope = `bundle:${run.id}`;
+  const receiptPath = path.join(requestsDir, `${sha256(`${receiptScope}:${options.requestId}`)}.json`);
   const inputHash = sha256(JSON.stringify({
     runId: run.id,
     revision: run.revision,
@@ -132,15 +137,26 @@ export async function buildScenarioBundle(
     includeMotionSource,
   }));
 
-  return withProcessLock(`${receiptPath}.lock`, async () => {
-    const existing = await jsonFile<BundleReceiptFile | null>(receiptPath, null);
+  const runUnderLock = <T>(work: () => Promise<T>): Promise<T> =>
+    records ? records.withLock(work) : withProcessLock(`${receiptPath}.lock`, work);
+
+  return runUnderLock(async () => {
+    const existing = records
+      ? ((await records.readReceipt(receiptScope, options.requestId)) as BundleReceiptFile | null)
+      : await jsonFile<BundleReceiptFile | null>(receiptPath, null);
     if (existing) {
       if (existing.inputHash !== inputHash) {
         throw new BundleBuildError('INVALID_ARGUMENT', 'requestId already used with different export arguments');
       }
-      const existingStat = await stat(existing.result.archivePath).catch(() => null);
-      if (existingStat?.isFile()) {
-        return existing.result;
+      if (records) {
+        if (await records.bundles.hasBundle(existing.result.bundleId)) {
+          return existing.result;
+        }
+      } else {
+        const existingStat = await stat(existing.result.archivePath).catch(() => null);
+        if (existingStat?.isFile()) {
+          return existing.result;
+        }
       }
     }
 
@@ -192,10 +208,19 @@ export async function buildScenarioBundle(
       item: ScenarioRun['pool'][number],
     ): Promise<string | null> => {
       if (item.ref.type !== 'asset') return null;
-      const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
-      const data = await readFile(resolved.filename);
+      let data: Buffer;
+      let resolvedName: string;
+      if (host.readAssetBytes) {
+        const loaded = await host.readAssetBytes({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+        data = loaded.data;
+        resolvedName = loaded.filename;
+      } else {
+        const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+        data = await readFile(resolved.filename);
+        resolvedName = resolved.filename;
+      }
       const folder = item.kind === 'image' ? 'images' : item.kind === 'video' ? 'video' : 'audio';
-      const ext = path.extname(resolved.filename).toLowerCase() || '.bin';
+      const ext = path.extname(resolvedName).toLowerCase() || '.bin';
       const label = localizedScenarioMediaLabel(item, run, scenario, locale);
       const storedRel = addEntry(`media/${folder}/${mediaFilename(label, ext)}`, data);
       poolExportPaths.set(item.id, storedRel);
@@ -208,6 +233,9 @@ export async function buildScenarioBundle(
       folderSlug: string,
       onPath?: (rel: string) => void,
     ): Promise<{ paths: string[]; entryRel: string }> => {
+      if (!host.design) {
+        throw new BundleBuildError('INVALID_ARGUMENT', 'Design Studio is not enabled on this server');
+      }
       const projectDetail = await host.design.get(projectId, host.origin());
       const zipExport = await host.design.exportProject(projectId, { format: 'zip', versionId });
       const unpacked = readProjectZip(zipExport.data);
@@ -250,7 +278,9 @@ export async function buildScenarioBundle(
           requestId: archiveReqId,
           projectIds: [projectId],
         });
-        const archiveBytes = await readFile(archive.archivePath);
+        const archiveBytes = host.readMotionArchiveBytes
+          ? await host.readMotionArchiveBytes(archive)
+          : await readFile(archive.archivePath);
         const zipRel = addEntry(`motion/${fileSlug}.openmotion.zip`, archiveBytes);
         onPath?.(zipRel);
       }
@@ -491,9 +521,30 @@ export async function buildScenarioBundle(
 
     const bundleId = randomUUID();
     const filename = `${rootDir}.zip`;
-    const archivePath = path.join(bundlesDir, `${bundleId}.zip`);
     const digest = sha256(bytes);
 
+    if (records) {
+      const result: ScenarioBundleReceipt = {
+        bundleId,
+        filename,
+        bytes: bytes.length,
+        sha256: digest,
+        archivePath: '',
+        downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+        entries: entries.length,
+      };
+      await records.bundles.saveBundle({
+        bundleId,
+        runId: run.id,
+        filename,
+        bytes,
+        receipt: result as unknown as Record<string, unknown>,
+      });
+      await records.writeReceipt(receiptScope, options.requestId, { inputHash, result });
+      return result;
+    }
+
+    const archivePath = path.join(bundlesDir, `${bundleId}.zip`);
     await writeFile(archivePath, bytes, { flag: 'wx', mode: 0o600 });
     await atomicJson(path.join(bundlesDir, `${bundleId}.json`), {
       filename,

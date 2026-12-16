@@ -21,7 +21,7 @@ import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
-import { formatFileVersion } from '../studio/etag.ts';
+import { buildContentDisposition, formatFileVersion } from '../studio/etag.ts';
 import {
   assertNoActiveMotionAgentTurn,
   PROJECT_AGENT_ACTIVE_MESSAGE,
@@ -51,6 +51,7 @@ import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
 import { serve, type HttpBindings, type ServerType } from '@hono/node-server';
@@ -285,6 +286,8 @@ import type { SuperAgentCluster } from '../contracts/super-agent-cluster.ts';
 import { createPgGameStores } from '../services/game-stores.ts';
 import { createPgDesignRecords } from '../services/design-stores.ts';
 import type { DesignRecordsByOwner } from '../contracts/design-store.ts';
+import { createPgScenarioStores } from '../services/scenario-stores.ts';
+import type { ScenarioRecordStore, ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
 import { DESIGN_PREVIEW_PATH_RE, designPreviewBase, signDesignPreviewToken, verifyDesignPreviewToken } from '../auth/design-preview-token.ts';
 import { createPgGameTrailerStores } from '../services/game-trailer-store.ts';
 import type { GameReadersByOwner } from '../contracts/game-store.ts';
@@ -723,6 +726,8 @@ interface CloudBridge {
     call: CloudDesignCreateCall,
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<unknown>;
+  /** Returns the owner's cloud DesignProjects instance when Design Studio storage is enabled. */
+  designProjectsFor?(owner: CloudDataOwner): Promise<unknown | null>;
   /** Lists the games mounted in the turn's conversation. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision metadata for a mounted game. */
@@ -2573,6 +2578,49 @@ function buildProjectPreviewHandoff(
   };
 }
 
+interface ScenarioRunsModule {
+  ScenarioRuns: new (
+    dataDirectory: string,
+    store?: undefined,
+    tracking?: undefined,
+    records?: ScenarioRecordStore,
+  ) => unknown;
+  scenarioOperation(runs: unknown, args: unknown, host: Record<string, unknown>): Promise<Record<string, unknown>>;
+}
+
+let scenarioRunsModulePromise: Promise<ScenarioRunsModule> | null = null;
+function loadScenarioRunsModule(): Promise<ScenarioRunsModule> {
+  scenarioRunsModulePromise ??= (async () => {
+    const moduleUrl = new URL('../../gateway/scenario-runs.ts', import.meta.url).href;
+    return (await import(moduleUrl)) as ScenarioRunsModule;
+  })();
+  return scenarioRunsModulePromise;
+}
+
+function mapScenarioErrorToCloudError(error: unknown): never {
+  if (error instanceof CloudError) throw error;
+  const err = error as { code?: unknown; message?: unknown; applied?: unknown };
+  const code = typeof err?.code === 'string' ? err.code : '';
+  const message = typeof err?.message === 'string' ? err.message : String(error);
+  const applied = err?.applied === true;
+  if (code === 'SCENARIO_CONFLICT' || code === 'DESIGN_CONFLICT') {
+    throw new CloudError('VERSION_CONFLICT', message, { status: 409, applied, details: { scenarioCode: code } });
+  }
+  if (['RUN_NOT_FOUND', 'SCENARIO_NOT_FOUND', 'STEP_NOT_FOUND', 'POOL_ITEM_NOT_FOUND', 'ASSET_NOT_FOUND'].includes(code)) {
+    throw new CloudError('NOT_FOUND', message, { status: 404, applied, details: { scenarioCode: code } });
+  }
+  if (code === 'PROVIDER_UNAVAILABLE') {
+    throw new CloudError('SERVICE_UNAVAILABLE', message, { status: 503, applied, details: { scenarioCode: code } });
+  }
+  if (code === 'UNSUPPORTED') {
+    throw new CloudError('FEATURE_DEFERRED_P2', message, { status: 501, applied, details: { scenarioCode: code } });
+  }
+  if (code === 'INVALID_ARGUMENT' || code === 'LIMIT_EXCEEDED') {
+    throw new CloudError('INVALID_ARGUMENT', message, { status: 400, applied, details: { scenarioCode: code } });
+  }
+  throw error;
+}
+
 export function createMcpDomainPorts(deps: {
   db: Database;
   storage: StoragePort;
@@ -2593,6 +2641,8 @@ export function createMcpDomainPorts(deps: {
   gateway: PlatformModelGateway;
   cloudTracking?: CloudTrackingHandle;
   workUsableMilestones?: WorkUsableMilestoneService;
+  scenarioStores?: ScenarioStoresByOwner;
+  designProjectsFor?: (owner: CloudDataOwner) => Promise<unknown | null>;
   mediaJobs: MediaJobPort & {
     handleMediaAction(
       auth: AuthContext,
@@ -3227,7 +3277,122 @@ export function createMcpDomainPorts(deps: {
         const action = String(args.action ?? '');
 
         if (action === 'scenario') {
-          throw featureDeferredP2('scenario_workflows');
+          const scenarioStores = deps.scenarioStores ?? createPgScenarioStores(deps.db, deps.storage);
+          const owner: CloudDataOwner = { workspaceId: auth.workspaceId, userId: auth.userId };
+          const ownerStore = scenarioStores.forOwner(owner);
+          const scenarioModule = await loadScenarioRunsModule();
+          const runs = new scenarioModule.ScenarioRuns(deps.config.APP_DATA_DIR ?? '.', undefined, undefined, ownerStore);
+          const design = deps.designProjectsFor ? await deps.designProjectsFor(owner).catch(() => null) : null;
+          const origin = deps.config.APP_PUBLIC_ORIGIN.replace(/\/+$/, '');
+          const selfAssets = (input: Record<string, unknown>) => this.handleAssetsUse(auth, input, options);
+          try {
+            return await scenarioModule.scenarioOperation(runs, args.scenario, {
+              origin: () => origin,
+              assets: selfAssets,
+              ...(design ? { design } : {}),
+              resolveAsset: async (ref: { assetId: string; versionId?: string }) => {
+                try {
+                  const detail = await deps.assets.getAsset(auth, ref.assetId, ref.versionId);
+                  const version = detail.version;
+                  if (!version) {
+                    throw new Error(`ASSET_VERSION_UNAVAILABLE: Asset ${ref.assetId} has no available version`);
+                  }
+                  const metadata = await deps.assets.getAssetVersionMetadata(
+                    auth,
+                    { assetId: detail.asset.id, versionId: version.id },
+                    { allowTrash: true },
+                  );
+                  return {
+                    asset: {
+                      id: detail.asset.id,
+                      name: detail.asset.name,
+                      modality: detail.asset.modality,
+                    },
+                    version: {
+                      id: version.id,
+                      name: version.name,
+                      sha256: metadata.sha256,
+                    },
+                    filename: metadata.filename,
+                  };
+                } catch (error) {
+                  if (error instanceof CloudError && error.status === 404) {
+                    throw new Error(`ASSET_NOT_FOUND: ${error.message}`);
+                  }
+                  throw error;
+                }
+              },
+              readAssetBytes: async (ref: { assetId: string; versionId: string }) => {
+                const opened = await deps.assets.openAssetVersionFile(
+                  auth,
+                  { assetId: ref.assetId, versionId: ref.versionId },
+                  { allowTrash: true },
+                );
+                const chunks: Buffer[] = [];
+                for await (const chunk of opened.body) {
+                  chunks.push(Buffer.from(chunk));
+                }
+                return { data: Buffer.concat(chunks), filename: opened.metadata.filename };
+              },
+              readMotionCatalog: async () => {
+                const catalog = await deps.workspace.getCatalog(auth);
+                return {
+                  projects: catalog.projects.map(p => ({
+                    id: p.id,
+                    title: p.title,
+                    ...(p.templateId ? { templateId: p.templateId } : {}),
+                    ...(p.trashedAt ? { trashedAt: p.trashedAt } : {}),
+                  })),
+                  sessions: (catalog.sessions ?? []).map(s => ({
+                    id: s.id,
+                    artifacts: s.artifacts.map(a => ({ projectId: a.projectId })),
+                  })),
+                };
+              },
+              createMotionProject: async (input: Record<string, unknown>) => {
+                const created = await createOrCloneProject(
+                  {
+                    workspace: deps.workspace,
+                    catalog: deps.catalog,
+                    cloudTracking: deps.cloudTracking,
+                    workUsableMilestones: deps.workUsableMilestones,
+                  },
+                  auth,
+                  {
+                    title: typeof input.title === 'string' ? input.title : undefined,
+                    templateId: typeof input.templateId === 'string' ? input.templateId : undefined,
+                    projectType: (input.projectType === 'template' ? 'template' : 'natural_language'),
+                    requirements: typeof input.requirements === 'string' ? input.requirements : undefined,
+                    requestId: typeof input.requestId === 'string' ? input.requestId : randomUUID(),
+                  },
+                );
+                return {
+                  projectId: created.projectId,
+                  sessionId: created.sessionId,
+                  previewUrl: buildProjectPreviewHandoff(deps.config.APP_PUBLIC_ORIGIN, {
+                    id: created.projectId,
+                    sessionId: created.sessionId,
+                    revision: created.revision,
+                    currentVersionId: created.versionId,
+                  }).previewUrl,
+                };
+              },
+              exportMotionArchive: async (input: { action: 'export'; requestId: string; projectIds: string[] }) => {
+                return deps.archives.exportProjects(auth, {
+                  requestId: input.requestId,
+                  projectIds: input.projectIds,
+                });
+              },
+              readMotionArchiveBytes: async (archive: { archiveId?: string }) => {
+                if (!archive?.archiveId) {
+                  throw new CloudError('NOT_FOUND', 'Motion archive id missing', { status: 404, applied: false });
+                }
+                return deps.archives.readArchiveBytes(auth, archive.archiveId);
+              },
+            });
+          } catch (error) {
+            mapScenarioErrorToCloudError(error);
+          }
         }
 
         if (action === 'transcript') {
@@ -4225,6 +4390,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ? { ...cloudPhase1McpCapabilities, tools: cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config)).map(tool => tool.name) }
     : cloudPhase1McpCapabilities;
   const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
+  const scenarioStores = createPgScenarioStores(db, storage);
+  const designStudioEnabledEarly = isCloudBridgeEnabled(config) && cloudDesignStudioEnabled(config, Boolean(db));
   const mcpDispatcher = new McpToolDispatcher(
     config,
     { ...createMcpDomainPorts({
@@ -4245,6 +4412,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       gateway,
       cloudTracking,
       workUsableMilestones,
+      scenarioStores,
+      designProjectsFor: designStudioEnabledEarly
+        ? async (owner) => (await loadCloudBridge(config, authStore, authCache, db)).designProjectsFor?.(owner) ?? null
+        : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
@@ -6365,8 +6536,52 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.all('/motion-api/design/*', authMiddleware, async c => (
     designStudioEnabled && CLOUD_DESIGN_ROUTE_RE.test(c.req.path) ? guardedCloudBridge(c) : sendDeferredP2('design_studio')(c)
   ));
-  app.all('/motion-api/scenarios', authMiddleware, sendDeferredP2('scenario_workflows'));
-  app.all('/motion-api/scenarios/*', authMiddleware, sendDeferredP2('scenario_workflows'));
+  const SCENARIO_BUNDLE_UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  app.on(['GET', 'HEAD'], '/motion-api/scenarios/bundles/:bundleId/file', authMiddleware, async (c) => {
+    const auth = getAuthContext(c);
+    if (!hasScope(auth, 'assets:read')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope: assets:read" }, 403);
+    }
+    const bundleId = c.req.param('bundleId') ?? '';
+    if (!SCENARIO_BUNDLE_UUID_RE.test(bundleId)) {
+      return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    const ownerStore = scenarioStores.forOwner({ workspaceId: auth.workspaceId, userId: auth.userId });
+    if (c.req.method === 'HEAD') {
+      const meta = await ownerStore.bundles.readBundleMetadata(bundleId);
+      if (!meta || !(await ownerStore.bundles.hasBundle(bundleId))) {
+        return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+      }
+      const name = meta.filename || 'OpenMotion-workflow.zip';
+      return new Response(null, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(meta.sizeBytes),
+          'Content-Disposition': buildContentDisposition('attachment', name),
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+    const download = await ownerStore.bundles.openBundleStream(bundleId);
+    if (!download) {
+      return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    const name = download.filename || 'OpenMotion-workflow.zip';
+    return new Response(Readable.toWeb(download.stream) as ReadableStream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Length': String(download.sizeBytes),
+        'Content-Disposition': buildContentDisposition('attachment', name),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+      },
+    });
+  });
+  app.all('/motion-api/scenarios', authMiddleware, (c) => c.json({ error: 'NOT_FOUND' }, 404));
+  app.all('/motion-api/scenarios/*', authMiddleware, (c) => c.json({ error: 'NOT_FOUND' }, 404));
 
   app.get('/motion-api/brand-kits/catalog', async (c) => {
     try {

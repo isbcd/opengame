@@ -992,10 +992,6 @@ export class McpToolDispatcher {
           throw featureDeferredP2('transcript.submit');
         }
       }
-      if (isAssetsUseTool && argsObj.action === 'scenario') {
-        requireToolScopes(ctx.auth, ['assets:read']);
-        throw featureDeferredP2('scenario_workflows');
-      }
 
       // Legacy host sourcePath check for openmotion_import_assets BEFORE strict cloud schema validation
       // so callers get an explicit `LOCAL_PATH_UNSUPPORTED_IN_CLOUD` error with guidance.
@@ -1619,14 +1615,19 @@ export class McpToolDispatcher {
       }
     }
 
-    // P2 explicit gating for Workflows / Scenario runs in Cloud P1.
     if (action === 'scenario') {
-      requireToolScopes(auth, ['assets:read']);
-      throw featureDeferredP2('scenario_workflows');
-    }
-
-    // P2 explicit gating for cloud ASR transcription when OPENDESIGN_ASR_URL is unset.
-    if (action === 'transcript') {
+      const scenario = (args.scenario ?? {}) as Record<string, unknown>;
+      const command = String(scenario.command ?? '');
+      if (['catalog', 'list', 'get'].includes(command)) {
+        requireToolScopes(auth, ['assets:read']);
+      } else if (['generate', 'cancel'].includes(command)) {
+        requireToolScopes(auth, ['assets:write', 'media:generate']);
+      } else if (['create_page', 'embed_image', 'create_motion'].includes(command)) {
+        requireToolScopes(auth, ['assets:write', 'projects:write']);
+      } else {
+        requireToolScopes(auth, ['assets:write']);
+      }
+    } else if (action === 'transcript') {
       const transcript = (args.transcript ?? {}) as Record<string, unknown>;
       const command = String(transcript.command ?? '');
       if (command === 'submit' && !this.config.OPENDESIGN_ASR_URL) {

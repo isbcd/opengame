@@ -33,6 +33,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import type { OmTracking } from '../shared/tracking.ts';
 import { slug } from '../tracking/core.ts';
 import { BundleBuildError, buildScenarioBundle } from './scenario-bundle.ts';
+import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 function safeScenarioSlug(value: string): string {
   return slug.test(value) ? value : 'other';
@@ -67,10 +68,13 @@ export class ScenarioError extends Error {
 export type ScenarioHost = {
   origin: () => string;
   assets: (input: Record<string, unknown>) => Promise<any>;
-  design: DesignProjects;
+  design?: DesignProjects;
   resolveAsset: DesignAssetResolver;
+  readAssetBytes?: (ref: { assetId: string; versionId: string }) => Promise<{ data: Buffer; filename: string }>;
+  readMotionCatalog?: () => Promise<MotionCatalog>;
   createMotionProject: (input: Record<string, unknown>) => Promise<any>;
   exportMotionArchive: (input: { action: 'export'; requestId: string; projectIds: string[] }) => Promise<any>;
+  readMotionArchiveBytes?: (archive: any) => Promise<Buffer>;
 };
 
 type RequestReceipt = { inputHash: string; result: unknown };
@@ -328,13 +332,15 @@ export class ScenarioRuns {
   private readonly requestsDir: string;
   private readonly bundlesDir: string;
   private readonly lockPath: string;
+  private readonly records?: ScenarioRecordStore;
   private store?: WorkspaceStore;
   private tracking?: OmTracking;
 
-  constructor(dataDirectory: string, store?: WorkspaceStore, tracking?: OmTracking) {
+  constructor(dataDirectory: string, store?: WorkspaceStore, tracking?: OmTracking, records?: ScenarioRecordStore) {
     this.dataDirectory = path.resolve(dataDirectory);
     this.store = store;
     this.tracking = tracking;
+    this.records = records;
     this.root = path.join(this.dataDirectory, 'scenarios');
     this.runsDir = path.join(this.root, 'runs');
     this.requestsDir = path.join(this.root, 'requests');
@@ -384,6 +390,7 @@ export class ScenarioRuns {
   }
 
   private async ensureDirs() {
+    if (this.records) return;
     await Promise.all([
       mkdir(this.runsDir, { recursive: true, mode: 0o700 }),
       mkdir(this.requestsDir, { recursive: true, mode: 0o700 }),
@@ -392,6 +399,7 @@ export class ScenarioRuns {
   }
 
   private async lock<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.records) return this.records.withLock(fn);
     await this.ensureDirs();
     return withProcessLock(this.lockPath, fn);
   }
@@ -405,8 +413,10 @@ export class ScenarioRuns {
   }
 
   private async readReceipt<T>(scope: string, requestId: string, inputHash: string): Promise<T | null> {
-    const file = this.receiptPath(scope, requestId);
-    const existing = await jsonFile<RequestReceipt | null>(file, null);
+    const rid = validateRequestId(requestId);
+    const existing = this.records
+      ? await this.records.readReceipt(scope, rid)
+      : await jsonFile<RequestReceipt | null>(this.receiptPath(scope, rid), null);
     if (!existing) return null;
     if (existing.inputHash !== inputHash) {
       throw new ScenarioError('INVALID_ARGUMENT', 'requestId already used with different arguments');
@@ -415,14 +425,21 @@ export class ScenarioRuns {
   }
 
   private async writeReceipt(scope: string, requestId: string, inputHash: string, result: unknown) {
-    await atomicJson(this.receiptPath(scope, requestId), { inputHash, result });
+    const rid = validateRequestId(requestId);
+    if (this.records) {
+      await this.records.writeReceipt(scope, rid, { inputHash, result });
+      return;
+    }
+    await atomicJson(this.receiptPath(scope, rid), { inputHash, result });
   }
 
   private async readRunRaw(runId: string): Promise<ScenarioRun> {
-    const file = this.runPath(runId);
-    const run = await jsonFile<ScenarioRun | null>(file, null);
-    if (!run || run.schemaVersion !== 1 || run.id !== runId) {
-      throw new ScenarioError('RUN_NOT_FOUND', `Scenario run ${runId} not found`);
+    const validId = validateUuid(runId, 'runId');
+    const run = this.records
+      ? ((await this.records.read(validId)) as ScenarioRun | null)
+      : await jsonFile<ScenarioRun | null>(this.runPath(validId), null);
+    if (!run || run.schemaVersion !== 1 || run.id !== validId) {
+      throw new ScenarioError('RUN_NOT_FOUND', `Scenario run ${validId} not found`);
     }
     return run;
   }
@@ -432,14 +449,28 @@ export class ScenarioRuns {
     if (Buffer.byteLength(serialized, 'utf8') > SCENARIO_LIMITS.runBytes) {
       throw new ScenarioError('LIMIT_EXCEEDED', 'Scenario run exceeds 2 MB size limit. Start a new run.');
     }
+    if (this.records) {
+      await this.records.save(run);
+      return;
+    }
     await atomicJson(this.runPath(run.id), run);
   }
 
-  private async readMotionCatalog(): Promise<MotionCatalog> {
+  private async readMotionCatalog(host?: ScenarioHost): Promise<MotionCatalog> {
+    if (host?.readMotionCatalog) {
+      return host.readMotionCatalog();
+    }
     if (this.store) {
       return this.store.projectCatalog();
     }
     return jsonFile<MotionCatalog>(path.join(this.dataDirectory, 'projects.json'), { projects: [], sessions: [] });
+  }
+
+  private requireDesign(host: ScenarioHost): DesignProjects {
+    if (!host.design) {
+      throw new ScenarioError('UNSUPPORTED', 'Design Studio is not enabled on this server');
+    }
+    return host.design;
   }
 
   private requireScenario(scenarioId: unknown): ScenarioDefinition {
@@ -632,25 +663,35 @@ export class ScenarioRuns {
     if (input.scenarioId !== undefined) this.requireScenario(input.scenarioId);
     const offset = Math.max(0, Math.floor(Number(input.offset ?? 0) || 0));
     const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit ?? 50) || 50)));
-    const names = await readdir(this.runsDir).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-
     const loaded: ScenarioRun[] = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      const runId = name.slice(0, -5);
-      if (!UUID_RE.test(runId)) continue;
-      try {
-        const parsed = await jsonFile<ScenarioRun | null>(path.join(this.runsDir, name), null);
-        if (!parsed || parsed.schemaVersion !== 1 || parsed.id !== runId || !findScenario(parsed.scenarioId)) {
-          console.warn(`[scenario-runs] Skipping invalid scenario run file: ${name}`);
+    if (this.records) {
+      const rows = await this.records.list();
+      for (const raw of rows) {
+        const parsed = raw as unknown as ScenarioRun | null;
+        if (!parsed || parsed.schemaVersion !== 1 || !UUID_RE.test(parsed.id) || !findScenario(parsed.scenarioId)) {
           continue;
         }
         loaded.push(parsed);
-      } catch (error) {
-        console.warn(`[scenario-runs] Skipping unreadable scenario run file ${name}:`, error instanceof Error ? error.message : String(error));
+      }
+    } else {
+      const names = await readdir(this.runsDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const name of names) {
+        if (!name.endsWith('.json')) continue;
+        const runId = name.slice(0, -5);
+        if (!UUID_RE.test(runId)) continue;
+        try {
+          const parsed = await jsonFile<ScenarioRun | null>(path.join(this.runsDir, name), null);
+          if (!parsed || parsed.schemaVersion !== 1 || parsed.id !== runId || !findScenario(parsed.scenarioId)) {
+            console.warn(`[scenario-runs] Skipping invalid scenario run file: ${name}`);
+            continue;
+          }
+          loaded.push(parsed);
+        } catch (error) {
+          console.warn(`[scenario-runs] Skipping unreadable scenario run file ${name}:`, error instanceof Error ? error.message : String(error));
+        }
       }
     }
 
@@ -945,7 +986,7 @@ export class ScenarioRuns {
           } else if (ref.type === 'design') {
             let project;
             try {
-              project = await host.design.get(ref.projectId, host.origin());
+              project = await this.requireDesign(host).get(ref.projectId, host.origin());
             } catch (error) {
               if (error instanceof DesignError && error.code === 'NOT_FOUND') {
                 throw new ScenarioError('INVALID_ARGUMENT', `Design project ${ref.projectId} not found`);
@@ -961,7 +1002,7 @@ export class ScenarioRuns {
               tags,
             });
           } else if (ref.type === 'motion') {
-            const catalog = await this.readMotionCatalog();
+            const catalog = await this.readMotionCatalog(host);
             const proj = catalog.projects.find(p => p.id === ref.projectId && !p.trashedAt);
             if (!proj) throw new ScenarioError('INVALID_ARGUMENT', `Motion project ${ref.projectId} not found`);
             const session = catalog.sessions?.find(s => s.artifacts.some(a => a.projectId === proj.id));
@@ -1487,28 +1528,29 @@ export class ScenarioRuns {
         }
         const pageTitle = input.title ? validateTitle(input.title) : `${snapshot.title} · ${stepDef.title}`.slice(0, 120);
 
+        const design = this.requireDesign(host);
         if (input.mode === 'template') {
           if (!input.templateId) throw new ScenarioError('INVALID_ARGUMENT', 'templateId is required for template mode');
-          const project = await host.design.create(
+          const project = await design.create(
             { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, templateId: input.templateId, title: pageTitle },
             host.origin(),
           );
           return project;
         }
         if (input.mode === 'blank') {
-          const project = await host.design.create(
+          const project = await design.create(
             { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
             host.origin(),
           );
           return project;
         }
         // starter
-        const created = await host.design.create(
+        const created = await design.create(
           { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
           host.origin(),
         );
         const files = scenarioStarterPage(stepDef.page.recipe, snapshot.brief, snapshot.locale);
-        const written = await host.design.write(
+        const written = await design.write(
           created.id,
           {
             requestId: derivedRequestId(input.requestId, 'design-write'),
@@ -1601,13 +1643,23 @@ export class ScenarioRuns {
           throw error;
         }
 
+        const design = this.requireDesign(host);
+        let assetBytes: Buffer | undefined;
+        let sourcePath = resolved.filename;
+        if (host.readAssetBytes) {
+          const loadedAsset = await host.readAssetBytes({ assetId: poolItem.ref.assetId, versionId: poolItem.ref.versionId });
+          assetBytes = loadedAsset.data;
+          sourcePath = loadedAsset.filename || sourcePath;
+        }
+
         try {
-          const imported = await host.design.importBinaryFile(
+          const imported = await design.importBinaryFile(
             input.designProjectId,
             {
               requestId: derivedRequestId(input.requestId, 'import'),
               expectedRevision: input.expectedDesignRevision,
-              sourcePath: resolved.filename,
+              sourcePath,
+              ...(assetBytes ? { bytes: assetBytes } : {}),
               expectedSha256: resolved.version.sha256,
               name: poolItem.label || resolved.asset.name,
               versionId: resolved.version.id,
@@ -1617,9 +1669,9 @@ export class ScenarioRuns {
             host.origin(),
           );
           const entry = imported.project.entry;
-          const file = await host.design.readFile(input.designProjectId, entry);
+          const file = await design.readFile(input.designProjectId, entry);
           const updatedHtml = applyImageToHtml(file.content, input.target, `./${imported.path}`, input.alt ?? poolItem.label);
-          const written = await host.design.write(
+          const written = await design.write(
             input.designProjectId,
             {
               requestId: derivedRequestId(input.requestId, 'write'),
@@ -1683,7 +1735,7 @@ export class ScenarioRuns {
       async (_snapshot, scenario) => {
         this.requireStep(scenario, input.stepId);
         try {
-          return await host.design.get(input.designProjectId, host.origin());
+          return await this.requireDesign(host).get(input.designProjectId, host.origin());
         } catch (error) {
           if (error instanceof DesignError && error.code === 'NOT_FOUND') {
             throw new ScenarioError('INVALID_ARGUMENT', `Design project ${input.designProjectId} not found`);
@@ -1819,7 +1871,10 @@ export class ScenarioRuns {
     );
   }
 
-  async linkMotion(input: { runId: string; expectedRevision: number; requestId: string; stepId: string; projectId: string }): Promise<{ run: ScenarioRun }> {
+  async linkMotion(
+    input: { runId: string; expectedRevision: number; requestId: string; stepId: string; projectId: string },
+    host?: ScenarioHost,
+  ): Promise<{ run: ScenarioRun }> {
     return this.runSideEffectMutation(
       input.runId,
       `link-motion:${input.runId}:${input.stepId}`,
@@ -1828,7 +1883,7 @@ export class ScenarioRuns {
       { expectedRevision: input.expectedRevision, stepId: input.stepId, projectId: input.projectId },
       async (_snapshot, scenario) => {
         this.requireStep(scenario, input.stepId);
-        const catalog = await this.readMotionCatalog();
+        const catalog = await this.readMotionCatalog(host);
         const proj = catalog.projects.find(p => p.id === input.projectId && !p.trashedAt);
         if (!proj) throw new ScenarioError('INVALID_ARGUMENT', `Motion project ${input.projectId} not found`);
         const session = catalog.sessions?.find(s => s.artifacts.some(a => a.projectId === proj.id));
@@ -1889,7 +1944,7 @@ export class ScenarioRuns {
         activeOnly: input.activeOnly,
         includeStandaloneHtml: input.includeStandaloneHtml,
         includeMotionSource: input.includeMotionSource,
-      });
+      }, this.records);
       this.trackRun(run, 'export', 'success', Date.now() - startedAt);
       return { bundle };
     } catch (error) {
@@ -1942,7 +1997,7 @@ export async function scenarioOperation(runs: ScenarioRuns, args: any, host: Sce
     case 'embed_image': return runs.embedImage(args, host);
     case 'link_design': return runs.linkDesign(args, host);
     case 'create_motion': return runs.createMotion(args, host);
-    case 'link_motion': return runs.linkMotion(args);
+    case 'link_motion': return runs.linkMotion(args, host);
     case 'export': return runs.exportBundle(args, host);
     default:
       throw new ScenarioError('INVALID_ARGUMENT', `Unknown scenario command: ${String(args.command)}`);

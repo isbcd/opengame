@@ -191,6 +191,7 @@ export type CloudBridge = {
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
    */
   previewDesignFile(owner: CloudDataOwner, projectId: string, filePath: string, params: URLSearchParams): Promise<{ body: Buffer; headers: Record<string, string> }>;
+  designProjectsFor(owner: CloudDataOwner): Promise<unknown | null>;
   /** Runs one request through `server.ts` against the signed-in person's own data directory. */
   handleRequest(
     req: IncomingMessage,
@@ -599,6 +600,11 @@ export async function createCloudBridge(
       const { projects } = designStores;
       const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
       return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
+    },
+    async designProjectsFor(owner) {
+      if (!designStores || !isCloudDataOwner(owner)) return null;
+      const store = await storeFor(owner);
+      return designStores.projects.designProjectsFor(store.directory);
     },
     async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {
