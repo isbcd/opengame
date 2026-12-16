@@ -115,7 +115,10 @@ export function lensLogContextProvider(lens: NodeLensClient): () => Record<strin
   return () => {
     const snap = lens.getContext();
     const fields: Record<string, unknown> = {};
-    if (snap.traceId) fields.trace_id = snap.traceId;
+    if (snap.traceId) {
+      fields.trace_id = snap.traceId;
+      fields.traceId = snap.traceId;
+    }
     if (snap.spanId) fields.span_id = snap.spanId;
     if (snap.requestId) fields.request_id = snap.requestId;
     if (snap.sessionId) fields.session_id = snap.sessionId;

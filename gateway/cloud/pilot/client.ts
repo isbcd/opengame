@@ -24,6 +24,7 @@ import {
   isPaidGenerationPolicy,
   type PilotMediaPolicy,
 } from '../../../shared/super-agent.ts';
+import { pilotFetch } from './telemetry.ts';
 
 export const PILOT_MAX_APPROVAL_TIMEOUT_MS = 900_000;
 
@@ -154,7 +155,10 @@ export function createPilotClient(
   const { PilotClient } = require(fileURLToPath(import.meta.resolve('@powerformer-internal/pilot-sdk'))) as typeof import('@powerformer-internal/pilot-sdk');
   const beforeSend = new AsyncLocalStorage<() => Promise<void>>();
   const getTicket = options.getTicket ?? ticketSource(env);
+  // SDK 0.8.1 ignores this optional transport hook until the SDK upgrade.
+  const transport = { fetch: pilotFetch };
   return withMediaPolicyFence(new PilotClient({
+    ...transport,
     ...options, addresses,
     getTicket: async context => {
       const ticket = await getTicket(context);

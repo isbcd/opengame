@@ -350,6 +350,7 @@ import {
   lensLogContextProvider,
   lensRequestContextProvider,
 } from '../infra/node-lens.ts';
+import { pilotAuthFetch, withPilotTelemetry } from '../../gateway/cloud/pilot/telemetry.ts';
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
@@ -1017,7 +1018,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
     const pilotTurnTokens = authStore && createPilotTurnTokenIssuer(authStore, config);
-    const amrPilotAuth = amrPilotAuthFromConfig(config);
+    const amrPilotAuth = amrPilotAuthFromConfig(config, pilotAuthFetch);
     const cluster = clusterDeps
       ? createRedisSuperAgentCluster({
           redis: clusterDeps.redis,
@@ -4676,6 +4677,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
   app.use('*', lens.honoMiddleware());
+  app.use('*', (_, next) => withPilotTelemetry(lens, logger, next));
   app.use('/mcp', gameRequestContext);
   app.use('/motion-api/phase1/call', gameRequestContext);
 
@@ -6176,7 +6178,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
     config,
-    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
+    pilotAuthFetch,
   );
   const publicOriginForBridge = (() => {
     try {
@@ -7084,7 +7086,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
 
   // Load the cloud bridge before serving so a wrong deployment mode or working directory stops startup.
   if (isCloudBridgeEnabled(config)) {
-    await loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus });
+    await withPilotTelemetry(lens, logger, () =>
+      loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus }));
     logger.info('Cloud bridge enabled', { dataDir: cloudDataRoot(config) });
   }
 
