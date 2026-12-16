@@ -1,8 +1,8 @@
-import lane from './motionLane.json';
-
-/** This test branch is deployed without support for custom runtime settings. */
+/** Only the configured cloud host may hand off to its same-domain Motion mount. */
 export function motionLaneEnabled(): boolean {
-  return typeof location !== 'undefined' && location.hostname === lane.hostname;
+  if (typeof document === 'undefined' || typeof location === 'undefined') return false;
+  const host = document.head.querySelector('meta[data-motion-lane]')?.getAttribute('data-motion-lane');
+  return Boolean(host && host === location.hostname);
 }
 
 function mounted(path: string): boolean {

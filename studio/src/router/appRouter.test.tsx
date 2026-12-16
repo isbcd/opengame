@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
@@ -734,11 +735,12 @@ describe('LegacyQueryRedirect', () => {
 });
 
 describe('Motion lane navigation', () => {
+  beforeEach(installMotionLane);
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it('waits for saves and keeps the old page mounted if navigation fails', async () => {
     const assign = vi.fn();
-    vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/explore'), { assign }));
+    vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/explore'), { assign }));
     const save = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
     const error = vi.fn();
     function Harness() {
@@ -759,7 +761,7 @@ describe('Motion lane navigation', () => {
   it('does not refresh a Motion page repeatedly if the gateway returns the Game shell', async () => {
     const replace = vi.fn();
     const path = '/motion?returnTo=%2Fexplore';
-    vi.stubGlobal('location', Object.assign(new URL(path, 'https://opengame-ogsd.powerformer.net'), { replace }));
+    vi.stubGlobal('location', Object.assign(new URL(path, 'https://game-ogsd.example.test'), { replace }));
     await act(async () => root.render(
       <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
     ));
@@ -769,7 +771,7 @@ describe('Motion lane navigation', () => {
 
   it('replaces the legacy bookmark before mounting the workspace', async () => {
     const replace = vi.fn();
-    const href = 'https://opengame-ogsd.powerformer.net/?page=motion&returnTo=%2Fassets#demo';
+    const href = 'https://game-ogsd.example.test/?page=motion&returnTo=%2Fassets#demo';
     vi.stubGlobal('location', Object.assign(new URL(href), { replace }));
     await act(async () => root.render(
       <StudioRouterProvider memory initialEntries={['/?page=motion&returnTo=%2Fassets#demo']}>Workspace</StudioRouterProvider>,

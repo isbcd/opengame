@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { guardLaneDraft } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
@@ -16,6 +17,7 @@ vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrows
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
 const storage = safeLocalStorage()!;
+beforeEach(installMotionLane);
 afterEach(() => { storage.clear(); document.body.innerHTML = ''; vi.clearAllMocks(); });
 
 function simulateBrowserEvent(target: EventTarget, event: Event) {
@@ -30,7 +32,7 @@ it('posts only to the game logout endpoint and publishes the shared signal after
     .mockResolvedValueOnce(Response.json({ ok: false }))
     .mockResolvedValueOnce(new Response('<html>Unavailable</html>'))
     .mockResolvedValueOnce(Response.json({ ok: true }));
-  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/settings'), { replace }));
+  vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/settings'), { replace }));
   vi.stubGlobal('fetch', fetcher);
   resetOdSilentSignInAfterSignIn();
   const release = guardLaneDraft();
@@ -73,7 +75,7 @@ it('posts only to the game logout endpoint and publishes the shared signal after
 });
 
 it('keeps the opt-out on same-account refresh and broadcasts the verified new identity', async () => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/explore'));
+  vi.stubGlobal('location', new URL('https://game-ogsd.example.test/explore'));
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity({ userId: 'first', workspaceId: 'ws' });
@@ -113,7 +115,7 @@ it('keeps the opt-out on same-account refresh and broadcasts the verified new id
 });
 
 it.each(['401', 'anonymous'])('retires a failed game logout on confirmed %s without automatic sign-in', async result => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/'));
+  vi.stubGlobal('location', new URL('https://game-ogsd.example.test/'));
   resetAccountSummaryCacheForTest();
   try {
     beginLaneLogout('previous');
@@ -133,7 +135,7 @@ it.each(['401', 'anonymous'])('retires a failed game logout on confirmed %s with
 
 it('releases retained draft warnings on confirmed cross-tab sign-out', async () => {
   const replace = vi.fn(canLeave);
-  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/settings'), { replace }));
+  vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/settings'), { replace }));
   const release = guardLaneDraft();
   try {
     expect(canLeave()).toBe(false);
@@ -153,7 +155,7 @@ it('releases retained draft warnings on confirmed cross-tab sign-out', async () 
 });
 
 it.each([401, 200])('settles a pending logout when the session probe confirms a guest with %i', async status => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/'));
+  vi.stubGlobal('location', new URL('https://game-ogsd.example.test/'));
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ authenticated: false }, { status })));
   try {
     beginLaneLogout('previous');

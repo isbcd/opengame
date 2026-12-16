@@ -1,13 +1,16 @@
+// @vitest-environment happy-dom
+import { installMotionLane } from './motionLaneTestUtils';
 import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { motionLaneTarget, newMotionTarget } from './motionLane';
 
-const lane = 'https://opengame-ogsd.powerformer.net';
+const lane = 'https://game-ogsd.example.test';
 function resolve(path: string, current = '/explore?tab=a#start', origin = lane) {
   const source = new URL(current, origin);
   vi.stubGlobal('location', source);
   return motionLaneTarget(new URL(path, source), source);
 }
+beforeEach(installMotionLane);
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it.each(['https://app.example', lane + '.example', lane.replace('://', '://sub.'), lane + '.'])(
@@ -48,3 +51,8 @@ it.each(['/assets\u007f', '//evil.example', 'https://evil.example', '/\\evil.exa
     expect(resolve(path, path)).toBe('/motion?returnTo=%2Fexplore');
   },
 );
+
+it('leaves a matching hostname alone when the cloud shell did not opt in', () => {
+  document.head.querySelector('meta[data-motion-lane]')?.remove();
+  expect(resolve('/motion')).toBeNull();
+});
