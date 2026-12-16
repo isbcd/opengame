@@ -124,11 +124,21 @@ test('enforces only on main targets and passes through on non-main branches and 
   });
   assert.equal(nonMainExit, 0);
 
-  const mainExit = await runCli(['--cwd', dir], {
+  // Missing base ref on pull_request to main must fail closed
+  const missingBaseExit = await runCli(['--cwd', dir], {
+    GITHUB_EVENT_NAME: 'pull_request',
+    PR_BASE_REF: 'main',
+  });
+  assert.equal(missingBaseExit, 1);
+
+  const mainExit = await runCli(['--cwd', dir, '--base-package-json', path.join(dir, 'package.json')], {
     GITHUB_EVENT_NAME: 'pull_request',
     PR_BASE_REF: 'main',
   });
   assert.equal(mainExit, 1);
+
+  const badBaseRefExit = await runCli(['--cwd', dir, '--base-ref', 'origin/nonexistent', '--enforce'], {});
+  assert.equal(badBaseRefExit, 1);
 });
 
 test('rejects 3-point version mismatches and non-dependencies placement', () => {
@@ -297,7 +307,7 @@ test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', 
   assert(standalone.includes('.github/scripts/check-internal-sdk.mjs'));
   assert(standalone.includes('package.json'));
   assert(standalone.includes('package-lock.json'));
-  assert(standalone.includes('git fetch --no-tags --depth=1 origin main'));
+  assert(standalone.includes('git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main'));
   const sdkIdx = standalone.indexOf('node .github/scripts/check-internal-sdk.mjs');
   const timingIdx = standalone.indexOf('node .github/scripts/ci-timing.mjs --workflow-budget');
   assert(sdkIdx > 0 && timingIdx > sdkIdx, 'check-internal-sdk.mjs must run before ci-timing.mjs');

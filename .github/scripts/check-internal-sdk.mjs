@@ -324,9 +324,13 @@ export async function runCli(argv = process.argv.slice(2), env = process.env) {
       opts.baseRef ?? (env.GITHUB_EVENT_NAME === 'pull_request' ? 'origin/main' : null);
     if (candidateRef) {
       const raw = readGitText(opts.cwd, ['show', `${candidateRef}:package.json`]);
-      if (raw) {
-        basePackageJson = JSON.parse(raw);
+      if (!raw) {
+        console.error(
+          `Internal SDK main-branch guard failed: could not read base ${candidateRef}:package.json for non-regression check`,
+        );
+        return 1;
       }
+      basePackageJson = JSON.parse(raw);
     }
   }
 

@@ -799,7 +799,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Fetch main base for internal SDK non-regression check
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-        run: git fetch --no-tags --depth=1 origin main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - name: Check internal SDK policy
         env:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
