@@ -21,22 +21,14 @@ const projectIoTemplates = new Set([
 const URL_CREDENTIALS_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:)([^/\s@]+)(@)/gi;
 
 export function redactString(input: string): string {
-  return input.replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(/(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g, '[REDACTED]');
+  return input.replace(/(https?:\/\/[^\s?#]+)[?#]\S+/gi, '$1[REDACTED]').replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(/(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g, '[REDACTED]');
 }
 
 export function redactValue(value: unknown, depth = 0): unknown {
   if (depth > 8) return '[TRUNCATED]';
   if (typeof value === 'string') return redactString(value);
   if (value === null || value === undefined || typeof value !== 'object') return value;
-  if (value instanceof Error) {
-    const code = (value as unknown as { code?: unknown }).code;
-    return {
-      name: value.name,
-      message: redactString(value.message),
-      ...(typeof code === 'string' ? { code } : {}),
-      ...(value.stack ? { stack: redactString(value.stack) } : {}),
-    };
-  }
+  if (value instanceof Error) return { name: 'Error' };
   if (Array.isArray(value)) {
     return value.map((item) => redactValue(item, depth + 1));
   }
@@ -44,7 +36,8 @@ export function redactValue(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'path' && typeof entry === 'string' && projectIoTemplates.has(entry)) {
       output[key] = entry;
-    } else if (SENSITIVE_KEY_PATTERN.test(key)) {
+    } else if (/^(error|err|stack|stderr|stdout|prompt|tool_?(input|output)|model_?output)$/i.test(key)
+      || SENSITIVE_KEY_PATTERN.test(key)) {
       output[key] = '[REDACTED]';
     } else {
       output[key] = redactValue(entry, depth + 1);
@@ -66,6 +59,7 @@ export interface CreateLoggerOptions {
   bindings?: Record<string, unknown>;
   /** Optional dynamic context provider (e.g. AsyncLocalStorage trace/session IDs). Additive only; never overrides explicit bindings or fields. */
   contextProvider?: () => Record<string, unknown> | undefined;
+  onError?: () => void;
   sink?: (level: LogLevel, line: string) => void;
 }
 
@@ -85,6 +79,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 
   const emit = (level: LogLevel, msg: string, fields?: Record<string, unknown>) => {
     if (LEVEL_RANK[level] < LEVEL_RANK[minLevel]) return;
+    if (level === 'error') options.onError?.();
     let dynamicContext: Record<string, unknown> | undefined;
     if (contextProvider) {
       try {
@@ -114,6 +109,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
         level: minLevel,
         bindings: { ...baseBindings, ...bindings },
         contextProvider,
+        onError: options.onError,
         sink,
       }),
   };

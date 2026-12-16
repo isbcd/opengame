@@ -4690,18 +4690,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     if (isCloudError(error)) {
       return c.json(error.toJSON(), error.status as ContentfulStatusCode);
     }
-    lens.captureError(error, {
-      feature: 'api',
-      area: c.req.path,
-      tags: { method: c.req.method },
-    });
-    logger.error('Unhandled API error', {
-      error,
-      method: c.req.method,
-      path: c.req.path,
-      ...(auth ? { userId: auth.userId, workspaceId: auth.workspaceId, authMethod: auth.authMethod } : {}),
-      ...(auth?.clientId ? { clientId: auth.clientId } : {}),
-    });
+    lens.captureError('Unhandled API error', { feature: 'api' });
+    logger.error('Unhandled API error', { method: c.req.method });
     return c.json({ code: 'INTERNAL_ERROR', error: 'Internal server error' }, 500);
   });
 
