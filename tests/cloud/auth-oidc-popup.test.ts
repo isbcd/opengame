@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { describe, it, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { JSDOM } from 'jsdom';
 import { Hono } from 'hono';
 import { SignJWT, createLocalJWKSet, exportJWK } from 'jose';
 import {
@@ -125,6 +125,13 @@ describe('Same-origin account switch handoff', () => {
   const pending = 'om:account-switch-pending';
   const completed = 'om:account-change';
   const lane = { motionLane: true, configOverrides: { APP_PUBLIC_ORIGIN: origin } };
+
+  // The pinned jsdom package ships no declarations. Keep its test adapter local to this suite.
+  const { JSDOM }: {
+    JSDOM: new (html: string, options: { url: string }) => {
+      window: Pick<Window, 'close' | 'frames' | 'addEventListener'> & { StorageEvent: typeof StorageEvent };
+    };
+  } = createRequire(import.meta.url)('jsdom');
 
   function browser(t: TestContext) {
     const dom = new JSDOM('<iframe></iframe>', { url: origin });
