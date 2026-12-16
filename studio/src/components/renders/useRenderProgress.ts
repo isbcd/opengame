@@ -10,6 +10,14 @@ type UpdateJobs = (update: (jobs: RenderJob[]) => RenderJob[]) => void;
 type Snapshot = Partial<RenderJob> & { message?: string };
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
+// One default server keepalive interval distinguishes a stable stream from a replay followed by a drop.
+const STABLE_STREAM_MS = 20_000;
+
+function sameProgress(previous: Snapshot, next: Snapshot) {
+  return previous.status === next.status && previous.progress === next.progress
+    && (previous.stage ?? previous.message) === (next.stage ?? next.message);
+}
+
 function watching(job: RenderJob) {
   return job.status === "rendering" || job.status === "cancelling";
 }
@@ -61,6 +69,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
   let timer: ReturnType<typeof setTimeout> | undefined;
   let probe: AbortController | undefined;
   let retries = 0;
+  let lastSnapshot: Snapshot | undefined;
 
   function stop() {
     stream?.close();
@@ -78,7 +87,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
     stop();
     update(job => ({
       ...job, status: "unknown", progressPaused: true, workerActive: missing ? false : undefined, requestNotFound: missing,
-      error: "Progress connection lost. Check the original export.",
+      lastCheckedAt: Date.now(), error: "Progress connection lost. Check the original export.",
     }));
   }
 
@@ -108,18 +117,27 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
     probe?.abort();
     const source = new EventSource(url);
     stream = source;
+    const retriesAtConnect = retries;
+    let replayCandidate = lastSnapshot;
+    let replayedAt: number | undefined;
     source.addEventListener("progress", event => {
       if (stream !== source) return;
-      retries = 0;
       try {
         const data = JSON.parse(event.data);
-        if (data && typeof data === "object") apply(data);
+        if (!data || typeof data !== "object") return;
+        replayedAt = replayCandidate && sameProgress(replayCandidate, data) ? Date.now() : undefined;
+        replayCandidate = undefined;
+        lastSnapshot = data;
+        retries = 0;
+        apply(data);
       } catch { /* A malformed progress event is not an execution result. */ }
     });
     source.onerror = () => {
       if (stream !== source) return;
       source.close();
       stream = undefined;
+      // Both hosts replay the current snapshot on connect. A replay alone can mask a reconnect loop.
+      if (replayedAt !== undefined && Date.now() - replayedAt < STABLE_STREAM_MS) retries = retriesAtConnect;
       void recover();
     };
   }
