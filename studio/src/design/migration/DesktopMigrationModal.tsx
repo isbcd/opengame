@@ -1,499 +1,365 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
+import { MigrationDestination } from './MigrationDestination';
+import { Skeleton } from '../../components/ui/Skeleton';
+import { getMigrationPicker, MigrationItems, MigrationPicker, MigrationSelection, MigrationTotals } from './MigrationItems';
 import {
   defaultMockMigrationAdapter,
+  isOversized,
   type AccountMatchResult,
   type CloudMigrationAdapter,
+  type LocalMigrationItem,
   type LocalScanResult,
-  type MigratedCloudItem,
+  type MigrationBatch,
+  type MigrationWorkspaceOption,
 } from './migrationAdapter';
 import './migration.css';
+
+type Phase = 'loading' | 'error' | 'empty' | 'account' | 'login' | 'signingIn' | 'signedIn'
+  | 'select' | 'uploading' | 'partial' | 'done';
+
+const titles: Record<Phase, string> = {
+  loading: '从桌面端导入',
+  error: '无法读取桌面端项目',
+  empty: '没有可导入的项目',
+  account: '从桌面端导入',
+  login: '登录网页版',
+  signingIn: '正在登录网页版',
+  signedIn: '登录成功',
+  select: '选择要导入的项目',
+  uploading: '正在导入',
+  partial: '部分内容未导入',
+  done: '导入完成',
+};
+
+const entryLabels: Partial<Record<Phase, string>> = {
+  select: '继续导入',
+  uploading: '查看导入进度',
+  partial: '处理未完成项',
+  done: '查看导入结果',
+};
+
+interface Upload {
+  id: string;
+  account: string;
+  workspace: MigrationWorkspaceOption;
+  items: LocalMigrationItem[];
+  completed: Set<string>;
+}
 
 export interface DesktopMigrationModalProps {
   open: boolean;
   onClose: () => void;
-  onCompleted: (items: MigratedCloudItem[]) => void;
-  onNotify: (message: string, variant?: 'info' | 'error') => void;
+  onCompleted: (batch: MigrationBatch) => void;
+  onViewItems: () => void;
+  onEntryChange: (label: string) => void;
+  history: MigrationBatch[];
   adapter?: CloudMigrationAdapter;
 }
 
-type Step = 1 | 2 | 3 | 4;
+function preferredSpace(scan: LocalScanResult) {
+  return (scan.workspaces.find(ws => ws.kind === 'personal') ?? scan.workspaces.find(ws => ws.kind === 'team'))?.id ?? '';
+}
 
 export function DesktopMigrationModal({
-  open,
-  onClose,
-  onCompleted,
-  onNotify,
-  adapter = defaultMockMigrationAdapter,
+  open, onClose, onCompleted, onViewItems, onEntryChange, history, adapter = defaultMockMigrationAdapter,
 }: DesktopMigrationModalProps) {
-  const [step, setStep] = useState<Step>(1);
-  const [accountInfo, setAccountInfo] = useState<AccountMatchResult | null>(null);
-  const [targetAccount, setTargetAccount] = useState('');
-  const [scan, setScan] = useState<LocalScanResult | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [workspaceId, setWorkspaceId] = useState('ws-personal');
-  const [uploading, setUploading] = useState(false);
-  const [uploadPct, setUploadPct] = useState(0);
-  const [uploadMsg, setUploadMsg] = useState('');
-  const [failedIds, setFailedIds] = useState<string[]>([]);
-  const [softHidden, setSoftHidden] = useState(true);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [source, setSource] = useState<{ account: AccountMatchResult; scan: LocalScanResult }>();
+  // Keep the simulated web session local to this demo, independent of the app's login.
+  const [demoWebEmail, setDemoWebEmail] = useState<string>();
+  const [pendingAccount, setPendingAccount] = useState('');
+  const [spaceId, setSpaceId] = useState('');
+  const [category, setCategory] = useState('editable');
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [job, setJob] = useState<Upload>();
+  const [progress, setProgress] = useState({ percent: 0, message: '' });
+  const busy = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const scan = source?.scan;
+  const accounts = source?.account;
+  const account = demoWebEmail ?? accounts?.cloudEmail ?? '';
+  const needsLogin = Boolean(pendingAccount && pendingAccount !== account);
+  const loginStep = phase === 'login' || phase === 'signingIn' || phase === 'signedIn';
+  const workspace = scan?.workspaces.find(ws => ws.id === spaceId && ws.kind !== 'enterprise_locked');
+  const existing = new Set(history
+    .filter(batch => batch.account === account && batch.workspace.id === spaceId)
+    .flatMap(batch => batch.items.map(item => item.sourceId)));
+  const selected = scan?.items.filter(item => selection.has(item.id) && !existing.has(item.id) && !isOversized(item)) ?? [];
+  const remaining = job?.items.filter(item => !job.completed.has(item.id)) ?? [];
+  const choosing = phase === 'select';
+  const picker = choosing && scan ? getMigrationPicker(scan.items, category, { selected: selection, existing, update }) : null;
+  // Only imports that went through account selection have a previous step.
+  const backToAccounts = choosing && pendingAccount ? () => setPhase('account') : undefined;
+  const usingDesktopAccount = account === accounts?.desktopEmail;
+
+  // Dismissing the dialog leaves the draft or running job intact on the project page.
+  useEffect(() => {
+    onEntryChange(entryLabels[phase] ?? '从桌面端导入');
+    if (open) heading.current?.focus({ preventScroll: true });
+  }, [open, phase, onEntryChange]);
 
   useEffect(() => {
-    if (!open) return;
-    setStep(1);
-    setUploading(false);
-    setUploadPct(0);
-    setUploadMsg('');
-    setFailedIds([]);
-    setSoftHidden(true);
-    setConfirmDeleteOpen(false);
-    let cancelled = false;
-    void (async () => {
-      const [acct, scanned] = await Promise.all([
-        adapter.checkAccountMatch(),
-        adapter.scanLocalProjects(),
-      ]);
-      if (cancelled) return;
-      setAccountInfo(acct);
-      setTargetAccount(acct.cloudEmail);
-      setScan(scanned);
-      setSelectedIds(new Set(scanned.items.filter(i => i.defaultSelected).map(i => i.id)));
-      const personal = scanned.workspaces.find(w => w.kind === 'personal') ?? scanned.workspaces[0];
-      if (personal) setWorkspaceId(personal.id);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [open, adapter]);
+    if (!open || phase !== 'loading') return;
+    let active = true;
+    Promise.all([adapter.checkAccountMatch(), adapter.scanLocalProjects()]).then(([identity, data]) => {
+      if (!active) return;
+      const items = [...data.items].sort((a, b) => b.sizeMb - a.sizeMb);
+      setSource({ account: identity, scan: { ...data, items } });
+      setCategory('editable');
+      setPendingAccount('');
+      setSpaceId(preferredSpace(data));
+      setSelection(new Set(items
+        .filter(item => item.defaultSelected && item.bucket !== 'external_dir' && !isOversized(item))
+        .map(item => item.id)));
+      const matched = identity.matched || demoWebEmail === identity.desktopEmail;
+      setPhase(!data.items.length ? 'empty' : matched ? 'select' : 'account');
+    }).catch(() => { if (active) setPhase('error'); });
+    return () => { active = false; };
+  }, [open, phase, adapter, demoWebEmail]);
 
-  const selectedItems = useMemo(
-    () => (scan ? scan.items.filter(i => selectedIds.has(i.id)) : []),
-    [scan, selectedIds],
-  );
-  const totalMb = useMemo(
-    () => selectedItems.reduce((sum, item) => sum + item.sizeMb, 0),
-    [selectedItems],
-  );
-  const selectedWorkspace = useMemo(
-    () => scan?.workspaces.find(w => w.id === workspaceId) ?? null,
-    [scan, workspaceId],
-  );
+  useEffect(() => {
+    if (!open || !scan || phase !== 'signingIn' || !pendingAccount) return;
+    const timer = window.setTimeout(() => {
+      setDemoWebEmail(pendingAccount);
+      setSpaceId(preferredSpace(scan));
+      setPhase('signedIn');
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [open, phase, scan, pendingAccount]);
 
-  const toggleItem = (id: string) => {
-    setSelectedIds(prev => {
+  useEffect(() => {
+    if (!open || phase !== 'signedIn') return;
+    const timer = window.setTimeout(() => setPhase('select'), 900);
+    return () => window.clearTimeout(timer);
+  }, [open, phase]);
+
+  function confirmAccount() {
+    if (!pendingAccount || !scan) return;
+    setPhase(needsLogin ? 'login' : 'select');
+  }
+
+  function reset() {
+    if (phase === 'partial') {
+      const saved = history.find(batch => batch.id === job?.id);
+      if (saved) onCompleted({ ...saved, partial: false });
+    }
+    onClose();
+    setSource(undefined);
+    setJob(undefined);
+    setPhase('loading');
+  }
+
+  function dismiss() {
+    if (phase === 'done' || phase === 'error' || phase === 'empty') return reset();
+    if (loginStep) setPhase(phase === 'signedIn' ? 'select' : 'account');
+    onClose();
+  }
+
+  function update(items: LocalMigrationItem[], checked: boolean) {
+    setSelection(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      for (const item of items) {
+        if (checked) next.add(item.id);
+        else next.delete(item.id);
+      }
       return next;
     });
-  };
+  }
 
-  const runUpload = async (idsToUpload?: string[]) => {
-    if (!scan || !selectedWorkspace) return;
-    const ids = idsToUpload ?? selectedItems.map(i => i.id);
-    if (ids.length === 0) return;
-    setUploading(true);
-    setFailedIds([]);
+  async function upload(batch: Upload) {
+    if (busy.current || batch.workspace.kind === 'enterprise_locked') return;
+    const ids = batch.items.filter(item => !batch.completed.has(item.id)).map(item => item.id);
+    if (!ids.length) return;
+    busy.current = true;
+    setJob(batch);
+    setPhase('uploading');
+    setProgress({ percent: 0, message: '正在准备导入…' });
+    const completed = new Set(batch.completed);
     try {
-      const res = await adapter.startMigrationUpload({
-        targetAccount,
-        workspaceId: selectedWorkspace.id,
+      const result = await adapter.startMigrationUpload({
+        targetAccount: batch.account,
+        workspaceId: batch.workspace.id,
         selectedIds: ids,
-        onProgress: (pct, msg) => {
-          setUploadPct(pct);
-          setUploadMsg(msg);
-        },
+        onProgress: (percent, message) => setProgress({ percent, message }),
       });
-      if (!res.ok) {
-        setFailedIds(res.failedIds);
-        onNotify('网络中断，已保存当前进度，可只重试未完成的项目', 'error');
-        return;
+      for (const id of result.uploadedIds) {
+        if (ids.includes(id) && !result.failedIds.includes(id)) completed.add(id);
       }
-      const migrated: MigratedCloudItem[] = selectedItems.map(item => ({
-        id: `cloud-${item.id}`,
-        title: item.title,
-        formatLabel: item.formatLabel,
-        editable: item.bucket === 'editable',
-        workspaceName: selectedWorkspace.name,
-        sourceLabel: '旧版桌面端',
-        migratedAt: '刚刚导入',
-        sharedByTeam: selectedWorkspace.kind === 'team',
-      }));
-      onCompleted(migrated);
-      setStep(4);
+    } catch {
+      // Keep confirmed items. Any unconfirmed IDs remain retryable in this batch.
     } finally {
-      setUploading(false);
+      busy.current = false;
     }
-  };
+    const partial = completed.size < batch.items.length;
+    setJob({ ...batch, completed });
+    if (completed.size) {
+      onCompleted({
+        id: batch.id, account: batch.account, workspace: batch.workspace, partial,
+        items: batch.items.filter(item => completed.has(item.id)).map(item => ({
+          id: `cloud-${item.id}`,
+          sourceId: item.id,
+          title: item.title,
+          formatLabel: item.formatLabel,
+          editable: item.bucket === 'editable',
+          workspaceName: batch.workspace.name,
+          sourceLabel: '桌面端',
+          migratedAt: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+          sharedByTeam: batch.workspace.kind === 'team',
+        })),
+      });
+    }
+    setPhase(partial ? 'partial' : 'done');
+  }
 
-  const handleToggleSoftHide = async () => {
-    const next = !softHidden;
-    await adapter.setLocalSoftHide(next);
-    setSoftHidden(next);
-    onNotify(
-      next
-        ? '已在旧桌面端暂时隐藏这批项目（电脑本地原文件完好）'
-        : '已恢复在旧桌面端列表中显示',
-      'info',
-    );
-  };
-
-  const handleRevokeAuth = async () => {
-    await adapter.revokeUploadAuth();
-    onNotify('已断开本次旧端上传连接，已导入云端的项目不受影响', 'info');
-  };
-
-  const handleConfirmDeleteCopies = async () => {
-    await adapter.deleteCloudCopies(selectedItems.map(i => `cloud-${i.id}`));
-    setConfirmDeleteOpen(false);
-    onCompleted([]);
-    onNotify('已删除刚导入的云端副本，你电脑里的本地原文件完好无损', 'info');
-    onClose();
-  };
-
-  const stepLabels: Array<{ id: Step; label: string }> = [
-    { id: 1, label: '1. 确认账号' },
-    { id: 2, label: '2. 选择项目' },
-    { id: 3, label: '3. 核对并上传' },
-    { id: 4, label: '4. 导入完成' },
-  ];
+  function begin() {
+    if (choosing && workspace && account && selected.length) {
+      void upload({ id: crypto.randomUUID(), account, workspace, items: selected, completed: new Set() });
+    }
+  }
 
   return (
-    <Dialog.Root open={open} onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
+    <Dialog.Root open={open} onOpenChange={next => { if (!next) dismiss(); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-mig-backdrop" />
-        <Dialog.Popup className="om-mig-popup">
+        <Dialog.Popup className="om-mig-popup om-mig-wizard" initialFocus={heading}>
           <div className="om-mig-header">
             <div className="om-mig-header-main">
-              <Dialog.Title className="om-mig-title">从旧版桌面端导入项目</Dialog.Title>
-              <div className="om-mig-steps">
-                {stepLabels.map(s => (
-                  <span
-                    key={s.id}
-                    className="om-mig-step-pill"
-                    data-active={step === s.id}
-                    data-done={step > s.id}
-                  >
-                    {s.label}
-                  </span>
-                ))}
-              </div>
+              <Dialog.Title className="om-mig-title" ref={heading} tabIndex={-1}>{titles[phase]}</Dialog.Title>
             </div>
-            <IconButton
-              aria-label="关闭"
-              icon={<RemixIcon name="close-line" size={16} />}
-              onClick={onClose}
-            />
+            <IconButton type="button" aria-label="关闭" icon={<RemixIcon name="close-line" size={16} />} onClick={dismiss} />
           </div>
 
-          <div className="om-mig-body">
-            {step === 1 && accountInfo && (
-              <>
-                <div className="om-mig-lead">
-                  <h3 className="om-mig-lead-title">检测到旧桌面端与网页版登录了不同账号</h3>
-                  <p className="om-mig-muted" style={{ margin: 0 }}>
-                    为了避免旧作品散落在两个账号下，请先选择要把项目导入到哪个账号。
-                  </p>
-                </div>
-
-                <div className="om-mig-acct-grid">
-                  <div className="om-mig-acct-box">
-                    <span className="om-mig-muted">旧桌面端账号</span>
-                    <span className="om-mig-acct-email">{accountInfo.desktopEmail}</span>
-                    <span className="om-mig-muted">本地共 {accountInfo.localProjectCount} 个项目</span>
-                  </div>
-                  <span className="om-mig-muted" style={{ textAlign: 'center', fontWeight: 600 }}>≠</span>
-                  <div className="om-mig-acct-box">
-                    <span className="om-mig-muted">当前网页账号</span>
-                    <span className="om-mig-acct-email">{accountInfo.cloudEmail}</span>
-                    <span className="om-mig-muted">当前登录</span>
-                  </div>
-                </div>
-
-                <div className="om-mig-actions-stack">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    onClick={() => {
-                      setTargetAccount(`${accountInfo.cloudEmail}（同账号合并）`);
-                      setStep(2);
-                    }}
-                  >
-                    切换到同一账号并导入（推荐）
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => {
-                      setTargetAccount(accountInfo.cloudEmail);
-                      setStep(2);
-                    }}
-                  >
-                    直接导入到当前网页账号（{accountInfo.cloudEmail}）
-                  </Button>
-                </div>
-              </>
+          <div className="om-mig-body" key={phase}>
+            {phase === 'loading' && (
+              <div role="status" className="om-mig-group">
+                正在读取桌面端项目…
+                <Skeleton className="om-mig-loading" />
+              </div>
             )}
-
-            {step === 2 && scan && (
+            {phase === 'error' && <p role="alert">请确认桌面端已打开，然后重新读取项目列表。</p>}
+            {phase === 'empty' && <p>没有找到可导入的项目。请检查桌面端账号和项目列表，然后重新扫描。</p>}
+            {phase === 'account' && accounts && (
               <>
-                <p className="om-mig-muted" style={{ margin: 0 }}>
-                  勾选需要带上云的项目；未勾选的内容会继续留在你电脑本地，不会上传。
-                </p>
-
-                <div className="om-mig-card">
-                  <div className="om-mig-section-head">
-                    <strong className="om-mig-section-title">导入后即可在线编辑</strong>
-                    <span className="om-mig-badge">网页 / 演示稿</span>
-                  </div>
-                  {scan.items.filter(i => i.bucket === 'editable').map(item => (
-                    <div key={item.id} className="om-mig-row">
-                      <label className="om-mig-check-label">
-                        <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleItem(item.id)} />
-                        <span>{item.title}</span>
-                        <span className="om-mig-muted">· {item.formatLabel}</span>
-                      </label>
-                      <span className="om-mig-muted">{item.sizeMb} MB</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="om-mig-card">
-                  <div className="om-mig-section-head">
-                    <strong className="om-mig-section-title">先备份到云端，随时查看或下载原文件</strong>
-                    <span className="om-mig-badge">后续支持在线编辑</span>
-                  </div>
-                  {scan.items.filter(i => i.bucket === 'archived').map(item => (
-                    <div key={item.id} className="om-mig-row">
-                      <label className="om-mig-check-label">
-                        <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleItem(item.id)} />
-                        <span>{item.title}</span>
-                        <span className="om-mig-muted">· {item.formatLabel}</span>
-                      </label>
-                      <span className="om-mig-muted">{item.sizeMb} MB</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="om-mig-card">
-                  <div className="om-mig-section-head">
-                    <strong className="om-mig-section-title">电脑上的外部文件夹</strong>
-                    <span className="om-mig-badge">默认不选 · 勾选后核对文件</span>
-                  </div>
-                  {scan.items.filter(i => i.bucket === 'external_dir').map(item => {
-                    const checked = selectedIds.has(item.id);
-                    return (
-                      <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div className="om-mig-row">
-                          <label className="om-mig-check-label">
-                            <input type="checkbox" checked={checked} onChange={() => toggleItem(item.id)} />
-                            <span>{item.title}</span>
-                          </label>
-                          <span className="om-mig-muted">{item.sizeMb} MB</span>
-                        </div>
-                        {checked && item.externalFiles && (
-                          <div className="om-mig-ext-files">
-                            <strong className="om-mig-section-title">本次将上传这些文件：</strong>
-                            <div className="om-mig-muted">
-                              {item.externalFiles.map(f => `${f.name} (${f.sizeMb} MB)`).join(' · ')}
-                            </div>
-                            {item.skippedSensitiveFiles && item.skippedSensitiveFiles.length > 0 && (
-                              <div className="om-mig-muted">
-                                已自动跳过隐私文件（{item.skippedSensitiveFiles.join('、')}），不会上传。
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="om-mig-card-notice">
-                  <strong className="om-mig-section-title">哪些内容会继续留在你电脑本地？</strong>
-                  <p className="om-mig-muted" style={{ margin: 0 }}>
-                    • 本地 AI 编程工具（Claude Code / Codex）和自带 API Key 不会带到云端；如需继续使用本地工具，可通过云端 MCP 连接。<br />
-                    • 超过 200 MB 的大工程和本机插件会继续保留在旧桌面端。
-                  </p>
-                </div>
-
-                <div className="om-mig-card">
-                  <strong className="om-mig-section-title">导入到哪个空间？</strong>
-                  <div className="om-mig-ws-grid">
-                    {scan.workspaces.map(ws => (
-                      <Button
-                        key={ws.id}
-                        type="button"
-                        variant="ghost"
-                        className="om-mig-ws-option"
-                        data-selected={workspaceId === ws.id}
-                        disabled={ws.kind === 'enterprise_locked'}
-                        onClick={() => setWorkspaceId(ws.id)}
-                      >
-                        <strong style={{ fontSize: 13 }}>{ws.name}</strong>
-                        <span className="om-mig-muted">{ws.description}</span>
-                      </Button>
-                    ))}
-                  </div>
-                  {selectedWorkspace?.kind === 'team' && (
-                    <div className="om-mig-card-notice" role="alert">
-                      <span className="om-mig-muted">
-                        导入到「{selectedWorkspace.name}」后，团队成员都可以查看、导出，或复制一份继续改。请确认不含个人私稿。
+                <p>{usingDesktopAccount ? '请选择接收项目的账号。' : '桌面端和网页端账号不同，请选择接收项目的账号。'}</p>
+                <RadioGroup className="om-mig-options" aria-label="接收项目的账号"
+                  value={pendingAccount} onValueChange={setPendingAccount}>
+                  {[
+                    { email: accounts.cloudEmail, label: usingDesktopAccount ? '原网页账号' : '当前网页账号', icon: 'global-line' },
+                    { email: accounts.desktopEmail, label: usingDesktopAccount ? '桌面端账号（当前登录）' : '桌面端账号', icon: 'computer-line' },
+                  ].map(option => (
+                    <Radio.Root key={option.email} value={option.email} className="om-mig-account">
+                      <RemixIcon name={option.icon} size={20} />
+                      <span className="om-mig-account-copy">
+                        <span className="om-mig-muted">{option.label}</span>
+                        <strong>{option.email}</strong>
                       </span>
-                    </div>
-                  )}
-                </div>
+                    </Radio.Root>
+                  ))}
+                </RadioGroup>
+                <p className="om-mig-muted" role="status">
+                  {needsLogin
+                    ? `需要在网页端登录 ${pendingAccount}，登录后将自动返回导入流程。`
+                    : '桌面端的项目会继续保留'}
+                </p>
               </>
             )}
-
-            {step === 3 && scan && (
-              <>
-                <div className="om-mig-lead">
-                  <h3 className="om-mig-lead-title">开始上传前，再核对一次</h3>
-                  <p className="om-mig-muted" style={{ margin: 0 }}>
-                    点击下方「确认开始导入」之前，不会上传你电脑里的任何文件。
-                  </p>
-                </div>
-
-                <div className="om-mig-card">
-                  <div className="om-mig-row-plain">
-                    <span className="om-mig-muted">导入到</span>
-                    <strong style={{ fontSize: 13 }}>{targetAccount} · {selectedWorkspace?.name}</strong>
-                  </div>
-                  <div className="om-mig-row-plain">
-                    <span className="om-mig-muted">本次导入</span>
-                    <strong style={{ fontSize: 13 }}>{selectedItems.length} 个项目 · 共 {totalMb} MB</strong>
-                  </div>
-                  <div className="om-mig-row-plain">
-                    <span className="om-mig-muted">自动跳过</span>
-                    <span className="om-mig-badge">{scan.oversizedSkippedCount} 个超大工程（&gt;200 MB，留在本地）</span>
-                  </div>
-                </div>
-
-                <p className="om-mig-muted" style={{ margin: 0 }}>
-                  本次仅复制上云，不会删除你电脑里的原文件。
+            {loginStep && (
+              <div className="om-mig-login" role="status">
+                <span className="om-mig-login-icon">
+                  <RemixIcon name={phase === 'signedIn' ? 'check-line' : 'account-circle-line'} size={28} />
+                </span>
+                <strong>{pendingAccount}</strong>
+                <p className="om-mig-muted">
+                  {phase === 'signedIn' ? '正在返回项目选择…'
+                    : phase === 'signingIn' ? '正在验证账号…'
+                    : `将从 ${account} 切换到此账号。`}
                 </p>
-
-                {(uploading || uploadPct > 0) && (
-                  <div className="om-mig-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                      <strong>{uploadMsg}</strong>
-                      <span>{uploadPct}%</span>
+              </div>
+            )}
+            {choosing && scan && accounts && (
+              <>
+                <MigrationDestination account={account} workspace={workspace} picker={{
+                  spaces: scan.workspaces,
+                  onSelect: setSpaceId,
+                  onChangeAccount: backToAccounts,
+                }} />
+                {existing.size > 0 && <p className="om-mig-muted">已导入此空间的项目会自动跳过。</p>}
+                {picker && <MigrationPicker picker={picker} onChange={setCategory} />}
+              </>
+            )}
+            {job && (
+              <>
+                <MigrationDestination account={job.account} workspace={job.workspace} />
+                {phase === 'uploading' && (
+                  <div className="om-mig-group">
+                    <div className="om-mig-pair" role="status"><strong>{progress.message}</strong><span>{progress.percent}%</span></div>
+                    <div className="om-mig-progress-track" role="progressbar" aria-label="导入进度" aria-valuenow={progress.percent}>
+                      <div className="om-mig-progress-fill" style={{ width: `${progress.percent}%` }} />
                     </div>
-                    <div className="om-mig-progress-track">
-                      <div className="om-mig-progress-fill" style={{ width: `${uploadPct}%` }} />
-                    </div>
-                    {failedIds.length > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="primary"
-                          onClick={() => void runUpload(failedIds)}
-                        >
-                          仅重试未完成的项目
-                        </Button>
-                      </div>
-                    )}
+                    <p className="om-mig-muted">可以关闭弹窗，导入期间请勿关闭或刷新当前网页</p>
                   </div>
                 )}
-              </>
-            )}
-
-            {step === 4 && (
-              <>
-                <div className="om-mig-lead">
-                  <h3 className="om-mig-lead-title">
-                    已成功导入 {selectedItems.length} 个项目到「{selectedWorkspace?.name}」
+                {phase === 'partial' && (
+                  <>
+                    <p role="alert">已导入 {job.completed.size} 项，{remaining.length} 项未完成。重试时只会导入以下内容。</p>
+                    <MigrationItems items={remaining} />
+                  </>
+                )}
+                {phase === 'done' && (
+                  <h3 className="om-mig-section-title om-mig-complete">
+                    <RemixIcon name="checkbox-circle-fill" size={18} aria-hidden="true" />
+                    <span>已导入 <MigrationTotals items={job.items} /></span>
                   </h3>
-                  <p className="om-mig-muted" style={{ margin: 0 }}>
-                    你电脑里的本地原文件完好保留，不会删除。为避免两边改重，旧桌面端列表已暂时折叠隐藏这批项目，随时可恢复显示。
-                  </p>
-                </div>
-
-                <div className="om-mig-card">
-                  <div className="om-mig-row">
-                    <div>
-                      <strong className="om-mig-section-title">
-                        旧桌面端显示状态：{softHidden ? '已暂时隐藏' : '已恢复显示'}
-                      </strong>
-                      <div className="om-mig-muted">仅影响旧端列表显示，随时可切换，不删本地原件</div>
-                    </div>
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleToggleSoftHide()}>
-                      {softHidden ? '恢复旧端显示' : '重新隐藏'}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="om-mig-card">
-                  <strong className="om-mig-section-title">需要撤回？</strong>
-                  <div className="om-mig-row">
-                    <div>
-                      <strong style={{ fontSize: 13 }}>断开本次上传连接</strong>
-                      <div className="om-mig-muted">停止后续上传权限，已导入云端的项目会保留</div>
-                    </div>
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleRevokeAuth()}>
-                      断开连接
-                    </Button>
-                  </div>
-                  <div className="om-mig-row">
-                    <div>
-                      <strong style={{ fontSize: 13 }}>删除刚导入的云端副本</strong>
-                      <div className="om-mig-muted">仅删除云端这批副本，绝不删你电脑本地文件</div>
-                    </div>
-                    <Button type="button" size="sm" variant="danger" onClick={() => setConfirmDeleteOpen(true)}>
-                      删除云端副本
-                    </Button>
-                  </div>
-                </div>
-
-                {confirmDeleteOpen && (
-                  <div className="om-mig-card-notice" role="alertdialog">
-                    <strong className="om-mig-section-title">确认仅删除云端副本？</strong>
-                    <p className="om-mig-muted" style={{ margin: 0 }}>
-                      只清理刚才导入到云端的副本，绝对不会删除你电脑本地的任何原文件。
-                    </p>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                      <Button type="button" size="sm" variant="secondary" onClick={() => setConfirmDeleteOpen(false)}>取消</Button>
-                      <Button type="button" size="sm" variant="danger" onClick={() => void handleConfirmDeleteCopies()}>确认删除云端副本</Button>
-                    </div>
-                  </div>
                 )}
               </>
             )}
           </div>
 
           <div className="om-mig-footer">
-            <span className="om-mig-muted">
-              {step === 2 ? `已选 ${selectedItems.length} 个项目 · 共 ${totalMb} MB` : ''}
-            </span>
+            {picker && <MigrationSelection picker={picker} selected={selected} />}
+            {loginStep && <span className="om-mig-muted">演示模式 · 不会切换真实账号</span>}
             <div className="om-mig-footer-actions">
-              {step === 1 && <Button type="button" size="sm" variant="secondary" onClick={onClose}>取消</Button>}
-              {step === 2 && (
-                <>
-                  <Button type="button" size="sm" variant="secondary" onClick={() => setStep(1)}>上一步</Button>
-                  <Button type="button" size="sm" variant="primary" disabled={selectedItems.length === 0} onClick={() => setStep(3)}>
-                    下一步
-                  </Button>
-                </>
-              )}
-              {step === 3 && (
-                <>
-                  <Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => setStep(2)}>上一步</Button>
-                  <Button type="button" size="sm" variant="primary" loading={uploading} onClick={() => void runUpload()}>
-                    确认开始导入
-                  </Button>
-                </>
-              )}
-              {step === 4 && (
-                <Button type="button" size="sm" variant="primary" onClick={onClose}>
-                  查看已导入的项目
+              {phase === 'account' && (
+                <Button type="button" variant="primary" disabled={!pendingAccount} onClick={confirmAccount}>
+                  {needsLogin ? '切换账号并继续' : '下一步'}
                 </Button>
               )}
+              {(phase === 'login' || phase === 'signingIn') && (
+                <>
+                  <Button type="button" variant="ghost" onClick={() => setPhase('account')}>取消切换</Button>
+                  <Button type="button" variant="primary" loading={phase === 'signingIn'}
+                    disabled={phase === 'signingIn'} onClick={() => setPhase('signingIn')}>
+                    {phase === 'signingIn' ? '登录中…' : '模拟登录'}
+                  </Button>
+                </>
+              )}
+              {(phase === 'error' || phase === 'empty') && <Button type="button" variant="primary" onClick={() => setPhase('loading')}>重新扫描</Button>}
+              {choosing && (
+                <>
+                  {backToAccounts && (
+                    <Button type="button" variant="secondary" className="border-0 bg-[var(--motion-border-subtle)] enabled:hover:bg-press" onClick={backToAccounts}>
+                      上一步
+                    </Button>
+                  )}
+                  <Button type="button" variant="primary" disabled={!selected.length || !workspace || !account} onClick={begin}>
+                    开始导入
+                  </Button>
+                </>
+              )}
+              {phase === 'uploading' && <Button type="button" variant="primary" onClick={onClose}>在后台继续</Button>}
+              {phase === 'partial' && job && (
+                <>
+                  <Button type="button" variant="ghost" onClick={reset}>结束本次导入</Button>
+                  <Button type="button" variant="primary" onClick={() => void upload(job)}>重试 {remaining.length} 项</Button>
+                </>
+              )}
+              {phase === 'done' && <Button type="button" variant="primary" onClick={() => { reset(); onViewItems(); }}>查看本次导入</Button>}
             </div>
           </div>
         </Dialog.Popup>

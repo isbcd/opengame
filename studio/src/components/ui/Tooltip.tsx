@@ -21,6 +21,8 @@ import { floatingMotion, POPUP_LAYER } from "./floatingSurface";
 
 interface TooltipProps {
   label?: string;
+  /** Applied to the floating bubble, including when rendered through a portal. */
+  popupClassName?: string;
   /** Optional plain-language explanation below the feature name. */
   description?: string;
   /** Decorative, non-interactive example. The label describes it for assistive technology. */
@@ -31,6 +33,8 @@ interface TooltipProps {
   delay?: number;
   disabled?: boolean;
   side?: "top" | "bottom" | "left" | "right";
+  /** Distance in pixels from the trigger's outer edge. */
+  sideOffset?: number;
   /** Wraps a long label at a reading width and cuts it at this many lines with an ellipsis. Unset, one line. */
   lines?: number;
   /** Wrap the complete label without clamping it. */
@@ -54,11 +58,13 @@ const POPUP_SINGLE_LINE_CLASS = "whitespace-nowrap";
 
 export function Tooltip({
   label,
+  popupClassName,
   description,
   preview,
   children,
   delay = 200,
   side,
+  sideOffset = SIDE_OFFSET,
   disabled = false,
   lines,
   wrap = false,
@@ -93,7 +99,7 @@ export function Tooltip({
         <BaseTooltip.Positioner
           anchor={resolveAnchor}
           side={resolvedSide}
-          sideOffset={SIDE_OFFSET}
+          sideOffset={sideOffset}
           collisionPadding={VIEWPORT_MARGIN}
           className={POSITIONER_CLASS}
         >
@@ -105,6 +111,7 @@ export function Tooltip({
               lines || description || wrap ? POPUP_WRAP_CLASS : POPUP_SINGLE_LINE_CLASS,
               description && "px-3 py-2",
               preview && "w-56 max-w-[calc(100vw-16px)] whitespace-normal p-2",
+              popupClassName,
             )}
           >
             {preview && <div aria-hidden="true" className="mb-2">{preview}</div>}

@@ -39,15 +39,15 @@ export function ArchivedProjectPreviewModal({
 
           <div className="om-mig-body">
             <div className="om-mig-card-notice">
-              <strong className="om-mig-section-title">已安全备份到云端，暂不支持在线编辑</strong>
+              <strong className="om-mig-section-title">仅备份原文件，暂不支持在线编辑</strong>
               <p className="om-mig-muted" style={{ margin: 0 }}>
-                你可以随时在这里查看作品预览，或把原始文件下载回本地继续用。后续云端支持该类型编辑后，无需重新导入就能直接打开改。
+                如需继续编辑，可以在桌面端打开原文件。
               </p>
             </div>
 
             <div className="om-mig-archive-stage">
               <RemixIcon name="image-line" size={28} />
-              <strong>静态预览图</strong>
+              <strong>预览示例</strong>
               <span className="om-mig-muted">
                 文件来源：{item?.sourceLabel} · 导入时间：{item?.migratedAt}
               </span>
@@ -55,9 +55,9 @@ export function ArchivedProjectPreviewModal({
           </div>
 
           <div className="om-mig-footer">
-            <span className="om-mig-muted">原始文件完整保存在云端，随时可下载</span>
+            <span className="om-mig-muted">演示模式 · 不会下载真实文件</span>
             <div className="om-mig-footer-actions">
-              <Button type="button" size="sm" variant="secondary" onClick={onClose}>
+              <Button type="button" size="sm" variant="ghost" onClick={onClose}>
                 关闭
               </Button>
               {item && (
