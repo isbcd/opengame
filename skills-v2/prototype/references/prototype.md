@@ -349,16 +349,14 @@ abstractions solely to follow this guidance.
 - Match localized images to their visible subjects: do not relabel an unrelated image as the requested place or object. If an exact image is unavailable, use a clearly disclosed neutral placeholder rather than a misleading photograph. User-approved placeholders still distinguish the kinds of objects shown.
 - Never fabricate brand facts, feature promises, or business data the user
   has not provided or confirmed.
-- **Imagery:** follow the Core imagery-by-type rule for every image in the
-  interface, localized into the project.
 - **Demo content defaults to real referents:** sample data in a prototype
   defaults to real, well-known entities with their real fetched images — a
   bookshelf shows real books with real covers; a music app shows real albums
   with real art. Fictional stand-ins are the exception: use them only when
   the user asks for fictional content or licensing forbids real assets, and
   disclose the substitution in the delivery notes. Do not de-realize demo
-  content to avoid the fetch. How generic categories such as dishes are
-  sourced is decided by the Core imagery rule, not by this default.
+  content to avoid the fetch. For generic categories such as dishes, follow
+  the imagery guidance in the prototype Skill entry.
 
 ### Quality floor
 

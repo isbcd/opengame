@@ -115,6 +115,9 @@ function openCommunityPage() {
   const target = explore.pathname + explore.search + explore.hash;
   if (window.location.pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
     document.querySelector('main.om-explore')?.scrollTo({ top: 0, behavior: 'smooth' });
+    document.querySelectorAll<HTMLElement>(
+      'main.om-explore[data-home-community] .om-game-community-main, main.om-explore[data-home-community] .om-game-community-rail',
+    ).forEach(pane => pane.scrollTo({ top: 0, behavior: 'smooth' }));
     return;
   }
   writeWorkspaceHistory(target);

@@ -80,6 +80,24 @@ describe('Studio document CSP frame-src allowlist', () => {
 
   });
 
+  it('allows only the exact Turnstile origin for enabled, enforcing embedded-auth documents', () => {
+    const origin = 'https://challenges.cloudflare.com';
+    const baseline = buildStudioDocumentSecurityHeaders({ enforce: true })['Content-Security-Policy']!;
+    const enabled = buildStudioDocumentSecurityHeaders({ enforce: true, embeddedAuth: true })['Content-Security-Policy']!;
+    const reportOnly = buildStudioDocumentSecurityHeaders({ embeddedAuth: true })['Content-Security-Policy-Report-Only']!;
+    assert.ok(!baseline.includes(origin));
+    assert.ok(!reportOnly.includes(origin));
+    const parse = (csp: string) => new Map(csp.split('; ').map(part => {
+      const [directive, ...sources] = part.split(' ');
+      return [directive!, sources];
+    }));
+    for (const [directive, sources] of parse(enabled)) {
+      const previous = parse(baseline).get(directive)!;
+      assert.deepEqual(sources.filter(source => source !== origin), previous);
+      assert.equal(sources.includes(origin), ['script-src', 'frame-src', 'connect-src'].includes(directive));
+    }
+  });
+
   it('requires HTTPS app, preview and publication with distinct hostnames from the app', () => {
     assert.equal(makeConfig({ STUDIO_CSP_ENFORCE: 'true' }).STUDIO_CSP_ENFORCE, true);
     for (const overrides of [
@@ -287,6 +305,29 @@ describe('Studio document CSP frame-src allowlist', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('adds exact Microsoft Clarity script hosts to CSP only when Clarity is enabled and validates PUBLIC_CLARITY_PROJECT_ID', () => {
+    const options = { appOrigin: 'https://app.open-design.ai', previewOrigin: 'https://preview.open-design.ai', enforce: true };
+    const withoutClarity = buildStudioDocumentSecurityHeaders(options)['Content-Security-Policy']!;
+    const withClarity = buildStudioDocumentSecurityHeaders({ ...options, clarityEnabled: true })['Content-Security-Policy']!;
+
+    const scriptsWithout = withoutClarity.split('; ').find((part) => part.startsWith('script-src '))!.split(' ').slice(1);
+    const scriptsWith = withClarity.split('; ').find((part) => part.startsWith('script-src '))!.split(' ').slice(1);
+
+    assert.ok(!scriptsWithout.includes('https://www.clarity.ms'));
+    assert.ok(!scriptsWithout.includes('https://scripts.clarity.ms'));
+    assert.ok(scriptsWith.includes('https://www.clarity.ms'));
+    assert.ok(scriptsWith.includes('https://scripts.clarity.ms'));
+    assert.ok(!scriptsWith.some((source) => source.includes('*')), 'No wildcard script host is introduced');
+
+    const validCfg = makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'og123456' });
+    assert.equal(validCfg.PUBLIC_CLARITY_PROJECT_ID, 'og123456');
+    const unsetCfg = makeConfig({});
+    assert.equal(unsetCfg.PUBLIC_CLARITY_PROJECT_ID, undefined);
+    const disabledCfg = makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'off' });
+    assert.equal(disabledCfg.PUBLIC_CLARITY_PROJECT_ID, 'off');
+    assert.throws(() => makeConfig({ PUBLIC_CLARITY_PROJECT_ID: 'bad<script>' }), /PUBLIC_CLARITY_PROJECT_ID/);
   });
 
 });

@@ -10,6 +10,8 @@ import {
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  isClarityDisabledValue,
+  parseClarityProjectId,
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
@@ -187,6 +189,8 @@ const rawConfigSchema = z.object({
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
+  TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
   RENDER_CAPTURE_WORKERS: renderCaptureWorkersEnv.default('auto'),
   BLOB_GC_GRACE_SECONDS: z.coerce.number().int().min(0).default(604_800),
   HISTORY_COALESCE_WINDOW_MS: z.coerce.number().int().min(0).default(4000),
@@ -207,6 +211,7 @@ const rawConfigSchema = z.object({
   // Cloud web analytics (Tracert spmA injected into Studio HTML at runtime; empty = disabled)
   APP_TRACERT_SPM_A: optionalNonEmptyString,
   APP_TRACERT_ENDPOINT: optionalNonEmptyString,
+  PUBLIC_CLARITY_PROJECT_ID: optionalNonEmptyString,
 
   // OpenDesign Tracking v2 governance & environment leak gates
   APP_TRACKING_ENV: optionalNonEmptyString,
@@ -409,6 +414,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  if (
+    config.PUBLIC_CLARITY_PROJECT_ID &&
+    !isClarityDisabledValue(config.PUBLIC_CLARITY_PROJECT_ID) &&
+    parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID) === null
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: PUBLIC_CLARITY_PROJECT_ID must be 6-32 ASCII alphanumeric characters (or "off" to disable).',
+    );
+  }
+
   // Tracking v2 Gate 1 & Gate 2: strict 3-state env, container fail-fast, key isolation.
   const runtimeVars = new RuntimeEnv(env);
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
@@ -416,7 +431,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
   const posthogRequested =
     !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
-  const hasTrackingSink = !trackingLockedOff && (Boolean(config.APP_TRACERT_SPM_A) || posthogRequested);
+  const explicitClarityConfigured = Boolean(parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID));
+  const hasTrackingSink =
+    !trackingLockedOff &&
+    (Boolean(config.APP_TRACERT_SPM_A) || explicitClarityConfigured || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,

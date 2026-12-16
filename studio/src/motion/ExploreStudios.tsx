@@ -719,8 +719,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   );
   if (gamesEnabled && isExploreHome && pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
     return <main className="om-explore" data-home-community>
-      <Suspense fallback={null}><HomeCommunity onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense>
-      {footer}
+      <Suspense fallback={null}><HomeCommunity footer={footer} onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense>
     </main>;
   }
   return <main className="om-explore" data-home-landing={isExploreHome || undefined}>

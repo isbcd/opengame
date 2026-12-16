@@ -339,6 +339,68 @@ test('pilot progress: when the stream breaks, the rest is read from history with
   assert.equal(shown.filter(event => event.type === 'tool.finished').length, 1);
 });
 
+for (const { name, pages, expected } of [
+  {
+    name: 'applies the last page even when next is non-null and hasMore is false',
+    pages: [{ items: [history[1]], next: '2', hasMore: false }],
+    expected: ['2'],
+  },
+  {
+    name: 'continues past a short legacy page and stops on an empty page with the same cursor',
+    pages: [{ items: [history[1]], next: '2' }, { items: [], next: '2' }],
+    expected: ['2'],
+  },
+  {
+    name: 'stops at the final cursor within a page even when hasMore is true',
+    pages: [
+      { items: [history[1]], next: '2', hasMore: true },
+      { items: [history[2], assistant('4', 'Next turn')], next: '4', hasMore: true },
+    ],
+    expected: ['2', '3'],
+  },
+  {
+    name: 'stops when the server supplies no next cursor',
+    pages: [{ items: [history[1]], next: null, hasMore: true }],
+    expected: ['2'],
+  },
+  {
+    name: 'stops on an empty page even when hasMore is true',
+    pages: [{ items: [], next: '1', hasMore: true }],
+    expected: [],
+  },
+]) {
+  test(`pilot history: stream recovery ${name}`, async t => {
+    const { client } = fakeClient({ stream: [], history, finalCursor: '3' });
+    const requests: (string | null | undefined)[] = [];
+    const shown: string[] = [];
+    t.mock.method(client, 'readHistory', async (_id, { after }) => {
+      requests.push(after);
+      return pages[requests.length - 1];
+    });
+    const result = await followPilotTurn({
+      client, sessionId: 's-1', requestId: 'og-turn:c:r', after: '1', onEvent: () => {},
+      onProgress: cursor => { shown.push(cursor); }, signal: new AbortController().signal, settleMs: 0, log: () => {},
+    });
+    assert.deepEqual(requests, ['1', ...pages.slice(0, -1).map(page => page.next)]);
+    assert.deepEqual(shown, expected);
+    assert.equal(result.cursor, expected.at(-1) ?? '1');
+  });
+}
+
+test('pilot history: stream recovery stops at 100 pages when the final cursor is still ahead', async t => {
+  const { client } = fakeClient({ stream: [], history, finalCursor: '101' });
+  const read = t.mock.method(client, 'readHistory', async (_id, { after }) => {
+    const next = String(Number(after) + 1);
+    return { items: [assistant(next, 'Working')], next, hasMore: true };
+  });
+  const result = await followPilotTurn({
+    client, sessionId: 's-1', requestId: 'og-turn:c:r', after: null, onEvent: () => {},
+    signal: new AbortController().signal, settleMs: 0, log: () => {},
+  });
+  assert.equal(read.mock.callCount(), 100);
+  assert.equal(result.cursor, '100');
+});
+
 test('pilot progress: when the SDK gives up reconnecting, the turn subscribes again and keeps showing progress', async () => {
   const shown: AgentRunEvent[] = [];
   const logs: string[] = [];

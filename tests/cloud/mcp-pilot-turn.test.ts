@@ -117,7 +117,7 @@ function setup(options: {
   const creations: Array<{ claims: PilotTurnClaims; call: PilotGameCreation | PilotDesignCreation }> = [];
   const motionCalls: Array<{ name: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const assetCalls: Array<{ action: string; auth: AuthContext; args: Record<string, unknown> }> = [];
-  const indexCalls: Array<{ claims: PilotTurnClaims; call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions } }> = [];
+  const indexCalls: Array<{ claims: PilotTurnClaims; call: import('../../src/mcp/tool-dispatcher.ts').CloudAssetIndexCall }> = [];
   const applyDesignSystemCalls: Array<{
     claims: PilotTurnClaims;
     call: {
@@ -358,6 +358,15 @@ function setup(options: {
       },
       async indexGameAssets(c, call) {
         indexCalls.push({ claims: c, call });
+        if (options.bridgeError) throw options.bridgeError;
+        if (call.outputPath !== undefined) {
+          const jobId = 'shelfidx__' + 'a'.repeat(64);
+          return {
+            source: 'conversation_outputs',
+            queued: call.checkJobId ? 0 : 1,
+            receipts: [{ path: call.outputPath, status: 'pending', jobId }],
+          };
+        }
         return {
           studio: 'game',
           projectId: call.gameId,
@@ -1060,6 +1069,18 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(payload.details?.retryable, true);
   });
 
+  it('preserves rejected storage IDs as unapplied import errors without a receipt', async () => {
+    const bridgeError = Object.assign(new Error('Not mounted'), { status: 403, code: 'project_not_mounted' });
+    const { app, token } = setup({ bridgeError });
+    const { result } = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', params: { projectId: 'conversation-storage', path: 'assets/test.png' },
+    });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.error?.status, 403);
+    assert.equal(result.structuredContent.error?.applied, false);
+    assert.equal(result.structuredContent.receipts, undefined);
+  });
+
   it('maps a bridge game error status and code to the tool error', async () => {
     const error = Object.assign(new Error('Game is locked.'), { status: 423, code: 'GAME_LOCKED' });
     const { app, token } = setup({ bridgeError: error });
@@ -1197,6 +1218,29 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     });
     assert.notEqual(indexed.result.isError, true, JSON.stringify(indexed));
     assert.deepEqual(indexCalls.at(-1)?.call.paths, ['assets/hero.png']);
+
+    const output = { source: 'conversation_outputs', path: 'assets/standalone.png' };
+    const standalone = await callTool(app, token, 'opendesign_asset_write', { action: 'import', params: output });
+    assert.notEqual(standalone.result.isError, true, JSON.stringify(standalone));
+    assert.equal(indexCalls.at(-1)?.call.outputPath, output.path);
+    const checkJobId = 'shelfidx__' + 'a'.repeat(64);
+    assert.deepEqual(standalone.result.structuredContent.receipts, [{ path: output.path, status: 'pending', jobId: checkJobId }]);
+    const checked = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', params: { ...output, checkJobId },
+    });
+    assert.equal(checked.result.structuredContent.queued, 0);
+    assert.equal(indexCalls.at(-1)?.call.checkJobId, checkJobId);
+    const calls = indexCalls.length;
+    for (const params of [
+      { projectId: GAME_ID, gameId: 'other-game', path: output.path },
+      { ...output, checkJobId: 'invalid' }, { ...output, checkJobId, paths: [output.path] },
+      { ...output, projectId: GAME_ID }, { ...output, path: 'assets/.private/img.png' },
+      { ...output, path: '../assets/other.png' }, { projectId: '_outputs', path: output.path },
+    ]) {
+      const blocked = await callTool(app, token, 'opendesign_asset_write', { action: 'import', params });
+      assert.equal(blocked.result.isError, true);
+    }
+    assert.equal(indexCalls.length, calls);
 
     const missingReqId = await callTool(app, token, 'opendesign_asset_write', {
       action: 'import', assetId: SAMPLE_ASSET_ID, params: { projectId: GAME_ID },

@@ -1,5 +1,5 @@
 import { hostname } from 'node:os';
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { JobState } from '../contracts/jobs.ts';
 import type { GameTrailerStore, GameTrailerStoresByOwner, StoredGameTrailer } from '../contracts/game-media.ts';
 import type { GameOwner } from '../contracts/game-store.ts';
@@ -46,6 +46,7 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
   return {
     forOwner(owner: GameOwner): GameTrailerStore {
       const gameRows = (gameId: string): SQL => and(
+        isNull(jobs.deletedAt),
         eq(jobs.workspaceId, owner.workspaceId),
         eq(jobs.kind, KIND),
         sql`${jobs.inputPayload}->>'userId' = ${owner.userId}`,
@@ -123,7 +124,16 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
           return () => clearInterval(timer);
         },
         async remove(gameId) {
-          await db.delete(jobs).where(gameRows(gameId));
+          await db.transaction(async tx => {
+            // Serialize with begin and lock rows before deciding which cleanup journals to retain.
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`game-trailer:${owner.workspaceId}:${owner.userId}:${gameId}`}, 0))`);
+            await tx.select({ id: jobs.id }).from(jobs).where(gameRows(gameId)).for('update');
+            await tx.update(jobs).set(asUpdate(jobs, {
+              deletedAt: dbNow, terminalAt: dbNow, state: 'cancelled',
+            })).where(and(gameRows(gameId), sql`${jobs.inputPayload}->'trailerStage'->>'phase' <> 'cleaned'`));
+            await tx.delete(jobs).where(and(gameRows(gameId),
+              sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', 'cleaned') = 'cleaned'`));
+          });
         },
       };
     },
@@ -153,6 +163,7 @@ export async function finishGameTrailerRecording(
       eq(jobs.workspaceId, run.workspaceId),
       eq(jobs.kind, KIND),
       eq(jobs.requestId, run.runId),
+      sql`${jobs.inputPayload}->'trailerStage' is null`,
       eq(jobs.state, 'running'),
       sql`${jobs.resultJson}->>'status' = 'recording'`,
     ))

@@ -103,6 +103,20 @@ test('front matter name must match the Skill directory', async t => {
   assert.equal(frontMatterValue('---\nname: \'quoted\'\n---\n', 'name'), 'quoted');
 });
 
+test('the packaged prototype entry covers imagery even when no specialist guide is loaded', async () => {
+  const { skills: [prototype] } = await buildSkillPackage(undefined, ['prototype']);
+  const entry = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /Core imagery(?:-by-type)? rule/i, file.path);
+  }
+  const sourcing = entry.split('**Author real interactive craftsmanship')[0]!;
+  assert.match(sourcing, /original artwork[\s\S]*check (?:live|available) image capabilities/i);
+  assert.match(sourcing, /automatic generation[\s\S]*submit/i);
+  assert.match(sourcing, /real subjects[\s\S]*authentic/i);
+  assert.match(sourcing, /SVG[\s\S]*icons/i);
+  assert.match(sourcing, /code-only/i);
+});
+
 test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -126,6 +140,7 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   const review = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
   assert.match(skillPackage.instructions!.content, /Prototypes only.*viewport, section or edit does not reset the cap/);
   assert.match(review, /at most three JPEGs.*across all viewports combined/);
+  assert.match(review, /full review.*artwork.*visible at each target size/i);
   assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
   assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
   assert.doesNotMatch(skillPackage.instructions!.content + review, /prototype-checks:v1/);

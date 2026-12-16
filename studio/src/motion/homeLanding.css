@@ -1119,6 +1119,71 @@
 .om-explore[data-home-community] { display: flex; flex-direction: column; }
 .om-home-community { flex: 1 0 auto; width: 100%; padding: var(--motion-space-20) var(--motion-space-24) var(--motion-space-48); max-width: 1440px; margin: 0 auto; }
 
+/* Wide Community view: lock the outer viewport and give the left feed and right rail independent scroll panes
+   whose hit areas extend cleanly to the viewport edges and split the center gutter evenly. */
+@container discovery (min-width: 961px) {
+  .om-explore[data-home-community] > .om-home-community {
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
+    max-width: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .om-explore[data-home-community] .om-game-community {
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+    margin-block-start: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .om-explore[data-home-community] .om-game-community-layout {
+    --community-gutter: max(var(--motion-space-24), calc((100cqw - 1392px) / 2));
+    --community-gap-half: calc(var(--motion-space-16) / 2);
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr) calc(340px + var(--community-gutter) + var(--community-gap-half));
+    align-items: stretch;
+    gap: 0;
+    overflow: hidden;
+  }
+  .om-explore[data-home-community] .om-game-community-main,
+  .om-explore[data-home-community] .om-game-community-rail {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    padding-block: calc(var(--motion-space-20) + var(--motion-space-4)) var(--motion-space-48);
+    box-sizing: border-box;
+  }
+  .om-explore[data-home-community] .om-game-community-main {
+    padding-inline-start: var(--community-gutter);
+    padding-inline-end: var(--community-gap-half);
+  }
+  .om-explore[data-home-community] .om-game-community-rail {
+    position: static;
+    top: auto;
+    max-height: none;
+    padding-inline-start: var(--community-gap-half);
+    padding-inline-end: var(--community-gutter);
+  }
+  .om-explore[data-home-community] .om-game-community-layout:not([data-community-detail]) .om-game-community-rail {
+    padding-block-start: calc(var(--motion-space-20) + var(--motion-space-4) + var(--motion-control) + 2 * var(--motion-space-2) + var(--motion-space-12));
+  }
+  .om-explore[data-home-community] .om-game-community-layout:not([data-community-detail]):has(.om-game-community-fresh) .om-game-community-rail {
+    padding-block-start: calc(var(--motion-space-20) + var(--motion-space-4) + var(--motion-control) + 2 * var(--motion-space-2) + var(--motion-space-12) + var(--motion-control-sm) + var(--motion-space-12));
+  }
+}
+
 @media (max-width: 1100px) {
   .om-home-row-hero { grid-template-columns: 1fr; }
   .om-home-row-studios { grid-auto-columns: calc((100% - 2 * 16px) / 2.2); }

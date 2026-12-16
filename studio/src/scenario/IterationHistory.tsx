@@ -220,7 +220,7 @@ export function IterationHistory({
           const isActive = state.activeIterationId === iteration.id;
           const isComparing = compareIds.includes(iteration.id);
           const job = iteration.job;
-          const isRunning = job?.state === 'queued' || job?.state === 'running';
+          const isRunning = job?.state === 'queued' || job?.state === 'running' || job?.state === 'cancelling';
           const isFailed = job?.state === 'failed';
           const isCancelled = job?.state === 'cancelled';
           const canPromote = !isActive && (!job || job.state === 'completed');
@@ -266,16 +266,18 @@ export function IterationHistory({
                       <span className="om-scenario-iter-job-status">
                         <RemixIcon name="loader-4-line" size={14} className="om-scenario-spin" />
                         <span>
-                          {job.state === 'queued'
-                            ? (job.phase === 'queued_busy' ? t('Service busy · retrying automatically…') : t('Queued…'))
-                            : t('Generating…')}
+                          {job.state === 'cancelling'
+                            ? t('Cancelling…')
+                            : job.state === 'queued'
+                              ? (job.phase === 'queued_busy' ? t('Service busy · retrying automatically…') : t('Queued…'))
+                              : t('Generating…')}
                         </span>
                       </span>
                       <Button
                         variant="ghost"
                         size="sm"
                         type="button"
-                        disabled={isBusy}
+                        disabled={isBusy || job.state === 'cancelling'}
                         onClick={() => void onCancel(iteration.id)}
                       >
                         {t('Cancel')}

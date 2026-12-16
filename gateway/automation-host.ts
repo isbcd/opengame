@@ -52,7 +52,7 @@ export function createAutomationHost(options: {
   return {
     callMcpTool: (tool, args) => phase1().call(tool, args),
     contentBatches: () => contentBatchesFor(store),
-    runAgentOptimization: async (batch, item, signal) => {
+    runAgentOptimization: async (batch, item, signal, paidRunApproved) => {
       const manager = superAgentConversations(store);
       const chat = await manager.create({
         title: `[Batch] ${item.label}`.slice(0, 120),
@@ -65,6 +65,7 @@ export function createAutomationHost(options: {
       await manager.start(
         chat.id,
         {
+          ...(paidRunApproved === false ? { paidGenerationPolicy: 'forbid' as const } : {}),
           text: prompt,
           requestId: `batch-sa-${randomUUID().slice(0, 16)}`,
           engine: batch.agentConfig?.engine as any,
@@ -106,6 +107,7 @@ export function createAutomationHost(options: {
     runSuperAgentTurn: async (
       target: Extract<TriggerTarget, { kind: 'super-agent' }>,
       _payload,
+      paidRunApproved,
     ) => {
       const manager = superAgentConversations(store);
       const chat = await manager.create({
@@ -118,6 +120,7 @@ export function createAutomationHost(options: {
       await manager.start(
         chat.id,
         {
+          ...(paidRunApproved === false ? { paidGenerationPolicy: 'forbid' as const } : {}),
           text: target.prompt,
           requestId: `trg-sa-${randomUUID().slice(0, 16)}`,
           engine: target.engine as any,
