@@ -47,7 +47,7 @@ jobs:
           const { devDependencies } = JSON.parse(readFileSync('package.json', 'utf8'));
           // Knip loads the repository's build, test and database configuration.
           const names = [
-            '@opendesignai/harness', 'oxlint', 'vite', 'vitest', '@vitejs/plugin-react',
+            '@opendesignai/harness', 'jscpd', 'knip', 'oxlint', 'vite', 'vitest', '@vitejs/plugin-react',
             '@tailwindcss/vite', 'esbuild', 'drizzle-kit',
           ];
           const tools = Object.fromEntries(names.map(name => [name, devDependencies[name]]));
