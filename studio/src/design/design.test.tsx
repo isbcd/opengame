@@ -634,19 +634,42 @@ describe('DesignProjectEditor', () => {
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'v1')).toBe(true);
   });
 
-  it('keeps proxied cloud HTML in srcdoc when Vite cannot frame the remote preview host', async () => {
+  it.each([false, true])('reads signed HTML for current and historical Vite previews (embedded=%s)', async embedded => {
     vi.stubEnv('DEV', true);
     const previewBase = 'https://preview.example.test/motion-api/design/raw/project/~t/test/';
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
-      project: { ...mockProject, previewBase }, editors: [], content: '<h1>Preview</h1>',
-    }));
-    await act(async () => {
-      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} /></I18nProvider>);
+    const snapshot = { id: 'v-0', label: 'v0', entry: 'slides/cover.html', files: [] };
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url.startsWith(previewBase)) {
+        const text = url.includes('version=v-0') ? 'Snapshot' : 'Current';
+        return new Response(`<head></head><body>${text}</body>`, { headers: { 'content-type': 'text/html' } });
+      }
+      return Response.json({
+        project: { ...mockProject, previewBase }, editors: [], content: 'Current file text',
+        versions: [snapshot], currentVersionId: mockProject.versionId,
+      });
     });
-    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
-    expect(frame.getAttribute('srcdoc')).toContain(`<base href="${previewBase}"`);
-    expect(frame.hasAttribute('src')).toBe(false);
-    expect(frame.sandbox.contains('allow-same-origin')).toBe(false);
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded={embedded} /></I18nProvider>);
+    });
+    const frame = () => container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
+    expect(frame().srcdoc).toContain(`<base href="${previewBase}"`);
+    expect(frame().srcdoc).toContain('<body>Current</body>');
+    expect(frame().hasAttribute('src')).toBe(false);
+    expect(frame().sandbox.contains('allow-same-origin')).toBe(false);
+    if (embedded) await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Toggle panel"]')!.click());
+    const click = async (selector: string, label: string) => {
+      const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find(item => item.textContent === label)!;
+      await act(async () => button.click());
+    };
+    await click('[role="tablist"] button', 'Versions');
+    await click('.om-design-item-card button', 'Preview');
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(previewBase + 'slides/cover.html?version=v-0&r=0&omBridge=bridge-'),
+      expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer' }));
+    expect(frame().srcdoc).toContain(`<base href="${previewBase}slides/"`);
+    expect(frame().srcdoc).toContain('<body>Snapshot</body>');
+    expect(frame().hasAttribute('src')).toBe(false);
+    expect(frame().sandbox.contains('allow-same-origin')).toBe(false);
   });
 
   it.each([false, true])('uses the signed cloud preview and bridge without inheriting CSP (embedded=%s)', async embedded => {
@@ -790,6 +813,7 @@ describe('DesignProjectEditor', () => {
   });
 
   it('keeps a cloud preview token out of design attachments sent to the conversation', async () => {
+    vi.stubEnv('DEV', false);
     const previewBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_payload.sig/`;
     const project = { ...mockProject, previewBase };
     const plainPath = designRoutes.raw(projectId, 'index.html');
@@ -851,6 +875,7 @@ describe('DesignProjectEditor', () => {
   });
 
   it('shows a cloud comment on the live page, and offers only the exports the cloud makes', async () => {
+    vi.stubEnv('DEV', false);
     const base = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/t1/`;
     const project = { ...mockProject, previewBase: base };
     const scrolled = {
