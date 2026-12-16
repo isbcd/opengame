@@ -1532,7 +1532,8 @@ export function ConversationStream({
     const prevId = prevChatIdRef.current;
     prevChatIdRef.current = chat?.id;
     setRenaming(false);
-    setMentionMenuOpen(false);
+    // The retained editor can already have opened a menu during the initial mount.
+    if (prevId !== chat?.id) setMentionMenuOpen(false);
     setEditingQueuedId(null);
     if (prevId && prevId !== chat?.id && !seededThisCommitRef.current) {
       setText('');

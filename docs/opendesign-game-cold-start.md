@@ -6,11 +6,11 @@ The comparison uses the complete `pilot/mfe` integration at `4b56b0db8` and the 
 
 | Gzip bytes | Before | After | Change |
 | --- | ---: | ---: | ---: |
-| Static entry and its dependencies | 40,273 | 42,283 | +2,010 |
-| Cold home, three independent launches | 965,252 each | 148,271 each | −816,981 |
-| All of dist excluding maps | 1,441,691 | 1,446,457 | +4,766 |
+| Static entry and its dependencies | 40,273 | 42,284 | +2,011 |
+| Cold home, three independent launches | 965,252 each | 148,272 each | −816,980 |
+| All of dist excluding maps | 1,441,691 | 1,446,472 | +4,781 |
 
-The first visible editor fits the temporary 196,608-byte registration by 48,337 bytes. It exceeds 102,400 bytes by 45,871. The full package fits the 2,000,000-byte ceiling.
+The first visible editor fits the temporary 196,608-byte registration by 48,336 bytes. It exceeds 102,400 bytes by 45,872. The full package fits the 2,000,000-byte ceiling.
 
 The bare home route mounts Lexical with text entry, history, multiline input and paste. Focus and ordinary typing stay on that path. A mention, slash command, attachment, send, More options or Explore loads the workspace, including its command plugin, rich mention UI and copy/cut handlers. Both surfaces use the same editor instance and undo history. The transition waits for composition to finish. Direct links and validated return intents open the full workspace. An unavailable session offers retry and keeps the draft local.
 

@@ -118,7 +118,7 @@ function renderStream(
   return harness;
 }
 
-it('sends a signed-in cold draft once through the normal Game submit path', async () => {
+async function coldDraft(prompt: string) {
   const handoff = createComposerHandoff();
   act(() => {
     root!.render(
@@ -128,12 +128,27 @@ it('sends a signed-in cold draft once through the normal Game submit path', asyn
       </ComposerHandoff.Provider>,
     );
   });
-  const prompt = 'Build a puzzle game';
   await act(async () => {
     handoff.editor![0].update(() => {
-      $getRoot().clear().append($createParagraphNode().append($createTextNode(prompt)));
+      const text = $createTextNode(prompt);
+      $getRoot().clear().append($createParagraphNode().append(text));
+      text.selectEnd();
     });
   });
+  return handoff;
+}
+
+it.each([['@', 'at'], ['/', 'slash']])('opens the %s menu on the first cold trigger', async (trigger, source) => {
+  const handoff = await coldDraft(trigger);
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(document.querySelector(`.om-sa-mention-menu[data-source="${source}"]`)).toBeTruthy();
+  expect(harness.sends).toHaveLength(0);
+});
+
+it('sends a signed-in cold draft once through the normal Game submit path', async () => {
+  const prompt = 'Build a puzzle game';
+  const handoff = await coldDraft(prompt);
   handoff.submit = prompt;
   const harness = renderStream([], false, 'game', handoff);
   await flush();
