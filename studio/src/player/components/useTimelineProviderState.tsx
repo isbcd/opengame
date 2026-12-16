@@ -49,6 +49,9 @@ import {
 } from "./timelineReadOnly";
 import { cancelBeatDrag } from "./BeatStrip";
 export function useTimelineProviderState({
+  initialElements,
+  initialDuration,
+  preferInitialSnapshot = false,
   onSeek,
   onDrillDown,
   renderClipContent,
@@ -76,6 +79,7 @@ export function useTimelineProviderState({
   showAudioEffects = true,
   showKeyframes = true,
   trackPadding,
+  autoFitRows,
   sessionEpoch: sessionEpochProp,
   previewIframeRef,
   onZIndexReorder,
@@ -114,11 +118,25 @@ export function useTimelineProviderState({
   });
   const refreshAfterLaneMove = useTimelineLaneMoveRefresh();
   useMusicBeatAnalysis();
-  const timelineElements = usePlayerStore((s) => s.elements);
+  const useInitialSnapshot = usePlayerStore(
+    (s) =>
+      Boolean(initialElements?.length) &&
+      !s.timelineSourceProjected &&
+      !s.elements.length &&
+      !s.clipManifest &&
+      (preferInitialSnapshot || !s.timelineReady),
+  );
+  const timelineElements = usePlayerStore((s) =>
+    useInitialSnapshot && initialElements ? initialElements : s.elements,
+  );
   const adjustedBeatAnalysis = useAdjustedBeatAnalysis();
-  const duration = usePlayerStore((s) => s.duration);
+  const storeDuration = usePlayerStore((s) => s.duration);
+  const duration =
+    useInitialSnapshot && initialDuration != null && initialDuration > 0
+      ? initialDuration
+      : storeDuration;
   const timeDisplayMode = usePlayerStore((s) => s.timeDisplayMode);
-  const timelineReady = usePlayerStore((s) => s.timelineReady);
+  const timelineReady = usePlayerStore((s) => s.timelineReady || !!s.authoredTimelinePath);
   const selectedElementId = usePlayerStore((s) => s.selectedElementId);
   const selectedElementIds = usePlayerStore((s) => s.selectedElementIds);
   const focusedEaseSegment = usePlayerStore((s) => s.focusedEaseSegment);
@@ -169,6 +187,7 @@ export function useTimelineProviderState({
     selectedElementIds,
     trackPadding,
     viewport.clientHeight,
+    autoFitRows,
   );
   const timelineElementsRef = useRef(timelineElements);
   timelineElementsRef.current = timelineElements; // oxlint-disable-line react/refs -- event handlers read the latest elements
@@ -239,9 +258,7 @@ export function useTimelineProviderState({
     totalRowCount: displayLayout.displayTrackOrder.length,
     zoomMode,
   });
-  const { labelMode, contentOrigin, contentGutter, labelColumn } = useTimelineLabelColumn(
-    gsapAnimations, timelineElements, viewport.clientWidth,
-  );
+  const { labelMode, contentOrigin, contentGutter } = useTimelineLabelColumn(gsapAnimations, timelineElements);
   const assetDrop = useTimelineAssetDrop({
     scrollRef,
     ppsRef,
@@ -585,7 +602,6 @@ export function useTimelineProviderState({
       overlays,
     },
     actions: {
-      labelColumn,
       renderClipContent: timelineRenderClipContent,
       renderClipOverlay,
       setFocusedEaseSegment,

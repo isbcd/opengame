@@ -2,7 +2,7 @@
 
 # Core Game Design Principles (Optional Deep Appendix)
 
-**Scope:** Optional mechanics/economy appendix — load only when diagnosing why a complex progression loop feels flat. Execution routing and verification contracts live in `SKILL.md` (`section="start"`) — never add extra blocking phases from this appendix.
+**Scope:** Optional mechanics/economy appendix — load only when diagnosing why a complex progression loop feels flat. Execution routing and verification contracts live in `SKILL.md` — never add extra blocking phases from this appendix.
 
 ## 1. Fundamental Laws
 
@@ -23,4 +23,4 @@
 
 - **Multi-channel critical cues:** Never rely on color alone; pair shape, motion, silhouette, and audio ducking so key telegraphs cut through visual clutter.
 - **Hostile-input resilience:** Handle simultaneous opposing keys, rapid spam, mid-action cancels, window blur, and switching between keyboard/mouse and touch gracefully.
-- **Honest delivery limits:** Automated simulation and headless playtests eliminate hard defects; real human fun, tactile device feel, and audible polish still require human play.
+- **Honest delivery limits:** Automated logic checks and sandbox headless browser checks eliminate hard defects; real human fun, tactile device feel, and audible polish still require human play.

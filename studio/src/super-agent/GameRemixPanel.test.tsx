@@ -214,51 +214,6 @@ describe('GameRemixPanel', () => {
     expect(draw.prompts.at(-1)).toContain('A robot miner with a glowing helmet');
   });
 
-  it('shows the plan upgrade handoff card (never top_up) on a runtime ACCOUNT_NOT_ENTITLED refusal', async () => {
-    draw.setup.account = undefined;
-    draw.plan = 'go';
-    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
-    draw.result.catch(() => undefined);
-    show({});
-    await askForHero();
-    await flush();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_go');
-    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_upgrade_go');
-    draw.plan = 'free';
-  });
-
-  it('does not open the plan upgrade card if the player clicks Stop while live plan refresh is pending', async () => {
-    const { gatewayRequest } = await import('../motion/gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    let resolvePlan!: (value: unknown) => void;
-    mockGateway.mockImplementationOnce(() => new Promise(resolve => { resolvePlan = resolve; }) as never);
-
-    draw.setup.account = undefined;
-    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
-    draw.result.catch(() => undefined);
-    show({});
-    await askForHero();
-    // Still waiting on settings/account?refresh=true; player clicks Stop drawing.
-    expect(q('remix-hero-cancel')).toBeTruthy();
-    click(q('remix-hero-cancel'));
-    await act(async () => {
-      resolvePlan({ state: 'signed-in', plan: 'go' });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await flush();
-    expect(q('handoff-card')).toBeNull();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('remix-hero-drawing')).toBeNull();
-
-    // A subsequent drawing still works normally.
-    draw.result = Promise.resolve({ hero: 'data:image/png;base64,HERO', model: 'm', jobId: 'job-after-stop', durationMs: 12000 });
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    await flush();
-    expect(q('remix-hero-drawn')).toBeTruthy();
-  });
-
   it('opens the popover again for a failure that arrives after it closed', { timeout: 10000 }, async () => {
     draw.setup.account = undefined;
     let fail!: (error: Error) => void;
@@ -414,6 +369,44 @@ describe('GameRemixPanel', () => {
     click(all('remix-suggestion')[0]);
     expect(onSendPrompt).toHaveBeenCalledWith('Add a moving mouse that costs time when you catch it');
     expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'gameplay' });
+  });
+
+  it('hands AI drawing on a copy to the conversation Agent when the Agent draws', async () => {
+    draw.prompts = [];
+    const onSendPrompt = vi.fn();
+    show({ mode: 'copy', gameId: 'copy-1', onSendPrompt, drawWithAgent: true });
+    await act(async () => { q('remix-theme-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(q('remix-theme-cost')!.textContent).toContain("The Agent draws 3 pictures (scene, sky, hero) in this game's conversation");
+    click(all('remix-theme-example')[0]);
+    await act(async () => { q('remix-theme-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(onSendPrompt).toHaveBeenCalledWith('Draw a new theme for this game with AI: Cyberpunk night market');
+    expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'draw', prompt: 'Draw a new theme for this game with AI: Cyberpunk night market' });
+    expect(q('remix-theme-ai-panel')).toBeNull();
+
+    await askForHero();
+    expect(draw.prompts).toEqual([]);
+    expect(onSendPrompt).toHaveBeenLastCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+  });
+
+  it('keeps a trial as the player\'s copy before asking its Agent to draw', async () => {
+    const onMakeMine = vi.fn();
+    show({ onMakeMine, drawWithAgent: true });
+    await askForHero();
+    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+    expect(getRemixState().agentEdits['gold-miner']).toBeUndefined();
+    click(q('remix-make-mine'));
+    expect(onMakeMine).toHaveBeenLastCalledWith();
+  });
+
+  it('draws in the browser when the Agent does not draw (local)', async () => {
+    draw.setup.account = undefined;
+    draw.prompts = [];
+    const onSendPrompt = vi.fn();
+    show({ mode: 'copy', gameId: 'copy-1', onSendPrompt });
+    await askForHero();
+    await flush();
+    expect(draw.prompts).toHaveLength(1);
+    expect(onSendPrompt).not.toHaveBeenCalled();
   });
 
   it('tells progress and the result inside the conversation, with ready-made next requests', () => {

@@ -5,6 +5,7 @@ import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
+import { MODEL_HUB_LATEST_MODELS, MODEL_HUB_MATCHERS } from './modelHubMeta';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
 export interface HubShowcaseCase {
@@ -80,12 +81,13 @@ export const modelHubs: ModelHub[] = [
   {
     ...modelHubCardById['nano-banana-3'],
     modelName: 'Nano Banana 3',
+    latestModel: MODEL_HUB_LATEST_MODELS['nano-banana-3'],
     eyebrow: 'Shared Open Design Wallet',
 
     summary: 'Up to 8K photorealistic image generation, layered editing & up to 14 reference images.',
 
     provider: 'opendesign',
-    modelPattern: /nano[\s._/-]*banana[\s._/-]*3(?!\d|\.\d)/i,
+    modelPattern: MODEL_HUB_MATCHERS['nano-banana-3'].modelPattern,
     companionPattern: /nano-banana|gpt[\s._/-]*image|seedream|imagen|flux/i,
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',
@@ -95,13 +97,14 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...modelHubCardById['happywan'],
-    modelName: 'Happywan',
+    modelName: 'HappyWan',
+    latestModel: MODEL_HUB_LATEST_MODELS['happywan'],
     eyebrow: 'New model',
 
     summary: 'Expressive AI video generation with natural motion, cinematic lighting & reference-driven control.',
 
     provider: 'opendesign',
-    modelPattern: /happy[\s._/-]*wan/i,
+    modelPattern: MODEL_HUB_MATCHERS['happywan'].modelPattern,
     companionPattern: /wan|seedance|magi|kling|veo/i,
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
@@ -116,12 +119,13 @@ export const modelHubs: ModelHub[] = [
   {
     ...modelHubCardById['seedance-2-5'],
     modelName: 'Seedance 2.5',
+    latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-5'],
     eyebrow: 'Template Collection',
 
     summary: 'Multi-shot cinema video generation · Unlock with Plus or above.',
 
     provider: 'opendesign',
-    modelPattern: /seedance[\s._/-]*v?2[.\s_-]5(?!\d|\.\d)/i,
+    modelPattern: MODEL_HUB_MATCHERS['seedance-2-5'].modelPattern,
     companionPattern: /seedream|kling|veo|wan/i,
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
@@ -136,12 +140,13 @@ export const modelHubs: ModelHub[] = [
   {
     ...modelHubCardById['gpt-image-2-6'],
     modelName: 'GPT Image 2.6',
+    latestModel: MODEL_HUB_LATEST_MODELS['gpt-image-2-6'],
     eyebrow: 'Template Collection',
 
     summary: '35 curated image recipes · 1-click remix',
 
     provider: 'opendesign',
-    modelPattern: /gpt[\s._/-]*image[\s._/-]*v?2[.\s_-][06](?!\d|\.\d)/i,
+    modelPattern: MODEL_HUB_MATCHERS['gpt-image-2-6'].modelPattern,
     companionPattern: /seedream|nano-banana|flux|imagen/i,
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',

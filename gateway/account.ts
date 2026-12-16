@@ -44,9 +44,9 @@ import {
 } from './reference-upload.ts';
 import { resumableDownload, type DownloadProgress } from './resumable-download.ts';
 import { accountDirectory } from './account-directory.ts';
-import { accountStorageFailureMessages, accountStorageFailureReason, connectorStorageFailureReason } from './account-storage-error.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailable, installConnector, manualInstallCommand, verifyConnector, type ConnectorProblem } from './account-connector.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 const execute = promisify(execFile);
 const DEFAULT_PROFILE_READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
@@ -152,7 +152,7 @@ export function systemBrowserCommand(url: string, platform: string) {
   if (platform === 'win32') return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] };
   return { command: 'xdg-open', args: [url] };
 }
-async function openSystemBrowser(url: string) {
+export async function openSystemBrowser(url: string) {
   const { command, args } = systemBrowserCommand(url, process.platform);
   await execute(command, args, { timeout: 10_000, windowsHide: true });
 }
@@ -252,7 +252,6 @@ const failureMessages: Record<AccountErrorCode, string> = {
   connector_unavailable: "Couldn't download the OpenDesign sign-in component. Check your network or proxy, then select Retry. If it keeps failing, run this command in a terminal, then select Retry:",
   interrupted: 'Sign-in was interrupted. Sign in again.',
   setup_failed: "Can't connect to OpenDesign right now. Check your network and try again.",
-  local_storage_unavailable: accountStorageFailureMessages.local_storage_unknown,
   authorization_expired: 'Browser authorization expired or was cancelled. Sign in again.',
   credentials_rejected: 'Account credentials could not be verified. Sign in again, and contact us if this keeps happening.',
 };
@@ -263,12 +262,12 @@ const connectorMessages: Record<ConnectorProblem, string> = {
   install_failed: failureMessages.connector_unavailable,
   start_failed: "The OpenDesign sign-in component couldn't start on this device. Run this command in a terminal to reinstall it, then select Retry:",
 };
-// A connector named by OPENMOTION_ACCOUNT_CLI is used as is, so no install command is offered for it.
-const explicitConnectorMessage = "The OpenDesign sign-in component set by OPENMOTION_ACCOUNT_CLI couldn't start. Check or clear that path, then select Retry.";
+// A connector named by APP_ACCOUNT_CLI is used as is, so no install command is offered for it.
+const explicitConnectorMessage = "The OpenDesign sign-in component set by APP_ACCOUNT_CLI couldn't start. Check or clear that path, then select Retry.";
 const networkTimeoutMessage = 'Connection to OpenDesign timed out. Check your network or proxy, then try again.';
 const rapidRetryBackoffMessage = 'Sign-in failed repeatedly right away. Wait a moment, check your network or security settings, then try again.';
 /** Sign-in failure messages Studio translates by exact text. */
-export const accountSignInMessages = [...new Set([...Object.values(failureMessages), ...Object.values(accountStorageFailureMessages), ...Object.values(connectorMessages), ...Object.values(connectorAdvice), explicitConnectorMessage, networkTimeoutMessage, rapidRetryBackoffMessage])];
+export const accountSignInMessages = [...new Set([...Object.values(failureMessages), ...Object.values(connectorMessages), ...Object.values(connectorAdvice), explicitConnectorMessage, networkTimeoutMessage, rapidRetryBackoffMessage])];
 // Billing, media and sign-out use the control key; models use the runtime key. Accept only a complete pair.
 const hasCredentials = (profile?: Profile) => Boolean(profile?.controlKey && profile.controlKeyId && profile.runtimeKey && profile.user?.id);
 const signedInProfile = (profile?: Profile) => hasCredentials(profile) && !profile!.pendingLogin;
@@ -432,16 +431,15 @@ class SignInFailure extends Error {
   }
 }
 /**
- * Classifies an attempt by the furthest point it reached. Local storage failures take precedence over receipt state.
- * Otherwise credentials that reached disk count as rejected, unless `authorize` finds an unconfirmed pending login.
+ * Classifies an attempt by the furthest point it reached. Credentials that reached disk count as rejected; `authorize`
+ * reports `setup_failed` instead when the connector kept them unconfirmed because the service was unreachable.
  */
 function failureCode(attempt: AccountAttempt, cancelled: boolean): AccountErrorCode {
-  const [stage, , errorKind] = attempt.stages.findLast(entry => entry.split(':')[1] === 'failed' && !entry.startsWith('browser_open_result'))?.split(':') ?? [];
-  // A connector can fail its final local commit even after the initial write and an accepted receipt.
-  if (attempt.storageFailureReason || (stage === 'credential_persist_result' && errorKind === 'credential_persist_error')) return 'local_storage_unavailable';
   if (attempt.persisted) return 'credentials_rejected';
-  // A failed exchange caused by an unreachable service is retryable, not a rejection.
-  const unreachable = errorKind === 'network_error';
+  const [stage, , errorKind] = attempt.stages.findLast(entry => entry.split(':')[1] === 'failed' && !entry.startsWith('browser_open_result'))?.split(':') ?? [];
+  // Exchanging or storing the authorization rejected nothing when the service was unreachable or the credentials could
+  // not be written locally: nothing was accepted or persisted, so the attempt is retryable instead of a rejection.
+  const unreachable = errorKind === 'network_error' || errorKind === 'credential_persist_error';
   if ((stage === 'token_exchange_result' || stage === 'credential_persist_result') && !unreachable) return 'credentials_rejected';
   if (cancelled || (stage === 'device_authorization_result' && errorKind !== 'network_error')) return 'authorization_expired';
   // Approved in the browser, then stopped before reporting a later stage (for example incomplete issued credentials).
@@ -482,6 +480,8 @@ function consoleAttributionParams(entryId: string, attribution?: AccountAttribut
     ...(templateId ? { template_id: templateId } : {}),
   };
 }
+
+export class FeedbackAccountUnavailable extends Error {}
 
 export class OpenDesignAccount {
   readonly home: string;
@@ -689,7 +689,7 @@ export class OpenDesignAccount {
       const isRapidPreLinkFailure = durationMs !== undefined
         && durationMs < rapidThresholdMs
         && this.clock?.link === undefined
-        && (errorCode === 'setup_failed' || errorCode === 'connector_unavailable' || errorCode === 'interrupted' || errorCode === 'local_storage_unavailable');
+        && (errorCode === 'setup_failed' || errorCode === 'connector_unavailable' || errorCode === 'interrupted');
       if (isRapidPreLinkFailure) {
         this.consecutiveRapidFailures++;
         if (this.consecutiveRapidFailures >= 2) {
@@ -722,8 +722,6 @@ export class OpenDesignAccount {
       ...(this.clock.modality ? { modality: this.clock.modality } : {}),
       ...(outcome === 'success' && validField('code', amrUserId) ? { amr_user_id: amrUserId } : {}),
       last_stage: lastStage, last_result: lastResult, browser_opened: browser === undefined ? undefined : browser === 'success', receipt: attempt.receipt,
-      failure_reason: errorCode === 'local_storage_unavailable' ? attempt.storageFailureReason ?? 'local_storage_unknown'
-        : errorCode && errorKind === 'network_error' ? 'network_error' : undefined,
       error_kind: errorKind === undefined ? undefined : (accountErrorKinds as readonly string[]).includes(errorKind) ? errorKind : 'unknown',
       exit_code: typeof attempt.exitCode === 'number' && attempt.exitCode >= 0 ? attempt.exitCode : undefined,
       duration_ms: since(performance.now()), prepare_ms: since(prepared), link_ms: since(link), approved_ms: since(approved) };
@@ -734,7 +732,7 @@ export class OpenDesignAccount {
     this.stateWrites = this.stateWrites.catch(() => {}).then(async () => { if (generation === this.generation) await task(); });
     return this.stateWrites;
   }
-  private explicitBinary() { return this.options.binary || process.env.OPENMOTION_ACCOUNT_CLI; }
+  private explicitBinary() { return this.options.binary || runtimeEnv.raw('accountCli'); }
   private async resolveRuntime(install = false) {
     if (this.explicitBinary()) return this.explicitBinary()!;
     // A sign-in retry must rediscover a connector replaced since startup.
@@ -1109,7 +1107,7 @@ export class OpenDesignAccount {
     if (this.signingOut) throw new Error('Wait for sign-out to finish before connecting an account');
     if (this.connecting || current.state === 'signed-in') return this.summary();
     if (this.retryBlockedUntil > Date.now()) {
-      if (this.errorCode !== 'local_storage_unavailable') this.error = rapidRetryBackoffMessage;
+      this.error = rapidRetryBackoffMessage;
       return this.summary();
     }
     this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
@@ -1142,33 +1140,20 @@ export class OpenDesignAccount {
       this.error = !this.connectorProblem
         ? (this.errorCode === 'setup_failed' && this.attempt?.networkReason === 'timeout' && this.attempt?.httpStatus === undefined
           ? networkTimeoutMessage
-          : this.errorCode === 'local_storage_unavailable'
-            ? accountStorageFailureMessages[this.attempt?.storageFailureReason ?? 'local_storage_unknown']
-            : failureMessages[this.errorCode])
+          : failureMessages[this.errorCode])
         : this.explicitBinary() ? explicitConnectorMessage : (error instanceof SignInFailure && error.connector?.advice) || connectorMessages[this.connectorProblem];
       this.finish(this.attempt!, 'failure', this.errorCode, undefined, error instanceof SignInFailure ? error.connector : undefined);
     });
     return this.summary();
   }
-  private async writeSignInState(generation: number, attempt: AccountAttempt, write: () => Promise<unknown>) {
-    try { await write(); }
-    catch (error) {
-      if (generation === this.generation) attempt.storageFailureReason = accountStorageFailureReason(error);
-      throw new SignInFailure('local_storage_unavailable');
-    }
-  }
   private async authorize(generation: number) {
-    let attempt = this.attempt!;
-    await this.writeSignInState(generation, attempt, async () => {
-      await mkdir(this.home, { recursive: true, mode: 0o700 });
-      if (generation !== this.generation) return;
-      await this.commit(generation, async () => {
-        await writeSettings(path.join(this.root, 'session.json'), {});
-        await writeSettings(path.join(this.root, 'models.json'), []);
-        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
-      });
-    });
+    await mkdir(this.home, { recursive: true, mode: 0o700 });
     if (generation !== this.generation) return;
+    await this.commit(generation, async () => {
+      await writeSettings(path.join(this.root, 'session.json'), {});
+      await writeSettings(path.join(this.root, 'models.json'), []);
+      await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
+    });
     const binary = await this.prepare().catch(error => {
       throw new SignInFailure('connector_unavailable', error instanceof ConnectorUnavailable ? error : new ConnectorUnavailable('start_failed', error));
     });
@@ -1176,6 +1161,7 @@ export class OpenDesignAccount {
     this.clock!.prepared = performance.now();
     await this.revoking;
     if (generation !== this.generation) return;
+    let attempt = this.attempt!;
     let ipv4Proxy: Ipv4ConnectProxy | undefined;
     try {
       let result = await this.connect(binary, generation, attempt);
@@ -1220,7 +1206,7 @@ export class OpenDesignAccount {
         if (generation !== this.generation) return;
         if (result.cancelled) return finishDeclined();
       }
-      const rolledBack = result.exitCode !== 0 && failureCode(attempt, result.cancelled) !== 'local_storage_unavailable' && attempt.resumed && !(await this.profile())?.pendingLogin;
+      const rolledBack = result.exitCode !== 0 && attempt.resumed && !(await this.profile())?.pendingLogin;
       if (generation !== this.generation) return;
       if (rolledBack) {
         // The service no longer accepts the interrupted attempt and the connector rolled it back: authorize again.
@@ -1230,12 +1216,9 @@ export class OpenDesignAccount {
         if (generation !== this.generation) return;
         if (result.cancelled) return finishDeclined();
       }
-      // Unconfirmed credentials may remain after a network failure or failed final local commit.
-      // Keep the explicit storage diagnosis ahead of the pending-login network fallback.
-      if (result.exitCode !== 0) {
-        const code = failureCode(attempt, result.cancelled);
-        throw new SignInFailure(code !== 'local_storage_unavailable' && (await this.profile())?.pendingLogin ? 'setup_failed' : code);
-      }
+      // The connector keeps saved credentials unconfirmed only when the service could not be reached (5xx, 408, 429,
+      // network). The next sign-in confirms them, so this is reported as a connection failure, not a rejection.
+      if (result.exitCode !== 0) throw new SignInFailure((await this.profile())?.pendingLogin ? 'setup_failed' : failureCode(attempt, result.cancelled));
     } finally {
       await ipv4Proxy?.close().catch(() => {});
     }
@@ -1243,7 +1226,7 @@ export class OpenDesignAccount {
     if (!signedInProfile(profile)) throw new SignInFailure('credentials_rejected');
     if (generation !== this.generation) return;
     this.syncing = true;
-    await this.writeSignInState(generation, attempt, () => this.commit(generation, () => writeSettings(path.join(this.root, 'session.json'), { id: randomUUID() })));
+    await this.commit(generation, () => writeSettings(path.join(this.root, 'session.json'), { id: randomUUID() }));
     if (generation !== this.generation) return;
     let syncedAtLogin = false;
     await this.models(true).then(() => { syncedAtLogin = true; }, () => { this.error = 'Signed in, but the model catalogue could not be synced. Retry in Model providers.'; });
@@ -1360,9 +1343,6 @@ export class OpenDesignAccount {
       });
     });
     if (generation === this.generation && partial) record(partial);
-    if (attempt.exitCode !== 0 && attempt.stages.findLast(entry => entry.split(':')[1] === 'failed' && !entry.startsWith('browser_open_result')) === 'credential_persist_result:failed:credential_persist_error') {
-      attempt.storageFailureReason = connectorStorageFailureReason(stderrTail);
-    }
     if (attempt.exitCode && stderrTail) {
       if (attempt.stages.some(entry => entry.endsWith(':failed:network_error'))) {
         if (/no such host|temporary failure in name resolution|ENOTFOUND|EAI_AGAIN/i.test(stderrTail)) attempt.networkReason = 'dns';
@@ -1722,6 +1702,16 @@ export class OpenDesignAccount {
     const rejected = hasSession && this.rejectedKeyId === profile!.controlKeyId;
     return { identity, signedIn: !this.connecting && !this.signingOut && hasSession && !rejected };
   }
+  /** Compare with Cloud /auth/me without disclosing any connector credentials to Cloud. */
+  async feedbackAccountId(): Promise<string | null> {
+    const profile = await this.profile();
+    if (this.connecting || this.signingOut || profile?.pendingLogin) throw new FeedbackAccountUnavailable('Account transition in progress');
+    if (!profile?.controlKey && !profile?.runtimeKey && !profile?.user?.id) return null;
+    if (!signedInProfile(profile) || !profile?.user?.id || this.rejectedKeyId === profile.controlKeyId || !await this.identity()) {
+      throw new FeedbackAccountUnavailable('Account needs verification');
+    }
+    return profile.user.id;
+  }
   private async approvedPublishProfile(expectedIdentity: string): Promise<Profile> {
     const before = await this.readLocalSessionState();
     const profile = await this.profile();
@@ -1937,6 +1927,7 @@ export class OpenDesignAccount {
       }, signal, {
         enabled: access.baseUrl === productionApi,
         onRetry: () => progress('reconnecting'),
+        ...this.retryBackoffOption(),
       });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -2055,6 +2046,9 @@ export class OpenDesignAccount {
     if (kind === 'video') return [await this.videoTaskResult(job, taskId, signal, progress, onResult)];
     return [await this.audioTaskResult(job, taskId, directory, signal, progress, onResult)];
   }
+  private retryBackoffOption(): { baseDelayMs: number } | undefined {
+    return this.options.pollMs !== undefined ? { baseDelayMs: Math.min(this.options.pollMs, 2000) } : undefined;
+  }
   private async videoTaskResult(
     job: GenerationJob,
     taskId: string,
@@ -2069,7 +2063,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2122,7 +2116,7 @@ export class OpenDesignAccount {
           throw new ProviderError('Video content failed', response.status, upstreamCode, 'api');
         }
         return readCappedBytes(response, MAX_MEDIA_BYTES);
-      }, signal, 3);
+      }, signal, 3, undefined, undefined, this.retryBackoffOption());
       if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
       if (!bytes.length) throw new Error(jobMessages.resultUnreadable);
       return bytes;
@@ -2160,7 +2154,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2222,7 +2216,7 @@ export class OpenDesignAccount {
       const res = await transport(initialAsset.url, { signal });
       if (!res.ok) throw new ProviderError('Audio download failed', res.status, undefined, 'download');
       return res;
-    }, signal, 3);
+    }, signal, 3, undefined, undefined, this.retryBackoffOption());
     const bytes = await readCappedBytes(response, MAX_MEDIA_BYTES);
     if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
     return bytes;
@@ -2242,7 +2236,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;

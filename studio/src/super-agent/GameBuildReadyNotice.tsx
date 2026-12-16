@@ -1,11 +1,12 @@
 // App-level half of "play while you wait": follows the build the player left behind and, wherever they
 // are in the app, shows its progress and brings them back to the game once it is ready.
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { useEffect } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { reportGameClick } from '../motion/game/gameTracking';
 import { collapseSupersededProjectArtifacts } from './assetPresentation';
 import { GameBuildWaitBanner, notifyBuildFinishedInBackground } from './GameBuildWait';
-import { buildWaitTitleFrom, finishedBuildPhase, readBuildWait, updateBuildWait, useBuildWait, writeBuildWait } from './buildWaitStore';
+import { buildWaitTitleFrom, findBuildWaitArtifact, finishedBuildPhase, readBuildWait, updateBuildWait, useBuildWait, writeBuildWait } from './buildWaitStore';
 import { getSuperAgentChat } from './superAgentClient';
 
 const POLL_MS = 10_000;
@@ -27,32 +28,34 @@ export function GameBuildReadyNotice({
   useEffect(() => {
     if (!chatId || phase !== 'building') return;
     let cancelled = false;
+    const epoch = getPrivateStorageEpoch();
     const check = async () => {
       try {
         const res = await getSuperAgentChat(chatId, { fresh: true });
         const state = res?.conversation?.state;
-        if (cancelled || !state) return;
+        if (cancelled || !state || !isCurrentPrivateStorageEpoch(epoch)) return;
         const current = readBuildWait();
         if (!current || current.chatId !== chatId || current.phase !== 'building') return;
         const { artifacts, replaced } = collapseSupersededProjectArtifacts(res.conversation?.artifacts ?? []);
-        const resolvedId = replaced.get(current.artifactId) ?? current.artifactId;
-        const artifact = artifacts.find(item => item.id === resolvedId);
+        const targetId = current.artifactId ? (replaced.get(current.artifactId) ?? current.artifactId) : null;
+        const artifact = findBuildWaitArtifact(artifacts, targetId);
+        const resolvedId = artifact?.id ?? targetId;
         // The agent names the game while it builds; follow the name and resolved id so the strip and notification match it.
         const title = buildWaitTitleFrom(artifact);
-        const patch: Partial<typeof current> = {
-          ...(resolvedId !== current.artifactId ? { artifactId: resolvedId } : {}),
+        const artifactPatch: Partial<typeof current> = {
+          ...(resolvedId && resolvedId !== current.artifactId ? { artifactId: resolvedId } : {}),
           ...(title && title !== current.title ? { title } : {}),
         };
         if (state === 'running' || state === 'waiting') {
-          if (Object.keys(patch).length > 0) updateBuildWait(patch);
+          if (Object.keys(artifactPatch).length > 0) updateBuildWait(artifactPatch);
           return;
         }
         // Phase and final name land together, so the notification already uses the final name.
-        updateBuildWait({ ...patch, phase: finishedBuildPhase(state, artifact) });
+        updateBuildWait({ ...artifactPatch, phase: !artifact && !resolvedId ? 'stopped' : finishedBuildPhase(state, artifact) });
       } catch (error) {
         // The chat was deleted: nothing will ever finish, so stop following it. Other failures retry next tick.
         const message = error instanceof Error ? error.message : '';
-        if (!cancelled && /CONVERSATION_NOT_FOUND|\(404\)/.test(message)) {
+        if (!cancelled && isCurrentPrivateStorageEpoch(epoch) && /CONVERSATION_NOT_FOUND|\(404\)/.test(message)) {
           const current = readBuildWait();
           if (current?.chatId === chatId) writeBuildWait(null);
         }

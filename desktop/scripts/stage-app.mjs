@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveFullAppCommit } from '../../shared/build-info.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import { buildDesktopIcons } from './build-icons.mjs';
+import { isHostedOnlyFile } from '../../scripts/local-package-manifest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
@@ -48,12 +49,13 @@ export const RUNTIME_DIRECTORIES = [
   'tracking',
   'scripts',
   'skills',
-  'skills-v2',
   'library',
   'web',
   'templates',
   'template-library',
   'packages/design-system',
+  'packages/edit-core',
+  'packages/multimodal-models',
   'packages/motion-package',
   'packages/multimodal-models',
   'mcp-ui/storyboard',
@@ -101,7 +103,8 @@ export function stageDesktopApp({
     if (!existsSync(src)) continue;
     const dest = path.join(targetDir, dir);
     mkdirSync(path.dirname(dest), { recursive: true });
-    cpSync(src, dest, { recursive: true, filter: shouldIncludePath });
+    cpSync(src, dest, { recursive: true, filter: entry => shouldIncludePath(entry)
+      && !isHostedOnlyFile(path.relative(repoRoot, entry).split(path.sep).join('/')) });
     copied.push(dir);
   }
 
@@ -129,7 +132,8 @@ export function stageDesktopApp({
     mkdirSync(path.dirname(dest), { recursive: true });
     cpSync(studioBuildSrc, dest, {
       recursive: true,
-      filter: srcPath => includeMaps || !srcPath.endsWith('.map'),
+      filter: srcPath => (includeMaps || !srcPath.endsWith('.map'))
+        && !isHostedOnlyFile(path.relative(repoRoot, srcPath).split(path.sep).join('/')),
     });
     copied.push('studio/build');
   }

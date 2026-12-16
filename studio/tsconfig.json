@@ -3,7 +3,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "paths": { "open-design-ui/*": ["../packages/open-design-ui/*"] },
+    "paths": {
+      "@openmotion/observability": ["../packages/observability/index.ts"],
+      "@openmotion/observability/*": ["../packages/observability/*.ts"]
+    },
     "jsx": "react-jsx",
     "strict": true,
     "esModuleInterop": true,
@@ -25,8 +28,7 @@
     "isolatedModules": true
   },
   "include": [
-    "src",
-    "../packages/open-design-ui/site/**/*.tsx"
+    "src"
   ],
   "exclude": [
     "build",

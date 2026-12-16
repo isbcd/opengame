@@ -109,6 +109,17 @@ describe('Super Agent SSOT modelParams', () => {
     expect(resolveEffectiveMediaModel(models, routes, 'audio', kokoroTts.id)?.id).toBe(kokoroTts.id);
   });
 
+  it('sends the executable catalog ID when a template supplies a provider model ID', () => {
+    const selectedModelId = sunoMusic.modelId;
+    const effectiveModel = resolveEffectiveMediaModel(
+      [kokoroTts, sunoMusic], { audio: kokoroTts.id }, 'audio', selectedModelId,
+    );
+    expect(effectiveModel?.id).toBe(sunoMusic.id);
+    expect(buildMediaHiddenDirective({
+      modality: 'audio', effectiveModel, selectedModelId, wireParameters: {},
+    })).toContain(`model="${sunoMusic.id}"`);
+  });
+
   it('splits primary and advanced SSOT tiers and respects first-frame lock and always-on audio', () => {
     const imageSchema = resolveSuperAgentModelSchema(nanoBanana, 'image');
     expect(imageSchema.primaryFields.map(f => f.key)).toEqual(['aspect_ratio', 'resolution']);
@@ -189,12 +200,15 @@ describe('Super Agent SSOT modelParams', () => {
 
   it('migrates compatible SSOT parameters across models and drops incompatible values', () => {
     // Seedance (`ratio`) -> Wan 2.2 (`aspect_ratio`) via standardKey='aspectRatio' + shared `seed`
+    const transfers: Record<string, string> = {};
     const migratedVideo = migrateModelParameters(
       seedance,
       wan22,
       { ratio: '16:9', resolution: '1080p', bitrate_mode: 'high', seed: 42 },
-      'video',
+      'video', false, undefined,
+      (from, to) => { transfers[from] = to; },
     );
+    expect(transfers).toEqual({ ratio: 'aspect_ratio', seed: 'seed' });
     expect(migratedVideo).toEqual({
       aspect_ratio: '16:9',
       seed: 42,
@@ -479,5 +493,54 @@ describe('Super Agent SSOT modelParams', () => {
     expect(
       resolveEffectiveMediaModel([codexImage, accountFlare], {}, 'image', 'auto', undefined, goProviders)?.id,
     ).toBe(codexImage.id);
+  });
+
+  it('converts music duration <-> music_length_ms across providers and warns when edit scene lacks attached references (OPEND-7004)', () => {
+    const accountMusic: Model = {
+      id: 'account:elevenlabs-music-v2',
+      provider: 'account',
+      modelId: 'elevenlabs-music-v2',
+      label: 'ElevenLabs Music',
+      modality: 'audio',
+      mode: 'text-to-audio',
+      source: 'builtin',
+    };
+    const cloudMusic: Model = {
+      id: 'opendesign:elevenlabs-music-v2',
+      provider: 'opendesign',
+      modelId: 'elevenlabs-music-v2',
+      label: 'ElevenLabs Music',
+      modality: 'audio',
+      mode: 'text-to-audio',
+      source: 'builtin',
+    };
+    expect(migrateModelParameters(accountMusic, cloudMusic, { duration: 15 }, 'audio', false, 'music')).toEqual({
+      music_length_ms: 15_000,
+    });
+    expect(migrateModelParameters(cloudMusic, accountMusic, { music_length_ms: 20_000 }, 'audio', false, 'music')).toEqual({
+      duration: 20,
+    });
+    const cloudSubmitted = resolveSubmittedMediaParameters(cloudMusic, { music_length_ms: 15_000 }, 'audio', false, 'music');
+    expect(cloudSubmitted.entries.find(e => e.key === 'music_length_ms')?.displayValue).toBe('15s');
+
+    const editWithoutRef = buildMediaHiddenDirective({
+      modality: 'image',
+      effectiveModel: {
+        id: 'opendesign:seedream-5.0',
+        provider: 'opendesign',
+        modelId: 'seedream-5.0',
+        label: 'Seedream 5.0',
+        modality: 'image',
+        mode: 'text-to-image',
+        source: 'live',
+        supportsImageReference: true,
+        maxInputImages: 5,
+      },
+      selectedModelId: 'opendesign:seedream-5.0',
+      wireParameters: { size: '1K' },
+      hasInputImage: false,
+      sceneNote: 'scene="image-edit"',
+    });
+    expect(editWithoutRef).toContain('never guess reference_images paths');
   });
 });

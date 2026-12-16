@@ -7,6 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
+import { bundledCommunityItems } from '../motion/game/gameCommunityFeedData';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ConversationStream } from './ConversationStream';
 
 vi.mock('../motion/tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -23,7 +26,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes('/motion-api/games')) {
+    if (url.includes('/cloud-api/games')) {
       return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -37,6 +40,8 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
   vi.unstubAllGlobals();
 });
 
@@ -49,7 +54,11 @@ type Harness = {
   releaseSend: () => void;
 };
 
-function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarOpen = false): Harness {
+function renderStream(
+  attachments: SuperAgentResourceAttachment[] = [],
+  sidebarOpen = false,
+  mode: 'game' | 'motion' | null = 'game',
+): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
   let resolveSend: ((value: boolean) => void) | null = null;
@@ -64,8 +73,8 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarO
         <ConversationStream
           active
           chat={null}
-          requestedMode="game"
-          isGameStudioRoute
+          requestedMode={mode}
+          isGameStudioRoute={mode === 'game'}
           loading={false}
           loadFailed={false}
           sending={false}
@@ -104,8 +113,8 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarO
   return harness;
 }
 
-async function openLeaderboards() {
-  const tab = container!.querySelector<HTMLButtonElement>('[role="tab"][data-tab-id="leaderboards"]');
+async function openShowcaseTab(id: 'leaderboards' | 'assets' | 'news') {
+  const tab = container!.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${id}"]`);
   expect(tab).toBeTruthy();
   await act(async () => { tab!.click(); });
   await flush();
@@ -114,11 +123,51 @@ async function openLeaderboards() {
 const boardAction = (board: 'market_trends' | 'opportunities') =>
   container!.querySelector<HTMLButtonElement>(`[data-board="${board}"] .om-game-board-action`);
 
+it('prefills the current composer from hosted News and Free assets, leaving both drafts editable', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('guest');
+  const post = { ...bundledCommunityItems[0], id: 'hosted-news', sourceUrl: 'https://example.com/hosted-news' };
+  const kitId = 'opengame-kits:vehicles/city_bus';
+  const catalog = vi.fn(() => Response.json({ models: [{ id: kitId, title: 'City bus', thumbnailUrl: '/motion-api/model-catalog/kit-preview/vehicles/city_bus.png' }] }));
+  vi.mocked(fetch).mockImplementation(async input => {
+    const path = new URL(String(input), location.origin).pathname;
+    if (path === '/motion-api/model-catalog/search') return catalog();
+    if (path.endsWith('/games/community-feed')) return Response.json({ source: 'remote', items: [post], authenticated: false });
+    return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
+  });
+  const harness = renderStream();
+  await openShowcaseTab('news');
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer [contenteditable="true"]')!;
+  let create: HTMLButtonElement | undefined;
+  await vi.waitFor(() => {
+    create = [...container!.querySelectorAll<HTMLButtonElement>(`[data-community-item="${post.id}"] button`)].find(button => button.textContent?.includes('Make one like this'));
+    expect(create).toBeDefined();
+  });
+  await act(async () => create!.click());
+  expect(editor.textContent).toContain(post.sourceUrl);
+  expect(harness.sends).toEqual([]);
+
+  await openShowcaseTab('assets');
+  expect(catalog).toHaveBeenCalledOnce();
+  await act(async () => container!.querySelector<HTMLButtonElement>('.om-game-asset')!.click());
+  expect(editor.textContent).toContain(kitId);
+  expect(document.activeElement).toBe(editor);
+  expect(harness.sends).toEqual([]);
+});
+
 it('uses the composer model picker on the Game Studio landing and keeps a way to reopen the sidebar', async () => {
   renderStream([], true);
   await flush();
   expect(container!.querySelector('.om-sa-stream-head')).toBeNull();
-  expect(container!.querySelector('.om-sa-composer .om-sa-model-trigger')).toBeTruthy();
+  const picker = container!.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger[data-compact]')!;
+  expect(picker.querySelector('.om-sa-status-dot')).toBeTruthy();
+  expect(picker.getAttribute('aria-label')).toContain('GPT-5');
+  const actions = container!.querySelectorAll('.om-sa-composer-send button');
+  expect(actions[0]).toBe(picker);
+  expect(actions[1].classList.contains('om-sa-settings-trigger')).toBe(true);
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
+  expect(container!.querySelector('.om-sa-composer-top-bar')).toBeTruthy();
 
   renderStream();
   await flush();
@@ -128,7 +177,7 @@ it('uses the composer model picker on the Game Studio landing and keeps a way to
 it('stages a leaderboard Remix pick as a reference template with an editable prompt and focuses the composer without auto-sending', async () => {
   const harness = renderStream();
   await flush();
-  await openLeaderboards();
+  await openShowcaseTab('leaderboards');
 
   const remix = boardAction('market_trends');
   expect(remix?.getAttribute('data-action')).toBe('remix');
@@ -163,11 +212,69 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
   await flush();
 });
 
+it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
+  renderStream([], false, 'motion');
+  await flush();
+  const intro = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(button => button.textContent?.includes('3D intro'));
+  await act(async () => { intro!.click(); });
+  await flush();
+  const body = () => container!.querySelector('.om-sa-composer-editor')?.textContent;
+  const example = body();
+  expect(example).toContain('3D orbital brand intro');
+
+  const harness = renderStream();
+  await flush();
+  expect(body()).toBe(example);
+  if (entry === 'leaderboard') {
+    await openShowcaseTab('leaderboards');
+    await act(async () => { boardAction('market_trends')!.click(); });
+  } else {
+    const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+      .find(button => button.textContent?.includes('Apex Drift 3D'))!;
+    await act(async () => card.click());
+  }
+  await flush();
+  const remixPrompt = body();
+  expect(remixPrompt).toMatch(entry === 'leaderboard' ? /^Make a game based on .+\.$/ : /midnight neon highway/);
+  if (entry === 'featured card') {
+    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Apex Drift 3D');
+  }
+  expect(container!.querySelectorAll('.om-sa-game-remix-chip')).toHaveLength(1);
+  expect(harness.sends).toHaveLength(0);
+  await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click(); });
+  await flush();
+  expect(harness.sends[0].text).toBe(remixPrompt);
+  expect(harness.sends[0].meta?.hiddenInstructions).not.toContain(example);
+  await act(async () => { harness.releaseSend(); });
+});
+
+it('replaces the starter template on Remix while retaining a manually attached file', async () => {
+  const file: SuperAgentResourceAttachment = { kind: 'file', id: 'manual', title: 'hero.png' };
+  const home = renderStream([file], false, null);
+  await flush();
+  const launch = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(button => button.textContent?.includes('Launch film'));
+  await act(async () => { launch!.click(); });
+  await flush();
+  expect(home.attachmentChanges).toEqual([]);
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('Launch film');
+  const game = renderStream([file]);
+  await flush();
+  await openShowcaseTab('leaderboards');
+  await act(async () => { boardAction('market_trends')!.click(); });
+  await flush();
+  expect(game.attachmentChanges).toEqual([]);
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('hero.png');
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toMatch(/^Make a game based on .+\.$/);
+});
+
 it('auto-sends a leaderboard Create-original pick exactly once while clearing prior game attachments and the template', async () => {
   const staleGame: SuperAgentResourceAttachment = { kind: 'game-project', id: 'g-prior', title: 'Prior Game' };
   const harness = renderStream([staleGame]);
   await flush();
-  await openLeaderboards();
+  await openShowcaseTab('leaderboards');
 
   // Every board is on one level, so the blue-ocean column is already on the page.
   expect(container!.querySelector('[data-board-chip="opportunities"]')).toBeTruthy();
@@ -188,4 +295,44 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
 
   await act(async () => { harness.releaseSend(); });
   await flush();
+});
+
+it('places random inspiration after the Game Studio examples and fills the draft without sending', async () => {
+  const harness = renderStream();
+  await flush();
+  const row = container!.querySelector('.om-sa-prompt-starters')!;
+  const inspiration = row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!;
+  expect(row.lastElementChild).toBe(inspiration);
+  expect(inspiration.previousElementSibling?.classList.contains('om-sa-prompt-starter-card')).toBe(true);
+  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
+  const editor = container!.querySelector('.om-sa-composer-editor')!;
+  await act(async () => inspiration.click());
+  const first = editor.textContent;
+  expect(first?.trim()).toBeTruthy();
+  await act(async () => inspiration.click());
+  expect(editor.textContent?.trim()).toBeTruthy();
+  expect(editor.textContent).not.toBe(first);
+  expect(harness.sends).toHaveLength(0);
+});
+
+it('places random inspiration after Motion cards and replaces the selected suggestion without sending', async () => {
+  const harness = renderStream([], false, 'motion');
+  await flush();
+  expect(container!.querySelector('.om-sa-composer-send .om-sa-model-trigger[data-compact]')).toBeTruthy();
+  expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
+  const row = container!.querySelector('.om-sa-prompt-starters')!;
+  const cards = row.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card');
+  expect(cards).toHaveLength(4);
+  expect(row.lastElementChild?.textContent).toBe('Random inspiration');
+  expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
+  await act(async () => cards[1]!.click());
+  const editor = container!.querySelector('.om-sa-composer-editor')!;
+  const prompt = editor.textContent;
+  expect(prompt).toContain('3D orbital brand intro');
+  await act(async () => row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+  expect(editor.textContent).not.toContain(prompt);
+  expect(editor.textContent?.trim()).toBeTruthy();
+  expect(row.querySelector('[data-active="true"]')).toBeNull();
+  expect(harness.sends).toHaveLength(0);
 });

@@ -6,8 +6,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as dockLayout from "./dockLayout";
 import { I18nProvider, useI18n } from "../../i18n/I18n";
-import { Dock } from "./Dock";
+import { Dock, useDockPanelVisible } from "./Dock";
 import { StudioHostContext } from "../../motion/StudioHost";
+import { useDockHeaderSlot } from "./DockHeaderSlots";
+import { PreviewZoomOverlay } from "../nle/PreviewZoomOverlay";
+import { DEFAULT_PREVIEW_ZOOM } from "../nle/previewZoom";
 import { parseDockLayout } from "./dockLayoutSchema";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { MVP_PANEL_IDS, PANEL_IDS } from "./panelRegistry";
@@ -121,13 +124,23 @@ describe("Dock on React 19", () => {
     for (const id of DEFAULT_VISIBLE) {
       expect(host.querySelector(`[data-testid="content-${id}"]`)).not.toBeNull();
     }
-    for (const id of DEFAULT_OPEN.filter((id) => !DEFAULT_VISIBLE.includes(id) && id !== "transcript" && id !== "captions" && id !== "comments")) {
+    for (const id of DEFAULT_OPEN.filter((id) => !DEFAULT_VISIBLE.includes(id) && id !== "comments")) {
       expect(host.querySelector(`[data-testid="content-${id}"]`)).toBeNull();
     }
-    expect(host.querySelector('[data-testid="content-transcript"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="content-comments"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="content-slideshow"]')).toBeNull();
     expect(useDockLayoutStore.getState().openPanels).toEqual(new Set(DEFAULT_OPEN));
+  });
+
+  it.each(["transcript", "captions"] as const)("keeps %s mounted after its first visit", async id => {
+    const host = mount("p1");
+    const content = () => host.querySelector(`[data-testid="content-${id}"]`);
+    expect(content()).toBeNull();
+    await act(async () => useDockLayoutStore.getState().activatePanel(id));
+    const first = content();
+    expect(first).not.toBeNull();
+    await act(async () => useDockLayoutStore.getState().activatePanel("assets"));
+    expect(content()).toBe(first);
   });
 
   it("keeps the preview header controls mounted when the timeline becomes active", async () => {
@@ -534,7 +547,36 @@ it("keeps version history outside the MVP dock", () => {
   expect(dockApi!.getPanel("history")).toBeUndefined();
 });
 
-it("expands only the MVP preview and restores layout without remounting the player", () => {
+function PreviewWithZoomMenu() {
+  const header = useDockHeaderSlot("preview");
+  return <>
+    <iframe title="Preview player" />
+    <PreviewZoomOverlay
+      controlsTarget={header}
+      zoom={DEFAULT_PREVIEW_ZOOM}
+      stageSize={{ width: 640, height: 360 }}
+      onFit={() => {}}
+      onZoomPercent={() => {}}
+      navigatorRegionRef={() => {}}
+    />
+  </>;
+}
+
+async function selectPreviewAction(host: HTMLElement, label: string, detail = 0) {
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="preview-zoom-menu"]')!;
+  await act(async () => trigger.click());
+  const menu = document.querySelector('[role="menu"][aria-label="Scale"]')!;
+  expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(5);
+  const item = menu.querySelector<HTMLElement>('[role="menuitem"]')!;
+  expect(item.textContent).toContain(label);
+  await act(async () => {
+    item.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+}
+
+it("expands only the MVP preview and restores layout without remounting the player", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -542,13 +584,14 @@ it("expands only the MVP preview and restores layout without remounting the play
     <I18nProvider initialLocale="en"><StudioHostContext.Provider value={{ mvpEditor: true }}>
       <Dock.Root projectId="p1" panels={MVP_PANEL_IDS} fixedLayout storageKey="motion.mvp.dock.v1">
         {MVP_PANEL_IDS.map(id => <Dock.Panel key={id} id={id}>
-          {id === "preview" ? <iframe title="Preview player" /> : <div>{id}</div>}
+          {id === "preview" ? <PreviewWithZoomMenu /> : <div>{id}</div>}
         </Dock.Panel>)}
       </Dock.Root>
     </StudioHostContext.Provider></I18nProvider>,
   ));
   const api = dockApi!;
   act(() => {
+    api.layout(1400, 800);
     api.getPanel("compositions")!.api.setSize({ width: 310 });
     api.getPanel("layers")!.api.setActive();
     vi.advanceTimersByTime(1000);
@@ -558,20 +601,19 @@ it("expands only the MVP preview and restores layout without remounting the play
   const animation = { cancel: vi.fn(), onfinish: null };
   const animate = vi.fn(() => animation);
   Object.defineProperty(api.getPanel("preview")!.view.content.element, "animate", { value: animate, configurable: true });
-  const click = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
-    .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-  click("Immersive preview");
+  expect(host.querySelector('button[aria-label="Immersive preview"]')).toBeNull();
+  await selectPreviewAction(host, "Immersive preview", 1);
   expect(animate).toHaveBeenCalledWith(expect.any(Array), { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
   expect(api.getPanel("preview")!.group.api.isMaximized()).toBe(true);
   expect(host.querySelector("iframe")).toBe(player);
   expect(document.fullscreenElement).toBeFalsy();
   act(() => vi.advanceTimersByTime(1000));
   expect(readStudioUiPreferences(undefined, "p1", "motion.mvp.dock.v1").dockLayout?.grid).toEqual(grid);
-  click("Exit immersive preview");
+  await selectPreviewAction(host, "Exit immersive preview", 1);
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(api.toJSON().grid).toEqual(grid);
   expect(host.querySelector("iframe")).toBe(player);
-  click("Immersive preview");
+  await selectPreviewAction(host, "Immersive preview", 1);
   const exitComposition = vi.fn();
   window.addEventListener("keydown", exitComposition);
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
@@ -580,15 +622,15 @@ it("expands only the MVP preview and restores layout without remounting the play
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(api.toJSON().grid).toEqual(grid);
   expect(host.querySelector("iframe")).toBe(player);
-  expect(document.activeElement).toBe(host.querySelector('[aria-label="Immersive preview"]'));
+  expect(document.activeElement).toBe(host.querySelector('[data-testid="preview-zoom-menu"]'));
   expect(animation.cancel).toHaveBeenCalled();
   const calls = animate.mock.calls.length;
   const reduced = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
   try {
-    click("Immersive preview");
+    await selectPreviewAction(host, "Immersive preview", 1);
     expect(api.hasMaximizedGroup()).toBe(true);
     expect(animate).toHaveBeenCalledTimes(calls);
-    click("Exit immersive preview");
+    await selectPreviewAction(host, "Exit immersive preview", 1);
     expect(api.toJSON().grid).toEqual(grid);
   } finally {
     reduced.mockRestore();
@@ -603,7 +645,7 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
     <I18nProvider initialLocale="en"><StudioHostContext.Provider value={{ mvpEditor: true }}>
       <Dock.Root projectId="p1" panels={MVP_PANEL_IDS} fixedLayout dockWidth={() => 1400} storageKey="motion.mvp.dock.v1">
         {MVP_PANEL_IDS.map(id => <Dock.Panel key={id} id={id}>
-          {id === "preview" ? <iframe title="Preview player" /> : <textarea aria-label={`${id} draft`} defaultValue="Keep draft" />}
+          {id === "preview" ? <PreviewWithZoomMenu /> : <textarea aria-label={`${id} draft`} defaultValue="Keep draft" />}
         </Dock.Panel>)}
       </Dock.Root>
     </StudioHostContext.Provider></I18nProvider>,
@@ -640,8 +682,8 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
   });
   expect(left.width).toBe(48);
   expect(readStudioUiPreferences(undefined, "p1", "motion.mvp.dock.v1").dockLayout).toEqual(saved);
-  await click("Immersive preview");
-  await click("Exit immersive preview");
+  await selectPreviewAction(host, "Immersive preview");
+  await selectPreviewAction(host, "Exit immersive preview");
   expect(left.width).toBe(48);
   expect(right.width).toBe(48);
   expect(host.querySelector("iframe")).toBe(player);
@@ -654,7 +696,7 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
   expect(host.querySelectorAll(".hf-dock-side-rail")).toHaveLength(0);
   expect(host.querySelector("iframe")).toBe(player);
   await click("Collapse right panel");
-  await click("Immersive preview");
+  await selectPreviewAction(host, "Immersive preview");
   await act(async () => useDockLayoutStore.getState().activatePanel("layers"));
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(right.width).toBe(widths[1]);
@@ -724,10 +766,16 @@ it("fits the MVP timeline to content and preserves deliberate divider resizing",
   act(() => { api.layout(1400, 800); vi.advanceTimersByTime(32); });
   expect(useDockLayoutStore.getState().collapsedZones).toEqual(expect.arrayContaining(["left", "right"]));
   const timeline = api.getPanel("timeline")!.group;
-  act(() => { controller.setTimelineContentHeight!(176); vi.advanceTimersByTime(32); });
+  act(() => { controller.setTimelineContentHeight!(176, "index.html"); vi.advanceTimersByTime(32); });
   expect(timeline.height).toBe(176);
-  act(() => { controller.setTimelineContentHeight!(400); vi.advanceTimersByTime(32); });
+  act(() => { controller.setTimelineContentHeight!(400, "index.html"); vi.advanceTimersByTime(32); });
   expect(timeline.height).toBe(224);
+  const preview = api.getPanel("preview")!.group;
+  const previewHeight = preview.height;
+  for (const [height, source] of [[128, "intro.html"], [176, "intro.html"], [480, "gallery.html"]] as const) {
+    act(() => { controller.setTimelineContentHeight!(height, source); vi.advanceTimersByTime(32); });
+    expect([timeline.height, preview.height]).toEqual([224, previewHeight]);
+  }
   const sash = host.querySelector<HTMLElement>('.dv-sash[aria-orientation="horizontal"]')!;
   act(() => {
     sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientY: 624, button: 0 }));
@@ -739,7 +787,9 @@ it("fits the MVP timeline to content and preserves deliberate divider resizing",
   act(() => { api.layout(1400, 1000); for (const observer of liveObservers) if (observer.target?.classList.contains("hf-dock")) (observer.callback as (entries: unknown[]) => void)([{ target: observer.target, contentRect: { width: 1400, height: 1000 } }]); vi.advanceTimersByTime(32); });
   expect(timeline.height).toBe(360);
   expect(readStudioUiPreferences(undefined, "compact").workspaceLayout?.timelineHeight).toBe(360);
-  act(() => { controller.setTimelineContentHeight!(176); controller.fitTimeline!(); vi.advanceTimersByTime(32); });
+  act(() => { controller.setTimelineContentHeight!(176, "outro.html"); vi.advanceTimersByTime(32); });
+  expect(timeline.height).toBe(360);
+  act(() => { controller.fitTimeline!(); vi.advanceTimersByTime(32); });
   expect(timeline.height).toBe(176);
   expect(readStudioUiPreferences(undefined, "compact").workspaceLayout?.timelineHeight).toBeNull();
 });
@@ -1088,6 +1138,25 @@ it("keeps preferred side widths across a compressed-layout save and reload", asy
   expect(dockApi!.getPanel("design")!.group.width).toBe(330);
 });
 
+it("migrates legacy 200/230 saved layout to the widened 288px left rail at 1280 (OPEND-5674)", async () => {
+  const width = 1280;
+  mount("legacy-default-reload", {}, { panels: MVP_PANEL_IDS, fixedLayout: true, dockWidth: () => width });
+  await act(async () => {
+    resizeDock(dockApi!, width);
+    dockApi!.getPanel("compositions")!.group.api.setSize({ width: 200 });
+    dockApi!.getPanel("design")!.group.api.setSize({ width: 230 });
+    await Promise.resolve();
+  });
+  act(() => vi.advanceTimersByTime(400));
+  expect(readStudioUiPreferences(undefined, "legacy-default-reload").dockLayout).toBeDefined();
+  act(() => root?.unmount());
+
+  mount("legacy-default-reload", {}, { panels: MVP_PANEL_IDS, fixedLayout: true, dockWidth: () => width });
+  act(() => resizeDock(dockApi!, width));
+  expect(dockApi!.getPanel("compositions")!.group.width).toBe(288);
+  expect(dockApi!.getPanel("design")!.group.width).toBe(230);
+});
+
 it.each(["compositions", "design"] as const)("shrinks the single open %s side before preview", (id) => {
   let width = 1400;
   mount("one-side", {}, { panels: MVP_PANEL_IDS, fixedLayout: true, dockWidth: () => width });
@@ -1110,14 +1179,14 @@ it.each(["compositions", "design"] as const)("shrinks the single open %s side be
 
 
 it.each(["compositions", "design"] as const)("opens a new %s side at its preferred width without reserving an expanded opposite side", (id) => {
-  let width = 800;
+  let width = 900;
   mount("default-single-side", {}, { panels: MVP_PANEL_IDS, fixedLayout: true, initialCompactLayout: true, dockWidth: () => width });
   const api = dockApi!;
   const controller = useDockLayoutStore.getState().controller!;
   const side = api.getPanel(id)!.group;
   const opposite = api.getPanel(id === "compositions" ? "design" : "compositions")!.group;
   const preview = api.getPanel("preview")!.group;
-  const preferred = id === "compositions" ? 200 : 230;
+  const preferred = id === "compositions" ? 288 : 230;
   act(() => { resizeDock(api, width); controller.setGroupCollapsed!(id, false); });
   expect(side.width).toBe(preferred);
   expect(opposite.width).toBe(48);
@@ -1125,15 +1194,15 @@ it.each(["compositions", "design"] as const)("opens a new %s side at its preferr
   act(() => { width -= 20; resizeDock(api, width); });
   expect(side.width).toBe(preferred - 20);
   expect(preview.width).toBe(beforePreview);
-  act(() => { width = 800; resizeDock(api, width); });
+  act(() => { width = 900; resizeDock(api, width); });
   expect(side.width).toBe(preferred);
   act(() => controller.setGroupCollapsed!(id === "compositions" ? "design" : "compositions", false));
   expect(side.width).toBe(preferred);
   expect(preview.width).toBeGreaterThanOrEqual(360);
-  act(() => { width = 750; resizeDock(api, width); });
+  act(() => { width = 850; resizeDock(api, width); });
   expect(side.width).toBeLessThan(preferred);
   expect(preview.width).toBeGreaterThanOrEqual(360);
-  act(() => { width = 800; resizeDock(api, width); });
+  act(() => { width = 900; resizeDock(api, width); });
   act(() => controller.setGroupCollapsed!(id === "compositions" ? "design" : "compositions", true));
   expect(side.width).toBe(preferred);
 });
@@ -1414,4 +1483,58 @@ it.each(["captions", "transcript"] as const)("retains %s and custom widths while
       expect(api.getPanel(panel)!.api.isActive).toBe(true);
     }
   }
+});
+
+it("keeps collapsed left sidebar tabs unmounted until first expand, then preserves DOM while toggling panel visibility", async () => {
+  function VisibilityProbe({ id }: { id: string }) {
+    const visible = useDockPanelVisible();
+    return <div data-testid={`probe-${id}`} data-visible={String(visible)}>{id}</div>;
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root?.render(
+    <I18nProvider initialLocale="en">
+      <Dock.Root projectId="lazy-left" panels={MVP_PANEL_IDS} fixedLayout initialCompactLayout dockWidth={() => 1400}>
+        {MVP_PANEL_IDS.map((id) => (
+          <Dock.Panel key={id} id={id}>
+            <VisibilityProbe id={id} />
+          </Dock.Panel>
+        ))}
+      </Dock.Root>
+    </I18nProvider>,
+  ));
+  const api = dockApi!;
+  act(() => { api.layout(1400, 800); vi.advanceTimersByTime(32); });
+
+  // While collapsed on initial load, neither compositions nor assets mounts.
+  expect(host.querySelector('[data-testid="probe-compositions"]')).toBeNull();
+  expect(host.querySelector('[data-testid="probe-assets"]')).toBeNull();
+
+  // Expanding left sidebar mounts compositions with visible=true; assets stays unmounted.
+  const controller = useDockLayoutStore.getState().controller!;
+  await act(async () => { controller.setGroupCollapsed!("compositions", false); await Promise.resolve(); });
+  const compsNode = host.querySelector('[data-testid="probe-compositions"]');
+  expect(compsNode).not.toBeNull();
+  expect(compsNode?.getAttribute("data-visible")).toBe("true");
+  expect(host.querySelector('[data-testid="probe-assets"]')).toBeNull();
+
+  // Switching to assets keeps compositions mounted in place (visible=false) and mounts assets (visible=true).
+  await act(async () => { useDockLayoutStore.getState().activatePanel("assets"); await Promise.resolve(); });
+  const assetsNode = host.querySelector('[data-testid="probe-assets"]');
+  expect(host.querySelector('[data-testid="probe-compositions"]')).toBe(compsNode);
+  expect(compsNode?.getAttribute("data-visible")).toBe("false");
+  expect(assetsNode?.getAttribute("data-visible")).toBe("true");
+
+  // Collapsing left sidebar keeps both mounted while marking both hidden.
+  await act(async () => { controller.setGroupCollapsed!("assets", true); await Promise.resolve(); });
+  expect(host.querySelector('[data-testid="probe-compositions"]')).toBe(compsNode);
+  expect(host.querySelector('[data-testid="probe-assets"]')).toBe(assetsNode);
+  expect(compsNode?.getAttribute("data-visible")).toBe("false");
+  expect(assetsNode?.getAttribute("data-visible")).toBe("false");
+
+  // Re-expanding restores assets as visible without recreating DOM nodes.
+  await act(async () => { controller.setGroupCollapsed!("assets", false); await Promise.resolve(); });
+  expect(host.querySelector('[data-testid="probe-assets"]')).toBe(assetsNode);
+  expect(assetsNode?.getAttribute("data-visible")).toBe("true");
 });

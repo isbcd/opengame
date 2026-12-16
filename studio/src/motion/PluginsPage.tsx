@@ -1,12 +1,14 @@
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';
+import { isStreamableHttpTransport } from '../../../shared/integration';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { McpClientAvatar } from './McpClientAvatar';
-import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
+import { mcpClients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { SkillCard, SkillsPage } from './SkillsPage';
 import { motionSkills, type MotionSkill } from './skillCatalog';
+import { useIntegrationInfo } from './useIntegrationInfo';
 import '../../../packages/design-system/studio/mcp.css';
 import './PluginsPage.css';
 
@@ -25,10 +27,11 @@ const FEATURED_SKILL_IDS = [
   'anime-js',
 ] as const;
 
-const CLIENT_DESCRIPTIONS: Record<Exclude<McpClient, 'chatgpt'>, { badge: string; summary: string }> = {
+const CLIENT_DESCRIPTIONS: Record<McpClient, { badge: string; cloudBadge?: string; summary: string; cloudSummary?: string }> = {
   codex: {
     badge: 'CLI & App',
     summary: 'Connect Codex CLI or desktop via local stdio MCP to build and edit projects in your workspace.',
+    cloudSummary: 'Connect Codex CLI or desktop via Streamable HTTP MCP to build and edit projects in your workspace.',
   },
   claude: {
     badge: 'CLI',
@@ -37,6 +40,7 @@ const CLIENT_DESCRIPTIONS: Record<Exclude<McpClient, 'chatgpt'>, { badge: string
   cursor: {
     badge: 'MCP Config',
     summary: 'Merge the local MCP server snippet into Cursor settings to drive OpenMotion from Agent chat.',
+    cloudSummary: 'Add the Streamable HTTP MCP server to Cursor settings to drive OpenMotion from Agent chat.',
   },
   deepseek: {
     badge: 'Harness',
@@ -45,10 +49,17 @@ const CLIENT_DESCRIPTIONS: Record<Exclude<McpClient, 'chatgpt'>, { badge: string
   desktop: {
     badge: 'Desktop',
     summary: 'Configure Claude Desktop local MCP JSON to discover templates, Skills and workspace tools.',
+    cloudSummary: 'Connect Claude Desktop via Streamable HTTP MCP to discover templates, Skills and workspace tools.',
+  },
+  chatgpt: {
+    badge: 'Cloud',
+    summary: 'Connect ChatGPT over HTTPS Streamable HTTP MCP with OAuth to drive your cloud workspace.',
   },
   mcp: {
     badge: 'stdio',
+    cloudBadge: 'HTTP',
     summary: 'Use the standard local stdio MCP configuration or Streamable HTTP with any compatible client.',
+    cloudSummary: 'Connect any MCP-compatible client to your workspace using Streamable HTTP MCP.',
   },
 };
 
@@ -67,12 +78,16 @@ export function PluginsPage({
   hasProject?: boolean;
 }) {
   const { t } = useI18n();
+  const { info } = useIntegrationInfo();
+  const isHttpTransport = isStreamableHttpTransport(info?.transport);
   const [activeMcpClient, setActiveMcpClient] = useState<McpClient | null>(null);
   const mcpTriggerRef = useRef<HTMLElement | null>(null);
 
   const supportedClients = useMemo(
-    () => mcpClients.filter(supportsLocalConnection),
-    [],
+    () => (isHttpTransport
+      ? mcpClients.filter(client => supportsConnection(client, info))
+      : mcpClients.filter(supportsLocalConnection)),
+    [info, isHttpTransport],
   );
 
   const featuredSkills = useMemo(() => {
@@ -95,10 +110,7 @@ export function PluginsPage({
 
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
-              <div>
-                <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
-                <p>{t('Select a compatible AI client to copy setup commands, download MCP config, or test your connection.')}</p>
-              </div>
+              <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
               <Button variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
                 <RemixIcon name="plug-line" size={16} />
                 {t('Full MCP guide')}
@@ -108,7 +120,9 @@ export function PluginsPage({
 
             <div className="om-plugins-mcp-grid">
               {supportedClients.map(client => {
-                const meta = CLIENT_DESCRIPTIONS[client.id as Exclude<McpClient, 'chatgpt'>];
+                const meta = CLIENT_DESCRIPTIONS[client.id];
+                const badge = isHttpTransport && meta.cloudBadge ? meta.cloudBadge : meta.badge;
+                const summary = isHttpTransport && meta.cloudSummary ? meta.cloudSummary : meta.summary;
                 return (
                   <Button
                     key={client.id}
@@ -122,18 +136,16 @@ export function PluginsPage({
                       setActiveMcpClient(client.id);
                     }}
                   >
-                    <div className="om-plugins-mcp-card-head">
-                      <McpClientAvatar client={client} />
+                    <McpClientAvatar client={client} />
+                    <div className="om-plugins-mcp-card-body">
                       <div className="om-plugins-mcp-card-title">
                         <strong>{t(client.name)}</strong>
-                        <span className="om-badge">{meta.badge}</span>
+                        <span className="om-badge">{badge}</span>
                       </div>
+                      <p className="om-plugins-mcp-card-desc" title={t(summary)}>{t(summary)}</p>
                     </div>
-                    <p className="om-plugins-mcp-card-desc">{t(meta.summary)}</p>
                     <span className="om-plugins-mcp-card-cta">
-                      <RemixIcon name="plug-line" size={14} />
-                      <span>{t('Connect Agent')}</span>
-                      <RemixIcon name="arrow-right-line" size={14} />
+                      {t('Connect')}
                     </span>
                   </Button>
                 );
@@ -143,10 +155,7 @@ export function PluginsPage({
 
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">
             <header className="om-plugins-section-header">
-              <div>
-                <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
-                <p>{t('Pick a popular Skill to preview its result, customize a brief, or copy the instruction to your Agent.')}</p>
-              </div>
+              <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
               <Button variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
                 <RemixIcon name="apps-2-line" size={16} />
                 {t('View all skills')}
@@ -154,7 +163,7 @@ export function PluginsPage({
               </Button>
             </header>
 
-            <div className="om-gallery-masonry om-skills-grid">
+            <div className="om-gallery-masonry om-skills-grid om-plugins-skills-grid">
               {featuredSkills.map(skill => (
                 <SkillCard
                   key={skill.id}
@@ -165,6 +174,20 @@ export function PluginsPage({
                   onSelect={() => onSkillChange(skill.id)}
                 />
               ))}
+            </div>
+
+            <div className="om-plugins-skills-footer">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-plugins-all-skills-cta"
+                onClick={onOpenAllSkills}
+              >
+                <span>{t('View all skills')}</span>
+                <span className="om-plugins-all-skills-arrow" aria-hidden="true">
+                  <RemixIcon name="arrow-right-line" size={16} />
+                </span>
+              </Button>
             </div>
           </section>
         </main>

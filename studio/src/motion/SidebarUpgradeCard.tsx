@@ -2,18 +2,23 @@ import { Button } from 'open-design-ui/button';
 import { Fragment, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  campaignPricingHref,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
+  productCampaignSource,
   useBlackFridayActive,
 } from './campaignAttribution';
-import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
+import { useCloudWebMode } from './entitlementModalBus';
 import type { CreativePage } from './exploreTracking';
-import { trackMotion } from './tracking';
-import { routeUpgradeClick } from './upgradeRouting';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { trackV2ElementClicked } from './trackingV2';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import {
   isGoOrPlusPlanTier,
   isMaxPlanTier,
@@ -22,7 +27,16 @@ import {
   normalizePlanTier,
   resolveBillingInterval,
 } from './yearEndFlagships';
+import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './SidebarUpgradeCard.module.css';
+
+const STRATEGY_VARIANT = {
+  'non-annual-free': 'non_annual_free',
+  'non-annual-paid': 'non_annual_paid',
+  'annual-low': 'annual_low',
+  'annual-pro': 'annual_pro',
+  'annual-max': 'annual_max',
+} as const;
 
 const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
 
@@ -55,9 +69,12 @@ function renderEmphasis(text: string) {
 export function SidebarUpgradeCard({
   trackingPage,
   onCheckout,
+  visible = true,
 }: {
   trackingPage: CreativePage;
   onCheckout?: (entryId: string) => void;
+  /** False while the docked sidebar holding the card is collapsed (still mounted, but not shown). */
+  visible?: boolean;
 }) {
   const { locale, t } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
@@ -65,6 +82,9 @@ export function SidebarUpgradeCard({
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  const source = productCampaignSource('header_pricing');
 
   const signedIn = account?.state === 'signed-in';
   const billingAvailable = signedIn && !account?.billingUnavailable;
@@ -79,13 +99,17 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   // Hide only for annual Ultra (or Ultra when billing cadence is unreported); monthly Ultra still sees the annual-switch offer.
-  if (isUltraPlan && billingInterval !== 'month') return null;
+  const hidden = isUltraPlan && billingInterval !== 'month';
   const isYearEndActive = campaign;
 
-  const href = campaignPricingUrl(locale, 'openmotion_header_pricing', entryId, {
-    studioId: 'header',
-    modality: 'all',
-  });
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
+  const href = handoff
+    ? campaignPricingHref(locale, source, entryId, true, { ...binding, studioId: 'sidebar' })
+    : campaignPricingUrl(locale, source, entryId, {
+        studioId: 'sidebar',
+        modality: 'all',
+        account,
+      });
 
   // Annual-first strategy:
   // 1) Non-annual users (Guest/Free or monthly paid plans) -> unified upgrade/switch to Annual.
@@ -94,20 +118,31 @@ export function SidebarUpgradeCard({
   const strategy: StrategyKey = isAnnual
     ? (isMaxPlan ? 'annual-max' : isProPlan ? 'annual-pro' : isGoOrPlusPlan ? 'annual-low' : 'non-annual-free')
     : (isPaidPlan ? 'non-annual-paid' : 'non-annual-free');
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  // Touchpoint 04: the offer each strategy recommends — the next annual tier, or annual on the current/entry tier.
+  const targetTier: YearEndTargetTier | undefined = strategy === 'annual-max' ? 'ultra' : strategy === 'annual-pro' ? 'max' : strategy === 'annual-low' ? 'pro' : undefined;
+  const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
+  // A collapsed card is still an exposure of the same offer; a collapsed sidebar or suppressed/redirecting route is not.
+  // Each entry (a new one after every click) is one exposure; v1 and v2 share the entry_id the next click reuses.
+  const afterExposure = useYearEndExposure(visible && !hidden && !routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, `${strategy}|${entryId}`), () => {
+    reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
+    reportYearEndViewV2('sidebar_card', routeCtx.page, entryId, {}, templateTrackingIds());
+  });
+  if (hidden) return null;
 
   const heading = (() => {
     switch (strategy) {
       case 'annual-max':
-        return isYearEndActive ? t('Upgrade to Annual Ultra · 60% Off') : t('Upgrade to Annual Ultra');
+        return t('Upgrade to Annual Ultra');
       case 'annual-pro':
-        return isYearEndActive ? t('Upgrade to Annual Max · 50% Off') : t('Upgrade to Annual Max');
+        return t('Upgrade to Annual Max');
       case 'annual-low':
-        return isYearEndActive ? t('Upgrade to Annual Pro · 40% Off') : t('Upgrade to Annual Pro');
+        return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Switch to Annual · Up to 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Go Annual · Up to 60% Off') : t('Upgrade to Annual');
+        return t('Upgrade Plan');
     }
   })();
 
@@ -116,7 +151,7 @@ export function SidebarUpgradeCard({
       case 'annual-max':
         return isYearEndActive
           ? [
-              t('**Annual 60% off** · from $200/mo'),
+              t('**From $200/mo** · up to $8,000/mo pool'),
               t('**Nano Banana 3 4K & HappyWan** unlimited'),
               t('**High-speed queue** & max concurrency'),
             ]
@@ -130,7 +165,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Annual 50% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
@@ -142,7 +177,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**10 flagships unlimited** up to 365 days'),
               t('**Unlock high-speed queue** & HD output'),
-              t('**Annual 40% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**10 flagships unlimited** up to 365 days'),
@@ -150,29 +185,23 @@ export function SidebarUpgradeCard({
               t('**Images, video, SFX & 3D** accelerated'),
             ];
       case 'non-annual-paid':
-        return isYearEndActive
-          ? [
-              t('**Save up to 60%** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ]
-          : [
-              t('**Save more** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ];
+        return [
+          t('**Lock in annual pricing** · prorated credit'),
+          t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+          t('**High-speed queue** on Pro & above'),
+        ];
       case 'non-annual-free':
       default:
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
               t('**10 flagships unlimited** for art, video & 3D'),
-              t('**Annual up to 60% off** · Go from $7/mo'),
+              t('**Go from $7/mo** · instant cloud access'),
             ]
           : [
-              t('**Images, video, SFX & 3D** in one annual plan'),
+              t('**Images, video, SFX & 3D** in one plan'),
               t('**High-speed queue** on Pro & above'),
-              t('**Save more** with annual billing'),
+              t('**Go from $7/mo** · save more annually'),
             ];
     }
   })();
@@ -186,10 +215,10 @@ export function SidebarUpgradeCard({
       case 'annual-low':
         return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Upgrade to Annual · 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Claim Annual 60% Off') : t('View annual plans');
+        return isYearEndActive ? t('Upgrade Now') : t('View Plans');
     }
   })();
 
@@ -206,28 +235,40 @@ export function SidebarUpgradeCard({
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
     (onCheckout ?? markCheckoutReturn)(clickedEntryId);
-    const interactionMethod = event.detail === 0 ? ('keyboard' as const) : ('pointer' as const);
-    event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedEntryId, {
-      studioId: 'header',
-      modality: 'all',
+    const method = interactionMethod(event);
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'sidebar',
+      element: 'pricing_entry',
+      nav_target: 'pricing',
+      hook_id: 'pricing_cta',
+      entry_id: clickedEntryId,
+      ...templateTrackingIds(),
     });
-    routeUpgradeClick(event, 'openmotion_header_pricing', clickedEntryId, {
-      context: { studioId: 'header', modality: 'all' },
-      report: destination =>
-        void trackMotion('ui_click', {
-          page_name: trackingPage,
-          area: 'header',
-          element: 'open_pricing',
-          ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-          hook_id: 'header_pricing',
-          entry_id: clickedEntryId,
-          destination,
-          interaction_method: interactionMethod,
-        }),
-    });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    event.currentTarget.href = handoff
+      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true, studioId: 'sidebar' })
+      : campaignPricingUrl(locale, source, clickedEntryId, {
+          studioId: 'sidebar',
+          modality: 'all',
+          account,
+          ...(cloudWeb ? { persistAuthContext: true } : {}),
+        });
+    const report = (destination: UpgradeDestination) =>
+      reportYearEndClick(trackingPage, 'sidebar', 'open_pricing', {
+        ...yearEnd,
+        hook_id: 'header_pricing',
+        entry_id: clickedEntryId,
+        destination,
+        interaction_method: method,
+      });
+    if (cloudWeb) report('landing_pricing');
+    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'sidebar', modality: 'all', ...readActiveTemplateAttribution() }, report });
+    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
+  // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.
   function toggleCollapsed() {
     setCollapsed(prev => {
       const next = !prev;
@@ -260,7 +301,7 @@ export function SidebarUpgradeCard({
           className={styles.compactLink}
           data-layout="sidebar"
           href={href}
-          {...pricingLinkTargetProps()}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           aria-label={ariaLabel}
           onClick={open}
           onAuxClick={event => {
@@ -338,7 +379,7 @@ export function SidebarUpgradeCard({
         data-layout="sidebar"
         data-sidebar-upgrade-control="true"
         href={href}
-        {...pricingLinkTargetProps()}
+        {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
         aria-label={ariaLabel}
         onClick={open}
         onAuxClick={event => {
@@ -346,7 +387,6 @@ export function SidebarUpgradeCard({
         }}
       >
         <span>{ctaLabel}</span>
-        <RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
       </a>
     </section>
   );

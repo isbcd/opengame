@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import {
   CINEMA_TEMPLATE_CATEGORIES,
   cinemaHero,
@@ -26,9 +28,9 @@ function CinemaHeroVideo({ src, poster }: { src: string; poster: string }) {
   useEffect(() => {
     const video = ref.current;
     if (!video || failed) return;
-    void video.play().catch(() => { /* Static poster remains visible when autoplay is blocked. */ });
+    void video.play?.()?.catch(() => { /* Static poster remains visible when autoplay is blocked. */ });
     return () => {
-      video.pause();
+      video.pause?.();
     };
   }, [src, failed]);
   if (failed) return null;
@@ -61,9 +63,9 @@ function CinemaCardPreviewVideo({ src, poster }: { src: string; poster: string }
   useEffect(() => {
     const video = ref.current;
     if (!video || failed) return;
-    void video.play().catch(() => { /* Static poster remains visible when autoplay is blocked. */ });
+    void video.play?.()?.catch(() => { /* Static poster remains visible when autoplay is blocked. */ });
     return () => {
-      video.pause();
+      video.pause?.();
     };
   }, [src, failed]);
   if (failed) return null;
@@ -143,7 +145,13 @@ export function CinemaStudioPage({ onTemplate, onStart }: {
         <div className="om-discovery-hero-copy">
           <h1 id="cinema-studio-title">{title}</h1>
           <p>{chinese ? '从一个镜头开始。选择模板，用提示词或首帧把画面动起来。' : 'Start with a shot. Use a template to bring a prompt or a first frame to life.'}</p>
-          <Button variant="plain" className="om-button om-cinema-hero-cta h-auto" data-primary="media" onClick={onStart}>
+          <Button variant="plain" className="om-button om-cinema-hero-cta h-auto" data-primary="media" onClick={() => {
+            trackV2ElementClicked(
+              { page: 'studio', scene: 'video', area: 'cinema_hero', element: 'create' },
+              { studio: 'motion', workType: 'motion' },
+            );
+            onStart();
+          }}>
             <span>{t('Create video')}</span><RemixIcon name="arrow-right-line" size={18} />
           </Button>
         </div>
@@ -167,7 +175,19 @@ export function CinemaStudioPage({ onTemplate, onStart }: {
                   aria-selected={selected}
                   className="om-cinema-filter-pill h-auto"
                   data-active={selected || undefined}
-                  onClick={() => setActiveFilter(option.id)}
+                  onClick={() => {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        scene: 'video',
+                        area: 'cinema_hero',
+                        element: 'filter',
+                        option_value: sanitizeSnakeEnum(option.id),
+                      },
+                      { studio: 'motion', workType: 'motion' },
+                    );
+                    setActiveFilter(option.id);
+                  }}
                 >
                   <span>{option.label}</span>
                   <span className="om-cinema-filter-count">{option.count}</span>
@@ -187,14 +207,14 @@ export function CinemaStudioPage({ onTemplate, onStart }: {
               onMouseLeave={() => setHoveredId(prev => (prev === template.id ? null : prev))}
               onFocus={() => setHoveredId(template.id)}
               onBlur={() => setHoveredId(prev => (prev === template.id ? null : prev))}
-              onClick={() => onTemplate(template, position)}>
+              onClick={() => onTemplate(template, position + 1)}>
               <span className="om-design-card-thumb">
                 <img src={template.poster} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
                 {playingVideo && template.video && <CinemaCardPreviewVideo src={template.video} poster={template.poster} />}
                 <span className="om-design-thumb-badge" id={template.id + '-mode'}>{mode}</span>
                 {template.credit && <small className="om-scene-credit">{template.credit}</small>}
               </span>
-              <span className="om-design-card-body om-design-gallery-body">
+              <span className="om-design-card-body">
                 <strong className="om-design-card-title">{copy.title}</strong>
                 <span className="om-design-card-desc" id={template.id + '-details'}>{copy.tag} · {chinese ? '推荐' : 'Recommended'} {template.model.name} · {template.aspect} · {t('{value}s', { value: template.duration })}</span>
                 <span className="om-design-card-desc" id={template.id + '-materials'}>{copy.materials}</span>

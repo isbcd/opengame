@@ -33,16 +33,19 @@
   border: 0;
   background:
     radial-gradient(
-      ellipse 120% 95% at 92% 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, transparent) 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-violet) 8%, transparent) 46%,
-      transparent 78%
+      ellipse 115% 90% at 94% 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 15%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 7%, transparent) 48%,
+      transparent 80%
     ),
-    var(--motion-inset);
+    var(--motion-bg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 16%, transparent),
+    0 1px 2px color-mix(in srgb, var(--motion-strong) 4%, transparent);
 }
 
 .card:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, var(--motion-panel)), var(--motion-hover));
 }
 
 .card[data-campaign="year-end"]:hover {
@@ -59,12 +62,15 @@
 :global([data-theme="paper"]) .card[data-campaign="year-end"]:hover {
   background:
     radial-gradient(
-      ellipse 126% 100% at 92% 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, transparent) 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent) 48%,
+      ellipse 122% 96% at 94% 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 10%, transparent) 50%,
       transparent 82%
     ),
-    var(--motion-inset);
+    var(--motion-bg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 24%, transparent),
+    0 2px 6px color-mix(in srgb, var(--motion-strong) 6%, transparent);
 }
 
 .cardCollapsed {
@@ -127,11 +133,13 @@
   align-items: flex-start;
   gap: var(--motion-space-6);
   min-width: 0;
+  min-height: 20px;
 }
 
 .headerActions {
   display: inline-flex;
   align-items: center;
+  height: 20px;
   gap: var(--motion-space-4);
   flex-shrink: 0;
 }
@@ -141,7 +149,7 @@
   align-items: center;
   justify-content: center;
   width: 14px;
-  height: 14px;
+  height: 20px;
   flex-shrink: 0;
   border: 0;
   background: transparent;
@@ -165,7 +173,7 @@
   font-family: var(--motion-font-sans);
   font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-semibold);
-  line-height: var(--motion-leading-tight);
+  line-height: 20px;
   letter-spacing: -0.01em;
   white-space: normal;
   overflow-wrap: break-word;
@@ -253,7 +261,7 @@
 }
 
 .toggleBtn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -388,30 +396,8 @@
 
 .ctaSecondary:hover {
   border-color: var(--motion-border);
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 11%, transparent), var(--motion-hover));
   color: var(--motion-strong);
-}
-
-.ctaArrow {
-  flex-shrink: 0;
-  color: color-mix(in srgb, var(--motion-accent) 68%, var(--motion-strong));
-  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.ctaYearEnd .ctaArrow {
-  color: var(--motion-yearend-arcade-ink-deep);
-}
-
-:global([data-theme="paper"]) .ctaYearEnd .ctaArrow {
-  color: var(--motion-on-action);
-}
-
-.ctaSecondary .ctaArrow {
-  color: var(--motion-muted);
-}
-
-.cta:hover .ctaArrow {
-  transform: translateX(2px);
 }
 
 /* Gracefully compact the safe-zone on very short windows so sidebar nav stays scrollable. */
@@ -433,8 +419,7 @@
 @media (prefers-reduced-motion: reduce) {
   .card,
   .toggleBtn,
-  .cta,
-  .ctaArrow {
+  .cta {
     transition: none;
   }
 }

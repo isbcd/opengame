@@ -19,12 +19,10 @@ import {
   DEFAULT_LOCAL_GIT_TIMEOUT_MS,
   DEFAULT_STUDIO_BUILD_TIMEOUT_MS,
   defaultShutdownIdleBackend,
-  detectSourceCheckoutEligibility,
   isSourceUpdateApplying,
   isTimeoutOrNetworkError,
   isWorkspaceBusy,
   readPendingBackgroundUpdateNotice,
-  resolveGitExecutable,
   resolvePendingApplyState,
   restoreBuildOutputs,
   scheduleBackgroundSourceUpdate,
@@ -43,7 +41,6 @@ import {
   UPDATE_LOCK_FILENAME,
   SERVER_RUNTIME_FILENAME,
   waitForWorkspaceIdle,
-  windowsGitCandidatePaths,
   withStudioBuildNodeOptions,
   type ExecRunner,
 } from '../shared/source-update.ts';
@@ -274,7 +271,7 @@ test('24-hour TTL skips repeated checks with zero git remote probes until interv
   const { checkout, dataDir } = await createGitFixtures(t);
   const tracker = createTrackingExec();
   let clock = 1_764_000_000_000;
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   const first = await checkSourceUpdate({
     repoRoot: checkout,
@@ -326,7 +323,7 @@ test('automatic update respects opt-out env, non-git installs, npm installs, and
     repoRoot: checkout,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '0' },
+    env: { ...process.env, APP_AUTO_UPDATE: '0' },
     exec: tracker.exec,
   });
   assert.equal(disabled.status, 'disabled');
@@ -339,7 +336,7 @@ test('automatic update respects opt-out env, non-git installs, npm installs, and
     repoRoot: nonGit,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
   });
   assert.equal(unsupported.status, 'unsupported');
@@ -351,7 +348,7 @@ test('automatic update respects opt-out env, non-git installs, npm installs, and
     repoRoot: nonGit,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
   });
   assert.equal(npmInst.status, 'unsupported');
@@ -363,7 +360,7 @@ test('automatic update respects opt-out env, non-git installs, npm installs, and
     repoRoot: checkout,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
   });
   assert.equal(featureBranch.status, 'non_target_branch');
@@ -373,7 +370,7 @@ test('automatic update respects opt-out env, non-git installs, npm installs, and
 test('silent auto-update fast-forwards backend+skill updates without running npm ci or build:studio and syncs host Skills safely', async t => {
   const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(t);
   const tracker = createTrackingExec();
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   // Installer-created marketplace.json must NOT block updates.
   await mkdir(path.join(checkout, '.agents/plugins'), { recursive: true });
@@ -451,7 +448,7 @@ test('silent auto-update fast-forwards backend+skill updates without running npm
 test('dirty working tree blocks update without overwriting local edits', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
   const tracker = createTrackingExec();
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 99;\n' }, 'Upstream update');
   await writeFile(path.join(checkout, 'game-projects.ts'), 'export const gameVersion = 42; // local edit\n');
@@ -473,7 +470,7 @@ test('dirty working tree blocks update without overwriting local edits', async t
 test('incremental rebuild runs build:studio on Studio changes and npm ci + build:studio on lockfile changes', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
   const tracker = createTrackingExec();
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   // 1) Frontend change -> build:studio only (no npm ci)
   await commitUpstream({ 'studio/src/app.ts': 'export const v = 2;\n' }, 'Update Studio UI');
@@ -533,7 +530,7 @@ test('source updates can run nested npm and Node commands without them on the ca
       "fs.writeFileSync('studio/build/index.html', 'nested build');",
     ].join('\n'),
   }, 'Run nested npm during Studio build');
-  const env: NodeJS.ProcessEnv = { ...process.env, OPENMOTION_AUTO_UPDATE: '1', npm_config_cache: path.join(root, 'npm-cache') };
+  const env: NodeJS.ProcessEnv = { ...process.env, APP_AUTO_UPDATE: '1', npm_config_cache: path.join(root, 'npm-cache') };
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
   env[windows ? 'Path' : 'PATH'] = root;
   delete env.npm_execpath;
@@ -570,7 +567,7 @@ test('build failure rolls back checkout, restores dependencies for previous lock
   const result = await applySourceUpdate({
     repoRoot: checkout,
     dataDirectory: dataDir,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
     restartBackend: false,
   });
@@ -602,7 +599,7 @@ test('local commits on main are never overwritten (non_fast_forward guard)', asy
   const result = await applySourceUpdate({
     repoRoot: checkout,
     dataDirectory: dataDir,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
     restartBackend: false,
   });
@@ -624,7 +621,7 @@ test('complete clones stay complete while file:// shallow clones stay fast-forwa
   const fullRes = await applySourceUpdate({
     repoRoot: checkout,
     dataDirectory: dataDir,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
     restartBackend: false,
   });
@@ -648,7 +645,7 @@ test('complete clones stay complete while file:// shallow clones stay fast-forwa
   const shallowRes = await applySourceUpdate({
     repoRoot: shallowCheckout,
     dataDirectory: shallowData,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
     restartBackend: false,
   });
@@ -663,7 +660,7 @@ test('custom npm registry configured in .npmrc is respected without overriding t
     'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/demo': { version: '2.0.0', integrity: 'sha512-corp' } } }),
   }, 'Update lockfile');
 
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   delete env.npm_config_registry;
   const result = await applySourceUpdate({
     repoRoot: checkout,
@@ -684,7 +681,7 @@ test('failed apply backs off for 1 hour (ERROR_RETRY_BACKOFF_MS) instead of full
   await commitUpstream({ 'studio/src/app.ts': 'export const v = 999;\n' }, 'Broken Studio');
 
   let clock = 1_764_000_000_000;
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   const failing = createTrackingExec({ failOnNpmRun: true });
 
   const first = await maybeAutoUpdateBeforeCreation({
@@ -738,7 +735,7 @@ test('transient network error during check backs off for 1 hour instead of stall
   const { checkout, dataDir } = await createGitFixtures(t);
   const tracker = createTrackingExec({ failOnLsRemote: true });
   let clock = 1_764_000_000_000;
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   const first = await checkSourceUpdate({
     repoRoot: checkout,
@@ -903,7 +900,7 @@ test('HTTP MCP creation update reports restartDeferred: true when backend restar
           dataDirectory: ctx.dataDirectory,
           homeDirectory: fakeHome,
           restartBackend: ctx.restartBackend,
-          env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+          env: { ...process.env, APP_AUTO_UPDATE: '1' },
         });
       },
     },
@@ -963,9 +960,9 @@ test('HTTP /motion-api/update/status and /motion-api/update/apply reject cross-s
   assert.equal(applyJson.status, 'unsupported');
   assert.equal(applyJson.restartRequired, false);
 
-  // Automatic status check honors OPENMOTION_AUTO_UPDATE=0 while explicit apply stays opt-in
-  const prevAutoUpdate = process.env.OPENMOTION_AUTO_UPDATE;
-  process.env.OPENMOTION_AUTO_UPDATE = '0';
+  // Automatic status check honors APP_AUTO_UPDATE=0 while explicit apply stays opt-in
+  const prevAutoUpdate = process.env.APP_AUTO_UPDATE;
+  process.env.APP_AUTO_UPDATE = '0';
   try {
     const autoGet = await fetch(`${origin}/motion-api/update/status?automatic=1`);
     assert.equal(autoGet.status, 200);
@@ -983,8 +980,8 @@ test('HTTP /motion-api/update/status and /motion-api/update/apply reject cross-s
     assert.equal(optInJson.status, 'unsupported');
     assert.equal(optInJson.reason, 'not_git_checkout');
   } finally {
-    if (prevAutoUpdate === undefined) delete process.env.OPENMOTION_AUTO_UPDATE;
-    else process.env.OPENMOTION_AUTO_UPDATE = prevAutoUpdate;
+    if (prevAutoUpdate === undefined) delete process.env.APP_AUTO_UPDATE;
+    else process.env.APP_AUTO_UPDATE = prevAutoUpdate;
   }
 });
 
@@ -1025,7 +1022,7 @@ test('rollback restores studio/build and leaves no untracked .rollback-* leftove
   const result = await applySourceUpdate({
     repoRoot: checkout,
     dataDirectory: dataDir,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec,
     restartBackend: false,
   });
@@ -1074,7 +1071,7 @@ test('shallow fetch fallback preserves ancestry proof and non-1 merge-base error
   const shallowRes = await applySourceUpdate({
     repoRoot: shallowCheckout,
     dataDirectory: shallowData,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: execRejectSince,
     restartBackend: false,
   });
@@ -1093,7 +1090,7 @@ test('shallow fetch fallback preserves ancestry proof and non-1 merge-base error
   const errRes = await applySourceUpdate({
     repoRoot: checkout,
     dataDirectory: dataDir,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: execMergeBaseTimeout,
     restartBackend: false,
   });
@@ -1477,7 +1474,7 @@ test('status-only update_available check does not poison 24h TTL for automatic a
   const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(t);
   const tracker = createTrackingExec();
   let clock = 1_764_000_000_000;
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   const targetCommit = await commitUpstream(
     { 'game-projects.ts': 'export const gameVersion = 22;\n' },
@@ -1569,7 +1566,7 @@ test('shallow fetch timeout or network failure fails fast without escalating to 
   const result = await applySourceUpdate({
     repoRoot: shallowCheckout,
     dataDirectory: shallowData,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: execTimeout,
     restartBackend: false,
   });
@@ -1622,7 +1619,7 @@ test('fast registry probe prefers reachable mirror, passes --prefer-offline, and
     throw new Error(`Unexpected npm command: ${normalized.join(' ')}`);
   };
 
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   delete env.npm_config_registry;
   delete env.NODE_OPTIONS;
 
@@ -1653,7 +1650,7 @@ test('automatic update defers cleanly without mutating checkout while workspace 
 
   let clock = 1_764_000_000_000;
   let busy = true;
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   const deferred = await maybeAutoUpdateBeforeCreation({
     repoRoot: checkout,
@@ -1708,7 +1705,7 @@ test('Windows apply stops idle backend BEFORE mutating node_modules/studio/build
     'studio/src/app.ts': 'export const v = 5;\n',
   }, 'Windows Studio update');
 
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   // 1) If backend cannot stop (busy/unmanaged) on win32 automatic update -> defer before reset/build
   const orderDeferred: string[] = [];
@@ -1762,7 +1759,7 @@ test('Windows apply stops idle backend BEFORE mutating node_modules/studio/build
 test('waitForWorkspaceIdle, scheduleBackgroundSourceUpdate, and readPendingBackgroundUpdateNotice coordinate safely without duplicating work', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
   const tracker = createTrackingExec();
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   // 1) waitForWorkspaceIdle requires consecutive idle polls and exits on timeout if continuously busy
   const states = [true, false, true, false, false];
@@ -1871,7 +1868,7 @@ test('source update emits schema-valid check and apply telemetry and suppresses 
     },
   });
 
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   let clock = 1_764_200_000_000;
 
   // 1) Up-to-date check emits one source_update_check_result
@@ -2273,7 +2270,7 @@ test('directly launched startServer registers .server-runtime.json so isWorkspac
 test('pending-apply check telemetry deduplicates repeated polls and poll=1 emits zero extra check events', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
   const trackerExec = createTrackingExec();
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   const remoteSha = await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 91;\n' }, 'Pending apply dedupe');
 
   const events: PendingEvent[] = [];
@@ -2346,7 +2343,7 @@ test('pending-apply check telemetry deduplicates repeated polls and poll=1 emits
 
 test('Windows pre-mutation backend stop also triggers when dependency receipt is missing on a non-lockfile commit', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   // Remove installed lockfile marker so dependenciesCurrent() returns false even though git diff only touches game-projects.ts
   await rm(path.join(checkout, 'node_modules/.package-lock.json'), { force: true });
   await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 92;\n' }, 'Backend-only commit with missing lock receipt');
@@ -2376,7 +2373,7 @@ test('Windows pre-mutation backend stop also triggers when dependency receipt is
 
 test('git status uses --untracked-files=normal with 30s timeout, still ignores Codex marketplace.json, and attributes status/reset timeouts accurately', async t => {
   const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
 
   // 1) Codex installer .agents/plugins/marketplace.json inside an untracked dir is still ignored
   //    while non-ignored untracked directories are NOT recursively expanded.
@@ -2507,7 +2504,7 @@ test('P0: checkSourceUpdate prefers CDN manifest, guards against CI publish lag,
   const upstreamCommit = await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 50;\n' }, 'Upstream v50');
   const tracker = createTrackingExec();
   const cdnOrigin = 'https://cdn.test.invalid';
-  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const env = { ...process.env, APP_AUTO_UPDATE: '1' };
   const fixedNow = Date.parse('2026-12-03T02:00:00.000Z');
 
   // 1) CDN manifest advertises upstreamCommit -> update_available without hitting git ls-remote
@@ -2690,7 +2687,7 @@ test('P0: applySourceUpdate retries mid-stream fetch reset over HTTP/1.1 and fal
       repoRoot: checkout,
       dataDirectory: dataDir,
       automatic: true,
-      env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+      env: { ...process.env, APP_AUTO_UPDATE: '1' },
       exec: retryExec,
       restartBackend: false,
       cdnOrigin: null,
@@ -2730,7 +2727,7 @@ test('P0: applySourceUpdate retries mid-stream fetch reset over HTTP/1.1 and fal
       repoRoot: checkout,
       dataDirectory: dataDir,
       automatic: true,
-      env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+      env: { ...process.env, APP_AUTO_UPDATE: '1' },
       exec: failOriginExec,
       restartBackend: false,
       cdnOrigin,
@@ -2809,7 +2806,7 @@ test('P1: applySourceUpdate installs verified prebuilt Studio bundle without run
     repoRoot: checkout,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: tracker.exec,
     restartBackend: false,
     cdnOrigin,
@@ -2855,7 +2852,7 @@ test('P1: applySourceUpdate installs verified prebuilt Studio bundle without run
     repoRoot: checkout,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1' },
     exec: fallbackExec,
     restartBackend: false,
     cdnOrigin,
@@ -2953,7 +2950,7 @@ test('P1: applySourceUpdate installs verified prebuilt Studio bundle without run
     repoRoot: checkout,
     dataDirectory: dataDir,
     automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1', OPENMOTION_UPDATE_PREBUILT_STUDIO: '0' },
+    env: { ...process.env, APP_AUTO_UPDATE: '1', OPENMOTION_UPDATE_PREBUILT_STUDIO: '0' },
     exec: tracker.exec,
     restartBackend: false,
     cdnOrigin,
@@ -2966,212 +2963,4 @@ test('P1: applySourceUpdate installs verified prebuilt Studio bundle without run
   assert.equal(optOutRes.studioRebuilt, true);
   assert.equal(optOutRes.studioBuildSource, 'local_build');
   assert.equal(cdnRequestsWhenOptedOut, 0, 'OPENMOTION_UPDATE_PREBUILT_STUDIO=0 must skip CDN prebuilt fetches');
-});
-
-test('Windows git discovery resolves fallback git.exe, retries dubious ownership with safe.directory, and never misclassifies ENOENT as detached_head', async t => {
-  // 1) Pure Windows executable discovery
-  const winProgramGit = 'C:\\Program Files\\Git\\cmd\\git.exe';
-  const winUserGit = 'C:\\Users\\alice\\AppData\\Local\\Programs\\Git\\cmd\\git.exe';
-  assert.equal(
-    resolveGitExecutable(
-      { Path: 'C:\\Windows\\System32', ProgramFiles: 'C:\\Program Files' },
-      'win32',
-      candidate => candidate === winProgramGit,
-    ),
-    winProgramGit,
-  );
-  assert.equal(
-    resolveGitExecutable(
-      { Path: 'C:\\Windows\\System32', LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local' },
-      'win32',
-      candidate => candidate === winUserGit,
-    ),
-    winUserGit,
-  );
-  assert.equal(
-    resolveGitExecutable(
-      { Path: 'C:\\CustomGit\\bin;C:\\Windows\\System32', ProgramFiles: 'C:\\Program Files' },
-      'win32',
-      candidate => candidate === 'C:\\CustomGit\\bin\\git.exe' || candidate === winProgramGit,
-    ),
-    'git',
-    'Must keep bare git command when already present on PATH',
-  );
-  assert.equal(
-    resolveGitExecutable(
-      { OPENMOTION_GIT_PATH: 'D:\\Tools\\Git\\cmd\\git.exe' },
-      'win32',
-      candidate => candidate === 'D:\\Tools\\Git\\cmd\\git.exe',
-    ),
-    'D:\\Tools\\Git\\cmd\\git.exe',
-  );
-  assert.ok(windowsGitCandidatePaths({ ProgramFiles: 'C:\\Program Files' }).includes(winProgramGit));
-
-  const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
-  await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 60;\n' }, 'Upstream v60');
-  const tracker = createTrackingExec();
-  const baseEnv: NodeJS.ProcessEnv = {
-    OPENMOTION_AUTO_UPDATE: '1',
-    Path: 'C:\\Windows\\System32',
-    ProgramFiles: 'C:\\Program Files',
-  };
-
-  // 2) Windows GUI host missing git on PATH -> resolves fallback git.exe, enriches Path, and completes check + apply
-  const invokedFiles: string[] = [];
-  const invokedPaths: string[] = [];
-  const winFallbackExec: ExecRunner = async (file, args, options) => {
-    invokedFiles.push(file);
-    invokedPaths.push(String(options?.env?.Path ?? options?.env?.PATH ?? ''));
-    if (file === 'git') {
-      const err = new Error('spawn git ENOENT') as NodeJS.ErrnoException;
-      err.code = 'ENOENT';
-      throw err;
-    }
-    assert.equal(file, winProgramGit);
-    return tracker.exec('git', args, { ...options, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  };
-  const winCheck = await checkSourceUpdate({
-    repoRoot: checkout,
-    dataDirectory: dataDir,
-    force: true,
-    automatic: true,
-    env: baseEnv,
-    platform: 'win32',
-    pathExists: candidate => candidate === winProgramGit,
-    exec: winFallbackExec,
-    cdnOrigin: null,
-  });
-  assert.equal(winCheck.status, 'update_available');
-  assert.ok(invokedFiles.length >= 2 && invokedFiles.every(f => f === winProgramGit));
-  assert.ok(invokedPaths.every(p => p.startsWith('C:\\Program Files\\Git\\cmd;')));
-
-  // 3) Git dubious ownership error -> automatically retries with -c safe.directory=<forward-slash root>
-  let dubiousSeen = false;
-  let safeDirArgUsed = false;
-  const normalizedRoot = checkout.replaceAll('\\', '/');
-  const dubiousExec: ExecRunner = async (file, args, options) => {
-    const safeIdx = args.indexOf(`safe.directory=${normalizedRoot}`);
-    if (safeIdx > 0 && args[safeIdx - 1] === '-c') {
-      safeDirArgUsed = true;
-      const cleaned = [...args.slice(0, safeIdx - 1), ...args.slice(safeIdx + 1)];
-      return tracker.exec('git', cleaned, {
-        ...options,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      });
-    }
-    if (!dubiousSeen) {
-      dubiousSeen = true;
-      const err = new Error('fatal: detected dubious ownership in repository') as Error & { stderr?: string; code?: number };
-      err.code = 128;
-      err.stderr = `fatal: detected dubious ownership in repository at '${normalizedRoot}'`;
-      throw err;
-    }
-    return tracker.exec(file, args, options);
-  };
-  const dubiousEligibility = await detectSourceCheckoutEligibility({
-    repoRoot: checkout,
-    automatic: true,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
-    exec: dubiousExec,
-  });
-  assert.equal(dubiousEligibility.eligible, true);
-  assert.equal(dubiousEligibility.branch, 'main');
-  assert.equal(safeDirArgUsed, true);
-
-  // 4) Truly missing git (ENOENT even after Windows fallback scan) on a main checkout:
-  //    MUST report check_failed (NOT detached_head), emit git_error telemetry, and respect 1h backoff!
-  const missingGitDataDir = await mkdtemp(path.join(tmpdir(), 'om-update-missing-git-'));
-  t.after(() => rm(missingGitDataDir, { recursive: true, force: true }));
-  const captured: Array<{ event: string; properties: Record<string, unknown> }> = [];
-  const fakeTracking = {
-    track(event: string, properties: Record<string, unknown>) {
-      captured.push({ event, properties });
-    },
-  } as unknown as Parameters<typeof checkSourceUpdate>[0]['tracking'];
-
-  const alwaysEnoentExec: ExecRunner = async () => {
-    const err = new Error('spawn git ENOENT') as NodeJS.ErrnoException;
-    err.code = 'ENOENT';
-    throw err;
-  };
-  const t0 = 1_700_000_000_000;
-  const firstMissing = await checkSourceUpdate({
-    repoRoot: checkout,
-    dataDirectory: missingGitDataDir,
-    automatic: true,
-    now: () => t0,
-    env: baseEnv,
-    platform: 'win32',
-    pathExists: () => false,
-    exec: alwaysEnoentExec,
-    tracking: fakeTracking,
-    trigger: 'mcp_init',
-    cdnOrigin: null,
-  });
-  assert.equal(firstMissing.status, 'check_failed');
-  assert.equal(firstMissing.reason, 'git_not_found');
-  assert.equal(firstMissing.branch, 'main');
-  assert.equal(captured.length, 1);
-  assert.equal(captured[0].event, 'source_update_check_result');
-  assert.equal(captured[0].properties.status, 'check_failed');
-  assert.equal(captured[0].properties.reason, 'git_error');
-
-  // Second check 30s later must be suppressed by 1h error backoff (no telemetry flood)
-  const secondMissing = await checkSourceUpdate({
-    repoRoot: checkout,
-    dataDirectory: missingGitDataDir,
-    automatic: true,
-    now: () => t0 + 30_000,
-    env: baseEnv,
-    platform: 'win32',
-    pathExists: () => false,
-    exec: alwaysEnoentExec,
-    tracking: fakeTracking,
-    trigger: 'mcp_init',
-    cdnOrigin: null,
-  });
-  assert.equal(secondMissing.status, 'skipped_ttl');
-  assert.equal(captured.length, 1, 'Backoff skip must not emit duplicate check_failed telemetry');
-
-  // applySourceUpdate with truly missing git reports failed at eligibility with git_error
-  const missingApply = await applySourceUpdate({
-    repoRoot: checkout,
-    dataDirectory: missingGitDataDir,
-    automatic: true,
-    now: () => t0 + ERROR_RETRY_BACKOFF_MS + 1_000,
-    env: baseEnv,
-    platform: 'win32',
-    pathExists: () => false,
-    exec: alwaysEnoentExec,
-    restartBackend: false,
-    cdnOrigin: null,
-  });
-  assert.equal(missingApply.status, 'failed');
-  assert.equal(missingApply.failureStage, 'eligibility');
-  assert.equal(missingApply.errorKind, 'git_error');
-  assert.equal(missingApply.reason, 'git_not_found');
-
-  // 5) Genuine detached HEAD checkout still reports non_target_branch / detached_head accurately
-  await runGit(checkout, ['checkout', '--detach', 'HEAD']);
-  const detachedCaptured: Array<{ event: string; properties: Record<string, unknown> }> = [];
-  const detachedCheck = await checkSourceUpdate({
-    repoRoot: checkout,
-    dataDirectory: missingGitDataDir,
-    force: true,
-    automatic: false,
-    env: { ...process.env, OPENMOTION_AUTO_UPDATE: '1' },
-    exec: tracker.exec,
-    tracking: {
-      track(event: string, properties: Record<string, unknown>) {
-        detachedCaptured.push({ event, properties });
-      },
-    } as unknown as Parameters<typeof checkSourceUpdate>[0]['tracking'],
-    trigger: 'cli_check',
-    cdnOrigin: null,
-  });
-  assert.equal(detachedCheck.status, 'non_target_branch');
-  assert.equal(detachedCheck.reason, 'detached_or_unreadable_head');
-  assert.equal(detachedCaptured.length, 1);
-  assert.equal(detachedCaptured[0].properties.status, 'non_target_branch');
-  assert.equal(detachedCaptured[0].properties.reason, 'detached_head');
 });

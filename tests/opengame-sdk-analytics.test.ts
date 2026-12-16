@@ -675,39 +675,6 @@ test('Tracert Collector v1 places scope_id at top-level CollectRequest (sibling 
     const body = JSON.stringify({ schema_version: 1, spmA: 5, scope_id: bigScopeId, batch: chunk });
     assert.equal(utf8ByteLength(body) <= TRACERT_MAX_BATCH_BYTES, true);
   }
-
-  // Verify ES5 web-fallback script also sends top-level scope_id and strips properties.scope_id
-  const scriptHtml = buildWebFallbackSdkScript({
-    gameId: 'es5-ugc-game-99',
-    publicationId: 'pub-slug-99',
-    publishVersion: 'v2',
-    analytics: { endpoint: '/t/events', spmA: 5, environment: 'test' },
-  });
-  const dom = new JSDOM(`<!doctype html><html><head>${scriptHtml}</head><body></body></html>`, {
-    runScripts: 'dangerously',
-    url: 'https://play.open-design.app/share/game/pub-slug-99/index.html',
-  });
-  try {
-    const es5Posted: Array<Record<string, unknown>> = [];
-    const win = dom.window as unknown as Record<string, any>;
-    win.fetch = async (_url: string, init: RequestInit) => {
-      es5Posted.push(JSON.parse(String(init.body)));
-      return { ok: true, status: 204 };
-    };
-    win.OpenDesignGameSDK.analytics.track('boss_win', { hp: 10, scope_id: 'bad-prop' });
-    await win.OpenDesignGameSDK.analytics.flush();
-    assert.equal(es5Posted.length >= 1, true);
-    assert.equal(es5Posted[0].spmA, 5);
-    assert.equal(es5Posted[0].scope_id, 'es5-ugc-game-99');
-    const es5Events = es5Posted[0].batch as Array<Record<string, any>>;
-    for (const ev of es5Events) {
-      assert.equal('scope_id' in ev, false);
-      assert.equal('scope_id' in ev.context, false);
-      assert.equal('scope_id' in ev.properties, false);
-    }
-  } finally {
-    dom.window.close();
-  }
 });
 
 test('analytics.trackFunnel emits validated genre-agnostic funnel_step across TS module, ES5 Tracert, Playgama, and Preview mock', async () => {

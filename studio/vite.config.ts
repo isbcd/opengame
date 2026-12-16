@@ -3,16 +3,36 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
+import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import {
+  createSentryVitePlugins,
+  resolveStudioSourcemapOption,
+} from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
+import { studioPreviewAssets } from '../scripts/studio-preview-assets';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+const previewAssets = [...studioPreviewAssets(local('..'))];
+const skillPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => !name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
+const modelHubPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
+const bundledCommunityItemIds = (
+  JSON.parse(readFileSync(local('../shared/game-community-feed.json'), 'utf8')) as CommunityFeedItem[]
+)
+  .filter(isDisplayableCommunityItem)
+  .map(item => item.id);
 
 function openmotionBootLoadingPlugin() {
-  return {
+  let bootCss = '';
+  return [{
     name: 'openmotion-boot-loading',
     apply: 'build' as const,
     transformIndexHtml: {
@@ -29,11 +49,175 @@ function openmotionBootLoadingPlugin() {
           loader: { '.svg': 'dataurl' },
         });
         const code = result.outputFiles[0]?.text ?? '';
+        const [tokensCss, loadingCss] = await Promise.all([
+          readFile(local('../packages/design-system/tokens.css'), 'utf8'),
+          readFile(local('../packages/design-system/loading.css'), 'utf8'),
+        ]);
+        const styles = await esbuild({
+          stdin: {
+            // The pixel-scan script already embeds its wordmark. Keep the CSS
+            // fallback on the package-owned asset path instead of duplicating it.
+            contents: tokensCss + '\n' + loadingCss.replaceAll("url('./brand/", "url('/design-system/brand/"),
+            loader: 'css',
+          },
+          minify: true,
+          write: false,
+        });
+        bootCss = styles.outputFiles[0]?.text ?? '';
+        // Inject after Vite's HTML transform so the browser can paint the
+        // shared startup shell without waiting for any external stylesheet.
         return html
-          // `studio/src/styles/studio.css` already bundles `tokens.css` via `theme.css`;
-          // strip the dev-boot `<link>` in production builds so tokens are emitted once.
-          .replace(/\s*<link rel="stylesheet" href="\/design-system\/tokens\.css" \/>/g, '')
-          .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
+          .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
+          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+      },
+    },
+  }, {
+    name: 'openmotion-inline-boot-css',
+    apply: 'build' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string) {
+        return html.replace('<!-- openmotion:boot-css -->', () => `<style>${bootCss}</style>`);
+      },
+    },
+  }];
+}
+
+function openmotionPreloadMainPlugin() {
+  type BundleEntry = {
+    type: string;
+    fileName: string;
+    name?: string;
+    facadeModuleId?: string | null;
+    isEntry?: boolean;
+    imports?: string[];
+    viteMetadata?: { importedCss?: Set<string> };
+  };
+  return {
+    name: 'openmotion-preload-main',
+    apply: 'build' as const,
+    generateBundle(
+      this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void },
+      _options: unknown,
+      bundle: Record<string, BundleEntry>,
+    ) {
+      const entries = Object.values(bundle);
+      const findChunk = (chunkName: string, suffix: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith(suffix) || entry.name === chunkName),
+        );
+      const findAsset = (prefix: string, ext: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'asset'
+            && entry.fileName.startsWith(`editor-assets/${prefix}-`)
+            && entry.fileName.endsWith(ext),
+        )?.fileName;
+
+      const mainChunk = findChunk('main', '/studio/src/main.tsx');
+      const mainPreloadedJs = new Set<string>([
+        ...(mainChunk ? [mainChunk.fileName, ...(mainChunk.imports ?? [])] : []),
+      ]);
+      const mainPreloadedCss = new Set<string>([
+        ...(mainChunk?.viteMetadata?.importedCss ?? []),
+        ...((mainChunk?.imports ?? []).flatMap(file => [...(bundle[file]?.viteMetadata?.importedCss ?? [])])),
+      ]);
+
+      const buildRouteSpec = (
+        chunkSpecs: Array<[string, string]>,
+        imageAssets: Array<string | undefined>,
+      ) => {
+        const modules = new Set<string>();
+        const styles = new Set<string>();
+        for (const [chunkName, suffix] of chunkSpecs) {
+          const chunk = findChunk(chunkName, suffix);
+          if (!chunk) continue;
+          if (!mainPreloadedJs.has(chunk.fileName)) modules.add(`/${chunk.fileName}`);
+          for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+            if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
+          }
+        }
+        const images = imageAssets.filter((file): file is string => Boolean(file)).map(file => `/${file}`);
+        return {
+          images: [...new Set(images)].sort(),
+          modules: [...modules].sort(),
+          styles: [...styles].sort(),
+        };
+      };
+
+      const manifest = {
+        explore: buildRouteSpec(
+          [
+            ['ExploreStudios', '/studio/src/motion/ExploreStudios.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+            ['HomeLanding', '/studio/src/motion/HomeLanding.tsx'],
+          ],
+          [findAsset('yearend-arcade-pov-violet', '.webp')],
+        ),
+        design: buildRouteSpec(
+          [
+            ['DesignScenePage', '/studio/src/design/scenes/DesignScenePage.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [findAsset('studio-glass-sculpture', '.avif')],
+        ),
+        game: buildRouteSpec(
+          [
+            ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [],
+        ),
+      };
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'route-preloads.json',
+        source: `${JSON.stringify(manifest, null, 2)}\n`,
+      });
+    },
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string, ctx: { bundle?: Record<string, BundleEntry> }) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        const entries = Object.values(bundle);
+        const mainChunk = entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith('/studio/src/main.tsx') || entry.name === 'main'),
+        );
+        if (!mainChunk) return html;
+
+        const jsPreloads = new Set<string>([mainChunk.fileName]);
+        const cssPreloads = new Set<string>(mainChunk.viteMetadata?.importedCss ?? []);
+        for (const importedFile of mainChunk.imports ?? []) {
+          const importedChunk = bundle[importedFile];
+          if (importedChunk?.isEntry) continue;
+          jsPreloads.add(importedFile);
+          for (const cssFile of importedChunk?.viteMetadata?.importedCss ?? []) {
+            cssPreloads.add(cssFile);
+          }
+        }
+
+        const tags: string[] = [];
+        for (const file of [...jsPreloads].sort()) {
+          const href = `/${file}`;
+          if (!html.includes(`href="${href}"`) && !html.includes(`src="${href}"`)) {
+            tags.push(`    <link rel="modulepreload" crossorigin href="${href}" />`);
+          }
+        }
+        for (const css of [...cssPreloads].sort()) {
+          const href = `/${css}`;
+          if (!html.includes(`href="${href}"`)) {
+            tags.push(`    <link rel="preload" as="style" href="${href}" />`);
+          }
+        }
+        if (tags.length === 0) return html;
+        return html.replace('</head>', () => `${tags.join('\n')}\n  </head>`);
       },
     },
   };
@@ -79,7 +263,7 @@ function openmotionTrimBundledGameI18nPlugin() {
 export default defineConfig({
   base: '/',
   root: local('./'),
-  plugins: [openmotionBootLoadingPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
+  plugins: [openmotionBootLoadingPlugin(), openmotionPreloadMainPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
     name: 'openmotion-design-system',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
@@ -98,14 +282,18 @@ export default defineConfig({
         } catch (error) { next(error); }
       });
     },
-  }],
+  }, ...createSentryVitePlugins(process.env)],
   define: {
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
+    __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
+    __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
+    __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(bundledCommunityItemIds),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },
   resolve: { alias: [
-    { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
+    { find: /^@openmotion\/observability\/(.+)$/, replacement: local('../packages/observability/$1.ts') },
+    { find: '@openmotion/observability', replacement: local('../packages/observability/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },
     { find: /^\/design-system\//, replacement: local('../packages/design-system/') },
   ] },
@@ -113,9 +301,14 @@ export default defineConfig({
     outDir: 'build',
     assetsDir: 'editor-assets',
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: resolveStudioSourcemapOption(process.env),
     chunkSizeWarningLimit: 4500,
     rollupOptions: {
+      treeshake: {
+        // HyperFrames 0.9.7 emits unused imports of these CJS parser entry points.
+        // Their APIs stay available to consumers that actually invoke the parsers.
+        moduleSideEffects: id => !/\/node_modules\/(?:@babel\/parser\/lib\/index|recast\/main)\.js(?:\?|$)/.test(id),
+      },
       output: {
         manualChunks(id) {
           if (
@@ -155,6 +348,9 @@ export default defineConfig({
             || id.includes('/node_modules/acorn/')
           ) {
             return 'vendor-ast';
+          }
+          if (id.includes('/node_modules/@hyperframes/player/')) {
+            return 'vendor-hyperframes-player';
           }
           if (id.includes('/node_modules/@hyperframes/')) {
             const isPureParserHelper =

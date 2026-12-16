@@ -29,17 +29,21 @@ export interface MonetizationGateRequest {
   hookId?: EntitlementHookId;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
   reason?: MonetizationGateReason;
+  /** Uses media-job recovery actions for balance and plan quota errors. */
+  mediaFailure?: boolean;
   activeCount?: number;
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
+  /** Minimum plan tier required when `kind === 'plan'` or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
+  requiredPlan?: 'plus' | 'pro';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }
 
 export type MonetizationGateContext = Pick<
   MonetizationGateRequest,
-  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'onRecovered'
+  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'activeCount' | 'limitCount' | 'onRecovered'
 > & {
   /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
   provider?: string | null;
@@ -141,6 +145,8 @@ export function detectMonetizationGateFromError(
     ...(context.modality !== undefined ? { modality: context.modality } : {}),
     ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
     ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),
+    ...(context.activeCount !== undefined ? { activeCount: context.activeCount } : {}),
+    ...(context.limitCount !== undefined ? { limitCount: context.limitCount } : {}),
     ...(context.onRecovered !== undefined ? { onRecovered: context.onRecovered } : {}),
   };
 }

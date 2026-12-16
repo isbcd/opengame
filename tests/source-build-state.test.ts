@@ -31,21 +31,22 @@ test('an existing index alone is not proof of a current source build', async t =
   assert.equal(await sourceBuildCurrent(root), false);
 });
 
-test('Studio rebuilds for component library source edits and reuses the build after packing the library', async t => {
+test('Studio rebuilds for design system source edits and dependency lock updates', async t => {
   const root = await fixture(t);
-  const library = path.join(root, 'packages/open-design-ui');
-  const button = path.join(library, 'button.tsx');
-  await mkdir(library, { recursive: true });
-  await writeFile(button, 'original button');
+  const designSystem = path.join(root, 'packages/design-system');
+  const tokens = path.join(designSystem, 'tokens.css');
+  await mkdir(designSystem, { recursive: true });
+  await writeFile(tokens, ':root { --motion-fg: #111; }');
   await recordSourceBuild(root);
   assert.equal(await sourceBuildCurrent(root), true);
 
-  await writeFile(button, 'updated button');
+  await writeFile(tokens, ':root { --motion-fg: #222; }');
   assert.equal(await sourceBuildCurrent(root), false);
   await recordSourceBuild(root);
-  await mkdir(path.join(library, 'dist'));
-  await writeFile(path.join(library, 'dist/button.js'), 'packed button');
   assert.equal(await sourceBuildCurrent(root), true);
+
+  await writeFile(path.join(root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"node_modules/open-design-ui":{"version":"0.0.2"}}}');
+  assert.equal(await sourceBuildCurrent(root), false);
 });
 
 test('source-only rebuilds reuse dependencies; changed locks or missing installs do not', async t => {
@@ -121,4 +122,15 @@ test('DSH can reuse an existing npm tree only when required locked identities an
   await writeFile(path.join(root, 'node_modules/.package-lock.json'), JSON.stringify({ packages: { 'node_modules/fixture': entry } }));
   await rm(path.join(root, 'node_modules/fixture'), { recursive: true });
   assert.equal(await dependenciesCurrent(root, { inspectInstalledLock: true }), false);
+});
+
+test('changing only shared clip editing invalidates the Studio build', async t => {
+  const root = await fixture(t);
+  const core = path.join(root, 'packages/edit-core');
+  await mkdir(core, { recursive: true });
+  await writeFile(path.join(core, 'index.ts'), 'original rule');
+  await recordSourceBuild(root);
+  assert.equal(await sourceBuildCurrent(root), true);
+  await writeFile(path.join(core, 'index.ts'), 'updated rule');
+  assert.equal(await sourceBuildCurrent(root), false);
 });

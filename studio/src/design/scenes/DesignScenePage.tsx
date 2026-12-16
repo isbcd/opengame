@@ -14,8 +14,12 @@ import { useI18n } from '../../i18n/I18n';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { GallerySearchField } from '../../motion/GalleryFilters';
 import { reportCreativeClick } from '../../motion/exploreTracking';
+import { newTrackingId } from '../../motion/reporting';
+import { trackV2ElementClicked, trackV2SearchFinished } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import designArtwork from '../../motion/scene-art/studio-glass-sculpture.avif';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { isDeferredP2Error } from '../../motion/p2Deferred';
 import { BrandKitPicker, type SelectedBrandKit } from '../BrandKitPicker';
 import { designClient, peekCachedDesignSkills, peekCachedDesignTemplates } from '../designClient';
 import { DesignProjectList } from '../DesignProjectList';
@@ -33,6 +37,17 @@ const mentionTitlesZh = {
   skills: new Map(Object.entries(designMentionTitlesZh.skills)),
 };
 const mentionKindLabels = { template: 'Template', skill: 'Skill', prompt: 'Prompt' } as const;
+/** Matches the initial template catalog count (`limit: 24`) per scene so the Design brief below does not shift on cold loads. */
+const DESIGN_LOADING_PLACEHOLDER_COUNTS: Partial<Record<DesignTabId, number>> = {
+  prototype: 24,
+  deck: 24,
+  document: 12,
+  webgl: 11,
+  'mobile-app': 9,
+  'live-artifact': 4,
+  poster: 2,
+  'web-clone': 1,
+};
 
 export function DesignScenePage({
   scene,
@@ -71,6 +86,7 @@ export function DesignScenePage({
   const [templatesLoading, setTemplatesLoading] = useState(() => Boolean(scenario && !initialTemplates));
   const [templatesFailed, setTemplatesFailed] = useState(false);
   const [templateRetry, setTemplateRetry] = useState(0);
+  const [deferred, setDeferred] = useState(false);
   const [creating, setCreating] = useState(false);
   const [remixingId, setRemixingId] = useState<string | null>(null);
   const [manualPrompt, setManualPrompt] = useState<string | null>(null);
@@ -145,12 +161,31 @@ export function DesignScenePage({
       setTemplatesLoading(true);
     }
     setTemplatesFailed(false);
+    const startedAt = Date.now();
     designClient.listTemplates({ scenario: scenario.id, q: trimmedQuery, limit: 24 })
-      .then(res => { if (!cancelled) setTemplates(Array.isArray(res?.items) ? res.items : []); })
-      .catch(() => {
+      .then(res => {
+        if (cancelled) return;
+        const nextItems = Array.isArray(res?.items) ? res.items : [];
+        setTemplates(nextItems);
+        if (trimmedQuery) {
+          trackV2SearchFinished(
+            {
+              search_id: newTrackingId(),
+              search_scope: 'template',
+              query_text: trimmedQuery,
+              result_count: nextItems.length,
+              filter_category: 'design',
+              duration_ms: Math.max(0, Date.now() - startedAt),
+            },
+            { studio: 'design', workType: 'design' },
+          );
+        }
+      })
+      .catch(err => {
         if (cancelled || cached) return;
         setTemplates([]);
-        setTemplatesFailed(true);
+        if (isDeferredP2Error(err)) setDeferred(true);
+        else setTemplatesFailed(true);
       })
       .finally(() => { if (!cancelled) setTemplatesLoading(false); });
     return () => { cancelled = true; };
@@ -272,6 +307,16 @@ export function DesignScenePage({
   };
 
   const toggleSkill = (sk: DesignSkillSummary) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(sk.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setSelectedSkills(prev => {
       const exists = prev.some(x => x.id === sk.id);
       if (exists) return prev.filter(x => x.id !== sk.id);
@@ -304,7 +349,18 @@ export function DesignScenePage({
 
   const handleCopyBrief = () => {
     if (!scenario) return;
-    const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'copy_brief',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
+    const fallbackExample = scenario.examples[placeholderIndex];
+    const text = brief.trim() || (fallbackExample ? t(fallbackExample) : t(scenario.hint));
     const prompt = designBriefPrompt({
       scenario: scenario.id,
       brief: text,
@@ -319,6 +375,16 @@ export function DesignScenePage({
 
   const handleCreateBlank = async () => {
     if (!scenario) return;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'create',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setCreating(true);
     try {
       const { project } = await designClient.createProject({
@@ -328,7 +394,12 @@ export function DesignScenePage({
       });
       onOpenProject(project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      }
     } finally {
       setCreating(false);
     }
@@ -344,7 +415,12 @@ export function DesignScenePage({
       });
       onOpenProject(project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not remix template'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not remix template'), 'error', 'feedback');
+      }
     } finally {
       setRemixingId(null);
     }
@@ -400,7 +476,7 @@ export function DesignScenePage({
         <main className="om-explore om-design-template-page" aria-labelledby="design-studio-title">
           <div className="om-discovery-page">
             <header className="om-discovery-hero om-studio-landing-hero">
-              <img src={designArtwork} alt="" />
+              <img src={designArtwork} alt="" loading="eager" fetchPriority="high" decoding="async" />
               <div className="om-discovery-hero-copy">
                 <h1 id="design-studio-title">{t('Design Studio')}</h1>
                 <p>{t('Start with a template to create editable web prototypes, presentations, and documents.')}</p>
@@ -443,8 +519,27 @@ export function DesignScenePage({
               </nav>
 
               {templatesLoading ? (
-                <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
-                  {[0, 1, 2, 3].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
+                <div className="om-studio-template-grid om-design-template-grid-loading" role="status" aria-label={t('Loading templates…')}>
+                  {Array.from({ length: DESIGN_LOADING_PLACEHOLDER_COUNTS[scene] ?? 12 }, (_, item) => (
+                    <div key={item} className="om-design-card om-design-gallery-card om-design-template-placeholder" aria-hidden="true">
+                      <Skeleton className="om-design-card-thumb" />
+                      <div className="om-design-card-body om-design-gallery-body">
+                        <div className="om-design-gallery-copy">
+                          <Skeleton className="om-design-template-placeholder-title" />
+                          <Skeleton className="om-design-template-placeholder-desc" />
+                        </div>
+                        <Skeleton className="om-design-template-placeholder-action" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : deferred ? (
+                <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 24, alignItems: 'center', textAlign: 'center', gap: 8 }}>
+                  <RemixIcon name="time-line" size={22} />
+                  <strong>{t('Design Studio is coming in Phase 2')}</strong>
+                  <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
+                    {t('Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.')}
+                  </p>
                 </div>
               ) : templatesFailed ? (
                 <div className="om-discovery-empty">
@@ -455,7 +550,7 @@ export function DesignScenePage({
                 <div className="om-design-muted">{t('No matching templates.')}</div>
               ) : (
                 <div className="om-studio-template-grid">
-                  {templates.map(tpl => (
+                  {templates.map((tpl, idx) => (
                     <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
                       if (event.target instanceof Element && event.target.closest('button')) return;
                       event.currentTarget.querySelector<HTMLButtonElement>('.om-design-card-open')?.click();
@@ -473,7 +568,22 @@ export function DesignScenePage({
                           </Button>
                           <p className="om-design-card-desc">{tpl.description}</p>
                         </div>
-                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => void handleUseTemplateWithAgent(tpl).then(setManualPrompt)}>
+                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
+                          const templateId = sanitizeV2EntityId(tpl.id);
+                          trackV2ElementClicked(
+                            {
+                              page: 'studio',
+                              scene: 'design',
+                              area: 'design_studio',
+                              element: 'use_in_chat',
+                              ...(templateId ? { template_id: templateId } : {}),
+                              option_value: sanitizeSnakeEnum(tpl.scenario),
+                              position: idx + 1,
+                            },
+                            { studio: 'design', workType: 'design' },
+                          );
+                          void handleUseTemplateWithAgent(tpl).then(setManualPrompt);
+                        }}>
                           {t('Recreate this template')}
                           <RemixIcon name="file-copy-line" size={14} />
                         </Button>
@@ -492,20 +602,23 @@ export function DesignScenePage({
                 </Button>
               </div>
               <div className="om-design-example-chips">
-                {scenario.examples.map(example => (
-                  <Button
-                    key={example}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="om-design-example-chip"
-                    title={example}
-                    icon={<RemixIcon name="sparkling-line" size={13} />}
-                    onClick={() => appendExample(example)}
-                  >
-                    <span className="om-design-example-chip-label">{example}</span>
-                  </Button>
-                ))}
+                {scenario.examples.map(example => {
+                  const localizedExample = t(example);
+                  return (
+                    <Button
+                      key={example}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="om-design-example-chip"
+                      title={localizedExample}
+                      icon={<RemixIcon name="sparkling-line" size={13} />}
+                      onClick={() => appendExample(localizedExample)}
+                    >
+                      <span className="om-design-example-chip-label">{localizedExample}</span>
+                    </Button>
+                  );
+                })}
               </div>
               <div className="om-design-bottom-dock-wrap">
                 <div className="om-design-composer om-design-bottom-composer" style={{ position: 'relative', overflow: 'visible' }}>
@@ -553,7 +666,7 @@ export function DesignScenePage({
                     ref={textareaRef}
                     className="om-design-composer-input om-design-bottom-input"
                     aria-label={t('Design brief')}
-                    placeholder={`${scenario.examples[placeholderIndex] ?? t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
+                    placeholder={`${scenario.examples[placeholderIndex] ? t(scenario.examples[placeholderIndex]) : t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
                     value={brief}
                     onChange={e => {
                       setBrief(e.target.value);

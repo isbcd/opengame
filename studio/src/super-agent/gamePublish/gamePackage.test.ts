@@ -656,6 +656,31 @@ describe('gamePackage', () => {
     expect(view.getUint32(14, true)).toBe(0x3610a686);
   });
 
+  it('pins the directory, entry and nested resources to the selected revision', async () => {
+    const seen: URL[] = [];
+    const fetcher: typeof fetch = async input => {
+      const url = new URL(String(input), location.origin);
+      seen.push(url);
+      if (url.pathname.endsWith('/files')) return Response.json({ files: [{ path: 'index.html', bytes: 35 }, { path: 'assets/icon.svg', bytes: 6 }] });
+      if (url.pathname.endsWith('/index.html')) return new Response('<img src="assets/icon.svg?color=red">');
+      return new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml' } });
+    };
+    const revision = 'release/1 + draft';
+    expect((await loadGameDirectory('g1', fetcher, revision)).files.has('assets/icon.svg')).toBe(true);
+    expect((await loadGameHtml('g1', revision, fetcher)).inlined).toBe(1);
+    expect(seen.map(url => url.pathname)).toEqual(['/motion-api/games/g1/files', '/motion-api/games/g1/play/index.html',
+      '/motion-api/games/g1/play/assets/icon.svg', '/motion-api/games/g1/play/index.html', '/motion-api/games/g1/play/assets/icon.svg']);
+    expect(seen.every(url => url.searchParams.get('revision') === revision)).toBe(true);
+    expect(seen.at(-1)?.searchParams.get('color')).toBe('red');
+  });
+
+  it.each([403, 404])('identifies a file loading failure with status %s', async status => {
+    const fetcher = async () => new Response(null, { status });
+    const message = status === 403 ? /access denied/i : /not found/i;
+    await expect(loadGameDirectory('g1', '1', fetcher)).rejects.toThrow(message);
+    await expect(loadGameHtml('g1', '1', fetcher)).rejects.toThrow(message);
+  });
+
   it('routes the store button to each network CTA', () => {
     for (const network of PLAYABLE_NETWORKS) {
       const { html, rewrites, injectedButton } = rewritePlayableHtml({ html: GAME, network, ios: 'https://apps.apple.com/app/id1', buttonText: 'Download' });
@@ -1579,5 +1604,44 @@ describe('gamePackage', () => {
       tone: 'warn',
       value: 'No adUnitId set yet: ad calls stay disabled until configured',
     });
+  });
+
+  it('pins /play reads to the revision returned by /files when caller passes no explicit revision (OPEND-6670)', async () => {
+    const requestedUrls: string[] = [];
+    const disk: Record<string, string> = {
+      'index.html': '<!DOCTYPE html><html><head></head><body><script src="./app.js"></script></body></html>',
+      'app.js': 'console.log("pinned");',
+      'openpaas-minigame/main.js': 'require("./openpaas-ads-bridge.js"); sud.createCanvas();',
+      'openpaas-minigame/port-report.json': JSON.stringify({ smokeTest: 'passed' }),
+    };
+    const fetchMock: typeof fetch = async input => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/files')) {
+        return new Response(JSON.stringify({
+          revision: 'rev-pinned-99',
+          files: Object.keys(disk).map(path => ({ path, bytes: disk[path].length })),
+        }));
+      }
+      if (url.includes('/export')) return new Response('', { status: 404 });
+      if (url.includes('/play/')) {
+        const [relPart, query] = url.split('/play/')[1]!.split('?');
+        expect(new URLSearchParams(query).get('revision')).toBe('rev-pinned-99');
+        const rel = decodeURIComponent(relPart);
+        return rel in disk ? new Response(disk[rel]) : new Response('', { status: 404 });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const dir = await loadGameDirectory('g-pin', fetchMock);
+    expect(dir).not.toBeNull();
+    expect(dir!.files.has('index.html')).toBe(true);
+    expect(dir!.files.has('app.js')).toBe(true);
+
+    const openpaasPkg = await buildPlatformPackage('g-pin', 'openpaas', 'pinned-game', fetchMock);
+    expect(openpaasPkg.fileName).toContain('openpaas');
+    const playCalls = requestedUrls.filter(url => url.includes('/play/'));
+    expect(playCalls.length).toBeGreaterThanOrEqual(4);
+    expect(playCalls.every(url => url.includes('revision=rev-pinned-99'))).toBe(true);
   });
 });

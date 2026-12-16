@@ -2,7 +2,7 @@ import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
 import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
 import nanoBanana3HeroPoster from './model-hubs/nano-banana-3/hero.webp?no-inline';
 import happywanHeroPoster from './model-hubs/happywan/hero.jpg?no-inline';
-import castleValleyPoster from './game/community/omw-castle-valley.jpg';
+import castleValleyPoster from './game/community/omw-castle-valley.webp';
 import { gemini4Spotlight } from './gemini4Spotlight';
 import type { ModelHubRouteId } from './modelHubRoutes';
 
@@ -34,8 +34,8 @@ export const modelHubCards: readonly ModelHubCardMeta[] = [
   {
     id: 'happywan',
     kind: 'showcase',
-    title: 'Happywan',
-    latestModel: 'Happywan',
+    title: 'HappyWan',
+    latestModel: 'HappyWan',
     vendor: 'Alibaba',
     poster: happywanHeroPoster,
   },

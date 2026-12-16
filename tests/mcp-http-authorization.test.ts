@@ -53,15 +53,15 @@ test('MCP authorization accepts direct loopback and requires Bearer for remote a
     assert.deepEqual(await list({ Host: 'localhost' }), { status: 401, canManageTokens: false });
     peer = '127.0.0.1';
     for (const configuration of [
-      { MOTION_DEPLOYMENT_MODE: 'cloud' },
-      { MOTION_DEPLOYMENT_MODE: 'hybrid' },
-      { MOTION_BIND_HOST: '0.0.0.0' },
-      { MOTION_PUBLIC_ORIGIN: 'https://gateway.example.test' },
+      { APP_DEPLOYMENT_MODE: 'cloud' },
+      { APP_DEPLOYMENT_MODE: 'hybrid' },
+      { APP_BIND_HOST: '0.0.0.0' },
+      { APP_PUBLIC_ORIGIN: 'https://gateway.example.test' },
     ]) {
       env = configuration;
       assert.deepEqual(await list(), { status: 401, canManageTokens: false });
     }
-    env = { MOTION_MCP_REQUIRE_AUTH: '1' };
+    env = { APP_MCP_REQUIRE_AUTH: '1' };
     assert.deepEqual(await list(), { status: 401, canManageTokens: false });
     const { token } = await gateway.tokenStore.create('Proxy fixture', 'read', 'http://localhost/mcp');
     assert.deepEqual(await list({ Authorization: `Bearer ${token}`, Forwarded: 'for=192.0.2.10' }),
@@ -97,8 +97,8 @@ test('MCP token issuance rejects invalid scopes and verifies previously issued v
 }, false));
 
 test('MCP token management in auth-required mode accepts only the editor credential', () => fixture(async store => {
-  const previous = process.env.MOTION_MCP_REQUIRE_AUTH;
-  process.env.MOTION_MCP_REQUIRE_AUTH = '1';
+  const previous = process.env.APP_MCP_REQUIRE_AUTH;
+  process.env.APP_MCP_REQUIRE_AUTH = '1';
   const editorToken = 'local-editor-fixture';
   const gateway = mcpHttpFor(store);
   const server = createServer((req, res) => { void handler(req, res, store, { editorToken }); });
@@ -113,8 +113,8 @@ test('MCP token management in auth-required mode accepts only the editor credent
     assert.equal(response.status, 200);
     assert.equal((await response.json()).tokens[0].scope, 'admin');
   } finally {
-    if (previous === undefined) delete process.env.MOTION_MCP_REQUIRE_AUTH;
-    else process.env.MOTION_MCP_REQUIRE_AUTH = previous;
+    if (previous === undefined) delete process.env.APP_MCP_REQUIRE_AUTH;
+    else process.env.APP_MCP_REQUIRE_AUTH = previous;
     await gateway.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -124,15 +124,15 @@ test('MCP management credential file bootstraps tokens without granting tool acc
   const tokenFile = path.join(store.directory, 'management-token');
   const secret = randomBytes(32).toString('hex');
   await writeFile(tokenFile, secret + '\n', { mode: 0o600 });
-  const previousFile = process.env.MOTION_MCP_MANAGEMENT_TOKEN_FILE;
-  const previousAuth = process.env.MOTION_MCP_REQUIRE_AUTH;
-  process.env.MOTION_MCP_MANAGEMENT_TOKEN_FILE = tokenFile;
-  process.env.MOTION_MCP_REQUIRE_AUTH = '1';
+  const previousFile = process.env.APP_MCP_MANAGEMENT_TOKEN_FILE;
+  const previousAuth = process.env.APP_MCP_REQUIRE_AUTH;
+  process.env.APP_MCP_MANAGEMENT_TOKEN_FILE = tokenFile;
+  process.env.APP_MCP_REQUIRE_AUTH = '1';
   t.after(() => {
-    if (previousFile === undefined) delete process.env.MOTION_MCP_MANAGEMENT_TOKEN_FILE;
-    else process.env.MOTION_MCP_MANAGEMENT_TOKEN_FILE = previousFile;
-    if (previousAuth === undefined) delete process.env.MOTION_MCP_REQUIRE_AUTH;
-    else process.env.MOTION_MCP_REQUIRE_AUTH = previousAuth;
+    if (previousFile === undefined) delete process.env.APP_MCP_MANAGEMENT_TOKEN_FILE;
+    else process.env.APP_MCP_MANAGEMENT_TOKEN_FILE = previousFile;
+    if (previousAuth === undefined) delete process.env.APP_MCP_REQUIRE_AUTH;
+    else process.env.APP_MCP_REQUIRE_AUTH = previousAuth;
   });
   const running = await startServer(store, 0, { editor: false });
   const origin = `http://127.0.0.1:${(running.server.address() as { port: number }).port}`;

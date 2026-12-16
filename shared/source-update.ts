@@ -1,6 +1,6 @@
 import { workbuddyConfigDirectory } from '../scripts/workbuddy-config.mjs';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +26,7 @@ import type {
 } from '../tracking/events.ts';
 import { normalizeAppCommit, resolveFullAppCommit } from './build-info.ts';
 import { withProcessLock } from './process-lock.ts';
+import { RuntimeEnv, runtimeEnv } from './runtime-env.ts';
 import {
   DEFAULT_MANIFEST_MAX_AGE_MS,
   DEFAULT_MANIFEST_TIMEOUT_MS,
@@ -145,11 +146,9 @@ export type SourceUpdateState = {
 
 export type SourceEligibilityResult = {
   eligible: boolean;
-  status?: 'disabled' | 'unsupported' | 'non_target_branch' | 'check_failed';
+  status?: 'disabled' | 'unsupported' | 'non_target_branch';
   reason?: string;
   branch?: string;
-  error?: string;
-  rawError?: unknown;
 };
 
 export type SourceUpdateCheckResult = {
@@ -269,8 +268,6 @@ export type SourceUpdateOptions = {
   probeRegistry?: (registryUrl: string) => Promise<boolean>;
   shutdownBeforeMutate?: boolean;
   platform?: NodeJS.Platform;
-  /** Override filesystem existence probe for deterministic git binary discovery tests. */
-  pathExists?: (candidate: string) => boolean;
   /** Bypass the short deferred_busy cooldown when the caller just observed an idle transition. */
   bypassBusyBackoff?: boolean;
   /** Override HTTP fetcher for deterministic CDN manifest, git bundle, and prebuilt Studio tests. */
@@ -310,7 +307,7 @@ function normalizeRelativePath(value: string): string {
 }
 
 function parseAutoUpdateFlag(env: NodeJS.ProcessEnv): 'enabled' | 'disabled' | 'default' {
-  const raw = env.OPENMOTION_AUTO_UPDATE?.trim().toLowerCase();
+  const raw = runtimeEnv.with(env).get('autoUpdate')?.toLowerCase();
   if (!raw) return 'default';
   if (['0', 'false', 'off', 'no'].includes(raw)) return 'disabled';
   if (['1', 'true', 'on', 'yes'].includes(raw)) return 'enabled';
@@ -319,7 +316,7 @@ function parseAutoUpdateFlag(env: NodeJS.ProcessEnv): 'enabled' | 'disabled' | '
 
 export function resolveCheckIntervalMs(env: NodeJS.ProcessEnv, override?: number): number {
   if (typeof override === 'number' && Number.isFinite(override) && override >= 0) return override;
-  const raw = env.OPENMOTION_UPDATE_CHECK_INTERVAL_MS?.trim();
+  const raw = runtimeEnv.with(env).get('updateCheckIntervalMs');
   if (raw) {
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed >= 0) return parsed;
@@ -685,154 +682,12 @@ export async function writeUpdateState(dataDirectory: string, patch: Partial<Sou
   return next;
 }
 
-type GitRuntimeOptions = {
-  platform?: NodeJS.Platform;
-  pathExists?: (candidate: string) => boolean;
-};
-
-type GitHeadInspection =
-  | { kind: 'branch'; branch: string }
-  | { kind: 'detached'; commit: string }
-  | { kind: 'unreadable' };
-
-function readGitHeadRef(repoRoot: string): GitHeadInspection {
-  try {
-    const gitEntry = path.join(repoRoot, '.git');
-    let gitDir = gitEntry;
-    if (statSync(gitEntry).isFile()) {
-      const pointer = readFileSync(gitEntry, 'utf8');
-      const match = /^gitdir:\s*(.+)$/im.exec(pointer);
-      if (!match?.[1]) return { kind: 'unreadable' };
-      gitDir = path.resolve(repoRoot, match[1].trim());
-    }
-    const raw = readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
-    const branchMatch = /^ref:\s*refs\/heads\/(.+)$/i.exec(raw);
-    if (branchMatch?.[1]) {
-      return { kind: 'branch', branch: branchMatch[1].trim() };
-    }
-    if (/^[0-9a-f]{40}$/i.test(raw)) {
-      return { kind: 'detached', commit: raw.toLowerCase() };
-    }
-    return { kind: 'unreadable' };
-  } catch {
-    return { kind: 'unreadable' };
-  }
-}
-
-export function windowsGitCandidatePaths(env: NodeJS.ProcessEnv): string[] {
-  const winPath = path.win32;
-  const programFiles = env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files';
-  const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const localAppData = env.LOCALAPPDATA;
-  const userProfile = env.USERPROFILE || env.HOME;
-  const programData = env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData';
-  const systemDrive = env.SystemDrive || 'C:';
-
-  const candidates: string[] = [];
-  const override = env.OPENMOTION_GIT_PATH?.trim();
-  if (override) candidates.push(override);
-
-  candidates.push(
-    winPath.join(programFiles, 'Git', 'cmd', 'git.exe'),
-    winPath.join(programFiles, 'Git', 'bin', 'git.exe'),
-    winPath.join(programFilesX86, 'Git', 'cmd', 'git.exe'),
-    winPath.join(programFilesX86, 'Git', 'bin', 'git.exe'),
-  );
-  if (localAppData) {
-    candidates.push(
-      winPath.join(localAppData, 'Programs', 'Git', 'cmd', 'git.exe'),
-      winPath.join(localAppData, 'Programs', 'Git', 'bin', 'git.exe'),
-    );
-  }
-  if (userProfile) {
-    candidates.push(
-      winPath.join(userProfile, 'scoop', 'shims', 'git.exe'),
-      winPath.join(userProfile, 'scoop', 'apps', 'git', 'current', 'cmd', 'git.exe'),
-    );
-  }
-  candidates.push(
-    winPath.join(programData, 'chocolatey', 'bin', 'git.exe'),
-    winPath.join(systemDrive, 'Git', 'cmd', 'git.exe'),
-  );
-
-  return [...new Set(candidates)];
-}
-
-function findGitInEnvPath(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  pathExists: (candidate: string) => boolean,
-): string | null {
-  const pathKey = platform === 'win32'
-    ? Object.keys(env).sort().find(k => k.toLowerCase() === 'path') ?? 'Path'
-    : 'PATH';
-  const rawPath = env[pathKey];
-  if (!rawPath) return null;
-  const sep = platform === 'win32' ? ';' : ':';
-  const joiner = platform === 'win32' ? path.win32.join : path.join;
-  const names = platform === 'win32' ? ['git.exe', 'git.cmd', 'git.bat'] : ['git'];
-  for (const rawDir of rawPath.split(sep)) {
-    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
-    if (!dir) continue;
-    for (const name of names) {
-      const candidate = joiner(dir, name);
-      if (pathExists(candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
-export function resolveGitExecutable(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-  pathExists: (candidate: string) => boolean = existsSync,
-): string {
-  const override = env.OPENMOTION_GIT_PATH?.trim();
-  if (override && pathExists(override)) return override;
-  if (platform !== 'win32') return 'git';
-  // Keep the bare 'git' command when git is already resolvable via PATH.
-  if (findGitInEnvPath(env, platform, pathExists)) return 'git';
-  for (const candidate of windowsGitCandidatePaths(env)) {
-    if (pathExists(candidate)) return candidate;
-  }
-  return 'git';
-}
-
-function isGitNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    return /\bspawn\s+.*git.*enoent\b/i.test(String(error ?? ''));
-  }
-  const err = error as { code?: unknown; message?: string };
-  if (typeof err.code === 'string' && err.code.toUpperCase() === 'ENOENT') return true;
-  return /\bspawn\s+.*git.*enoent\b/i.test(String(err.message ?? ''));
-}
-
-function isDubiousOwnershipError(error: unknown): boolean {
-  if (!error) return false;
-  const err = (typeof error === 'object' ? error : {}) as { message?: string; stderr?: string };
-  const combined = `${typeof error === 'string' ? error : err.message ?? ''}\n${err.stderr ?? ''}`;
-  return /dubious ownership|safe\.directory/i.test(combined);
-}
-
-function gitEnv(
-  env: NodeJS.ProcessEnv,
-  resolvedGitCommand = 'git',
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const base: NodeJS.ProcessEnv = {
+function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
     ...env,
     GIT_TERMINAL_PROMPT: '0',
     GIT_LFS_SKIP_SMUDGE: '1',
   };
-  if (platform === 'win32' && resolvedGitCommand !== 'git') {
-    const gitDir = path.win32.dirname(resolvedGitCommand);
-    const pathKey = Object.keys(base).sort().find(k => k.toLowerCase() === 'path') ?? 'Path';
-    const inherited = base[pathKey] ?? '';
-    if (gitDir && !inherited.toLowerCase().includes(gitDir.toLowerCase())) {
-      base[pathKey] = inherited ? `${gitDir};${inherited}` : gitDir;
-    }
-  }
-  return base;
 }
 
 async function runGit(
@@ -841,43 +696,12 @@ async function runGit(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   timeout = 15_000,
-  runtime: GitRuntimeOptions = {},
 ): Promise<ExecCommandResult> {
-  const platform = runtime.platform ?? process.platform;
-  const pathExists = runtime.pathExists ?? existsSync;
-  let command = resolveGitExecutable(env, platform, pathExists);
-
-  const invoke = (cmd: string, extraArgs: readonly string[] = []) => exec(
-    cmd,
-    [...extraArgs, ...GIT_NO_LFS_ARGS, ...args],
-    {
-      cwd: repoRoot,
-      env: gitEnv(env, cmd, platform),
-      timeout,
-    },
-  );
-
-  try {
-    return await invoke(command);
-  } catch (error) {
-    let activeError: unknown = error;
-    if (isGitNotFoundError(activeError) && command === 'git' && platform === 'win32') {
-      const fallback = windowsGitCandidatePaths(env).find(candidate => pathExists(candidate));
-      if (fallback) {
-        command = fallback;
-        try {
-          return await invoke(command);
-        } catch (retryError) {
-          activeError = retryError;
-        }
-      }
-    }
-    if (isDubiousOwnershipError(activeError)) {
-      const normalizedRoot = repoRoot.replaceAll('\\', '/');
-      return await invoke(command, ['-c', `safe.directory=${normalizedRoot}`]);
-    }
-    throw activeError;
-  }
+  return exec('git', [...GIT_NO_LFS_ARGS, ...args], {
+    cwd: repoRoot,
+    env: gitEnv(env),
+    timeout,
+  });
 }
 
 export async function detectSourceCheckoutEligibility(options: {
@@ -886,20 +710,16 @@ export async function detectSourceCheckoutEligibility(options: {
   branch?: string;
   env?: NodeJS.ProcessEnv;
   exec?: ExecRunner;
-  platform?: NodeJS.Platform;
-  pathExists?: (candidate: string) => boolean;
 }): Promise<SourceEligibilityResult> {
   const repoRoot = options.repoRoot ?? defaultRepoRoot;
   const env = options.env ?? process.env;
   const exec = options.exec ?? defaultExec;
-  const platform = options.platform ?? process.platform;
-  const pathExists = options.pathExists ?? existsSync;
-  const targetBranch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const targetBranch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const flag = parseAutoUpdateFlag(env);
 
   if (options.automatic) {
     if (flag === 'disabled') return { eligible: false, status: 'disabled', reason: 'disabled_by_env' };
-    if (env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() === 'cloud') {
+    if (runtimeEnv.with(env).deploymentMode() === 'cloud') {
       return { eligible: false, status: 'unsupported', reason: 'cloud_deployment' };
     }
     if (flag !== 'enabled' && isAutomatedTestRuntime(env)) {
@@ -915,14 +735,7 @@ export async function detectSourceCheckoutEligibility(options: {
   }
 
   try {
-    const branchResult = await runGit(
-      exec,
-      repoRoot,
-      ['symbolic-ref', '--quiet', '--short', 'HEAD'],
-      env,
-      DEFAULT_LOCAL_GIT_TIMEOUT_MS,
-      { platform, pathExists },
-    );
+    const branchResult = await runGit(exec, repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
     const currentBranch = branchResult.stdout.trim();
     if (!currentBranch || currentBranch !== targetBranch) {
       return {
@@ -933,41 +746,11 @@ export async function detectSourceCheckoutEligibility(options: {
       };
     }
     return { eligible: true, branch: currentBranch };
-  } catch (error) {
-    const head = readGitHeadRef(repoRoot);
-    const isGenuineDetachedHead =
-      head.kind === 'detached'
-      || (
-        head.kind !== 'branch'
-        && (error as { code?: unknown })?.code === 1
-        && !isGitNotFoundError(error)
-        && !isDubiousOwnershipError(error)
-        && classifySourceUpdateErrorKind(error, 'fetch') !== 'timeout'
-      );
-    if (isGenuineDetachedHead) {
-      return {
-        eligible: false,
-        status: 'non_target_branch',
-        reason: 'detached_or_unreadable_head',
-      };
-    }
-    const branchHint = head.kind === 'branch' ? head.branch : undefined;
-    if (branchHint && branchHint !== targetBranch) {
-      return {
-        eligible: false,
-        status: 'non_target_branch',
-        reason: `checked_out_on_${branchHint}`,
-        branch: branchHint,
-      };
-    }
-    const message = error instanceof Error ? error.message : String(error);
+  } catch {
     return {
       eligible: false,
-      status: 'check_failed',
-      reason: isGitNotFoundError(error) ? 'git_not_found' : 'git_error',
-      branch: branchHint,
-      error: message,
-      rawError: error,
+      status: 'non_target_branch',
+      reason: 'detached_or_unreadable_head',
     };
   }
 }
@@ -1010,10 +793,9 @@ async function readRemoteUrl(
   repoRoot: string,
   remote: string,
   env: NodeJS.ProcessEnv,
-  runtime?: GitRuntimeOptions,
 ): Promise<string | null> {
   try {
-    const res = await runGit(exec, repoRoot, ['remote', 'get-url', remote], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, runtime);
+    const res = await runGit(exec, repoRoot, ['remote', 'get-url', remote], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
     const trimmed = res.stdout.trim();
     return trimmed || null;
   } catch {
@@ -1032,11 +814,9 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
   const repoRoot = options.repoRoot ?? defaultRepoRoot;
   const env = options.env ?? process.env;
   const exec = options.exec ?? defaultExec;
-  const platform = options.platform ?? process.platform;
-  const gitRuntime: GitRuntimeOptions = { platform, pathExists: options.pathExists };
   const now = (options.now ?? Date.now)();
-  const remote = options.remote ?? env.OPENMOTION_UPDATE_REMOTE ?? DEFAULT_UPDATE_REMOTE;
-  const branch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const remote = options.remote ?? runtimeEnv.with(env).raw('updateRemote') ?? DEFAULT_UPDATE_REMOTE;
+  const branch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const intervalMs = resolveCheckIntervalMs(env, options.intervalMs);
   const checkTimeoutMs = options.checkTimeoutMs ?? DEFAULT_LS_REMOTE_TIMEOUT_MS;
   const retryDelayMs = options.networkRetryDelayMs ?? DEFAULT_NETWORK_RETRY_DELAY_MS;
@@ -1054,45 +834,8 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
     branch,
     env,
     exec,
-    platform,
-    pathExists: options.pathExists,
   });
   if (!eligibility.eligible) {
-    if (eligibility.status === 'check_failed') {
-      if (!options.force) {
-        const cached = await readUpdateState(options.dataDirectory).catch(() => null);
-        if (isUpdateCheckFresh(cached, now, intervalMs, { bypassBusyBackoff: options.bypassBusyBackoff })) {
-          const { currentCommit, remoteCommit, pendingApply } = resolvePendingApplyState(cached, repoRoot);
-          return finish({
-            status: 'skipped_ttl',
-            checked: false,
-            updateAvailable: false,
-            pendingApply,
-            branch: eligibility.branch ?? branch,
-            currentCommit,
-            remoteCommit,
-            lastCheckedAt: cached?.lastCheckedAt,
-            checkSource: 'cache',
-          });
-        }
-      }
-      const message = eligibility.error ?? eligibility.reason ?? 'Git eligibility check failed';
-      await writeUpdateState(options.dataDirectory, {
-        lastAttemptAt: now,
-        lastStatus: 'check_failed',
-        branch: eligibility.branch ?? branch,
-        lastError: message.slice(0, 500),
-      }).catch(() => {});
-      return finish({
-        status: 'check_failed',
-        checked: false,
-        updateAvailable: false,
-        reason: eligibility.reason,
-        branch: eligibility.branch ?? branch,
-        checkSource: 'none',
-        error: message,
-      }, eligibility.rawError);
-    }
     return finish({
       status: eligibility.status ?? 'unsupported',
       checked: false,
@@ -1123,7 +866,7 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
 
   let currentCommit: string;
   try {
-    currentCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim().toLowerCase();
+    currentCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await writeUpdateState(options.dataDirectory, {
@@ -1138,7 +881,7 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
   // P0: Prefer the lightweight first-party CDN manifest for official main checkouts
   // so China / constrained-network hosts do not stall on direct github.com ls-remote.
   const remoteUrl = cdnOrigin && branch === DEFAULT_UPDATE_BRANCH
-    ? await readRemoteUrl(exec, repoRoot, remote, env, gitRuntime)
+    ? await readRemoteUrl(exec, repoRoot, remote, env)
     : null;
   const allowOfficialCdn = Boolean(
     cdnOrigin
@@ -1156,7 +899,7 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
       // Guard against brief CI publish lag: if local HEAD already contains manifest.commit,
       // the local checkout is at or ahead of the CDN manifest.
       if (updateAvailable) {
-        const localAheadOrAtManifest = await isAncestor(exec, repoRoot, manifestCommit, currentCommit, env, gitRuntime).catch(() => false);
+        const localAheadOrAtManifest = await isAncestor(exec, repoRoot, manifestCommit, currentCommit, env).catch(() => false);
         if (localAheadOrAtManifest) {
           updateAvailable = false;
           manifestCommit = currentCommit;
@@ -1202,7 +945,6 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
         ['ls-remote', '--heads', remote, branch],
         env,
         checkTimeoutMs,
-        gitRuntime,
       );
     } catch (firstError) {
       if (!isRetryableNetworkError(firstError)) throw firstError;
@@ -1213,7 +955,6 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
         [...GIT_HTTP11_RETRY_ARGS, 'ls-remote', '--heads', remote, branch],
         env,
         checkTimeoutMs,
-        gitRuntime,
       );
     }
     const remoteCommit = parseRemoteBranchSha(remoteResult.stdout, branch);
@@ -1943,10 +1684,9 @@ async function isAncestor(
   ancestor: string,
   descendant: string,
   env: NodeJS.ProcessEnv,
-  runtime?: GitRuntimeOptions,
 ): Promise<boolean> {
   try {
-    await runGit(exec, repoRoot, ['merge-base', '--is-ancestor', ancestor, descendant], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, runtime);
+    await runGit(exec, repoRoot, ['merge-base', '--is-ancestor', ancestor, descendant], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
     return true;
   } catch (error) {
     // git merge-base --is-ancestor exits 1 strictly when not an ancestor;
@@ -1964,14 +1704,13 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
   const exec = options.exec ?? defaultExec;
   const useDefaultProbe = !options.exec;
   const now = (options.now ?? Date.now)();
-  const remote = options.remote ?? env.OPENMOTION_UPDATE_REMOTE ?? DEFAULT_UPDATE_REMOTE;
-  const branch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const remote = options.remote ?? runtimeEnv.with(env).raw('updateRemote') ?? DEFAULT_UPDATE_REMOTE;
+  const branch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const restartBackend = options.restartBackend !== false;
   const fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const skipIfBusy = options.skipIfBusy ?? Boolean(options.automatic);
   const idleCooldownMs = options.idleCooldownMs ?? (options.automatic ? DEFAULT_IDLE_COOLDOWN_MS : 0);
   const platform = options.platform ?? process.platform;
-  const gitRuntime: GitRuntimeOptions = { platform, pathExists: options.pathExists };
   const shutdownBeforeMutate = options.shutdownBeforeMutate ?? (platform === 'win32');
 
   const finish = (result: SourceUpdateApplyResult): SourceUpdateApplyResult => {
@@ -1987,28 +1726,8 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
     branch,
     env,
     exec,
-    platform,
-    pathExists: options.pathExists,
   });
   if (!eligibility.eligible) {
-    if (eligibility.status === 'check_failed') {
-      const message = eligibility.error ?? eligibility.reason ?? 'Git eligibility check failed';
-      await writeUpdateState(options.dataDirectory, {
-        lastAttemptAt: now,
-        lastStatus: 'failed',
-        branch: eligibility.branch ?? branch,
-        lastError: message.slice(0, 500),
-      }).catch(() => {});
-      return finish({
-        status: 'failed',
-        updated: false,
-        reason: eligibility.reason,
-        branch: eligibility.branch ?? branch,
-        failureStage: 'eligibility',
-        errorKind: classifySourceUpdateErrorKind(eligibility.rawError ?? message, 'fetch'),
-        error: message,
-      });
-    }
     return finish({
       status: eligibility.status ?? 'unsupported',
       updated: false,
@@ -2035,7 +1754,6 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
           ['status', '--porcelain=v1', '-z', '--untracked-files=normal'],
           env,
           DEFAULT_LOCAL_GIT_TIMEOUT_MS,
-          gitRuntime,
         );
         const rawDirty = parseDirtyWorktreeFiles(statusResult.stdout);
         const resolved: string[] = [];
@@ -2052,7 +1770,6 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
             ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', entry],
             env,
             DEFAULT_LOCAL_GIT_TIMEOUT_MS,
-            gitRuntime,
           );
           resolved.push(...parseDirtyWorktreeFiles(scoped.stdout));
         }
@@ -2100,11 +1817,11 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      const previousCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim().toLowerCase();
+      const previousCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       const trackingRefName = `refs/remotes/${remote}/${branch}`;
       let trackingCommit: string | null = null;
       try {
-        trackingCommit = (await runGit(exec, repoRoot, ['rev-parse', '--verify', trackingRefName], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim().toLowerCase();
+        trackingCommit = (await runGit(exec, repoRoot, ['rev-parse', '--verify', trackingRefName], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       } catch {
         trackingCommit = null;
       }
@@ -2112,7 +1829,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
       if (trackingCommit && trackingCommit !== previousCommit) {
         let behindTracking: boolean;
         try {
-          behindTracking = await isAncestor(exec, repoRoot, previousCommit, trackingCommit, env, gitRuntime);
+          behindTracking = await isAncestor(exec, repoRoot, previousCommit, trackingCommit, env);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           await writeUpdateState(options.dataDirectory, {
@@ -2159,7 +1876,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
       const cdnOrigin = resolveSourceUpdateCdnOrigin(env, options.cdnOrigin);
       const retryDelayMs = options.networkRetryDelayMs ?? DEFAULT_NETWORK_RETRY_DELAY_MS;
       const remoteUrl = branch === DEFAULT_UPDATE_BRANCH
-        ? await readRemoteUrl(exec, repoRoot, remote, env, gitRuntime)
+        ? await readRemoteUrl(exec, repoRoot, remote, env)
         : null;
       const allowOfficialCdn = Boolean(
         cdnOrigin
@@ -2171,7 +1888,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       let isShallow = false;
       try {
-        isShallow = (await runGit(exec, repoRoot, ['rev-parse', '--is-shallow-repository'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim() === 'true';
+        isShallow = (await runGit(exec, repoRoot, ['rev-parse', '--is-shallow-repository'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim() === 'true';
       } catch {
         isShallow = false;
       }
@@ -2180,7 +1897,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         if (isShallow) {
           let fetchedWithSince = false;
           try {
-            const tsRaw = (await runGit(exec, repoRoot, ['show', '-s', '--format=%ct', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim();
+            const tsRaw = (await runGit(exec, repoRoot, ['show', '-s', '--format=%ct', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim();
             const ts = Number(tsRaw);
             if (Number.isFinite(ts) && ts > 60) {
               await runGit(
@@ -2189,7 +1906,6 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
                 [...extraGitArgs, 'fetch', `--shallow-since=@${Math.floor(ts) - 60}`, '--no-tags', target, branch],
                 env,
                 fetchTimeoutMs,
-                gitRuntime,
               );
               fetchedWithSince = true;
             }
@@ -2204,10 +1920,10 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
           if (!fetchedWithSince) {
             // Do not fall back to --depth 1, which severs ancestry and causes
             // legitimate fast-forwards to be misclassified as non_fast_forward.
-            await runGit(exec, repoRoot, [...extraGitArgs, 'fetch', '--unshallow', '--no-tags', target, branch], env, fetchTimeoutMs, gitRuntime);
+            await runGit(exec, repoRoot, [...extraGitArgs, 'fetch', '--unshallow', '--no-tags', target, branch], env, fetchTimeoutMs);
           }
         } else {
-          await runGit(exec, repoRoot, [...extraGitArgs, 'fetch', '--no-tags', target, branch], env, fetchTimeoutMs, gitRuntime);
+          await runGit(exec, repoRoot, [...extraGitArgs, 'fetch', '--no-tags', target, branch], env, fetchTimeoutMs);
         }
       };
 
@@ -2258,8 +1974,8 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
                 bundlePath = await downloadVerifiedGitBundle(cachedManifest.gitBundle, bundleBaseDir, {
                   fetcher: options.fetcher,
                 });
-                await runGit(exec, repoRoot, ['fetch', '--no-tags', bundlePath, 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime);
-                const fetchedHead = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim().toLowerCase();
+                await runGit(exec, repoRoot, ['fetch', '--no-tags', bundlePath, 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
+                const fetchedHead = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
                 if (fetchedHead !== cachedManifest.gitBundle.commit) {
                   throw new Error(`CDN git bundle HEAD ${fetchedHead} does not match manifest commit ${cachedManifest.gitBundle.commit}`);
                 }
@@ -2303,7 +2019,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      const targetCommit = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime)).stdout.trim().toLowerCase();
+      const targetCommit = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       if (targetCommit === previousCommit) {
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: now,
@@ -2328,7 +2044,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       let fastForward: boolean;
       try {
-        fastForward = await isAncestor(exec, repoRoot, previousCommit, targetCommit, env, gitRuntime);
+        fastForward = await isAncestor(exec, repoRoot, previousCommit, targetCommit, env);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await writeUpdateState(options.dataDirectory, {
@@ -2377,7 +2093,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       let changedFiles: string[] = [];
       try {
-        const diffResult = await runGit(exec, repoRoot, ['diff', '--name-only', previousCommit, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime);
+        const diffResult = await runGit(exec, repoRoot, ['diff', '--name-only', previousCommit, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
         changedFiles = diffResult.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       } catch {
         // If shallow history cannot diff directly, conservatively flag build/skill checks.
@@ -2513,13 +2229,13 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
       }
 
       try {
-        await runGit(exec, repoRoot, ['reset', '--hard', targetCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS, gitRuntime);
+        await runGit(exec, repoRoot, ['reset', '--hard', targetCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const errorKind = classifySourceUpdateErrorKind(error, 'reset');
         let gitRolledBack = false;
         try {
-          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS, gitRuntime);
+          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
           gitRolledBack = true;
         } catch {
           gitRolledBack = false;
@@ -2631,7 +2347,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         const errorKind = classifySourceUpdateErrorKind(error, activeStage);
         let gitRolledBack = false;
         try {
-          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS, gitRuntime);
+          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
           gitRolledBack = true;
         } catch {
           gitRolledBack = false;
@@ -2695,7 +2411,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      await runGit(exec, repoRoot, ['update-ref', trackingRefName, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS, gitRuntime).catch(() => {});
+      await runGit(exec, repoRoot, ['update-ref', trackingRefName, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS).catch(() => {});
 
       const syncedSkills = await syncInstalledHostSkills(repoRoot, {
         homeDirectory: options.homeDirectory,
@@ -2832,7 +2548,7 @@ export async function scheduleBackgroundSourceUpdate(
   const flag = parseAutoUpdateFlag(env);
 
   if (flag === 'disabled') return { scheduled: false, reason: 'disabled_by_env' };
-  if (env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() === 'cloud') {
+  if (runtimeEnv.with(env).deploymentMode() === 'cloud') {
     return { scheduled: false, reason: 'cloud_deployment' };
   }
   if (flag !== 'enabled' && isAutomatedTestRuntime(env)) {
@@ -2896,7 +2612,7 @@ export async function scheduleBackgroundSourceUpdate(
         cwd: repoRoot,
         detached: true,
         stdio: ['ignore', logHandle.fd, logHandle.fd],
-        env: { ...env, MOTION_DATA_DIR: options.dataDirectory },
+        env: { ...env, ...RuntimeEnv.childEnv({ dataDir: options.dataDirectory }) },
         windowsHide: true,
       });
       child.unref();

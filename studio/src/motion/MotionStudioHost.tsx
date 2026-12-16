@@ -1,12 +1,14 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { EditorLayoutMenu } from "./EditorLayoutMenu";
+import { EditorLayoutMenu, useEditorLayout } from "./EditorLayoutMenu";
 import { StudioErrorBoundary } from '../components/StudioErrorBoundary';
 import { I18nProvider, useI18n } from "../i18n/I18n";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { TimelineHistoryButtons } from '../components/TimelineHistoryButtons';
 import { MotionHistoryPopover } from './MotionHistoryPopover';
 import { isStudioEditSaving, subscribeStudioEditSaving } from '../utils/studioPendingEdits';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { blocksProjectWork, readRenderStatus } from '../components/renders/renderQueueState';
 import { useStudioAutosave } from '../hooks/useStudioAutosave';
 import { StudioHostContext, type StudioHost } from './StudioHost';
 import { WorkspaceFrame, useOptionalWorkspaceChrome } from './WorkspaceFrame';
@@ -16,16 +18,39 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
+import {
+  recordPerformanceMetric,
+  setObservabilityContext,
+} from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
 import { installEditorTracking, openTemplateFields, projectFields, projectScaleFields, setProjectTemplate } from './editorTracking';
 import { OpenMotionAgentTools } from './OpenMotionAgentTools';
+import { bindThumbnailPageLifecycle } from '../player/lib/thumbnailPageLifecycle';
 
 installEditorTracking(trackMotion);
+
+function hasActiveBrowserLocalRender(jobs: unknown): boolean {
+  if (!Array.isArray(jobs)) return false;
+  return jobs.some((job) => {
+    if (!job || typeof job !== 'object') return false;
+    const record = job as { browserLocal?: unknown; status?: unknown; workerActive?: unknown };
+    if (record.browserLocal !== true) return false;
+    const status = readRenderStatus(record.status);
+    return status
+      ? blocksProjectWork({
+          status,
+          workerActive: typeof record.workerActive === 'boolean' ? record.workerActive : undefined,
+        })
+      : false;
+  });
+}
 
 export function MotionEditorFrame({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const { projectId, waitForPendingDomEditSaves, writeBlockedReason, renderQueue } = useStudioShellContext();
+  const cloudDiskless = useCloudDisklessMode();
   const historyOperation = useMotionHistoryOperation();
   const chrome = useOptionalWorkspaceChrome();
   const register = chrome?.registerEditor;
@@ -37,26 +62,66 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
   // The workspace catalogue already says which template a project came from; exports are attributed to it.
   const templateId = chrome?.workspace.projects.find(project => project.id === projectId)?.templateId;
   useEffect(() => { setProjectTemplate(templateId); return () => setProjectTemplate(undefined); }, [templateId]);
+  useEffect(() => { setObservabilityContext({ projectId: projectId ?? null }); }, [projectId]);
   useEffect(() => {
     if (load.current.sent) return;
     load.current.sent = true;
     setProjectTemplate(templateId);
     // Whatever is in memory right now; the timeline and file tree are usually still loading, so `unknown`.
     const player = usePlayerStore.getState();
+    const loadDurationMs = Math.min(86_400_000, Math.round(performance.now()));
+    const embedded = workspacePresentation(location.search).embedded;
+    const project = projectFields(projectId);
+    recordPerformanceMetric('openmotion.studio.load_ms', loadDurationMs, {
+      unit: 'millisecond',
+      attributes: {
+        embedded,
+        ...(project.project_scope ? { project_scope: project.project_scope } : {}),
+      },
+    });
     void trackMotion('studio_load_result', { load_id: load.current.id, outcome: 'success',
-      embedded: workspacePresentation(location.search).embedded, duration_ms: Math.min(86_400_000, Math.round(performance.now())), ...projectFields(projectId),
+      embedded, duration_ms: loadDurationMs, ...project,
       ...projectScaleFields(player.timelineReady ? player.elements.length : undefined), ...openTemplateFields() });
   }, []);
-  const blocked = renderQueue.isRendering || historyOperation.busy || Boolean(writeBlockedReason);
-  useStudioAutosave({ projectId, blocked, flush: () => waitForPendingDomEditSaves({ blur: false }) });
-  const saveState = t(historyOperation.busy ? 'Updating version…' : renderQueue.isRendering ? 'Rendering…' : writeBlockedReason ? 'Needs attention' : saving ? 'Saving…' : '');
+  // Cloud server-side exports run asynchronously on worker-render against an immutable frozen
+  // snapshot, so keep autosave and project switching available unless an in-tab browser-local
+  // WebCodecs render or a local-disk native render is active.
+  const renderBlocksWorkspace =
+    renderQueue.isRendering && (!cloudDiskless || hasActiveBrowserLocalRender(renderQueue.jobs));
+  const agentLocked = Boolean(
+    chrome?.workspace.status?.activeAgentTurn && chrome.workspace.status.projectId === projectId,
+  );
+  // The workspace frame uses the canonical key to identify and translate the lock notice.
+  const agentBlockedKey = 'Super Agent is updating this project. Editing is locked until the run finishes.';
+  const agentBlockedMessage = agentLocked ? agentBlockedKey : '';
+  const autosaveBlocked = renderBlocksWorkspace || historyOperation.busy || agentLocked || Boolean(writeBlockedReason);
+  const nonAgentWriteBlocked = Boolean(writeBlockedReason)
+    && writeBlockedReason !== agentBlockedKey
+    && writeBlockedReason !== t(agentBlockedKey);
+  // Active Super Agent turns pause edits and autosave on this project without trapping the user from switching away.
+  const navigationBlocked = renderBlocksWorkspace || historyOperation.busy || nonAgentWriteBlocked;
+  useStudioAutosave({ projectId, blocked: autosaveBlocked, flush: () => waitForPendingDomEditSaves({ blur: false }) });
+  const saveState = t(
+    historyOperation.busy
+      ? 'Updating version…'
+      : renderQueue.isRendering
+        ? 'Rendering…'
+        : agentLocked
+          ? 'Agent updating…'
+          : writeBlockedReason
+            ? 'Needs attention'
+            : saving
+              ? 'Saving…'
+              : '',
+  );
+  const blockedMessage = agentBlockedMessage || writeBlockedReason || '';
   useEffect(() => {
-    register?.({ waitForSaves: waitForPendingDomEditSaves, blocked, saveState, message: writeBlockedReason || '' });
+    register?.({ waitForSaves: waitForPendingDomEditSaves, blocked: navigationBlocked, saveState, message: blockedMessage });
     return () => register?.(null);
-  }, [register, waitForPendingDomEditSaves, blocked, saveState, writeBlockedReason]);
+  }, [register, waitForPendingDomEditSaves, navigationBlocked, saveState, blockedMessage]);
   const editor = <MediaGatewayProvider><HistoryRestoreFeedback />{children}</MediaGatewayProvider>;
   if (chrome) return editor;
-  return <WorkspaceFrame projectId={projectId} waitForSaves={waitForPendingDomEditSaves} blocked={blocked} message={writeBlockedReason || ''} saveState={saveState}>{editor}</WorkspaceFrame>;
+  return <WorkspaceFrame projectId={projectId} waitForSaves={waitForPendingDomEditSaves} blocked={navigationBlocked} message={blockedMessage} saveState={saveState}>{editor}</WorkspaceFrame>;
 }
 
 function HistoryRestoreFeedback() {
@@ -74,11 +139,23 @@ function HistoryRestoreFeedback() {
 
 function WorkspaceHistoryActions() {
   const operation = useMotionHistoryOperation();
-  return <div className="motion-history-actions motion-header-history-actions">
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!getSuperAgentMotionEmbedConfig()) return;
+    const query = window.matchMedia('(max-width: 420px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const editActions = (
     <div className="motion-history-actions">
       <TimelineHistoryButtons canUndo={operation.busy ? false : undefined} canRedo={operation.busy ? false : undefined} />
     </div>
-    <MotionHistoryPopover />
+  );
+  return <div className="motion-history-actions motion-header-history-actions">
+    {!compact && editActions}
+    <MotionHistoryPopover actions={compact ? editActions : null} />
   </div>;
 }
 
@@ -87,14 +164,48 @@ function WorkspaceHeaderActions() {
   return <>{chrome?.projectNavigation}<WorkspaceSaveStatus /></>;
 }
 
+const ViewerHasLayoutMenu = createContext(false);
+
+function WorkspaceLayoutMenu() {
+  return useContext(ViewerHasLayoutMenu) ? null : <EditorLayoutMenu />;
+}
+
+function EmbeddedMotionHeader({ children }: { children: ReactNode }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [hasMenu, setHasMenu] = useState(false);
+  const { disabled, selectedPreset, selectPreset } = useEditorLayout();
+  useLayoutEffect(() => {
+    const frame = window.frameElement;
+    if (!frame || !slot.current) return;
+    // Only viewers providing a More menu claim the layout controls.
+    const event = new CustomEvent<MotionToolbarHost>(SA_MOTION_TOOLBAR_EVENT, {
+      cancelable: true,
+      detail: { slot: slot.current, layout: { disabled, selectedPreset, selectPreset } },
+    });
+    setHasMenu(!frame.dispatchEvent(event));
+    return () => { frame.dispatchEvent(new CustomEvent(SA_MOTION_TOOLBAR_EVENT, { detail: null })); };
+  }, [disabled, selectedPreset, selectPreset]);
+  return (
+    <div className="motion-embedded-header">
+      <div className="motion-viewer-tools" ref={slot} />
+      <ViewerHasLayoutMenu.Provider value={hasMenu}>{children}</ViewerHasLayoutMenu.Provider>
+    </div>
+  );
+}
+
+function MotionHeaderFrame({ children }: { children: ReactNode }) {
+  return getSuperAgentMotionEmbedConfig() ? <EmbeddedMotionHeader>{children}</EmbeddedMotionHeader> : <>{children}</>;
+}
+
 export const motionEditorHost: StudioHost = {
+  HeaderFrame: MotionHeaderFrame,
   mvpEditor: true,
   headerActions: <WorkspaceHeaderActions />,
   projectLabel: <WorkspaceProject />,
   communityAction: <></>,
   historyActions: <WorkspaceHistoryActions />,
   previewAction: <></>,
-  windowMenu: <EditorLayoutMenu />,
+  windowMenu: <WorkspaceLayoutMenu />,
   projectAction: <ProjectAgentAction />,
   themeToggle: false,
 
@@ -102,6 +213,14 @@ export const motionEditorHost: StudioHost = {
   desktopLink: false,
   feedback: false,
 };
+
+export function MotionEditorHost({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    return bindThumbnailPageLifecycle(window, document);
+  }, []);
+  return <MotionHistoryProvider><StudioHostContext.Provider value={motionEditorHost}><OpenMotionAgentTools polyfillOnly />{children}</StudioHostContext.Provider></MotionHistoryProvider>;
+}
 
 export function MotionStudioHost({ children }: { children: ReactNode }) {
   return <I18nProvider><MotionHistoryProvider><BaseTooltip.Provider delay={200} timeout={400}><StudioHostContext.Provider value={motionEditorHost}><StudioErrorBoundary><OpenMotionAgentTools />{children}</StudioErrorBoundary></StudioHostContext.Provider></BaseTooltip.Provider></MotionHistoryProvider></I18nProvider>;

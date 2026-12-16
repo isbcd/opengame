@@ -1,4 +1,6 @@
+import { isAgentQuotaExhausted } from '../shared/agent-quota.ts';
 import { templateEntries } from '../shared/template-attribution.ts';
+import { isPilotModelAuthFailedMessage } from '../shared/pilot-errors.ts';
 import { isGameAssetCatalogKind } from '../shared/registries/types.ts';
 import { uuid } from './core.ts';
 import {
@@ -243,7 +245,7 @@ export function resolveKernelToolStudioId(tool: string, input: unknown, result?:
   }
   if (tool === 'opendesign_catalog') {
     if (isGameAssetCatalogKind(args.kind)) return 'media';
-    if (args.kind === 'design_systems') return 'design';
+    if (args.kind === 'design_systems' || args.kind === 'scenarios' || args.kind === 'craft') return 'design';
     if (args.kind === 'community') return 'game';
     if (args.kind === 'workflows' && typeof args.id === 'string') {
       const domain = args.id.split('/')[0];
@@ -321,7 +323,7 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
     case 'opendesign_show_templates':
       return 'motion_show_template_recommendations';
     case 'opendesign_catalog': {
-      if (kind === 'design_systems') return 'motion_design_catalog';
+      if (kind === 'design_systems' || kind === 'scenarios' || kind === 'craft') return 'motion_design_catalog';
       if (kind === 'community') return 'motion_game_community';
       if (isGameAssetCatalogKind(kind)) return 'motion_asset_manage';
       if (kind === 'templates') {
@@ -393,6 +395,7 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
     }
     case 'opendesign_studio_action': {
       if (studio === 'game') {
+        if (action === 'customize') return 'motion_game_customize';
         if (action === 'capture_cover') return 'motion_game_capture_cover';
         if (action === 'trailer') return 'motion_game_trailer';
         if (action === 'tune') return 'motion_game_tune';
@@ -402,7 +405,12 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
         if (action === 'export' || action === 'import' || action === 'open_in') return 'motion_design_project';
       }
       if (studio === 'motion') {
-        if (action === 'export') return 'motion_export_request';
+        if (action === 'export') {
+          const params = args.params && typeof args.params === 'object' && !Array.isArray(args.params)
+            ? args.params as Record<string, unknown>
+            : undefined;
+          return params?.subAction === 'cancel' ? 'motion_export_cancel' : 'motion_export_request';
+        }
         if (action === 'canvas') return 'motion_edit_project';
         if (action === 'work_round') return 'motion_open_preview';
         if (action === 'archive') return 'motion_project_archive';
@@ -437,6 +445,7 @@ export function toolInputFields(tool: string, input: unknown) {
   const args = input && typeof input === 'object' && !Array.isArray(input)
     ? input as {
       action?: unknown;
+      subAction?: unknown;
       verifier?: unknown;
       target?: unknown;
       kind?: unknown;
@@ -469,12 +478,13 @@ export function toolInputFields(tool: string, input: unknown) {
               : tool === 'opendesign_publish' && args.target === 'cloud_web'
                 ? 'publish'
                 : undefined;
+  const inputAction = tool === 'openmotion_game_customize' ? args.subAction : args.action;
   const rawAction =
     tool === 'opendesign_verify'
       ? args.verifier
       : tool === 'opendesign_publish'
         ? (args.action ?? params?.subAction ?? params?.action ?? params?.command ?? defaultAction)
-        : (args.action === undefined ? defaultAction : args.action);
+        : (inputAction === undefined ? defaultAction : inputAction);
   const action = actions.find(value => value === rawAction);
   const target = tool === 'openmotion_open_preview'
     ? targets.find(value => value === (args.target === undefined ? 'project' : args.target))
@@ -912,7 +922,6 @@ const superAgentClosedModelStream = /stream_closed|stream ended before message_s
 const superAgentIncompatibleCli = /flags? provided but not defined|(?:unknown|unrecognized|unsupported) (?:flag|option)|requires git-bash|needs a cli version that supports/;
 const superAgentSpawnError = /spawn (?:einval|eacces|enoent|eperm|enoexec|enametoolong|unknown)\b|could not start agent process|unsupported cli shim|not a standard npm\/pnpm wrapper/;
 
-const superAgentQuotaExhausted = /usage limit|credit balance|insufficient_quota|insufficient (?:balance|credits?|funds)|out of credits|quota exceeded|exceeded your (?:current )?quota|\b402\b|payment required/;
 const superAgentContextLimit = /context length|context_length|context window|prompt is too long|max_tokens|turn limit|maximum context/;
 // 5xx other than 502/503/504, which stay network/proxy failures.
 const superAgentUpstreamServerError = /(?:api error|status(?: code)?|http(?: status)?)[ :]+5(?:0[015-9]|[1-9][0-9])\b|internal server error/;
@@ -937,7 +946,9 @@ function superAgentErrorFields(error: unknown) {
   const exitCode = Number.isSafeInteger(exitCodeRaw) && exitCodeRaw !== 0 ? exitCodeRaw as number : undefined;
   const exitSignal = typeof exitSignalRaw === 'string' && /^SIG[A-Z0-9]{1,12}$/.test(exitSignalRaw) ? exitSignalRaw : undefined;
   const rpcCode = Number.isSafeInteger(rpcCodeRaw) ? rpcCodeRaw as number : undefined;
-  return { rawCode: rawCode.toUpperCase(), text: message.toLowerCase(), status, exitCode, exitSignal, rpcCode };
+  const text = message.toLowerCase();
+  const quotaExhausted = isAgentQuotaExhausted(text, rawCode, status);
+  return { rawCode: rawCode.toUpperCase(), text, quotaExhausted, status, exitCode, exitSignal, rpcCode };
 }
 
 /**
@@ -982,7 +993,11 @@ function isEarlySuperAgentNetworkError(rawCode: string, status: number | undefin
 
 export function superAgentError(error: unknown, cancelled = false): SuperAgentErrorCode {
   if (cancelled) return 'ABORTED';
-  const { rawCode, status, text, exitCode, exitSignal, rpcCode } = superAgentErrorFields(error);
+  const { rawCode, status, text, exitCode, exitSignal, rpcCode, quotaExhausted } = superAgentErrorFields(error);
+  if (quotaExhausted) return 'TURN_FAILED';
+  if (rawCode === 'MODEL_NOT_ENTITLED') return 'MODEL_ERROR';
+  // Pilot model authorization is not a local Agent account sign-in error.
+  if (isPilotModelAuthFailedMessage(text)) return 'TURN_FAILED';
   // JSON-RPC -32000 is a generic implementation-defined server error (agents use it for auth, missing sessions and
   // more), so it is reported only through error_signature and never decides the category on its own.
   // Classify explicit transport/gateway network failures before generic "abort" wording so
@@ -992,7 +1007,7 @@ export function superAgentError(error: unknown, cancelled = false): SuperAgentEr
   if (text.includes('restart') || text.includes('interrupted')) return 'INTERRUPTED';
   if (text.includes('timeout') || text.includes('timed out') || rawCode === 'ETIMEDOUT') return 'TIMEOUT';
   if (/\b401\b/.test(text) || /\b403\b/.test(text) || text.includes('auth') || text.includes('login') || text.includes('sign in to') || text.includes('please sign in') || text.includes('credential') || text.includes('api key') || text.includes('unauthorized') || text.includes('expired token')) return 'AUTH_ERROR';
-  if (/\b429\b/.test(text) || text.includes('rate limit') || text.includes('too many requests') || text.includes('quota') || text.includes('high demand')) return 'RATE_LIMITED';
+  if (status === 429 || rawCode === 'RATE_LIMITED' || /\b429\b/.test(text) || text.includes('rate limit') || text.includes('too many requests') || text.includes('high demand')) return 'RATE_LIMITED';
   if (/^(?:EINVAL|EACCES|EPERM|ENOEXEC|ENAMETOOLONG)$/.test(rawCode) || superAgentSpawnError.test(text) || superAgentIncompatibleCli.test(text)) return 'SPAWN_FAILED';
   if (
     superAgentMalformedResponse.test(text)
@@ -1041,7 +1056,9 @@ export function superAgentErrorAttribution(error: unknown, cancelled = false): S
   if (cancelled) {
     return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
   }
-  const { rawCode, status, text } = superAgentErrorFields(error);
+  const { rawCode, status, text, quotaExhausted } = superAgentErrorFields(error);
+  if (quotaExhausted) return { error_code, error_domain: 'user_env', error_detail: 'quota_exhausted' };
+  if (rawCode === 'MODEL_NOT_ENTITLED') return { error_code, error_domain: 'user_env', error_detail: 'unknown' };
   if (text.includes('agent conversation stopped')) {
     return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
   }
@@ -1078,10 +1095,6 @@ export function superAgentErrorAttribution(error: unknown, cancelled = false): S
   }
   if (text.includes('high demand') || text.includes('overloaded')) {
     return { error_code, error_domain: 'external_upstream', error_detail: 'upstream_overloaded' };
-  }
-  if ((error_code === 'RATE_LIMITED' || error_code === 'TURN_FAILED' || error_code === 'PROCESS_EXITED') && superAgentQuotaExhausted.test(text)) {
-    // The user's own Agent account ran out of plan usage or credits. error_code stays as classified (billing keeps TURN_FAILED).
-    return { error_code, error_domain: 'user_env', error_detail: 'quota_exhausted' };
   }
   if (error_code === 'RATE_LIMITED') {
     return { error_code, error_domain: 'external_upstream', error_detail: 'rate_limited' };
@@ -1209,6 +1222,7 @@ export function gameResultStatusIsLifecycle(tool: string, input?: unknown) {
   if (args.studio !== 'game') return false;
   if (tool === 'opendesign_present' && args.target === 'artifact') return true;
   if (tool === 'opendesign_project_read' && args.action === 'get') return true;
+  if (tool === 'opendesign_file_write' && args.action === 'write') return true;
   if (tool === 'opendesign_project_write' && ['create', 'update_meta', 'set_status', 'duplicate'].includes(String(args.action ?? ''))) {
     return true;
   }

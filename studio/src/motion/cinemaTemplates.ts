@@ -1,6 +1,6 @@
-import lunar from './scene-art/apollo-11.jpg';
+import lunar from './scene-art/apollo-11.webp';
 import interior from './scene-art/speaker-room.webp';
-import { sceneExamples } from './sceneShowcase';
+import { drinkSplash, productPushIn } from './cinemaVideoExamples';
 import {
   CINEMA_CATEGORY_DEFS,
   CINEMA_CDN_PREFIXES,
@@ -9,8 +9,6 @@ import {
 } from './cinemaTemplatesData';
 
 const seedance = { name: 'Seedance 2.5', id: 'doubao-seedance-2-5-260628' };
-const productPushIn = sceneExamples['image-to-video'][0];
-const drinkSplash = sceneExamples['text-to-video'][0];
 
 const HERO_POSTER = 'https://static-public-media.higgsfield.ai/katana-presets/743ea835-6137-4c3a-a372-d031a9ba54f4.webp';
 const HERO_VIDEO = 'https://static-public-media.higgsfield.ai/katana-presets/cfe8b60e-b588-40c7-bd72-6367b6c3ddb1.mp4';

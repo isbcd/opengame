@@ -226,7 +226,7 @@ export function cinemaTemplateScene(id: string | null | undefined): 'text-to-vid
 
 export const MODEL_HUB_LATEST_MODELS: Readonly<Record<string, string>> = {
   'nano-banana-3': 'Nano Banana 3',
-  'happywan': 'Happywan',
+  'happywan': 'HappyWan',
   'seedance-2-5': 'Seedance 2.5',
   'gpt-image-2-6': 'GPT Image 2.0',
   'fable-5-2': 'Claude Fable 5.2',
@@ -242,16 +242,6 @@ export const SCENARIO_CATEGORY_IDS: readonly ScenarioCategory[] = ['topic', 'cam
 export function findScenarioCategoryId(id: string | null | undefined): ScenarioCategory | null {
   return SCENARIO_CATEGORY_IDS.find(value => value === id) ?? null;
 }
-
-const SKILL_POSTER_SNAPSHOT =
-  'https://raw.githubusercontent.com/nexu-io/openmotion/008e46e896a72f4e5bd743fe1c4a5752240d2e8f/studio/src/motion/skill-covers/';
-
-export const MEGA_MENU_DEMO_POSTERS = {
-  'text-to-image': SKILL_POSTER_SNAPSHOT + 'light-shadow-product.webp',
-  'text-to-video': SKILL_POSTER_SNAPSHOT + 'splash-float-product.webp',
-  'image-to-video': SKILL_POSTER_SNAPSHOT + 'light-shadow-product.webp',
-  'video-camera-control': SKILL_POSTER_SNAPSHOT + 'babylon-js.webp',
-} as const;
 
 export interface ScenarioRoutingMeta {
   readonly id: ScenarioId;
@@ -285,7 +275,7 @@ export const SCENARIO_ROUTING_META: readonly ScenarioRoutingMeta[] = [
   },
   {
     id: 'black-friday',
-    title: 'Black Friday Promo Kit',
+    title: 'E-commerce Promo Kit',
     studioTitle: 'Promo Kit Studio',
     studioZhTitle: '电商大促带货套件',
     steps: ['brief', 'product-images', 'detail-page', 'sales-film', 'social'],

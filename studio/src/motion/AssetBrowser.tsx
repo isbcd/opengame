@@ -1,8 +1,21 @@
 import './assets.css';
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import { Popover } from '@base-ui/react/popover';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
-import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { assetMediaUrl, assetVersion, type AssetReference, type LibraryAsset, type AssetVersion } from '../../../shared/asset-library';
+import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type ReactNode } from 'react';
+import {
+  assetImagePreviewUrl,
+  assetMediaUrl,
+  assetSourceLabel,
+  assetVersion,
+  DEFAULT_GALLERY_THUMBNAIL_SPEC,
+  type AssetReference,
+  type LibraryAsset,
+  type AssetVersion,
+  type AssetVersionGame,
+  type AssetVersionProject,
+} from '../../../shared/asset-library';
 import type { AudioKind } from '../../../shared/audio-kind';
 import { useI18n } from '../i18n/I18n';
 import {
@@ -15,6 +28,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
+import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
+import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, POPUP_LAYER } from '../components/ui/Menu';
 import { Select } from '../components/ui/Select';
 import { Tooltip } from '../components/ui/Tooltip';
 import { AssetAudioPreview } from './AssetAudioPreview';
@@ -22,8 +37,11 @@ import { ModelAssetPreview } from './ModelAssetPreview';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import { SettingsDialog } from './settingsPrimitives';
+import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { assetRequest } from './assetClient';
-import { peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
+import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
+import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 export const assetKinds = [{ id: 'all', label: 'All assets', icon: 'folder-open-line' }, { id: 'image', label: 'Images', icon: 'image-line' }, { id: 'video', label: 'Videos', icon: 'movie-line' }, { id: 'audio', label: 'Audio', icon: 'music-2-line' }] as const;
 /** `assets.css` names these ancestors as the `asset-gallery` and `asset-workspace` containers. */
 const ASSET_GRID_CONTEXT_SELECTORS = ['.om-assets-main', '.om-assets-host'] as const;
@@ -32,18 +50,21 @@ export const AssetPreview = memo(function AssetPreview({ asset, version = assetV
   return <AssetPreviewContent key={`${asset.id}/${version.id}`} asset={asset} version={version} controls={controls} previewing={previewing} autoPlay={autoPlay} />;
 });
 function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }: { asset: LibraryAsset; version: AssetVersion; controls: boolean; previewing: boolean; autoPlay: boolean }) {
-  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false);
+  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false), [thumbFailed, setThumbFailed] = useState(false);
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const src = assetMediaUrl(asset.id, version.id);
+  const imageSrc = !controls && asset.modality === 'image' && !thumbFailed
+    ? assetImagePreviewUrl(asset.id, version, DEFAULT_GALLERY_THUMBNAIL_SPEC)
+    : src;
   useEffect(() => { const element = video.current; return () => releaseMediaElement(element); }, [src, controls, failed]);
-  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [src]);
+  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [imageSrc]);
   // Transparent results sit on a checkerboard so their cut-out edges stay visible.
   const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';
   return <div className="om-asset-preview om-media-surface" data-kind={asset.modality} data-transparent={transparent || undefined}>
     {failed ? <div className="om-empty"><RemixIcon name="error-warning-line" size={24} /><span>{t('Preview unavailable')}</span>{controls && <Button variant="ghost" className="om-button h-auto" onClick={e => { e.stopPropagation(); setFailed(false); }}>{t('Retry')}</Button>}</div>
       : asset.modality === '3d' ? (controls ? <ModelAssetPreview src={src} title={asset.name} /> : <div className="om-asset-media-symbol"><RemixIcon name="folder-open-line" size={40} /><span>GLB</span></div>)
-      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={src} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} /></>
+      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={imageSrc} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (imageSrc !== src) setThumbFailed(true); else setFailed(true); }} /></>
       : controls ? asset.modality === 'video' ? <video ref={video} src={src} controls autoPlay={autoPlay} playsInline preload="metadata" onError={() => setFailed(true)} /> : <AssetAudioPreview src={src} autoPlay={autoPlay} onError={() => setFailed(true)} />
       : <>{asset.modality === 'video' ? <><VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />{previewing && <AssetHoverVideo src={src} />}</> : <div className="om-asset-media-symbol"><RemixIcon name="music-2-line" size={40} /></div>}<MediaDurationBadge duration={version.duration} className="absolute top-2 right-2" /></>}
   </div>;
@@ -112,10 +133,11 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   const [page, setPage] = useState(0);
   if (previous !== signature) { setPrevious(signature); setPage(0); }
   const requestKey = `${signature}|${page}`;
-  if (search.submitBaseKey && (search.submitBaseKey !== baseKey || page !== 0 || !active)) {
+  const cloudGuest = useIsKnownCloudGuest();
+  if (search.submitBaseKey && (search.submitBaseKey !== baseKey || page !== 0 || !active || cloudGuest)) {
     setSearch(prev => (prev.submitBaseKey ? { ...prev, submitBaseKey: null } : prev));
   }
-  const submitted = search.submitBaseKey === baseKey && page === 0 && active;
+  const submitted = search.submitBaseKey === baseKey && page === 0 && active && !cloudGuest;
   const submitSeq = submitted ? search.submitSeq : 0;
   const setQuery = useCallback((next: string | ((prev: string) => string)) => {
     setSearch(prev => {
@@ -143,38 +165,79 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     limit: 40,
   }), [kind, effectiveAudioKind, query, source, sort, page]);
   const initialCached = !query ? peekCachedAssetList(listArgs) : undefined;
-  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null } | undefined>(() =>
-    initialCached ? { ...initialCached, key: requestKey } : undefined,
+  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null; fromCache: boolean } | undefined>(() =>
+    initialCached && !cloudGuest ? { ...initialCached, key: requestKey, fromCache: true } : undefined,
   );
-  const [error, setError] = useState(false), [loading, setLoading] = useState(() => !initialCached), [retry, setRetry] = useState(0);
+  const [lastLoaded, setLastLoaded] = useState(result);
+  const [error, setError] = useState(false), [loading, setLoading] = useState(() => !cloudGuest && !initialCached), [retry, setRetry] = useState(0);
+  const [authRequired, setAuthRequired] = useState(() => cloudGuest);
+  useEffect(() => {
+    const onAccountChanged = () => {
+      setResult(undefined);
+      setLastLoaded(undefined);
+      setAuthRequired(false);
+      setRetry(value => value + 1);
+    };
+    return subscribePrivateCacheInvalidation(onAccountChanged);
+  }, []);
   const stale = Boolean(result && result.key !== requestKey);
-  // Keep ordinary tab switches stable, but only show a search count and cards from its own settled request.
-  const data = query && (stale || error) ? undefined : result;
+  // Search results and source-locked collections must match the current request.
+  const data = (query || lockedSource) && (stale || error) ? undefined : result;
   useEffect(() => {
     if (!active) return;
+    if (cloudGuest) {
+      invalidateAssetListCache();
+      setResult(undefined);
+      setLastLoaded(undefined);
+      setAuthRequired(true);
+      setError(false);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
+    const epoch = getPrivateCacheEpoch();
+    const isCurrent = () => !cancelled && epoch === getPrivateCacheEpoch();
     const cached = !query && !submitted && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
     if (cached) {
-      setResult({ ...cached, key: requestKey });
+      const next = { ...cached, key: requestKey, fromCache: true };
+      setResult(next);
+      setLastLoaded(next);
       setLoading(false);
     } else {
       setLoading(true);
     }
     setError(false);
+    let fetchedFromNetwork = false;
     const runFetch = () => {
       void runCachedAssetList(
         listArgs,
-        normalized => assetRequest<AssetListResult>({ action: 'list', ...normalized }),
+        normalized => {
+          fetchedFromNetwork = true;
+          return assetRequest<AssetListResult>({ action: 'list', ...normalized });
+        },
         { force: revision > 0 || retry > 0 || submitted },
       )
-        .then(next => { if (!cancelled) setResult({ ...next, key: requestKey }); })
-        .catch(() => {
-          if (!cancelled && !cached) {
+        .then(next => {
+          if (!isCurrent()) return;
+          setAuthRequired(false);
+          const settled = { ...next, key: requestKey, fromCache: !fetchedFromNetwork };
+          setResult(settled);
+          setLastLoaded(settled);
+        })
+        .catch((failure: unknown) => {
+          if (!isCurrent()) return;
+          if ((failure as { status?: number } | null)?.status === 401) {
+            invalidateAssetListCache();
+            setResult(undefined);
+            setLastLoaded(undefined);
+            setAuthRequired(true);
+          } else if (!cached) {
             if (query) setResult(undefined);
+            setAuthRequired(false);
             setError(true);
           }
         })
-        .finally(() => { if (!cancelled) setLoading(false); });
+        .finally(() => { if (isCurrent()) setLoading(false); });
     };
     if (submitted) {
       runFetch();
@@ -182,11 +245,40 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     }
     const timer = setTimeout(runFetch, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, listArgs, query, revision, retry, requestKey, submitted, submitSeq]);
-  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error), error, page, setPage, retry: () => setRetry(v => v + 1) };
+  }, [active, cloudGuest, listArgs, query, revision, retry, requestKey, submitted, submitSeq]);
+  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, settledData: lastLoaded, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
+}
+/** Source filter choices. Media found in games and saved exports exist only in the cloud library, so local Studio omits them. */
+export function useAssetSourceOptions() {
+  const { t } = useI18n();
+  const cloud = useCloudDisklessMode();
+  return [
+    { value: 'all', label: t('All sources') },
+    { value: 'generated', label: t('AI generated') },
+    { value: 'upload', label: t('Local upload') },
+    ...(cloud ? [{ value: 'game', label: t('From games') }, { value: 'render', label: t('Rendered export') }] : []),
+  ];
+}
+/** Names the project, and the project version when known, that a saved export was rendered from. */
+export function assetProjectLabel(project: AssetVersionProject, t: ReturnType<typeof useI18n>['t']): string {
+  const title = project.title || t('Untitled project');
+  return project.versionNumber ? t('{project} · project V{version}', { project: title, version: project.versionNumber }) : title;
+}
+function AssetTileSource({ version, position }: { version: AssetVersion | undefined; position: number }) {
+  const { t } = useI18n();
+  if (version?.source === 'game' && version.game) {
+    return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{` · V${position}`}</span></span>;
+  }
+  if (version?.source === 'render' && version.project) {
+    const title = version.project.title || t('Untitled project');
+    return <span className="om-muted om-asset-tile-game" title={assetProjectLabel(version.project, t)}><RemixIcon name="film-line" size={12} /><span>{title}</span><span>{` · V${position}`}</span></span>;
+  }
+  return <span className="om-muted">{`${t(assetSourceLabel(version?.source ?? 'generated', version?.mimeType))} · V${position}`}</span>;
 }
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
+  /** Opens the game a `game` version was found in; the card shows the action only when provided. */
+  onOpenGame?: (game: AssetVersionGame) => void;
   onCreate?: (kind: 'image' | 'video' | 'audio') => void;
   compact?: boolean;
   minimalTiles?: boolean;
@@ -199,9 +291,69 @@ export function AssetBrowser({ kind, revision, active, leadingTiles, ...actions 
   const browser = useAssetBrowser({ kind, revision, active });
   return <AssetBrowserContent browser={browser} leadingTiles={leadingTiles} {...actions} />;
 }
-export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false, minimalTiles = false, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+function AssetSearch({ browser }: { browser: ReturnType<typeof useAssetBrowser> }) {
   const { t } = useI18n();
-  const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
+  const { query, setQuery, submitQuery } = browser;
+  return <label className="om-field om-asset-search">
+    <RemixIcon name="search-line" size={16} />
+    <input
+      type="search"
+      aria-label={t('Search assets')}
+      placeholder={t('Search assets...')}
+      value={query}
+      onChange={event => setQuery(event.currentTarget.value)}
+      onBlur={event => setQuery(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
+      }}
+      maxLength={200}
+    />
+  </label>;
+}
+
+function UploadPickerFilters({ browser, imageOnly, setKind }: {
+  browser: ReturnType<typeof useAssetBrowser>;
+  imageOnly: boolean;
+  setKind: (kind: AssetKind) => void;
+}) {
+  const { t } = useI18n();
+  const sorts = [
+    { value: 'newest', label: 'Newest first', icon: 'time-line' },
+    { value: 'oldest', label: 'Oldest first', icon: 'sort-desc' },
+    { value: 'name', label: 'Name', icon: 'text' },
+  ] as const;
+  const kinds = imageOnly ? assetKinds.filter(item => item.id === 'image') : assetKinds;
+  return <div className="om-control-row om-upload-picker-filters">
+    <AssetSearch browser={browser} />
+    <Menu modal={false} align="end" aria-label={t('Filter')} className="om-filter-menu om-upload-picker-menu"
+      trigger={<Button variant="secondary" icon={<RemixIcon name="filter-3-line" size={16} />}>{t('Filter')}</Button>}>
+      <MenuGroup>
+        <MenuGroupLabel>{t('Sort')}</MenuGroupLabel>
+        <MenuRadioGroup value={browser.sort} onValueChange={value => browser.setSort(String(value))}>
+          {sorts.map(item => <MenuRadioItem value={item.value} key={item.value} closeOnClick>
+            <span><RemixIcon name={item.icon} size={15} />{t(item.label)}</span>
+          </MenuRadioItem>)}
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuGroup>
+        <MenuGroupLabel>{t('Media type')}</MenuGroupLabel>
+        <MenuRadioGroup value={browser.kind} onValueChange={value => {
+          const kind = kinds.find(item => item.id === value);
+          if (kind) setKind(kind.id);
+        }}>
+          {kinds.map(item => <MenuRadioItem value={item.id} key={item.id} closeOnClick>
+            <span><RemixIcon name={item.icon} size={15} />{t(item.label)}</span>
+          </MenuRadioItem>)}
+        </MenuRadioGroup>
+      </MenuGroup>
+    </Menu>
+  </div>;
+}
+
+export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+  const { t } = useI18n();
+  const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
+  const sourceOptions = useAssetSourceOptions();
   const [previewId, setPreviewId] = useState<string>();
   const canPreview = hoverPreview && !compact && !loading;
   useEffect(() => {
@@ -236,7 +388,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
   const shouldVirtualize = Boolean((data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
   // The virtual rows reuse the static grid's column recipe, so the list keeps one density
   // whether it renders above or below the virtualization threshold.
-  const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
+  const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize || fixedColumns !== undefined, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
   const assetsMain = virtualMetrics.containerContext['.om-assets-main'];
   const workspace = virtualMetrics.containerContext['.om-assets-host'];
   const workspaceWidth = workspace?.matched ? workspace.width : 0;
@@ -246,7 +398,10 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
     inAssetsMain: Boolean(assetsMain?.matched),
     compact,
   });
-  const columns = gridLayout.columns;
+  const measuredWidth = virtualMetrics.containerWidth;
+  const pickerColumns = fixedColumns && measuredWidth > 0 && measuredWidth < 400 ? 2 : fixedColumns;
+  const columns = pickerColumns ?? gridLayout.columns;
+  const fixedGridTemplate = pickerColumns ? `repeat(${pickerColumns}, minmax(0, 1fr))` : undefined;
   const gridGap = gridLayout.gap;
   const rowCount = Math.ceil(totalItems / columns);
 
@@ -277,18 +432,21 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
   }, [columns, leadingList.length, assetList]);
 
   const virtualRows = useVirtualRows({
-    metrics: virtualMetrics,
+    // Small picker grids also measure their width, but render all tiles in normal flow.
+    metrics: shouldVirtualize ? virtualMetrics : { ...virtualMetrics, phase: 'fallback' },
     rowCount,
     estimateRowHeight,
     getRowKey,
     gap: gridGap,
     overscan: 3,
     pinnedRowIndexes,
-    measureKey: `${gridLayout.template}|${gridGap}|${workspaceWidth}`,
+    measureKey: `${fixedGridTemplate ?? gridLayout.template}|${gridGap}|${workspaceWidth}`,
   });
 
   const renderAssetTile = (asset: LibraryAsset) => {
     const isAttached = Boolean(attachedIds?.has(asset.id));
+    const current = assetVersion(asset);
+    const game = !compact && !minimalTiles && onOpenGame && current?.source === 'game' ? current.game : undefined;
     const isSelected = selectedId === asset.id || Boolean(selectedIds?.has(asset.id));
     return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
     onPointerEnter={event => { if (event.pointerType !== 'touch') preview(asset); }} onPointerLeave={() => setPreviewId(undefined)} onPointerCancel={() => setPreviewId(undefined)}
@@ -301,25 +459,14 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
         {isSelected && <span className="om-picker-check" aria-hidden="true"><RemixIcon name="check-line" size={13} /></span>}
       </>
     ) : (
-      <span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && <span className="om-muted">{isAttached ? t('Already attached') : `${t(assetVersion(asset)?.source === 'upload' ? 'Local upload' : 'AI generated')} · V${asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1}`}</span>}</span>
+      <span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && (isAttached ? <span className="om-muted">{t('Already attached')}</span> : <AssetTileSource version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} />)}</span>
     )}
-  </Button></div>;
+  </Button>{game && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}</div>;
   };
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
     {toolbar ?? <div className="om-asset-filters om-control-row">
-      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
-        type="search"
-        aria-label={t('Search assets')}
-        placeholder={t('Search assets...')}
-        value={query}
-        onChange={event => setQuery(event.currentTarget.value)}
-        onBlur={event => setQuery(event.currentTarget.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
-        }}
-        maxLength={200}
-      /></label>
+      <AssetSearch browser={browser} />
       {!compact && (minimalTiles ? (
         <>
           <div className="om-picker-segment" role="group" aria-label={t('Source')}>
@@ -359,16 +506,16 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
           </div>
         </>
       ) : (
-        <><Select label={t('Source')} value={source} onCommit={setSource} options={[{ value: 'all', label: t('All sources') }, { value: 'generated', label: t('AI generated') }, { value: 'upload', label: t('Local upload') }]} />
+        <><Select label={t('Source')} value={source} onCommit={setSource} options={sourceOptions} />
         <Select label={t('Sort')} value={sort} onCommit={setSort} options={[{ value: 'newest', label: t('Newest first') }, { value: 'oldest', label: t('Oldest first') }, { value: 'name', label: t('Name') }]} /></>
       ))}
       {(query || (!minimalTiles && source !== 'all')) && <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
     </div>}
     <div className="om-asset-results" aria-busy={loading} inert={stale && !error}>
-      {error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <>
           {!compact && <Skeleton className="om-asset-count-skeleton" />}
-          <div className="om-asset-grid">
+          <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {Array.from({ length: 6 }, (_, i) => (
               <div key={i} className="om-asset-tile om-card om-asset-skeleton-tile" aria-hidden="true">
                 <div className="om-asset-open">
@@ -417,7 +564,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
                     left: 0,
                     width: '100%',
                     display: 'grid',
-                    gridTemplateColumns: gridLayout.template,
+                    gridTemplateColumns: fixedGridTemplate ?? gridLayout.template,
                     columnGap: gridGap,
                     transform: `translateY(${virtualRow.start - virtualRows.scrollMargin}px)`,
                   }}
@@ -428,7 +575,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
             })}
           </div>
         ) : (
-          <div ref={virtualMetrics.containerRef} className="om-asset-grid">
+          <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {!virtualRows.pending && <>{leadingTiles}{assetList.map(renderAssetTile)}</>}
           </div>
         )}{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
@@ -436,6 +583,8 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
   </section>;
 }
 export function AssetPicker({
+  sidebarAnchor,
+  dockAnchor,
   onClose,
   onPick,
   onPickMany,
@@ -453,6 +602,8 @@ export function AssetPicker({
   revision = 0,
   imageOnly = false,
 }: {
+  sidebarAnchor?: RefObject<HTMLSpanElement | null>;
+  dockAnchor?: RefObject<HTMLDivElement | null>;
   imageOnly?: boolean;
   multiple?: boolean;
   maxSelect?: number;
@@ -471,6 +622,9 @@ export function AssetPicker({
   revision?: number;
 }) {
   const { t } = useI18n(), [kind, setKind] = useState<AssetKind>(imageOnly ? 'image' : 'all'), [selected, setSelected] = useState<LibraryAsset>(), [version, setVersion] = useState('');
+  const [sourceTab, setSourceTab] = useState<'upload' | 'generated'>('upload');
+  const hasSourceTabs = Boolean(dockAnchor || onUploadFiles);
+  const browser = useAssetBrowser({ kind, revision, lockedSource: hasSourceTabs ? sourceTab : undefined });
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const effectiveBusy = busy || uploading;
   const [selectedMap, setSelectedMap] = useState<Map<string, { asset: LibraryAsset; versionId: string }>>(() => new Map());
@@ -590,7 +744,7 @@ export function AssetPicker({
     });
   }, [attachedVersionKeys]);
 
-  const uploadTile = onUploadFiles ? (
+  const uploadTile = onUploadFiles && sourceTab === 'upload' ? (
     <div key="__picker_upload" className="om-asset-tile om-picker-upload-tile" data-minimal="true">
       <Button
         variant="plain"
@@ -601,20 +755,34 @@ export function AssetPicker({
         onClick={() => uploadInputRef.current?.click()}
       >
         <span className="om-asset-preview om-picker-upload-preview">
-          <span className="om-picker-upload-badge" aria-hidden="true">
-            <RemixIcon
-              name={uploading ? 'loader-4-line' : 'add-line'}
-              size={22}
-              className={uploading ? 'animate-spin motion-reduce:animate-none' : undefined}
-            />
-          </span>
+          <RemixIcon
+            name={uploading ? 'loader-4-line' : 'add-line'}
+            size={18}
+            className={uploading ? 'animate-spin motion-reduce:animate-none' : undefined}
+          />
           <strong className="om-picker-upload-label">{t(uploading ? 'Uploading…' : 'Upload local media')}</strong>
         </span>
       </Button>
     </div>
   ) : undefined;
 
-  return <SettingsDialog title={t(title)} onClose={onClose}><div className="om-asset-picker">
+  const collection = <AssetBrowserContent
+    browser={browser}
+    onOpen={pick}
+    toolbar={hasSourceTabs ? <UploadPickerFilters browser={browser} imageOnly={imageOnly} setKind={setKind} /> : undefined}
+    minimalTiles
+    fixedColumns={sidebarAnchor || dockAnchor || (imageOnly && onUploadFiles) ? 4 : undefined}
+    leadingTiles={uploadTile}
+    selectedId={!multiple ? selected?.id : undefined}
+    selectedIds={multiple ? selectedIds : undefined}
+    attachedIds={attachedIds}
+    onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
+  />;
+  const sourceTabs = hasSourceTabs && <TabsList className="om-picker-source-tabs" aria-label={t('Source')}>
+    <Tab className="om-nav-item" value="upload">{t('Local upload')}</Tab>
+    <Tab className="om-nav-item" value="generated">{t('AI generated')}</Tab>
+  </TabsList>;
+  const contents = <div className="om-asset-picker">
     {onUploadFiles && (
       <input
         ref={uploadInputRef}
@@ -630,9 +798,9 @@ export function AssetPicker({
         }}
       />
     )}
-    {!imageOnly && (
+    {!imageOnly && (!hasSourceTabs || multiple) && (
       <div className="om-asset-picker-toolbar">
-        <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>
+        {!hasSourceTabs && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
         {multiple && (
           <div className="om-asset-picker-bulk">
             <Button variant="secondary" size="sm" type="button" disabled={effectiveBusy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
@@ -647,17 +815,7 @@ export function AssetPicker({
         )}
       </div>
     )}
-    <AssetBrowser
-      kind={kind}
-      onOpen={pick}
-      revision={revision}
-      minimalTiles
-      leadingTiles={uploadTile}
-      selectedId={!multiple ? selected?.id : undefined}
-      selectedIds={multiple ? selectedIds : undefined}
-      attachedIds={attachedIds}
-      onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
-    />
+    {hasSourceTabs ? <TabPanel value={sourceTab} className="om-upload-picker-panel">{collection}</TabPanel> : collection}
     {multiple ? (
       <div className="om-asset-picker-selection">
         {selectedList.length === 1 ? (
@@ -711,5 +869,25 @@ export function AssetPicker({
         </div>
       </div>
     ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><Select disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RemixIcon name="loader-4-line" size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
-  </div></SettingsDialog>;
+  </div>;
+  const anchor = sidebarAnchor ?? dockAnchor;
+  const dialog = anchor ? (
+    <Popover.Root open modal={false} onOpenChange={open => { if (!open) onClose(); }}>
+      <Popover.Portal>
+        <Popover.Positioner anchor={anchor} positionMethod="fixed" side={sidebarAnchor ? 'right' : 'top'} align={sidebarAnchor ? 'start' : 'center'}
+          sideOffset={6} collisionPadding={8} collisionAvoidance={{ side: 'none', align: 'shift' }} className={POPUP_LAYER}>
+          <Popover.Popup className={sidebarAnchor ? 'om-dialog om-settings-dialog om-upload-picker-dialog om-video-picker-flyout' : 'om-dialog om-image-picker-flyout'} aria-label={t(title)}>
+            <header className="om-settings-row">
+              {sourceTabs || <Popover.Title className="om-subtitle">{t(title)}</Popover.Title>}
+              <Popover.Close className="motion-icon-button" aria-label={t('Close')}><RemixIcon name="close-line" size={20} /></Popover.Close>
+            </header>
+            {contents}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  ) : <SettingsDialog title={t(title)} onClose={onClose} className={imageOnly && onUploadFiles ? 'om-compact-image-upload' : onUploadFiles ? 'om-upload-picker-dialog' : undefined} headerContent={sourceTabs}>
+    {contents}
+  </SettingsDialog>;
+  return hasSourceTabs ? <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>{dialog}</Tabs> : dialog;
 }

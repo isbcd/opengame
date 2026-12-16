@@ -1,6 +1,12 @@
-import { isPreviewQuality, type PreviewQuality } from "@hyperframes/core/preview-quality";
+import type { PreviewQuality } from "@hyperframes/core/preview-quality";
 import type { SerializedDockview } from "dockview-react";
 import { parseDockLayout } from "../components/dock/dockLayoutSchema";
+
+const PREVIEW_QUALITY_LEVELS: readonly PreviewQuality[] = [1, 0.5, 0.25, 0.125];
+
+function isPreviewQuality(value: unknown): value is PreviewQuality {
+  return PREVIEW_QUALITY_LEVELS.some((level) => level === value);
+}
 
 export type TimelineTimeDisplayMode = "time" | "frame";
 export type StudioTheme = "light" | "dark";
@@ -8,7 +14,6 @@ export type StudioThemePreference = StudioTheme | "system";
 
 export interface StudioUiPreferences {
   timelineVisible?: boolean;
-  timelineLabelWidth?: number;
   playbackRate?: number;
   previewQuality?: PreviewQuality;
   audioMuted?: boolean;
@@ -90,7 +95,6 @@ function readStorage(storage: Storage | null, key: string): StudioUiPreferences 
 
     const preferences: StudioUiPreferences = {};
     if (typeof parsed.timelineLinkageEnabled === "boolean") preferences.timelineLinkageEnabled = parsed.timelineLinkageEnabled;
-    if (typeof parsed.timelineLabelWidth === "number" && Number.isFinite(parsed.timelineLabelWidth) && parsed.timelineLabelWidth >= 104 && parsed.timelineLabelWidth <= 320) preferences.timelineLabelWidth = parsed.timelineLabelWidth;
     if (typeof parsed.timelineVisible === "boolean") {
       preferences.timelineVisible = parsed.timelineVisible;
     }

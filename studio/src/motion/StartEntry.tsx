@@ -5,16 +5,23 @@ import { RemixIcon } from '../icons/RemixIcons';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { gatewayRequest } from './gatewayClient';
+import { startAccountLogin } from './accountLogin';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
+import { prefetchShowcase } from './signInShowcaseLoader';
 import styles from './StartEntry.module.css';
 
 /**
  * Top-right / sidebar call to action for visitors who are not signed in: it takes the avatar's place. One click starts
- * the OpenDesign browser sign-in (the same handoff as Settings > Account) and the visitor stays on the current page;
- * the control follows the sign-in and turns into the avatar once it completes. Only when sign-in cannot start does it
+ * the same OpenDesign sign-in as Settings > Account. The hosted browser returns to this page after login;
+ * the local control follows the connector and turns into the avatar once it completes. Only when sign-in cannot start does it
  * open Settings > Account, where the reason is shown. While waiting, a portaled collision-aware popover says to approve
  * on the opened page and offers to reopen it or cancel, without breaking sidebar sizing or clipping in overflow containers.
  * The header and the collapsed sidebar can both hold this entry; only the one on screen shows the popover.
@@ -32,12 +39,25 @@ export function resetStartEntrySession() { countedEntryId = undefined; ownedEntr
 
 export function StartEntry({ account, trackingPage, openAccount }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const [entryId, setEntryId] = useState(newTrackingId);
+  const viewedEntryIdRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Unknown until the observer reports, so a clipped entry never flashes or counts its popover on mount.
   const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === 'undefined');
   const authorizing = account.state === 'authorizing';
+  const warm = !authorizing && isEmbeddedAuthEnabled() && !isDesktopApp() ? prefetchShowcase : undefined;
+  useEffect(() => {
+    if (!warm || !onScreen) return;
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(warm);
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(id);
+  }, [warm, onScreen]);
   const syncing = authorizing && account.syncing;
   const activationUrl = authorizing && !syncing ? account.authorizationUrl : undefined;
   const [, setOwned] = useState(ownedEntryId);
@@ -54,12 +74,30 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
     return () => observer.disconnect();
   }, []);
 
-  const entryId = account.signInEntryId;
+  const waitingEntryId = account.signInEntryId;
   useEffect(() => {
-    if (!showWaitingHint || !entryId || entryId === countedEntryId) return;
-    countedEntryId = entryId;
-    void trackMotion('surface_view', { page_name: trackingPage, area: 'account', element: 'guide', offer_kind: 'sign_in', hook_id: 'header_signin', entry_id: entryId });
-  }, [showWaitingHint, entryId, trackingPage]);
+    if (routeCtx.suppressed || !onScreen || authorizing || busy) return;
+    const viewKey = `header_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
+    if (viewedEntryIdRef.current === viewKey) return;
+    viewedEntryIdRef.current = viewKey;
+    trackV2ElementViewed(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'header',
+        element: 'start_entry',
+        hook_id: 'header_signin',
+        entry_id: entryId,
+      },
+      { viewKey },
+    );
+  }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, busy, entryId]);
+
+  useEffect(() => {
+    if (!showWaitingHint || !waitingEntryId || waitingEntryId === countedEntryId) return;
+    countedEntryId = waitingEntryId;
+    void trackMotion('surface_view', { page_name: trackingPage, area: 'account', element: 'guide', offer_kind: 'sign_in', hook_id: 'header_signin', entry_id: waitingEntryId });
+  }, [showWaitingHint, waitingEntryId, trackingPage]);
 
   function trackBrowserReopen(interactionMethod: 'keyboard' | 'pointer') {
     void trackMotion('ui_click', {
@@ -104,28 +142,35 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       }
       return;
     }
-    const entryId = newTrackingId();
+    const clickedEntryId = entryId;
+    setEntryId(newTrackingId());
     void trackMotion('ui_click', {
       page_name: trackingPage,
       area: 'header',
       element: 'start_sign_in',
       hook_id: 'header_signin',
-      entry_id: entryId,
+      entry_id: clickedEntryId,
       interaction_method: interactionMethod,
     });
-    own(entryId);
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'header',
+      element: 'start_entry',
+      hook_id: 'header_signin',
+      entry_id: clickedEntryId,
+    });
+    own(clickedEntryId);
     setBusy(true);
     try {
-      const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', {
-        hookId: 'header_signin',
-        entryId,
-      });
+      const started = await startAccountLogin({ hookId: 'header_signin', entryId: clickedEntryId });
+      if (!started) return;
       notifyProvidersChanged();
       // A sign-in already running elsewhere answers with its own entry id: the visitor asked for it here, so guide it here.
       if (started?.state === 'authorizing' && started.signInEntryId) own(started.signInEntryId);
       window.dispatchEvent(new Event('motion:account-changed'));
       // A sign-in that fails as it starts still answers normally: show its reason and recovery.
-      if (started?.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') openAccount();
+      if (started.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') openAccount();
     } catch {
       // Settings > Account reads the account again and shows why sign-in could not start.
       openAccount();
@@ -139,7 +184,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       <Popover.Root modal={false} open={showWaitingHint}>
         <Popover.Trigger
           render={
-            <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
+            <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
+              variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
             </Button>

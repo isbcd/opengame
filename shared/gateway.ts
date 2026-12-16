@@ -1,3 +1,4 @@
+import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, type SignupGrantState } from './signup-grant.ts';
 import type { AssetReferenceRole, LibraryGeneration } from './asset-library.ts';
 import type { ModelAudioKind } from './audio-kind.ts';
 import type { GenerationOptions } from './generation-options.ts';
@@ -55,13 +56,18 @@ export type AccountMediaEntitlement = {
   hasBalance?: boolean;
   /** Live account model IDs explicitly returned by the server's per-user catalog on a `not-included` plan (e.g. Go-entitled MAGI-2). */
   entitledModelIds?: string[];
+  /** Advisory status of the current workspace's AMR signup gift (no balance amounts). */
+  signupGrantState?: SignupGrantState;
+  signupGrantExpiresAt?: string;
+  signupGrantCoversLite?: boolean;
 };
 export type ProviderState = { id: ProviderId; label: string; enabled: boolean; configured: boolean;
   available: boolean; credentialSource: 'stored' | 'environment' | 'local-agent' | 'account' | 'none';
   verification: 'unverified' | 'verified' | 'rejected'; reason: string; checkedAt?: number; baseUrl?: string } & Partial<AccountMediaEntitlement>;
 export type GatewayStatus = { providers: ProviderState[]; agents: Agent[];
   routes: Partial<Record<Modality, string>>;
-  capabilities: { modality: Modality; available: boolean; modelIds: string[]; selectedModelId?: string }[] };
+  capabilities: { modality: Modality; available: boolean; modelIds: string[]; selectedModelId?: string }[];
+  consoleUrl?: string };
 export type GenerateInput = { modality: Modality; prompt: string; model?: string;
   mode?: string;
   projectId?: string; parameters?: Record<string, unknown>; idempotencyKey?: string;
@@ -76,7 +82,7 @@ export type GeneratedAsset = { path: string; mimeType: string; bytes: number; av
 export type GenerationJob = { id: string; projectId?: string; library?: LibraryGeneration & { assetId: string; createNew?: boolean }; libraryAssets?: { assetId: string; versionId: string }[]; state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   /** New generation results also belong to the local workspace library. */
   saveToLibrary?: boolean;
-  /** Durable local outputs remain; retry_save never invokes a model. */
+  /** Existing outputs are eligible for retry_save without another generation. */
   savePending?: boolean;
   providerOrigin?: string;
   providerRevision?: string;
@@ -127,12 +133,34 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
  * (e.g. Go-entitled MAGI-2), while keeping all other account models and placeholders locked.
  */
 export function isModelRunnableOnProvider(
-  model: Pick<Model, 'id' | 'provider'>,
-  providers: readonly Pick<ProviderState, 'id' | 'available' | 'mediaEntitlement' | 'entitledModelIds'>[],
+  model: Pick<Model, 'id' | 'provider'> & Partial<Pick<Model, 'source'>>,
+  providers: readonly (Pick<ProviderState, 'id' | 'available' | 'mediaEntitlement' | 'entitledModelIds'> & Partial<Pick<ProviderState, 'plan' | 'credentialSource' | 'signupGrantState' | 'signupGrantExpiresAt'>>)[],
 ): boolean {
   const provider = providers.find(item => item.id === model.provider);
   if (!provider?.available) return false;
-  if (model.provider !== 'account' || provider.mediaEntitlement !== 'not-included') return true;
+  if (model.provider === 'opendesign' && provider.credentialSource === 'environment'
+      && (model.id === `opendesign:${NB3_LITE_MODEL}` || model.id === `opendesign:${NB3_FLAGSHIP_MODEL}`)) {
+    // Preview descriptions are never evidence of scoped authorization.
+    if (model.source && model.source !== 'live') return false;
+    // An authenticated live Lite catalog entry can be submitted when AMR cannot
+    // report the gift. This is availability, not a grant entitlement: AMR still
+    // decides admission and funding. Public status has no signupGrantState.
+    if (model.id === `opendesign:${NB3_LITE_MODEL}` && provider.signupGrantState === 'unknown') {
+      return model.source === 'live';
+    }
+    if (provider.mediaEntitlement === 'not-included' || provider.plan === 'free' || provider.plan === 'go') {
+      if (model.id !== `opendesign:${NB3_LITE_MODEL}` || !provider.entitledModelIds?.includes(model.id)) return false;
+      return provider.plan === 'go' || (provider.plan === 'free'
+        && provider.signupGrantState === 'active'
+        && Date.parse(provider.signupGrantExpiresAt ?? '') > Date.now());
+    }
+    if (provider.mediaEntitlement === 'unknown' || provider.signupGrantState === 'unknown') {
+      return model.id === `opendesign:${NB3_FLAGSHIP_MODEL}` && Boolean(provider.entitledModelIds?.includes(model.id));
+    }
+  }
+  const accountBilled = model.provider === 'account'
+    || (model.provider === 'opendesign' && provider.credentialSource === 'environment');
+  if (!accountBilled || provider.mediaEntitlement !== 'not-included') return true;
   return Boolean(provider.entitledModelIds?.includes(model.id));
 }
 /** Effective adapter input contract, shared by service validation and existing Studio controls. */
@@ -169,8 +197,15 @@ export function resumableJob(job: GenerationJob): boolean {
   return (job.model.provider === 'opendesign' || accountResumableMedia(job))
     && typeof job.remoteId === 'string' && /^[a-zA-Z0-9_-]{1,180}$/.test(job.remoteId)
     && job.state === 'failed' && !job.savePending && !job.remoteTerminal
+    && !confirmedRemoteTerminal(job)
     && job.retryable !== false
     && !legacyRemoteTerminal(job);
+}
+function confirmedRemoteTerminal(job: GenerationJob): boolean {
+  const err = job.result && typeof job.result === 'object' && !Array.isArray(job.result)
+    ? (job.result as { error?: unknown }).error
+    : undefined;
+  return Boolean(err && typeof err === 'object' && !Array.isArray(err) && (err as { outcomeUnknown?: unknown }).outcomeUnknown === false);
 }
 /** Earlier adapters recorded a Cloud-confirmed failure/cancellation only in the error message. */
 export function legacyRemoteTerminal(job: GenerationJob): boolean {

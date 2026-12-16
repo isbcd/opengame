@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CLAUDE_SUPER_AGENT_INSTRUCTIONS, SUPER_AGENT_INSTRUCTIONS } from '../gateway/super-agent.ts';
 import { getWorkflow, markdownHrefs, readWorkflowResource, workflowDocumentAliases, workflowReferences } from '../shared/workflow.ts';
 
 test('legacy video Skill paths resolve through aliases without leaving stale copies on disk', async () => {
@@ -613,17 +612,22 @@ test('openmotion-game prioritizes multimodal discovery, 3-view->3D slot, and man
   assert.doesNotMatch(gameAssetInstructions, /1–2 focal images/);
   assert.match(gameAssetInstructions, /startsWith\("\/"\)/);
 
-  for (const [label, prompt] of [['Codex', SUPER_AGENT_INSTRUCTIONS], ['Claude', CLAUDE_SUPER_AGENT_INSTRUCTIONS]] as const) {
+  const superAgentSource = await readFile(new URL('../gateway/super-agent.ts', import.meta.url), 'utf8');
+  const codexStart = superAgentSource.indexOf('export const SUPER_AGENT_INSTRUCTIONS =');
+  const claudeStart = superAgentSource.indexOf('export const CLAUDE_SUPER_AGENT_INSTRUCTIONS =');
+  assert.ok(codexStart >= 0 && claudeStart > codexStart, 'both Super Agent instruction constants must exist');
+  const codexPrompt = superAgentSource.slice(codexStart, claudeStart);
+  const claudePrompt = superAgentSource.slice(claudeStart);
+  for (const [label, prompt] of [['Codex', codexPrompt], ['Claude', claudePrompt]] as const) {
     assert.doesNotMatch(prompt, /no extra cosmetic rewrite\/playtest loops/, `${label} must not carry V1 polish ban`);
     assert.doesNotMatch(prompt, /visuals may stay lightweight/, `${label} must not contradict playable-ad visual guidance`);
     assert.match(prompt, /allow at most 1 focused visual\/cohesion\/onboarding polish pass/, `${label} must align with V2 polish pass`);
-    assert.match(prompt, /without `startsWith\('\/'\)` guards|without startsWith\('\/'\) guards/, `${label} must align with cloud-publish asset loading guard`);
-    assert.match(prompt, /Treat UI composer selections .* as neutral metadata, never hard overrides/, `${label} must keep PR #246 intent precedence`);
-    assert.match(prompt, /Publish → WeChat Mini Game panel/, `${label} must keep PR #246 WeChat publish contract`);
-    assert.match(prompt, /<business_instructions>[\s\S]*<\/business_instructions>/, `${label} must wrap L1 in <business_instructions>`);
-    assert.match(prompt, /<host_environment>[\s\S]*<\/host_environment>/, `${label} must wrap L2 in <host_environment>`);
-    assert.match(prompt, /<available_skills>[\s\S]*<skill name="game"[\s\S]*<skill name="publish"[\s\S]*<\/available_skills>/, `${label} must index Tier-1 skills in <available_skills>`);
+    assert.match(prompt, /without startsWith\('\/'\) guards/, `${label} must align with cloud-publish asset loading guard`);
+    assert.match(prompt, /\$\{gameIntentPrecedenceInstructions\}/, `${label} must keep PR #246 intent precedence`);
+    assert.match(prompt, /\$\{wechatPublishInstructions\}/, `${label} must keep PR #246 WeChat publish contract`);
+    assert.match(prompt, /\$\{gameSdkAndPlaygamaInstructions\}/, `${label} must route OpenDesignGameSDK and Playgama workflows`);
   }
+  assert.match(superAgentSource, /const gameSdkAndPlaygamaInstructions =[\s\S]*id="game\/sdk"[\s\S]*id="game\/playgama"/);
 
   const gameSdk = await getWorkflow('sdk', 'game');
   assert.match(gameSdk.content, /window\.OpenDesignGameSDK/);
@@ -637,6 +641,26 @@ test('openmotion-game prioritizes multimodal discovery, 3-view->3D slot, and man
   assert.match(opendesignGameStart, /opendesign:\/\/workflow\/game\/sdk/);
   assert.match(opendesignGameStart, /opendesign:\/\/workflow\/game\/playgama/);
   assert.match(opendesignGameStart, /"playgama"/);
+  // Read-only game consultation grounding, search resilience, localized titles, and anti-leakage (G-04/G-05/G-06)
+  assert.match(opendesignGameStart, /opendesign_catalog\(kind="templates"/);
+  assert.match(opendesignGameStart, /action="get"/);
+  assert.match(opendesignGameStart, /APK/i);
+  assert.match(opendesignGameStart, /0 hits/i);
+  assert.match(opendesignGameStart, /paged/i);
+  assert.match(opendesignGameStart, /official localized title/i);
+  assert.match(opendesignGameStart, /only when the user actually asks for multiplayer or paid generation/i);
+  const gameLookupDoc = await readFile(new URL('openmotion-game/references/game-lookup.md', skillRoot), 'utf8');
+  for (const [label, doc] of [
+    ['opendesign/references/game/start.md', opendesignGameStart],
+    ['openmotion-game/SKILL.md', gameStart.content],
+    ['openmotion-game/references/game-lookup.md', gameLookupDoc],
+  ] as const) {
+    assert.doesNotMatch(doc, /Little Prince|Beardie Craft|小王子|胡子大叔/i, `${label} must stay general without hardcoded game titles`);
+  }
+  assert.match(gameLookupDoc, /opendesign_catalog\(kind="templates", action="search", studio="game"/);
+  assert.match(gameLookupDoc, /action="get"/);
+  assert.match(gameLookupDoc, /APK/i);
+  assert.match(gameLookupDoc, /official localized/i);
 
   // Specialist reference docs stay decoupled (zero sibling links or sibling section refs).
   const findSiblingRefLinks = (body: string, relFile: string): string[] => {
@@ -714,4 +738,11 @@ test('thin routers obey size budget, isolate model scaffolding, and video helper
     const text = await readFile(new URL(name, scriptsDir), 'utf8');
     assert.doesNotMatch(text, /skills\/openmotion-(?:director|production|recreate|template-to-video|video-to-template)\b/, name);
   }
+});
+
+test('native preview guidance handles OAuth workspace recovery in a built-in browser', async () => {
+  const native = await getWorkflow('native');
+  assert.match(native.content, /Auth\/workspace gate in built-in browser/);
+  assert.match(native.content, /do not misreport the project as broken or loop on retries/);
+  assert.match(native.content, /Never volunteer this cookie-isolation detail unprompted/);
 });

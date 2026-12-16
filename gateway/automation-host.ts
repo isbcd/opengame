@@ -9,9 +9,6 @@ import {
 import type { TriggerTarget } from '../shared/triggers.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { contentBatchesFor } from './content-batch.ts';
-import { allowsAutomationPaidGeneration, paidMediaAction } from './paid-media-action.ts';
-import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
-import { isKernelToolName } from '../shared/opendesign-kernel-tools.ts';
 import { superAgentConversations } from './super-agent.ts';
 import type { TriggerExecutionHost } from './triggers.ts';
 
@@ -49,24 +46,11 @@ export function createAutomationHost(options: {
   origin: () => string;
   phase1: () => Phase1Service;
   runtimeRoot?: string;
-  /** True only for a run launched explicitly by an authorized caller. */
-  paidRunApproved?: boolean;
 }): TriggerExecutionHost {
-  const { store, origin, phase1, runtimeRoot, paidRunApproved = false } = options;
+  const { store, origin, phase1, runtimeRoot } = options;
 
   return {
-    callMcpTool: async (tool, args) => {
-      if (paidMediaAction(tool, args)) {
-        const policy = await readWorkspacePaidGenerationPolicy((store.workspaceStore ?? store).directory);
-        if (!allowsAutomationPaidGeneration(policy, paidRunApproved)) {
-          throw paidGenerationForbiddenError('Paid generation requires authorization for this automation run.');
-        }
-      }
-      const callOptions = { automationPaidRunApproved: paidRunApproved };
-      return isKernelToolName(tool)
-        ? phase1().callKernel(tool, args, undefined, callOptions)
-        : phase1().call(tool, args, undefined, callOptions);
-    },
+    callMcpTool: (tool, args) => phase1().call(tool, args),
     contentBatches: () => contentBatchesFor(store),
     runAgentOptimization: async (batch, item, signal) => {
       const manager = superAgentConversations(store);
@@ -76,8 +60,6 @@ export function createAutomationHost(options: {
         runtimeId: batch.agentConfig?.runtimeId,
         model: batch.agentConfig?.model,
         permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
-        interactionTrack: 'direct',
-        supportsChoiceCard: false,
       });
       const prompt = buildBatchItemPrompt(batch, item);
       await manager.start(
@@ -90,16 +72,12 @@ export function createAutomationHost(options: {
           model: batch.agentConfig?.model,
           reasoning: batch.agentConfig?.reasoning,
           permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
-          interactionTrack: 'direct',
-          supportsChoiceCard: false,
-          failFastOnApproval: true,
         },
         {
           origin: origin(),
           phase1,
           runtimeRoot,
         },
-        { automationPaidRunApproved: paidRunApproved },
       );
       const finalChat = await manager.waitForChat(chat.id, signal);
       if (finalChat.state === 'failed') {
@@ -136,8 +114,6 @@ export function createAutomationHost(options: {
         runtimeId: target.runtimeId,
         model: target.model,
         permissionMode: 'auto',
-        interactionTrack: 'direct',
-        supportsChoiceCard: false,
       });
       await manager.start(
         chat.id,
@@ -149,16 +125,12 @@ export function createAutomationHost(options: {
           model: target.model,
           reasoning: target.reasoning,
           permissionMode: 'auto',
-          interactionTrack: 'direct',
-          supportsChoiceCard: false,
-          failFastOnApproval: true,
         },
         {
           origin: origin(),
           phase1,
           runtimeRoot,
         },
-        { automationPaidRunApproved: paidRunApproved },
       );
       const finalChat = await manager.waitForChat(chat.id);
       if (finalChat.state === 'failed') {

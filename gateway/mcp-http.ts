@@ -22,6 +22,7 @@ import { normalizeMcpCallerSurface, type McpCallerSurface } from '../tracking/to
 import type { WorkspaceStore } from '../workspace.ts';
 import { allowedHosts, deploymentMode, resolvePublicOrigin } from './agent-runtimes.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_SESSIONS = 128;
@@ -101,8 +102,8 @@ export function isDirectLoopback(req: IncomingMessage): boolean {
 
 function isLocalMcpListener(env: NodeJS.ProcessEnv): boolean {
   return deploymentMode(env) === 'local'
-    && isLoopbackAddress(env.MOTION_BIND_HOST?.trim() || '127.0.0.1')
-    && isLocalPublicOrigin(env.MOTION_PUBLIC_ORIGIN);
+    && isLoopbackAddress(runtimeEnv.with(env).get('bindHost') || '127.0.0.1')
+    && isLocalPublicOrigin(runtimeEnv.with(env).get('publicOrigin'));
 }
 
 function hasEntries(value: unknown): boolean {
@@ -161,6 +162,7 @@ const toolsWithReadActions = new Set([
   'opendesign_publish',
   'opendesign_studio_action',
   'openmotion_asset_manage',
+  'openmotion_game_customize',
   'openmotion_game_tune',
   'openmotion_game_wechat',
 ]);
@@ -334,7 +336,7 @@ export class McpHttpGateway {
   }
 
   isAuthRequired(env: NodeJS.ProcessEnv = process.env): boolean {
-    return !isLocalMcpListener(env) || env.MOTION_MCP_REQUIRE_AUTH === '1';
+    return !isLocalMcpListener(env) || runtimeEnv.with(env).get('mcpRequireAuth') === '1';
   }
 
   canManageTokens(req: IncomingMessage, options: {

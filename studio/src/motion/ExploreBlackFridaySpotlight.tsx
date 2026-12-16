@@ -5,7 +5,6 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
-import { reportHotGamesRailView } from './yearEndHeroTracking';
 import { postGameAudioState } from './game/gameAudioPref';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
 import type { GameGenre } from '../../../shared/game-contract';
@@ -301,7 +300,6 @@ function FloatingGameHoverPreview({
 }
 
 export function ExploreBlackFridaySpotlight({
-  active,
   onOpenGame,
 }: {
   active: boolean;
@@ -321,31 +319,6 @@ export function ExploreBlackFridaySpotlight({
   const hoverCloseTimerRef = useRef<number | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
-  const sectionRef = useRef<HTMLElement | null>(null);
-  const railViewReportedRef = useRef(false);
-
-  // One rail view per mount, once the rail is at least half visible while Explore is the active page.
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (!active || !section || railViewReportedRef.current) return;
-    const report = () => {
-      if (railViewReportedRef.current) return;
-      railViewReportedRef.current = true;
-      reportHotGamesRailView();
-    };
-    if (typeof IntersectionObserver === 'undefined') {
-      report();
-      return;
-    }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
-        report();
-        observer.disconnect();
-      }
-    }, { threshold: 0.5 });
-    observer.observe(section);
-    return () => observer.disconnect();
-  }, [active]);
 
   const clearHoverTimers = useCallback(() => {
     if (hoverOpenTimerRef.current !== null) {
@@ -425,19 +398,18 @@ export function ExploreBlackFridaySpotlight({
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const onScroll = () => {
-      if (hoverPreview) setHoverPreview(null);
+    const onScroll = ({ target }: Event) => {
+      // Sibling carousels scroll automatically without moving the preview's anchor.
+      if (target !== window && !(target instanceof Node && target.contains(scroller))) return;
+      clearHoverTimers();
+      setHoverPreview(null);
+      if (target !== scroller) return;
       if (scroller.scrollLeft > 12 && !hasScrolled) setHasScrolled(true);
       normalizeLoop();
     };
-    const onWindowScroll = () => { if (hoverPreview) setHoverPreview(null); };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('scroll', onWindowScroll, { passive: true, capture: true });
-    return () => {
-      scroller.removeEventListener('scroll', onScroll);
-      window.removeEventListener('scroll', onWindowScroll, { capture: true });
-    };
-  }, [hasScrolled, hoverPreview, normalizeLoop]);
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    return () => window.removeEventListener('scroll', onScroll, { capture: true });
+  }, [clearHoverTimers, hasScrolled, normalizeLoop]);
 
   const scrollByStep = useCallback((direction: 1 | -1) => {
     clearHoverTimers();
@@ -537,7 +509,6 @@ export function ExploreBlackFridaySpotlight({
 
   return (
     <section
-      ref={sectionRef}
       className="om-editorial-picks"
       data-bf-spotlight="true"
       aria-label={t('Play Hot Games, Remix in 1 Click')}
@@ -580,7 +551,7 @@ export function ExploreBlackFridaySpotlight({
             clearHoverTimers();
             const target = hoverPreview;
             setHoverPreview(null);
-            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game', expanded: true });
+            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game' });
             onOpenGame?.(target.pick.id);
           }}
         />

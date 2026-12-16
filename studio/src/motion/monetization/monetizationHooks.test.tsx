@@ -7,6 +7,8 @@ import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 import { I18nProvider } from '../../i18n/I18n';
 import { campaignPricingUrl } from '../campaignAttribution';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
+import { resolveFailureCardGate } from './FailureCardGateButton';
 import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
@@ -16,11 +18,15 @@ import {
   openBalanceGate,
   openConcurrencyGate,
   openMonetizationGate,
-  openPlanGate,
   readPreviewGateFromSearch,
 } from './monetizationGateBus';
 import { MonetizationGateModal } from './MonetizationGateModal';
+import { StudioFreeGateCard } from './StudioFreeGateCard';
+import { V2RouteContext } from '../../router/V2RouteContext';
 import { trackMotion } from '../tracking';
+import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from '../entitlementAttribution';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
+import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config.ts';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('../gatewayClient', () => ({
@@ -89,20 +95,19 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(videoConcurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
     expect(videoConcurrency?.studioId).toBeUndefined();
 
-    const tierConcurrency = detectMonetizationGateFromError({ code: 'tier_limit_exceeded' });
-    expect(tierConcurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
-    expect(tierConcurrency?.studioId).toBeUndefined();
-
-    for (const planCode of ['ACCOUNT_NOT_ENTITLED', 'PLAN_NOT_ENTITLED', 'tier_request_kind_not_entitled', 'tier_model_not_entitled', 'model_access_denied']) {
-      const planGate = detectMonetizationGateFromError({ status: 400, code: planCode, message: 'Selected model is unavailable' });
-      expect(planGate).toMatchObject({ kind: 'plan', reason: 'plan_not_included', hookId: 'studio_free_gate' });
-      expect(planGate?.studioId).toBeUndefined();
-    }
-
-    expect(detectMonetizationGateFromError({ status: 400, code: 'ACCOUNT_SIGNED_OUT', message: 'Sign in to OpenDesign Plus' })).toBeNull();
+    const exploreConcurrency = detectMonetizationGateFromError(
+      { code: 'concurrency_limit_exceeded' },
+      { provider: 'opendesign', pageName: 'explore', activeCount: 3 },
+    );
+    expect(exploreConcurrency).toMatchObject({
+      kind: 'concurrency',
+      reason: 'concurrency_limit',
+      pageName: 'explore',
+      activeCount: 3,
+    });
+    expect(detectMonetizationGateFromError(new Error('Finish an active conversation before starting another'))).toBeNull();
     expect(detectMonetizationGateFromError({ status: 503, message: 'insufficient balance' })).toBeNull();
     expect(detectMonetizationGateFromError({ status: 502, message: 'Bad Gateway' })).toBeNull();
-    expect(readPreviewGateFromSearch('?previewGate=plan')).toMatchObject({ kind: 'plan', reason: 'plan_not_included' });
     expect(readPreviewGateFromSearch('?previewGate=balance')).toMatchObject({ kind: 'balance' });
     expect(readPreviewGateFromSearch('?previewGate=concurrency')).toMatchObject({ kind: 'concurrency' });
     expect(readPreviewGateFromSearch('?previewGate=resolution')).toMatchObject({ kind: 'resolution', resolutionLabel: '4K' });
@@ -119,7 +124,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_failed_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_post_signin', publish_target: 'game', studio_id: 'game' }],
       ['surface_view', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'gate_card', hook_id: 'game_publish_telegram_signin', publish_target: 'game', studio_id: 'game' }],
-      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'black_friday_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
+      ['surface_view', { page_name: 'model_hub', area: 'hub_header', element: 'banner', hook_id: 'model_hub_bf_pill', campaign_id: 'year_end_2026', entry_id: id, hub_id: 'seedance-2-5', signed_in: false }],
       ['surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'explore_bf_hero', campaign_id: 'black_friday_2026', entry_id: id }],
       ['surface_view', { page_name: 'settings', area: 'provider_detail', element: 'gate_card', hook_id: 'balance_gate_topup', signed_in: true }],
       ['ui_click', { page_name: 'creative_studio', area: 'entitlement_gate', element: 'open_pricing', hook_id: 'game_publish_unlisted_upgrade', entry_id: id, publish_target: 'game', studio_id: 'game' }],
@@ -161,6 +166,38 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       hook_id: 'failure_card_topup',
       entry_id: callerEntryId,
     });
+  });
+
+  it('joins the v2 recharge click and checkout link to the remembered game', async () => {
+    const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+      sent.push(...JSON.parse(String(init?.body)).events);
+      return Response.json({ ok: true });
+    }));
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+      appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+    }));
+    const entryId = crypto.randomUUID();
+    try {
+      rememberActiveTemplateAttribution({ gameId: 'gallery-game' });
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', entryId }));
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      const checkout = new URL(link.href).searchParams;
+      expect(checkout.get('entry_id')).toBe(entryId);
+      expect(checkout.get('game_id')).toBe('gallery-game');
+      await act(async () => link.click());
+      await flushTrackingV2();
+      expect(sent.map(({ event_name, properties }) => ({ event_name, ...properties }))).toMatchObject([
+        { event_name: 'element_viewed', element: 'gate', work_id: 'gallery-game', entry_id: entryId, hook_id: checkout.get('hook_id') },
+        { event_name: 'element_clicked', element: 'recharge', work_id: 'gallery-game', entry_id: entryId, hook_id: checkout.get('hook_id') },
+      ]);
+    } finally {
+      clearActiveTemplateAttribution();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('renders BalanceGateDialog, tracks impression & CTA click, and deduplicates focus+visibilitychange refresh', async () => {
@@ -215,7 +252,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const dialog = document.querySelector('[data-testid="concurrency-gate-dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('2/2');
+    expect(dialog?.textContent).toContain('2 / 2');
 
     const closeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')
       ?? dialog!.querySelector<HTMLButtonElement>('.om-mg-close')!;
@@ -433,241 +470,31 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     });
   });
 
-  it('renders plan-upgrade dialog with consistent studio_free_gate hookId and requires an included plan (not balance or Free->Go) to recover', async () => {
-    const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    const refreshResponses = [
-      { state: 'signed-in', plan: 'free', balance: '0.00', billingUnavailable: false },
-      { state: 'signed-in', plan: 'free', balance: '25.00', billingUnavailable: false },
-      { state: 'signed-in', plan: 'go', balance: '25.00', billingUnavailable: false },
-      { state: 'signed-in', plan: 'plus', balance: '25.00', billingUnavailable: false },
-    ];
-    mockGateway.mockImplementation(async (path: string) => {
-      if (path === 'settings/account?refresh=true') {
-        return (refreshResponses.shift() ?? { state: 'signed-in', plan: 'plus', balance: '25.00', billingUnavailable: false }) as never;
-      }
-      if (path === 'settings/account/subscription') {
-        return { url: 'https://open-design.ai/pricing/', opened: true } as never;
-      }
-      return { state: 'signed-in', plan: 'free', balance: '0.00', billingUnavailable: false } as never;
-    });
-
-    const onRecovered = vi.fn();
-    try {
-      await act(async () => {
-        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-      });
-      await act(async () => {
-        openPlanGate({
-          pageName: 'creative_studio',
-          studioId: 'sound',
-          modality: 'audio',
-          onRecovered,
-        });
-        await Promise.resolve();
-      });
-
-      const dialog = document.querySelector('[data-testid="plan-gate-dialog"]')!;
-      expect(dialog).not.toBeNull();
-      expect(dialog.textContent).toContain('Upgrade to Plus');
-      expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
-      expect(dialog.textContent).not.toContain('Credits required to continue');
-      expect(dialog.textContent).not.toContain('depleted');
-      const impression = tracked().find(item => item.event === 'surface_view');
-      expect(impression?.properties).toMatchObject({ hook_id: 'studio_free_gate', studio_id: 'sound', modality: 'audio' });
-
-      const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-      cta.addEventListener('click', event => event.preventDefault());
-      expect(cta.textContent).toContain('Upgrade plan');
-      expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
-
-      await act(async () => { cta.click(); });
-      const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
-
-      // Buying credits alone on Free does NOT unlock a plan gate.
-      await act(async () => {
-        checkBtn.click();
-        await Promise.resolve();
-      });
-      expect(onRecovered).not.toHaveBeenCalled();
-      expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).toBeNull();
-
-      // Moving from Free -> Go still excludes media, so it must NOT falsely recover a plan gate.
-      await act(async () => {
-        checkBtn.click();
-        await Promise.resolve();
-      });
-      expect(onRecovered).not.toHaveBeenCalled();
-      expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).toBeNull();
-
-      // Upgrading plan to Plus recovers the plan gate.
-      await act(async () => {
-        checkBtn.click();
-        await Promise.resolve();
-      });
-      expect(onRecovered).toHaveBeenCalledTimes(1);
-      expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
-    } finally {
-      mockGateway.mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }) as never);
-    }
-  });
-
-  it('handleMonetizationGateError broadcasts gateway and account cache invalidation once without double flicker and maps failure card hooks', async () => {
-    expect(failureCardHookId({ kind: 'plan', reason: 'plan_not_included' })).toBe('failure_card_tier_upgrade');
-    expect(failureCardHookId({ kind: 'concurrency', reason: 'concurrency_limit' })).toBe('failure_card_concurrency');
-    expect(failureCardHookId({ kind: 'balance', reason: 'billing_past_due' })).toBe('failure_card_billing_attention');
-    expect(failureCardHookId({ kind: 'balance', reason: 'insufficient_balance' })).toBe('failure_card_topup');
-
+  it('renders plan-upgrade copy instead of depleted-credits copy when reason is plan_not_included', async () => {
     await act(async () => {
       root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
     });
-
-    const gatewayChanged = vi.fn();
-    const accountChanged = vi.fn();
-    window.addEventListener('motion:gateway-changed', gatewayChanged);
-    window.addEventListener('motion:account-changed', accountChanged);
-    try {
-      let gate: ReturnType<typeof handleMonetizationGateError> = null;
-      await act(async () => {
-        gate = handleMonetizationGateError(
-          Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }),
-          { pageName: 'creative_studio', studioId: 'sound', modality: 'audio', provider: 'account' },
-        );
-        await Promise.resolve();
-      });
-      expect(gate).toMatchObject({
-        kind: 'plan',
+    await act(async () => {
+      openMonetizationGate({
+        kind: 'balance',
         reason: 'plan_not_included',
         hookId: 'studio_free_gate',
         pageName: 'creative_studio',
-        studioId: 'sound',
-        modality: 'audio',
+        studioId: 'game',
+        modality: 'all',
       });
-      // Modal open refresh must not double-invalidate the gateway catalog when cache has no conflicting plan.
-      expect(gatewayChanged).toHaveBeenCalledTimes(1);
-      expect(accountChanged).toHaveBeenCalledTimes(1);
-
-      // BYOK provider errors never open an OpenDesign gate or invalidate caches.
-      gatewayChanged.mockClear();
-      accountChanged.mockClear();
-      expect(handleMonetizationGateError(
-        { code: 'PLAN_NOT_ENTITLED', message: 'Please upgrade your plan' },
-        { studioId: 'sound', provider: 'fal' },
-      )).toBeNull();
-      expect(gatewayChanged).not.toHaveBeenCalled();
-      expect(accountChanged).not.toHaveBeenCalled();
-
-      // Concurrency errors open the gate without invalidating entitlement caches.
-      const concurrencyGate = handleMonetizationGateError({ code: 'tier_limit_exceeded' }, { studioId: 'game', provider: 'account' });
-      expect(concurrencyGate).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit', studioId: 'game' });
-      expect(gatewayChanged).not.toHaveBeenCalled();
-      expect(accountChanged).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener('motion:gateway-changed', gatewayChanged);
-      window.removeEventListener('motion:account-changed', accountChanged);
-    }
-  });
-
-  it('does not invoke onRecovered if user dismisses the modal with Not now while an entitlement check is in flight', async () => {
-    const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    let resolveInflightCheck!: (value: unknown) => void;
-    let refreshCall = 0;
-    mockGateway.mockImplementation(async (path: string) => {
-      if (path === 'settings/account?refresh=true') {
-        refreshCall += 1;
-        if (refreshCall === 1) {
-          return { state: 'signed-in', plan: 'go', balance: '0.00', billingUnavailable: false } as never;
-        }
-        return new Promise(resolve => { resolveInflightCheck = resolve; }) as never;
-      }
-      if (path === 'settings/account/subscription') {
-        return { url: 'https://open-design.ai/pricing/', opened: true } as never;
-      }
-      return { state: 'signed-in', plan: 'go', balance: '0.00', billingUnavailable: false } as never;
     });
 
-    const onRecovered = vi.fn();
-    try {
-      await act(async () => {
-        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-      });
-      await act(async () => {
-        openPlanGate({ pageName: 'creative_studio', studioId: 'sound', modality: 'audio', onRecovered });
-        await Promise.resolve();
-      });
-
-      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-      cta.addEventListener('click', event => event.preventDefault());
-      await act(async () => { cta.click(); });
-
-      // Start manual check (stays in flight), then immediately dismiss with "Not now".
-      const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
-      await act(async () => { checkBtn.click(); });
-      const dismissBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Not now'))!;
-      await act(async () => { dismissBtn.click(); });
-      expect(document.querySelector('[data-testid="plan-gate-dialog"]')).toBeNull();
-
-      // Resolving the stale check with an upgraded Plus plan must NOT auto-run onRecovered.
-      await act(async () => {
-        resolveInflightCheck({ state: 'signed-in', plan: 'plus', balance: '25.00', billingUnavailable: false });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(onRecovered).not.toHaveBeenCalled();
-    } finally {
-      mockGateway.mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }) as never);
-    }
-  });
-
-  it('does not invalidate entitlement caches on unchanged 5s background polls while modal is open', async () => {
-    vi.useFakeTimers();
-    const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    let currentPlan = 'free';
-    mockGateway.mockImplementation(async (path: string) => {
-      if (path === 'settings/account?refresh=true') {
-        return { state: 'signed-in', plan: currentPlan, balance: '0.00', billingUnavailable: false } as never;
-      }
-      if (path === 'settings/account/subscription') {
-        return { url: 'https://open-design.ai/pricing/', opened: true } as never;
-      }
-      return { state: 'signed-in', plan: currentPlan, balance: '0.00', billingUnavailable: false } as never;
-    });
-
-    const gatewayChanged = vi.fn();
-    window.addEventListener('motion:gateway-changed', gatewayChanged);
-    try {
-      await act(async () => {
-        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-      });
-      await act(async () => {
-        openPlanGate({ pageName: 'creative_studio', studioId: 'sound', modality: 'audio' });
-        await Promise.resolve();
-      });
-
-      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-      cta.addEventListener('click', event => event.preventDefault());
-      await act(async () => { cta.click(); });
-      gatewayChanged.mockClear();
-
-      // Unchanged 5s poll tick must NOT invalidate gateway/catalog caches.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000);
-      });
-      expect(gatewayChanged).not.toHaveBeenCalled();
-
-      // Once plan upgrades to Plus on the next poll tick, cache invalidation fires once.
-      currentPlan = 'plus';
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000);
-      });
-      expect(gatewayChanged).toHaveBeenCalledTimes(1);
-    } finally {
-      window.removeEventListener('motion:gateway-changed', gatewayChanged);
-      vi.useRealTimers();
-      mockGateway.mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }) as never);
-    }
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain('Upgrade to Plus');
+    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
+    expect(dialog.textContent).not.toContain('Credits required to continue');
+    expect(dialog.textContent).not.toContain('depleted');
+    const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    expect(cta.textContent).toContain('Upgrade plan');
+    expect(new URL(cta.href).searchParams.get('plan')).toBe('plus');
+    expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
   });
 
   it('uses Update payment CTA and hides sales perks/promo for billing_past_due', async () => {
@@ -683,6 +510,105 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('[data-testid="monetization-gate-cta"]')?.textContent).toContain('Update payment');
     expect(dialog.querySelector('.om-mg-perks')).toBeNull();
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
+  });
+
+  it('directs media balance to recharge and media quota to plans', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    const cta = () => document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+    expect(cta().textContent).toBe('Top up credits');
+    expect(new URL(cta().href).searchParams.get('billing')).toBe('recharge');
+    await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
+    expect(cta().textContent).toBe('Upgrade plan');
+    expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
+  it('routes hosted cloud media top-up through workspace-bound /auth/upgrade-handoff instead of unbound dashboard (OPEND-6830)', async () => {
+    const { setCachedCloudDisklessMode } = await import('../../utils/cloudRuntime');
+    const { resetAccountSummaryCacheForTest } = await import('../AccountSettings');
+    const { setHostedSubscriptionAccount } = await import('../accountOffer');
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    const prevImpl = mockGateway.getMockImplementation();
+    setCachedCloudDisklessMode(true);
+    resetAccountSummaryCacheForTest();
+    mockGateway.mockImplementation(async (route: string) => {
+      if (route.startsWith('account/summary')) {
+        return {
+          authenticated: true,
+          authMode: 'oidc',
+          user: { id: 'u_6830', appUserId: 'usr_qa_6830' },
+          activeWorkspace: { id: 'local_ws_6830', externalWorkspaceId: 'ws_qa_6830' },
+          billing: { plan: 'free', availableBalanceUsd: '0.00' },
+        };
+      }
+      return { state: 'signed-in', plan: 'free', balance: '0.00' };
+    });
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      expect(cta.textContent).toBe('Top up credits');
+      const url = new URL(cta.href, window.location.origin);
+      expect(url.pathname).toBe('/auth/upgrade-handoff');
+      expect(url.searchParams.get('targetPath')).toBe('/dashboard');
+      expect(url.searchParams.get('billing')).toBe('recharge');
+      expect(url.searchParams.get('requireAuth')).toBe('1');
+      expect(url.searchParams.get('expectedAppUserId')).toBe('usr_qa_6830');
+      expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_qa_6830');
+    } finally {
+      if (prevImpl) mockGateway.mockImplementation(prevImpl);
+      resetAccountSummaryCacheForTest();
+      setHostedSubscriptionAccount(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('opens subscription usage for an Ultra media quota failure', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    vi.mocked(gatewayRequest).mockResolvedValueOnce({
+      state: 'signed-in', plan: 'ultra', balance: '10.00', quota: { remainingPercent: 0 },
+    });
+    const openSubscriptionSettings = vi.fn();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+          <MonetizationGateModal />
+        </WorkspaceChromeContext.Provider>
+      </I18nProvider>);
+      openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true });
+    });
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const action = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    expect(dialog.textContent).toContain('Ultra plan');
+    expect(dialog.textContent).toContain('0%');
+    expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Weekly quota');
+    expect(dialog.textContent).not.toContain('Upgrade plan');
+    expect(dialog.textContent).not.toContain('Current balance');
+    expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('Close');
+    expect(action.textContent?.trim()).toBe('Subscription & usage');
+    expect(new URL(action.href).pathname).toBe('/settings/subscription');
+    await act(async () => action.click());
+    expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+    expect(getMonetizationGateSnapshot()).toBeNull();
+  });
+
+  it('keeps the concurrency gate for saved rate-limit jobs that explicitly report a concurrency limit', () => {
+    const job = {
+      state: 'failed' as const,
+      modality: 'image' as const,
+      model: { id: 'opendesign:nano-3', modelId: 'nano-3', provider: 'opendesign', label: 'Nano 3', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const },
+      errorCode: 'RATE_LIMITED',
+      error: 'The provider concurrency limit was reached.',
+    };
+    const context = { pageName: 'assets' as const };
+    expect(resolveFailureCardGate(job, context)?.gate.kind).toBe('concurrency');
+    expect(resolveFailureCardGate({ ...job, error: 'Too many requests to OpenDesign.' }, context)).toBeNull();
+    expect(resolveFailureCardGate({ ...job, errorCode: 'provider_error' }, context)).toBeNull();
   });
 
   it('adapts perks and CTA for Plus, Max, and Ultra subscribers and denoises non-balance KV rows', async () => {
@@ -827,7 +753,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
     expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up or upgrade');
+    expect(btn!.textContent).toBe('Top up credits');
     await act(async () => { btn!.click(); });
 
     const snap = getMonetizationGateSnapshot();
@@ -865,5 +791,156 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(container.querySelector('[data-primary]')).toBeNull();
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();
+  });
+
+  it('renders Pro-tier upgrade copy and recommendedPlan=pro when a Plus user clicks a Pro-only model', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { resetAccountSummaryCacheForTest } = await import('../AccountSettings');
+    resetAccountSummaryCacheForTest();
+    vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' } as never);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        openBalanceGate({
+          reason: 'plan_not_included',
+          requiredPlan: 'pro',
+          pageName: 'creative_studio',
+          studioId: 'design',
+          modality: 'image',
+          hookId: 'model_picker_upgrade',
+        });
+      });
+      const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.textContent).toContain('Upgrade to Pro');
+      expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Pro or above');
+      expect(dialog.textContent).not.toContain('Upgrade to Plus');
+      expect(dialog.textContent).not.toContain('Plus or above');
+      const link = dialog.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+      expect(link.href).toContain('plan=pro');
+    } finally {
+      closeMonetizationGate();
+      resetAccountSummaryCacheForTest();
+      vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' } as never);
+    }
+  });
+
+  it('separates StudioFreeGateCard and MonetizationGateModal dedup, reuses modal entry_id on reopen, and preserves caller entryId', async () => {
+    const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          events?: Array<{ event_name: string; properties: Record<string, unknown> }>;
+        };
+        if (Array.isArray(body.events)) sent.push(...body.events);
+        return Response.json({ ok: true });
+      }),
+    );
+    configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    const soundRoute = {
+      arrival: { arrivalKey: 'studio:sound', page: 'studio' as const, scene: 'audio' as const, studio: 'motion' as const, workType: 'other' as const },
+      suppressed: false,
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <V2RouteContext.Provider value={soundRoute}>
+              <StudioFreeGateCard pageName="creative_studio" studioId="sound" modality="audio" cloudCheckout={{ modality: 'audio', userPlan: 'free' }} />
+              <MonetizationGateModal />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
+
+      // 1. Opening blocking MonetizationGateModal with the same free_limit_gate emits a 2nd distinct element_viewed.
+      await act(async () => {
+        openBalanceGate({ reason: 'plan_not_included', pageName: 'creative_studio', studioId: 'sound', modality: 'audio' });
+      });
+      await flushTrackingV2();
+      const viewsAfterFirstModal = sent.filter(e => e.event_name === 'element_viewed');
+      expect(viewsAfterFirstModal).toHaveLength(2);
+      const inlineEntryId = viewsAfterFirstModal[0]!.properties.entry_id as string;
+      const firstModalEntryId = viewsAfterFirstModal[1]!.properties.entry_id as string;
+      expect(firstModalEntryId).not.toBe(inlineEntryId);
+      expect(viewsAfterFirstModal[0]!.properties).toMatchObject({ page: 'studio', scene: 'audio', hook_id: 'free_limit_gate' });
+      expect(viewsAfterFirstModal[1]!.properties).toMatchObject({ page: 'studio', scene: 'audio', hook_id: 'free_limit_gate' });
+
+      // Dismiss and reopen the same self-initiated modal in the same visit:
+      // dedups to 0 extra element_viewed and reuses firstModalEntryId on pricingHref, upgrade click, and dismiss.
+      await act(async () => { closeMonetizationGate(); });
+      await act(async () => {
+        openBalanceGate({ reason: 'plan_not_included', pageName: 'creative_studio', studioId: 'sound', modality: 'audio' });
+      });
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      cta.addEventListener('click', event => event.preventDefault());
+      expect(new URL(cta.href).searchParams.get('entry_id')).toBe(firstModalEntryId);
+      await act(async () => { cta.click(); });
+      const closeBtn = document.querySelector<HTMLButtonElement>('.om-mg-close')!;
+      await act(async () => { closeBtn.click(); });
+      await flushTrackingV2();
+
+      expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(2);
+      const modalClicks = sent.filter(e => e.event_name === 'element_clicked');
+      expect(modalClicks).toHaveLength(2);
+      expect(modalClicks[0]!.properties).toMatchObject({
+        page: 'studio',
+        scene: 'audio',
+        element: 'upgrade',
+        hook_id: 'free_limit_gate',
+        entry_id: firstModalEntryId,
+      });
+      expect(modalClicks[1]!.properties).toMatchObject({
+        page: 'studio',
+        scene: 'audio',
+        element: 'dismiss',
+        hook_id: 'free_limit_gate',
+        entry_id: firstModalEntryId,
+      });
+
+      // 2. Caller-seeded entryId gets its own namespaced viewKey and is preserved end-to-end.
+      const callerEntryId = '99999999-1111-4222-8333-444444444444';
+      await act(async () => {
+        openBalanceGate({
+          reason: 'plan_not_included',
+          pageName: 'creative_studio',
+          studioId: 'sound',
+          modality: 'audio',
+          entryId: callerEntryId,
+        });
+      });
+      const seededCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      seededCta.addEventListener('click', event => event.preventDefault());
+      expect(new URL(seededCta.href).searchParams.get('entry_id')).toBe(callerEntryId);
+      await act(async () => { seededCta.click(); });
+      await flushTrackingV2();
+
+      const allViews = sent.filter(e => e.event_name === 'element_viewed');
+      expect(allViews).toHaveLength(3);
+      expect(allViews[2]!.properties.entry_id).toBe(callerEntryId);
+      expect(sent.filter(e => e.event_name === 'element_clicked').at(-1)!.properties.entry_id).toBe(callerEntryId);
+    } finally {
+      closeMonetizationGate();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });

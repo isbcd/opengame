@@ -6,12 +6,14 @@ import type { GenerationJob, Model } from '../../../../shared/gateway';
 import { currentProductId } from '../../../../shared/product-identity';
 import { findMediaStudio } from '../../../../shared/studio-catalog';
 import { I18nProvider } from '../../i18n/I18n';
+import { V2RouteContext } from '../../router/V2RouteContext';
+import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
 import { AssetComposer, type AssetDraft } from '../AssetComposer';
-import { SoundComposer } from '../SoundComposer';
-import { useMediaCatalog } from '../useMediaCatalog';
 import { studioDestination } from '../creativeStudios';
+import { consumeExternalCheckoutPending } from '../entitlementModalBus';
+import { StudioFreeGateCard } from './StudioFreeGateCard';
 import { MediaGenerator } from '../MediaGenerator';
-import { MonetizationGateModal } from './MonetizationGateModal';
 import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
@@ -68,6 +70,27 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     await act(async () => root.unmount());
     container.remove();
     closeMonetizationGate();
+  });
+
+  it('opens hosted upgrade pricing in a new tab and arms the cloud checkout return', async () => {
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <StudioFreeGateCard pageName="creative_studio" studioId="design" modality="image"
+        cloudCheckout={{ modality: 'image', userPlan: 'free' }} onManageSubscription={vi.fn()} />
+    </I18nProvider>));
+    const upgrade = container.querySelector<HTMLAnchorElement>('a')!;
+    expect(upgrade.target).toBe('_blank');
+    const href = new URL(upgrade.href);
+    expect(href.pathname).toContain('pricing');
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => upgrade.dispatchEvent(click));
+
+    expect(click.defaultPrevented).toBe(false);
+    expect(consumeExternalCheckoutPending()).toEqual({
+      hookId: 'studio_free_gate',
+      entryId: expect.stringMatching(UUID_RE),
+      attribution: { studioId: 'design', modality: 'image', userPlan: 'free' },
+    });
+    expect(mocks.gatewayRequest).not.toHaveBeenCalled();
   });
 
   it('MediaGenerator passes studioId=motion and modality on submit balance error and failure_card_topup click', async () => {
@@ -134,7 +157,7 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     // 2. Clicking failure_card_topup emits entry_id + studio_id='motion' + modality='video' and shares entryId with the gate.
     closeMonetizationGate();
     mocks.trackMotion.mockClear();
-    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up or upgrade'))!;
+    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
     await act(async () => { topupBtn.click(); });
 
     const clickCall = mocks.trackMotion.mock.calls.find(([event, props]) => event === 'ui_click' && (props as Record<string, unknown>).hook_id === 'failure_card_topup');
@@ -289,11 +312,14 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
       expect((firstInit.headers as Record<string, string>)['X-Tracking-Context']).toBe(token);
 
       fetchSpy.mockClear();
+      // A new tab session without a valid stored context must not send an invalid URL value.
+      sessionStorage.clear();
       window.history.replaceState(null, '', '/settings/providers?tracking_context=not-a-uuid');
       await actualClient.gatewayRequest('settings/account/login', 'POST', { hookId: 'settings_signin' });
       const secondInit = fetchSpy.mock.calls[0]?.[1] as RequestInit;
       expect((secondInit.headers as Record<string, string>)['X-Tracking-Context']).toBeUndefined();
     } finally {
+      sessionStorage.clear();
       window.history.replaceState(null, '', originalUrl);
       vi.unstubAllGlobals();
     }
@@ -320,367 +346,100 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     }
   });
 
-  it('SoundComposer and MediaGenerator open kind=plan gate and broadcast entitlement refresh on ACCOUNT_NOT_ENTITLED', async () => {
-    const audioModel: Model = {
-      id: 'account:elevenlabs-music-v2',
-      provider: 'account',
-      modelId: 'elevenlabs-music-v2',
-      label: 'ElevenLabs Music',
-      modality: 'audio',
-      source: 'live',
-      mode: 'text-to-audio',
-    };
-    const soundStudio = findMediaStudio('sound')!;
-    mocks.assetRequest.mockRejectedValueOnce(
-      Object.assign(new Error('Multimodal generation requires OpenDesign Plus or above; upgrade your plan or configure an available provider.'), {
-        status: 400,
-        code: 'ACCOUNT_NOT_ENTITLED',
+  it('adopts emitted entry_id across StudioFreeGateCard remounts, prevents v2 post-click rotation orphans, and suppresses hidden views', async () => {
+    const v2Events: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          events?: Array<{ event_name: string; properties: Record<string, unknown> }>;
+        };
+        if (Array.isArray(body.events)) v2Events.push(...body.events);
+        return Response.json({ ok: true });
       }),
     );
-
-    const gatewayChanged = vi.fn();
-    const onSoundError = vi.fn();
-    window.addEventListener('motion:gateway-changed', gatewayChanged);
-    try {
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <SoundComposer
-              active
-              tabId="music"
-              studio={{
-                catalog: {
-                  catalog: {
-                    models: [audioModel],
-                    status: {
-                      providers: [{ id: 'account', label: 'OpenDesign', available: true, configured: true }],
-                      routes: { audio: audioModel.id },
-                    },
-                  } as any,
-                  failed: false,
-                  retry: vi.fn(),
-                },
-                destination: studioDestination(soundStudio, 'music', audioModel.id),
-                remember: vi.fn(),
-                chooseModel: vi.fn(),
-              } as any}
-              draft={{ modality: 'audio', model: audioModel.id, prompt: 'upbeat arcade loop', parameters: {}, references: [] }}
-              setDraft={vi.fn()}
-              parameterDrafts={{}}
-              setParameterDrafts={vi.fn()}
-              promptRef={{ current: null }}
-              onCreated={vi.fn()}
-              onError={onSoundError}
-            />
-          </I18nProvider>,
-        );
-      });
-
-      const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-      await act(async () => { submitBtn.click(); });
-      expect(getMonetizationGateSnapshot()).toMatchObject({
-        kind: 'plan',
-        reason: 'plan_not_included',
-        hookId: 'studio_free_gate',
-        pageName: 'creative_studio',
-        studioId: 'sound',
-        modality: 'audio',
-      });
-      expect(gatewayChanged).toHaveBeenCalledTimes(1);
-      expect(onSoundError).not.toHaveBeenCalled();
-
-      // MediaGenerator preserves Error.code (not only Error.message) on ACCOUNT_NOT_ENTITLED.
-      closeMonetizationGate();
-      gatewayChanged.mockClear();
-      const videoModel: Model = {
-        id: 'account:kling',
-        provider: 'account',
-        modelId: 'kling',
-        label: 'Kling Video',
-        modality: 'video',
-        source: 'live',
-        mode: 'text-to-video',
-      };
-      mocks.loadGateway.mockResolvedValue({
-        models: [videoModel],
-        status: {
-          providers: [{ id: 'account', label: 'OpenDesign', available: true, configured: true }],
-          routes: { video: videoModel.id },
-        },
-      });
-      mocks.gatewayRequest.mockImplementation(async (route: string) => {
-        if (route.startsWith('project/status')) return { projectId: 'proj-motion-plan-1' };
-        if (route.startsWith('generations')) return { jobs: [] };
-        return {};
-      });
-      mocks.generateAsset.mockRejectedValueOnce(
-        Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }),
-      );
-
-      await act(async () => { root.unmount(); });
-      root = createRoot(container);
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <MediaGenerator
-              request={{ modality: 'video', prompt: 'neon intro', target: { projectId: 'proj-motion-plan-1' } }}
-              onClose={() => {}}
-              onSettings={() => {}}
-            />
-          </I18nProvider>,
-        );
-      });
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-      const genBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Generate'))!;
-      await act(async () => { genBtn.click(); });
-      expect(getMonetizationGateSnapshot()).toMatchObject({
-        kind: 'plan',
-        reason: 'plan_not_included',
-        hookId: 'studio_free_gate',
-        pageName: 'studio',
-        studioId: 'motion',
-        modality: 'video',
-      });
-      expect(gatewayChanged).toHaveBeenCalledTimes(1);
-
-      // BYOK provider failures in MediaGenerator (submit + failed job card) never open an OpenDesign paywall.
-      closeMonetizationGate();
-      gatewayChanged.mockClear();
-      const byokVideoModel: Model = {
-        id: 'fal:kling',
-        provider: 'fal',
-        modelId: 'kling',
-        label: 'fal Kling',
-        modality: 'video',
-        source: 'live',
-        mode: 'text-to-video',
-      };
-      const byokFailedJob: GenerationJob = {
-        id: 'job-byok-fail-1',
-        state: 'failed',
-        phase: 'submitting',
-        projectId: 'proj-motion-byok-1',
-        modality: 'video',
-        prompt: 'neon intro',
-        model: byokVideoModel,
-        errorCode: 'PLAN_NOT_ENTITLED',
-        error: 'ElevenLabs: please upgrade your plan to use this voice.',
-        assets: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      mocks.loadGateway.mockResolvedValue({
-        models: [byokVideoModel],
-        status: {
-          providers: [{ id: 'fal', label: 'fal', available: true, configured: true }],
-          routes: { video: byokVideoModel.id },
-        },
-      });
-      mocks.gatewayRequest.mockImplementation(async (route: string) => {
-        if (route.startsWith('project/status')) return { projectId: 'proj-motion-byok-1' };
-        if (route.startsWith('generations')) return { jobs: [byokFailedJob] };
-        return {};
-      });
-      mocks.generateAsset.mockRejectedValueOnce(
-        Object.assign(new Error('Provider HTTP 429: Quota exceeded'), { status: 429, code: 'BALANCE_LOW' }),
-      );
-
-      await act(async () => { root.unmount(); });
-      root = createRoot(container);
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <MediaGenerator
-              request={{ modality: 'video', prompt: 'neon intro', target: { projectId: 'proj-motion-byok-1' } }}
-              onClose={() => {}}
-              onSettings={() => {}}
-            />
-          </I18nProvider>,
-        );
-      });
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-      const byokGenBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Generate'))!;
-      await act(async () => { byokGenBtn.click(); });
-      expect(getMonetizationGateSnapshot()).toBeNull();
-      expect(gatewayChanged).not.toHaveBeenCalled();
-      expect([...container.querySelectorAll<HTMLButtonElement>('button')].some(btn =>
-        btn.textContent?.includes('Top up or upgrade') || btn.textContent?.includes('Upgrade plan'),
-      )).toBe(false);
-
-      // Async failed account jobs: RATE_LIMITED with concurrency message shows Upgrade plan; plain 429 does not.
-      const accountVideoModel: Model = {
-        id: 'account:kling',
-        provider: 'account',
-        modelId: 'kling',
-        label: 'Kling Video',
-        modality: 'video',
-        source: 'live',
-        mode: 'text-to-video',
-      };
-      const concurrencyFailedJob: GenerationJob = {
-        id: 'job-concurrency-1',
-        state: 'failed',
-        phase: 'submitting',
-        projectId: 'proj-motion-rl-1',
-        modality: 'video',
-        prompt: 'neon intro',
-        model: accountVideoModel,
-        errorCode: 'RATE_LIMITED',
-        error: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
-        assets: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      const plain429Job: GenerationJob = {
-        id: 'job-plain-429-1',
-        state: 'failed',
-        phase: 'submitting',
-        projectId: 'proj-motion-rl-1',
-        modality: 'video',
-        prompt: 'plain limit',
-        model: accountVideoModel,
-        errorCode: 'RATE_LIMITED',
-        error: 'Provider HTTP 429: Too many requests',
-        assets: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      mocks.loadGateway.mockResolvedValue({
-        models: [accountVideoModel],
-        status: {
-          providers: [{ id: 'account', label: 'OpenDesign', available: true, configured: true }],
-          routes: { video: accountVideoModel.id },
-        },
-      });
-      mocks.gatewayRequest.mockImplementation(async (route: string) => {
-        if (route.startsWith('project/status')) return { projectId: 'proj-motion-rl-1' };
-        if (route.startsWith('generations')) return { jobs: [concurrencyFailedJob, plain429Job] };
-        return {};
-      });
-
-      await act(async () => { root.unmount(); });
-      root = createRoot(container);
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <MediaGenerator
-              request={{ modality: 'video', prompt: 'neon intro', target: { projectId: 'proj-motion-rl-1' } }}
-              onClose={() => {}}
-              onSettings={() => {}}
-            />
-          </I18nProvider>,
-        );
-      });
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-      const articles = [...container.querySelectorAll('article')];
-      expect(articles).toHaveLength(2);
-      expect(articles[0].textContent).toContain('Upgrade plan');
-      expect(articles[1].textContent).not.toContain('Upgrade plan');
-      expect(articles[1].textContent).not.toContain('Top up or upgrade');
-    } finally {
-      window.removeEventListener('motion:gateway-changed', gatewayChanged);
-    }
-  });
-
-  it.each(['free', 'go'] as const)('Music stale-cache E2E (%s): ACCOUNT_NOT_ENTITLED opens upgrade modal, refreshes catalog to StudioFreeGateCard, and blocks repeat clicks and Cmd+Enter', async plan => {
-    const audioModel: Model = {
-      id: 'account:elevenlabs-music-v2',
-      provider: 'account',
-      modelId: 'elevenlabs-music-v2',
-      label: 'ElevenLabs Music',
-      modality: 'audio',
-      source: 'live',
-      mode: 'text-to-audio',
+    configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    const soundRoute = {
+      arrival: { arrivalKey: 'studio:sound', page: 'studio' as const, scene: 'audio' as const, studio: 'motion' as const, workType: 'other' as const },
+      suppressed: false,
     };
-    const soundStudio = findMediaStudio('sound')!;
-    let refreshedAfterReject = false;
+    try {
+      // 1. Suppressed route (e.g. hidden KeepAlive slot or redirecting route) emits zero v2 views.
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <V2RouteContext.Provider value={{ arrival: soundRoute.arrival, suppressed: true }}>
+              <StudioFreeGateCard pageName="creative_studio" studioId="sound" modality="audio" cloudCheckout={{ modality: 'audio', userPlan: 'free' }} />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushTrackingV2();
+      expect(v2Events.filter(e => e.event_name === 'element_viewed')).toHaveLength(0);
 
-    mocks.loadGateway.mockImplementation(async () => ({
-      models: [audioModel],
-      status: {
-        providers: [{
-          id: 'account',
-          label: 'OpenDesign',
-          available: true,
-          configured: true,
-          plan,
-          ...(refreshedAfterReject ? { mediaEntitlement: 'not-included' as const } : { mediaEntitlement: 'included' as const }),
-        }],
-        routes: { audio: audioModel.id },
-      },
-    }));
-    mocks.gatewayRequest.mockImplementation(async (route: string) => {
-      if (route.startsWith('settings/account')) {
-        return { state: 'signed-in', plan, balance: '0.00', billingUnavailable: false };
-      }
-      return {};
-    });
-    mocks.assetRequest.mockImplementation(async () => {
-      refreshedAfterReject = true;
-      throw Object.assign(
-        new Error('Multimodal generation requires OpenDesign Plus or above; upgrade your plan or configure an available provider.'),
-        { status: 400, code: 'ACCOUNT_NOT_ENTITLED' },
-      );
-    });
+      // 2. Unsuppressing emits one view with canonical page/scene; remounting adopts the first entry_id and repeat clicks stay paired.
+      await act(async () => { root.unmount(); });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <V2RouteContext.Provider value={soundRoute}>
+              <StudioFreeGateCard pageName="creative_studio" studioId="sound" modality="audio" cloudCheckout={{ modality: 'audio', userPlan: 'free' }} />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await act(async () => { root.unmount(); });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <V2RouteContext.Provider value={soundRoute}>
+              <StudioFreeGateCard pageName="creative_studio" studioId="sound" modality="audio" cloudCheckout={{ modality: 'audio', userPlan: 'free' }} />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
 
-    function SoundE2EHarness() {
-      const catalog = useMediaCatalog(true);
-      return (
-        <>
-          <SoundComposer
-            active
-            tabId="music"
-            studio={{
-              catalog,
-              destination: studioDestination(soundStudio, 'music', audioModel.id),
-              remember: vi.fn(),
-              chooseModel: vi.fn(),
-            } as any}
-            draft={{ modality: 'audio', model: audioModel.id, prompt: 'synthwave boss battle', parameters: {}, references: [] }}
-            setDraft={vi.fn()}
-            parameterDrafts={{}}
-            setParameterDrafts={vi.fn()}
-            promptRef={{ current: null }}
-            onCreated={vi.fn()}
-            onError={vi.fn()}
-          />
-          <MonetizationGateModal />
-        </>
-      );
+      const cta = container.querySelector<HTMLAnchorElement>('a')!;
+      cta.addEventListener('click', event => event.preventDefault());
+      await act(async () => {
+        cta.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        cta.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      await flushTrackingV2();
+
+      const views = v2Events.filter(e => e.event_name === 'element_viewed');
+      const clicks = v2Events.filter(e => e.event_name === 'element_clicked');
+      expect(views).toHaveLength(1);
+      expect(views[0]!.properties).toMatchObject({
+        page: 'studio',
+        scene: 'audio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'free_limit_gate',
+      });
+      expect(clicks).toHaveLength(2);
+      expect(clicks[0]!.properties.entry_id).toBe(views[0]!.properties.entry_id);
+      expect(clicks[1]!.properties.entry_id).toBe(views[0]!.properties.entry_id);
+    } finally {
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
     }
-
-    await act(async () => {
-      root.render(<I18nProvider initialLocale="en"><SoundE2EHarness /></I18nProvider>);
-    });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-
-    // Stale cache starts with Submit enabled and no inline upgrade card.
-    const submitBtn = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-    expect(submitBtn().disabled).toBe(false);
-    expect(container.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
-
-    // First click hits backend ACCOUNT_NOT_ENTITLED -> opens plan-gate-dialog & refreshes catalog.
-    await act(async () => { submitBtn().click(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(mocks.assetRequest).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[data-testid="plan-gate-dialog"]')).not.toBeNull();
-
-    // Dismiss modal without reloading page -> inline StudioFreeGateCard is visible and Submit is locked.
-    const notNow = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Not now'))!;
-    await act(async () => { notNow.click(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(document.querySelector('[data-testid="plan-gate-dialog"]')).toBeNull();
-    expect(container.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
-    expect(submitBtn().disabled).toBe(true);
-
-    // Repeat clicks and Cmd+Enter shortcut cannot fire another generation request.
-    await act(async () => {
-      submitBtn().click();
-      submitBtn().click();
-      container.querySelector<HTMLTextAreaElement>('textarea')!.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
-      );
-    });
-    expect(mocks.assetRequest).toHaveBeenCalledTimes(1);
   });
 });

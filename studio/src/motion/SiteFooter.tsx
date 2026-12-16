@@ -20,6 +20,10 @@ import { destinationTarget, reportCreativeClick, type CreativeTarget } from './e
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { workspacePageHref } from './workspacePageRouting';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './siteFooter.css';
 
 const OPEN_DESIGN_SITE = 'https://open-design.ai';
@@ -111,6 +115,9 @@ function openCommunityPage() {
   const target = explore.pathname + explore.search + explore.hash;
   if (window.location.pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
     document.querySelector('main.om-explore')?.scrollTo({ top: 0, behavior: 'smooth' });
+    document.querySelectorAll<HTMLElement>(
+      'main.om-explore[data-home-community] .om-game-community-main, main.om-explore[data-home-community] .om-game-community-rail',
+    ).forEach(pane => pane.scrollTo({ top: 0, behavior: 'smooth' }));
     return;
   }
   writeWorkspaceHistory(target);
@@ -175,6 +182,11 @@ export const SiteFooter = memo(function SiteFooter({
   const track = onTrack ?? defaultTrackFooterClick;
   const { t, locale, setLocale } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const designEnabled = useCloudFeatureEnabled('designStudio');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const cloudDiskless = useCloudDisklessMode();
   const openLibrary = onOpenLibrary ?? chrome?.openLibrary;
   const openAssets = onOpenAssets ?? chrome?.openAssets;
   const openModelSettings = onOpenProviders ?? chrome?.openModelSettings;
@@ -211,6 +223,7 @@ export const SiteFooter = memo(function SiteFooter({
     ...videoModels.map(model => ({ key: model.key, kind: 'video' as const, label: model.label, modelId: model.modelId })),
   ].sort((a, b) => footerModelPriorityRank(a.label) - footerModelPriorityRank(b.label));
   const featuredStudios = footerStudioOrder
+    .filter(entry => (gamesEnabled || entry.id !== 'game') && (designEnabled || entry.id !== 'design') && (openAdsEnabled || entry.id !== 'ads'))
     .map(entry => ({ ...entry, studio: creativeStudios.find(studio => studio.id === entry.id) }))
     .filter((entry): entry is { id: CreativeStudio['id']; label: string; studio: CreativeStudio } => Boolean(entry.studio));
 
@@ -234,7 +247,15 @@ export const SiteFooter = memo(function SiteFooter({
             value={locale}
             className="om-capability-locale-trigger"
             onCommit={value => {
-              if (value !== locale) trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
+              if (value !== locale) {
+                trackV2ElementClicked({
+                  page: 'explore',
+                  area: 'capability_index',
+                  element: 'toggle_setting',
+                  option_value: sanitizeSnakeEnum(value),
+                });
+                trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
+              }
               setLocale(value as Locale);
             }}
             options={languages.map(item => ({
@@ -317,12 +338,12 @@ export const SiteFooter = memo(function SiteFooter({
           <div className="om-capability-section">
             <h3>{t('Workspace')}</h3>
             <div className="om-capability-list">
-              <Button variant="plain" className="om-nav-item" onClick={() => { track('open_studio', { navTarget: 'community' }); openCommunityPage(); }}>{t('Community', undefined, 'home nav')}</Button>
+              {gamesEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_studio', { navTarget: 'community' }); openCommunityPage(); }}>{t('Community', undefined, 'home nav')}</Button>}
               <Button variant="plain" className="om-nav-item" onClick={event => { track('template_library'); openLibrary?.(event.currentTarget); }}>{t('Template library')}</Button>
-              <Button variant="plain" className="om-nav-item" onClick={() => { track('open_brand_kit'); onBrandKit?.(); }}>{t('Brand Kit')}</Button>
+              {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
               <Button variant="plain" className="om-nav-item" onClick={() => { track('open_assets'); openAssets?.(); }}>{t('Workspace assets')}</Button>
-              <Button variant="plain" className="om-nav-item" onClick={() => { track('open_providers'); openModelSettings?.(); }}>{t('Model providers')}</Button>
-              <Button variant="plain" className="om-nav-item" onClick={() => { track('open_mcp'); onMcp?.(); }}>{t('MCP · Connect Agent')}</Button>
+              {modelProvidersEnabled && openModelSettings && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>}
+              {onMcp && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_mcp'); onMcp(); }}>{t('MCP · Connect Agent')}</Button>}
               <div className="om-index-skills">
                 <div className="om-subtitle">
                   <Button variant="plain" className="om-nav-item" onClick={event => {
@@ -350,8 +371,10 @@ export const SiteFooter = memo(function SiteFooter({
     <div className="om-capability-legal">
       <p className="om-capability-copyright" lang="en">
         <span>© 2026 Powerformer, Inc.</span>
-        <span className="om-capability-dot" aria-hidden="true"> · </span>
-        <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        {!cloudDiskless && <>
+          <span className="om-capability-dot" aria-hidden="true"> · </span>
+          <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        </>}
       </p>
       <nav className="om-capability-legal-links" aria-label={t('Legal and policy links')}>
         {footerBarLegalLinks.map((link, index) => (

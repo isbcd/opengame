@@ -1,16 +1,17 @@
 import type { SuperAgentDesignModuleId } from '../../../shared/super-agent';
+import type { MotionPresetOptions } from './ModeComposerControls';
 import gameRacingArt from '../motion/game/art/genre-home-racing.webp';
 import gameShooterArt from '../motion/game/art/genre-home-shooter.webp';
 import gameCasualArt from '../motion/game/art/genre-home-casual.webp';
-import apexDriftCover from '../../../templates/games/apex-drift-3d/cover.webp';
-import archeroBowCover from '../../../templates/games/archero-bow-legend/cover.webp';
-import watermelonMergeCover from '../../../templates/games/watermelon-merge-3d/cover.webp';
-import ninjaParkourCover from '../../../templates/games/ninja-parkour-run/cover.webp';
+import apexDriftCover from './starter-thumbs/apex-drift-3d.webp';
+import archeroBowCover from './starter-thumbs/archero-bow-legend.webp';
+import watermelonMergeCover from './starter-thumbs/watermelon-merge-3d.webp';
+import ninjaParkourCover from './starter-thumbs/ninja-parkour-run.webp';
 import settingCyberpunkArt from '../motion/game/art/setting-cyberpunk.webp';
 import settingFantasyArt from '../motion/game/art/setting-fantasy.webp';
 import styleAnimeArt from '../motion/game/art/style-anime.webp';
-import seedanceHeroArt from '../motion/model-hubs/seedance-2-5/hero.webp';
-import gptImageHeroArt from '../motion/model-hubs/gpt-image-2-6/hero.webp';
+import seedanceHeroArt from './starter-thumbs/launch-film.webp';
+import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
 import saVideoArt from '../motion/scene-art/super-agent/video.webp';
@@ -36,6 +37,7 @@ export interface StudioPromptStarter {
   hint: string;
   prompt: string;
   coverUrl: string;
+  motionOptions?: MotionPresetOptions;
   /** Optional built-in playable game template id attached for instant project remixing. */
   gameTemplateId?: string;
   /** Optional built-in Motion Studio template id attached for instant project scaffolding. */
@@ -47,6 +49,7 @@ export interface StudioPromptStarter {
 interface LocalizedFeaturedCard {
   id: string;
   coverUrl: string;
+  motionOptions?: MotionPresetOptions;
   gameTemplateId?: string;
   motionTemplateId?: string;
   designTemplate?: { id: string; scenario: SuperAgentDesignModuleId };
@@ -191,6 +194,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   motion: [
     {
       id: 'motion-featured-launch',
+      motionOptions: { motionDuration: '15s' },
       coverUrl: seedanceHeroArt,
       en: {
         label: 'Launch film',
@@ -205,6 +209,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-3d-planet',
+      motionOptions: { motionDuration: '8s' },
       coverUrl: magi2PlanetArt,
       en: {
         label: '3D intro',
@@ -219,6 +224,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-reel',
+      motionOptions: { motionAspect: '9:16', motionDuration: '12s' },
       coverUrl: saVideoArt,
       en: {
         label: 'Social promo',
@@ -233,6 +239,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-metrics',
+      motionOptions: { motionDuration: '12s' },
       coverUrl: bfHeroArt,
       en: {
         label: 'Data story',
@@ -837,6 +844,7 @@ export function getStudioPromptStarters(
     coverUrl: item.coverUrl,
     ...(item.gameTemplateId ? { gameTemplateId: item.gameTemplateId } : {}),
     ...(item.motionTemplateId ? { motionTemplateId: item.motionTemplateId } : {}),
+    ...(item.motionOptions ? { motionOptions: item.motionOptions } : {}),
     ...(item.designTemplate ? { designTemplate: item.designTemplate } : {}),
     label: isZh ? item.zh.label : item.en.label,
     hint: isZh ? item.zh.hint : item.en.hint,

@@ -5,7 +5,7 @@ import { videoReferenceRoles, type AssetReferenceRole } from '../shared/asset-li
 import { modelReferenceLimit, type GenerationJob, type MediaModalityLimit, type MediaModelLimits, type Model } from '../shared/gateway.ts';
 import { isSfxModel, isSpeechModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
-import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, musicWireParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import {
   applyAmrSpatialRowPatch,
   getAmrSpatialFallbackLabel,
@@ -326,13 +326,9 @@ export function buildOpenDesignMediaRequest(
         payload: { model: job.model.modelId, parameters: { ...audioOptions, text: job.prompt } },
       };
     }
-    const { duration, ...rest } = parameters;
-    const musicParameters = typeof duration === 'number' && Number.isFinite(duration) && duration > 0 && rest.music_length_ms === undefined
-      ? { ...rest, music_length_ms: Math.round(duration * 1000) }
-      : parameters;
     return {
       endpoint: '/audio/music',
-      payload: { model: job.model.modelId, parameters: { ...musicParameters, prompt: job.prompt } },
+      payload: { model: job.model.modelId, parameters: { ...musicWireParameters(parameters), prompt: job.prompt } },
     };
   }
   if (job.modality === 'image') {

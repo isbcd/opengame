@@ -1142,31 +1142,6 @@ test('GameProjects.complianceAudit & MCP motion_game_compliance_audit scope Chin
   assert.equal(chinaEnglishAudit.passed, false);
   assert.ok(chinaEnglishAudit.reasons.includes('missing-health-game-notice'));
 
-  // 1b. Multiple platform technical findings must NOT truncate out China store findings
-  const mixedGame = await service.create({
-    prompt: 'Mixed issues game',
-    genre: 'casual',
-    style: null,
-    setting: null,
-    multiplayer: false,
-    orientation: 'landscape',
-  });
-  await service.write(mixedGame.game.id, [
-    {
-      path: 'index.html',
-      content: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mixed</title></head><body><button id="s">Coming soon</button><canvas id="game"></canvas><script type="module" src="./src/main.js"></script></body></html>',
-    },
-    {
-      path: 'src/main.js',
-      content: 'export function run(x) { eval(x); new Function("return 1")(); document.write("hi"); alert("yo"); return ["🍎","🍊","🍋","🍇"]; }\n',
-    },
-  ]);
-  const mixedChinaAudit = await service.complianceAudit(mixedGame.game.id, { chinaStore: true });
-  assert.equal(mixedChinaAudit.status, 'needs-compliance');
-  assert.ok(mixedChinaAudit.reasons.includes('raw-emoji-sprite-slop'));
-  assert.ok(mixedChinaAudit.reasons.includes('missing-health-game-notice'), 'China findings must not be truncated by 4+ technical findings');
-  assert.ok(mixedChinaAudit.reasons.includes('missing-cadpa-age-rating'));
-
   // 2. Clean scratch game WITH China store compliance passes BOTH default and chinaStore: true
   const chinaCleanGame = await service.create({
     prompt: '原创小游戏',

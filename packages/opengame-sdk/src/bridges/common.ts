@@ -631,7 +631,7 @@ export function buildStandardSdkModulesSnippet(
   });
   return `
   (function installStandardSdk(targetHost) {
-    var HOST = ${hostJson};
+    var hostPlatform = ${hostJson};
     var hasDom = !!(targetHost.document && typeof targetHost.document.createElement === 'function');
     var sdkEventListeners = new Set();
     var suspendListeners = new Set();
@@ -655,7 +655,7 @@ export function buildStandardSdkModulesSnippet(
     }
 
     function miniHost() {
-      if (HOST === 'openpaas' && targetHost.sud && typeof targetHost.sud === 'object') return targetHost.sud;
+      if (hostPlatform === 'openpaas' && targetHost.sud && typeof targetHost.sud === 'object') return targetHost.sud;
       // Douyin global (tt) is checked before WeChat global (wx) because some Douyin hosts alias wx.
       if (targetHost.tt && typeof targetHost.tt === 'object') return targetHost.tt;
       if (targetHost.wx && typeof targetHost.wx === 'object') return targetHost.wx;
@@ -679,7 +679,7 @@ export function buildStandardSdkModulesSnippet(
     }
 
     var hostMini = miniHost();
-    if (HOST === 'openpaas' && hostMini) {
+    if (hostPlatform === 'openpaas' && hostMini) {
       if (typeof hostMini.onHide === 'function') hostMini.onHide(function () { triggerSuspend('hostHide'); });
       if (typeof hostMini.onShow === 'function') hostMini.onShow(function () { triggerResume('hostShow'); });
       if (typeof hostMini.onAudioInterruptionBegin === 'function') {
@@ -761,14 +761,14 @@ export function buildStandardSdkModulesSnippet(
     } catch (_) { webStorage = null; }
 
     var storageProvider = (hostMini && typeof hostMini.getStorageSync === 'function' && typeof hostMini.setStorageSync === 'function')
-      ? HOST : (webStorage ? 'web' : 'memory');
+      ? hostPlatform : (webStorage ? 'web' : 'memory');
 
     var storageApi = {
       get provider() { return storageProvider; },
       get: function (key) {
         var k = typeof key === 'string' ? key.trim() : '';
         if (!k) return Promise.resolve(null);
-        if (storageProvider === HOST && hostMini) {
+        if (storageProvider === hostPlatform && hostMini) {
           try {
             var v = hostMini.getStorageSync(storagePrefix + k);
             if (typeof v === 'string' && v.length > 0) return Promise.resolve(v);
@@ -785,7 +785,7 @@ export function buildStandardSdkModulesSnippet(
         var k = typeof key === 'string' ? key.trim() : '';
         if (!k || typeof value !== 'string') return Promise.resolve({ ok: false, provider: storageProvider, code: 'INVALID_ARGUMENT' });
         memStore[k] = value;
-        if (storageProvider === HOST && hostMini) {
+        if (storageProvider === hostPlatform && hostMini) {
           try { hostMini.setStorageSync(storagePrefix + k, value); emitSdk('storage', 'set', { key: k, provider: storageProvider }); return Promise.resolve({ ok: true, provider: storageProvider }); }
           catch (e) { return Promise.resolve({ ok: false, provider: storageProvider, code: 'STORAGE_WRITE_FAILED', message: String(e) }); }
         }
@@ -800,7 +800,7 @@ export function buildStandardSdkModulesSnippet(
         var k = typeof key === 'string' ? key.trim() : '';
         if (!k) return Promise.resolve({ ok: false, provider: storageProvider, code: 'INVALID_ARGUMENT' });
         delete memStore[k];
-        if (storageProvider === HOST && hostMini && typeof hostMini.removeStorageSync === 'function') {
+        if (storageProvider === hostPlatform && hostMini && typeof hostMini.removeStorageSync === 'function') {
           try { hostMini.removeStorageSync(storagePrefix + k); return Promise.resolve({ ok: true, provider: storageProvider }); }
           catch (e) { return Promise.resolve({ ok: false, provider: storageProvider, code: 'STORAGE_WRITE_FAILED', message: String(e) }); }
         }
@@ -809,7 +809,7 @@ export function buildStandardSdkModulesSnippet(
       },
       clear: function () {
         memStore = Object.create(null);
-        if (storageProvider === HOST && hostMini && typeof hostMini.getStorageInfoSync === 'function' && typeof hostMini.removeStorageSync === 'function') {
+        if (storageProvider === hostPlatform && hostMini && typeof hostMini.getStorageInfoSync === 'function' && typeof hostMini.removeStorageSync === 'function') {
           try {
             var info = hostMini.getStorageInfoSync();
             var ks = info && Array.isArray(info.keys) ? info.keys : [];
@@ -845,24 +845,24 @@ export function buildStandardSdkModulesSnippet(
 
     // ---- device ----
     var deviceApi = {
-      get provider() { return HOST; },
+      get provider() { return hostPlatform; },
       vibrate: function (style) {
         var s = style || 'light';
         if (hostMini) {
           try {
-            if (s === 'heavy' && typeof hostMini.vibrateLong === 'function') { hostMini.vibrateLong(); emitSdk('device', 'vibrate', { style: s, provider: HOST }); return { ok: true, provider: HOST }; }
-            if (typeof hostMini.vibrateShort === 'function') { hostMini.vibrateShort({ type: s }); emitSdk('device', 'vibrate', { style: s, provider: HOST }); return { ok: true, provider: HOST }; }
-          } catch (e) { return { ok: false, provider: HOST, code: 'VIBRATE_FAILED', message: String(e) }; }
+            if (s === 'heavy' && typeof hostMini.vibrateLong === 'function') { hostMini.vibrateLong(); emitSdk('device', 'vibrate', { style: s, provider: hostPlatform }); return { ok: true, provider: hostPlatform }; }
+            if (typeof hostMini.vibrateShort === 'function') { hostMini.vibrateShort({ type: s }); emitSdk('device', 'vibrate', { style: s, provider: hostPlatform }); return { ok: true, provider: hostPlatform }; }
+          } catch (e) { return { ok: false, provider: hostPlatform, code: 'VIBRATE_FAILED', message: String(e) }; }
         }
         if (targetHost.navigator && typeof targetHost.navigator.vibrate === 'function') {
           try {
             var ms = s === 'heavy' ? 80 : (s === 'medium' ? 35 : 15);
             var ok = !!targetHost.navigator.vibrate(ms);
-            emitSdk('device', 'vibrate', { style: s, provider: HOST });
-            return { ok: ok, provider: HOST };
+            emitSdk('device', 'vibrate', { style: s, provider: hostPlatform });
+            return { ok: ok, provider: hostPlatform };
           } catch (_) {}
         }
-        return { ok: false, provider: HOST, code: 'VIBRATE_UNAVAILABLE' };
+        return { ok: false, provider: hostPlatform, code: 'VIBRATE_UNAVAILABLE' };
       },
       getViewport: function () {
         var w = (targetHost.innerWidth > 0 ? targetHost.innerWidth : 390);
@@ -1015,7 +1015,7 @@ export function buildStandardSdkModulesSnippet(
 
     // ---- share ----
     var shareApi = {
-      get provider() { return HOST; },
+      get provider() { return hostPlatform; },
       canShare: function () {
         if (hostMini && typeof hostMini.shareAppMessage === 'function') return true;
         var nav = targetHost.navigator;
@@ -1030,34 +1030,34 @@ export function buildStandardSdkModulesSnippet(
         if (hostMini && typeof hostMini.shareAppMessage === 'function') {
           try {
             hostMini.shareAppMessage({ title: o.title || '', imageUrl: o.imageUrl, query: o.query });
-            emitSdk('share', 'shared', { provider: HOST });
-            return Promise.resolve({ ok: true, provider: HOST });
+            emitSdk('share', 'shared', { provider: hostPlatform });
+            return Promise.resolve({ ok: true, provider: hostPlatform });
           } catch (e) {
-            return Promise.resolve({ ok: false, provider: HOST, code: 'SHARE_FAILED', message: String(e) });
+            return Promise.resolve({ ok: false, provider: hostPlatform, code: 'SHARE_FAILED', message: String(e) });
           }
         }
         if (targetHost.navigator && typeof targetHost.navigator.share === 'function') {
           return Promise.resolve().then(function () {
             return targetHost.navigator.share({ title: o.title, text: o.text, url: o.url });
           }).then(function () {
-            emitSdk('share', 'shared', { provider: HOST });
-            return { ok: true, provider: HOST };
+            emitSdk('share', 'shared', { provider: hostPlatform });
+            return { ok: true, provider: hostPlatform };
           }, function (e) {
-            return { ok: false, provider: HOST, code: (e && e.name === 'AbortError') ? 'SHARE_CANCELLED' : 'SHARE_FAILED' };
+            return { ok: false, provider: hostPlatform, code: (e && e.name === 'AbortError') ? 'SHARE_CANCELLED' : 'SHARE_FAILED' };
           });
         }
         if (targetHost.navigator && targetHost.navigator.clipboard && typeof targetHost.navigator.clipboard.writeText === 'function') {
           var payload = [o.title, o.text, o.url].filter(Boolean).join(' ').trim();
           if (payload) {
             return Promise.resolve(targetHost.navigator.clipboard.writeText(payload)).then(function () {
-              emitSdk('share', 'copied', { provider: HOST });
-              return { ok: true, provider: HOST, code: 'COPIED_TO_CLIPBOARD' };
+              emitSdk('share', 'copied', { provider: hostPlatform });
+              return { ok: true, provider: hostPlatform, code: 'COPIED_TO_CLIPBOARD' };
             }, function () {
-              return { ok: false, provider: HOST, code: 'SHARE_UNAVAILABLE' };
+              return { ok: false, provider: hostPlatform, code: 'SHARE_UNAVAILABLE' };
             });
           }
         }
-        return Promise.resolve({ ok: false, provider: HOST, code: 'SHARE_UNAVAILABLE' });
+        return Promise.resolve({ ok: false, provider: hostPlatform, code: 'SHARE_UNAVAILABLE' });
       }
     };
 
@@ -1065,17 +1065,17 @@ export function buildStandardSdkModulesSnippet(
     var activeToastEl = null;
     var activeToastTimer = null;
     var uiApi = {
-      get provider() { return HOST; },
+      get provider() { return hostPlatform; },
       showToast: function (opts) {
         var title = (opts && typeof opts.title === 'string') ? opts.title.trim() : '';
-        if (!title) return Promise.resolve({ ok: false, provider: HOST, code: 'INVALID_ARGUMENT' });
+        if (!title) return Promise.resolve({ ok: false, provider: hostPlatform, code: 'INVALID_ARGUMENT' });
         var duration = Math.max(400, Math.min(8000, Number(opts.durationMs) || 1800));
         if (hostMini && typeof hostMini.showToast === 'function') {
           try {
             hostMini.showToast({ title: title, icon: opts.icon || 'none', duration: duration });
-            emitSdk('ui', 'toast', { title: title, provider: HOST });
-            return Promise.resolve({ ok: true, provider: HOST });
-          } catch (e) { return Promise.resolve({ ok: false, provider: HOST, code: 'TOAST_FAILED', message: String(e) }); }
+            emitSdk('ui', 'toast', { title: title, provider: hostPlatform });
+            return Promise.resolve({ ok: true, provider: hostPlatform });
+          } catch (e) { return Promise.resolve({ ok: false, provider: hostPlatform, code: 'TOAST_FAILED', message: String(e) }); }
         }
         if (hasDom && targetHost.document.body) {
           try {
@@ -1093,12 +1093,12 @@ export function buildStandardSdkModulesSnippet(
               if (activeToastEl === el) activeToastEl = null;
               activeToastTimer = null;
             }, duration);
-            emitSdk('ui', 'toast', { title: title, provider: HOST });
-            return Promise.resolve({ ok: true, provider: HOST });
+            emitSdk('ui', 'toast', { title: title, provider: hostPlatform });
+            return Promise.resolve({ ok: true, provider: hostPlatform });
           } catch (_) {}
         }
-        emitSdk('ui', 'toast', { title: title, provider: HOST });
-        return Promise.resolve({ ok: true, provider: HOST });
+        emitSdk('ui', 'toast', { title: title, provider: hostPlatform });
+        return Promise.resolve({ ok: true, provider: hostPlatform });
       },
       showModal: function (opts) {
         var o = opts || {};
@@ -1113,10 +1113,10 @@ export function buildStandardSdkModulesSnippet(
                 confirmText: o.confirmText || 'OK',
                 cancelText: o.cancelText || 'Cancel',
                 showCancel: o.showCancel !== false,
-                success: function (res) { fin({ ok: true, provider: HOST, data: { confirmed: !!(res && res.confirm) } }); },
-                fail: function (err) { fin({ ok: false, provider: HOST, code: 'MODAL_FAILED', message: err && err.errMsg }); }
+                success: function (res) { fin({ ok: true, provider: hostPlatform, data: { confirmed: !!(res && res.confirm) } }); },
+                fail: function (err) { fin({ ok: false, provider: hostPlatform, code: 'MODAL_FAILED', message: err && err.errMsg }); }
               });
-            } catch (e) { fin({ ok: false, provider: HOST, code: 'MODAL_FAILED', message: String(e) }); }
+            } catch (e) { fin({ ok: false, provider: hostPlatform, code: 'MODAL_FAILED', message: String(e) }); }
           });
         }
         if (hasDom && targetHost.document.body) {
@@ -1142,7 +1142,7 @@ export function buildStandardSdkModulesSnippet(
               if (done) return;
               done = true;
               if (scrim.parentNode) scrim.parentNode.removeChild(scrim);
-              resolve({ ok: true, provider: HOST, data: { confirmed: confirmed } });
+              resolve({ ok: true, provider: hostPlatform, data: { confirmed: confirmed } });
             }
             if (o.showCancel !== false) {
               var cb = doc.createElement('button');
@@ -1165,19 +1165,19 @@ export function buildStandardSdkModulesSnippet(
             doc.body.appendChild(scrim);
           });
         }
-        return Promise.resolve({ ok: false, provider: HOST, code: 'MODAL_UNAVAILABLE' });
+        return Promise.resolve({ ok: false, provider: hostPlatform, code: 'MODAL_UNAVAILABLE' });
       }
     };
 
     // ---- engagement ----
     var engagementApi = {
-      get provider() { return HOST; },
+      get provider() { return hostPlatform; },
       submitScore: function (rawScore) {
         if (typeof rawScore !== 'number' || !Number.isFinite(rawScore) || rawScore < 0) {
-          return Promise.resolve({ ok: false, provider: HOST, code: 'INVALID_SCORE' });
+          return Promise.resolve({ ok: false, provider: hostPlatform, code: 'INVALID_SCORE' });
         }
         var score = Math.floor(rawScore);
-        if (HOST === 'wechat' && hostMini && typeof hostMini.setUserCloudStorage === 'function') {
+        if (hostPlatform === 'wechat' && hostMini && typeof hostMini.setUserCloudStorage === 'function') {
           return new Promise(function (resolve) {
             var settled = false;
             var finish = function (res) { if (!settled) { settled = true; resolve(res); } };
@@ -1185,23 +1185,23 @@ export function buildStandardSdkModulesSnippet(
               hostMini.setUserCloudStorage({
                 KVDataList: [{ key: 'score', value: String(score) }],
                 success: function () {
-                  emitSdk('engagement', 'score_submitted', { score: score, provider: HOST });
-                  finish({ ok: true, provider: HOST, data: { score: score } });
+                  emitSdk('engagement', 'score_submitted', { score: score, provider: hostPlatform });
+                  finish({ ok: true, provider: hostPlatform, data: { score: score } });
                 },
                 fail: function (err) {
-                  finish({ ok: false, provider: HOST, code: 'SCORE_SUBMIT_FAILED', message: err && err.errMsg });
+                  finish({ ok: false, provider: hostPlatform, code: 'SCORE_SUBMIT_FAILED', message: err && err.errMsg });
                 }
               });
             } catch (err) {
-              finish({ ok: false, provider: HOST, code: 'SCORE_SUBMIT_FAILED', message: err && err.message ? err.message : String(err) });
+              finish({ ok: false, provider: hostPlatform, code: 'SCORE_SUBMIT_FAILED', message: err && err.message ? err.message : String(err) });
             }
           });
         }
-        emitSdk('engagement', 'score_submitted', { score: score, provider: HOST });
-        return Promise.resolve({ ok: true, provider: HOST, data: { score: score } });
+        emitSdk('engagement', 'score_submitted', { score: score, provider: hostPlatform });
+        return Promise.resolve({ ok: true, provider: hostPlatform, data: { score: score } });
       },
       celebrate: function () {
-        emitSdk('engagement', 'celebrate', { provider: HOST });
+        emitSdk('engagement', 'celebrate', { provider: hostPlatform });
       }
     };
 
@@ -1308,7 +1308,7 @@ export function buildStandardSdkModulesSnippet(
     }
     var aBaseProps = {
       product: 'opengame_runtime',
-      channel: aCfg.channel || HOST,
+      channel: aCfg.channel || hostPlatform,
       sdk_version: '${OPENGAME_SDK_VERSION}',
       viewport_bucket: aViewportBucket(),
       locale: aLocale()
@@ -1699,7 +1699,7 @@ export function buildStandardSdkModulesSnippet(
         && Boolean(bridge[name] && typeof bridge[name] === 'object');
     }
     if (!preserveExisting || !bridge.sdkVersion) bridge.sdkVersion = '0.1.0';
-    if (!preserveExisting || !bridge.env) bridge.env = Object.freeze({ mode: 'production', host: HOST, hasDom: hasDom });
+    if (!preserveExisting || !bridge.env) bridge.env = Object.freeze({ mode: 'production', host: hostPlatform, hasDom: hasDom });
     if (!preserveExisting || !Object.getOwnPropertyDescriptor(bridge, 'capabilities')) {
       Object.defineProperty(bridge, 'capabilities', {
         configurable: true,

@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 // "Draw a theme with AI" in the theme row of the remix panel. The player describes a theme in one sentence;
 // the account's image models draw every picture the template swaps for a theme (motion/game/themeDrawing.ts),
 // charged to the player's own account by the service. The account steps are the hero drawing's own
@@ -16,7 +17,8 @@ import { AI_THEME_PREFIX, saveAiTheme, type GameSkinSelection, type GameSkinTemp
 import { HeroDrawError } from '../motion/game/heroDrawing';
 import { composeThemeThumb, drawTheme, THEME_AI_SECONDS, ThemeDrawError, themeName, type ThemeProgress } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
-import { RemixGateCard, remixDrawGate, resolveRemixRefusal, type RemixGate } from './GameRemixGate';
+import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
 
 /** How long the popover stays open after drawing starts; progress then shows in the panel. */
 export const THEME_POPOVER_AUTO_CLOSE_MS = 3000;
@@ -24,7 +26,7 @@ const EXAMPLES = ['Cyberpunk night market', 'Candy volcano island', 'Ancient Egy
 const PART_LABEL: Record<ThemeAiPart['role'], string> = { scene: 'scene', sky: 'sky', hero: 'hero', prop: 'prop' };
 type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
-export function GameThemeAiPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings }: {
+export function GameThemeAiPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   gameId: string;
   template: GameSkinTemplate;
   selection: GameSkinSelection;
@@ -32,6 +34,8 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   game: GameCard | null;
   onOpenAccount?: () => void;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  /** In the cloud the conversation's Agent draws the theme into the game: the description is handed to it. */
+  onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
   const parts = template.themeAi?.parts ?? [];
@@ -56,6 +60,17 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
 
   const runRef = useRef(0);
   const shownGameRef = useRef(gameId);
+  useEffect(() => subscribePrivateStorageInvalidation(() => {
+    runRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    partialRef.current = null;
+    setDrawing('idle');
+    setProgress(null);
+    setGate(null);
+    setFailure(null);
+    setJustDrawn(null);
+  }), []);
   // Leaving also invalidates an account check still on its way, so nothing is drawn for a panel that is gone.
   useEffect(() => () => { runRef.current += 1; abortRef.current?.abort(); }, []);
   // Moving to another game stops the drawing under way and forgets its card, error and pictures.
@@ -90,7 +105,8 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('checking');
     const askedFor = gameId;
     const run = ++runRef.current;
-    const stale = () => runRef.current !== run;
+    const storageEpoch = getPrivateStorageEpoch();
+    const stale = () => runRef.current !== run || !isCurrentPrivateStorageEpoch(storageEpoch);
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) { setDrawing('idle'); setFailure('failed'); } return; }
     if (stale()) return;
@@ -120,6 +136,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
+      if (controller.signal.aborted || stale()) return;
       setNotStored(!saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() }));
       const { selection: current, onChange: change, gameId: shown } = latest.current;
       if (shown === askedFor) change({ ...current, skinId: id });
@@ -141,16 +158,15 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       reportGameRemixResult('theme_ai_generate', game, Date.now() - startedAtRef.current, stopped ? 'unavailable' : 'failure', model.id);
       if (stale()) return;
       if (stopped) { setProgress(null); return; }
-      const refusal = await resolveRemixRefusal(cause, model.provider);
-      if (stale()) return;
-      if (controller.signal.aborted) { setProgress(null); return; }
-      if (refusal.gate) {
+      const refusal = detectMonetizationGateFromError(cause as { status?: number; code?: string; message?: string });
+      // Only the OpenDesign account can be topped up here; a balance refusal from the player's own provider key is a plain failure.
+      if (refusal?.kind === 'balance' && model.provider === 'account') {
         setGateRound(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-        setGate(refusal.gate);
+        setGate('top_up');
         setOpen(true);
         return;
       }
-      setFailure(refusal.concurrency ? 'concurrency' : reason === 'timeout' ? 'timeout' : 'failed');
+      setFailure(refusal?.kind === 'concurrency' ? 'concurrency' : reason === 'timeout' ? 'timeout' : 'failed');
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       if (!stale()) setDrawing(current => (current === 'busy' ? 'idle' : current));
@@ -171,7 +187,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     : '';
   const waited = t('Waited {seconds} s', { seconds: Math.max(0, Math.round((now - startedAtRef.current) / 1000)) });
   const retry = () => {
-    reportGameRemixClick('theme_ai_generate', game, 'retry');
+    reportGameRemixClick('theme_ai_generate', game ?? gameId, 'retry');
     void start((partialRef.current?.prompt ?? prompt).trim());
   };
 
@@ -180,7 +196,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       <Popover
         open={open}
         onOpenChange={next => {
-          if (next && !open) reportGameRemixClick('theme_ai_open', game);
+          if (next && !open) reportGameRemixClick('theme_ai_open', game ?? gameId);
           setOpen(next);
         }}
         side="left"
@@ -233,7 +249,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                     ? 'The Go plan does not include AI theme drawing. Upgrade to Plus and your theme is drawn right after.'
                     : 'The Free plan does not include AI theme drawing. Upgrade to Plus and your theme is drawn right after.') }}
               />
-              <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-keep-current" onClick={() => { reportGameRemixClick('theme_ai_keep_current', game); setGate(null); setOpen(false); }}>
+              <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-keep-current" onClick={() => { reportGameRemixClick('theme_ai_keep_current', game ?? gameId); setGate(null); setOpen(false); }}>
                 <span>{t('Carry on with the themes I have')}</span>
               </Button>
             </div>
@@ -270,14 +286,22 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 data-testid="remix-theme-generate"
                 disabled={!prompt.trim() || drawing !== 'idle'}
                 onClick={() => {
-                  reportGameRemixClick('theme_ai_generate', game);
+                  reportGameRemixClick('theme_ai_generate', game ?? gameId);
+                  if (onAskAgent) {
+                    onAskAgent(prompt.trim());
+                    setPrompt('');
+                    setOpen(false);
+                    return;
+                  }
                   void start(prompt.trim());
                 }}
               >
                 <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw this theme')}</span>
               </Button>
               <p className="om-remix-hint" data-testid="remix-theme-cost">
-                {t('Uses your account\'s AI credits: {count} pictures ({parts}), about {seconds} seconds. Needs sign-in and a plan with AI media.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')), seconds: THEME_AI_SECONDS })}
+                {onAskAgent
+                  ? t('The Agent draws {count} pictures ({parts}) in this game\'s conversation with your account\'s AI credits.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')) })
+                  : t('Uses your account\'s AI credits: {count} pictures ({parts}), about {seconds} seconds. Needs sign-in and a plan with AI media.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')), seconds: THEME_AI_SECONDS })}
               </p>
               {failure && (
                 <div className="om-remix-notice" data-tone="error" role="alert" data-testid="remix-theme-failed">

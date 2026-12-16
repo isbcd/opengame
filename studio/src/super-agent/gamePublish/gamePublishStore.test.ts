@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { zipStore } from './gamePackage';
+import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 
@@ -44,6 +46,8 @@ const startBgTask = vi.fn();
 vi.mock('../backgroundSuperAgentTask', () => ({
   startBackgroundSuperAgentTask: (...args: unknown[]) => startBgTask(...args),
 }));
+const createHostedChat = vi.fn();
+const startHostedTurn = vi.fn();
 const getChat = vi.fn();
 const stopChat = vi.fn();
 const deleteChat = vi.fn();
@@ -51,6 +55,8 @@ const trackSilentChat = vi.fn(() => () => {});
 vi.mock('../superAgentClient', () => ({
   SILENT_PUBLISH_CHAT_PREFIX: '__opengame_publish_bg__:',
   trackSilentPublishChat: (...args: unknown[]) => trackSilentChat(...args),
+  createSuperAgentChat: (...args: unknown[]) => createHostedChat(...args),
+  startSuperAgentTurn: (...args: unknown[]) => startHostedTurn(...args),
   getSuperAgentChat: (...args: unknown[]) => getChat(...args),
   stopSuperAgentChat: (...args: unknown[]) => stopChat(...args),
   deleteSuperAgentChat: (...args: unknown[]) => deleteChat(...args),
@@ -650,6 +656,168 @@ describe('gamePublishStore', () => {
     const session = gamePublishSessionFor(input.artifactId)!;
     expect(session.package?.state).toBe('ready');
     expect(session.package?.result?.checks.some(c => c.tone === 'fail')).toBe(false);
+  });
+
+  it('starts a bound hosted repair without an installed local Agent or client instructions', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      const { startBackgroundSuperAgentTask } = await vi.importActual<typeof import('../backgroundSuperAgentTask')>('../backgroundSuperAgentTask');
+      createHostedChat.mockResolvedValue({ conversation: { id: 'hosted-repair', state: 'running' } });
+      const attachment = { kind: 'game-project', id: input.gameId, title: input.gameTitle, versionId: '17', publishTarget: 'playgama', publishAction: 'fix' } as const;
+      const result = await startBackgroundSuperAgentTask({ title: 'repair', prompt: 'Fix the package', mode: 'game', attachments: [attachment], hiddenInstructions: 'client-only' });
+      expect(result.ok).toBe(true);
+      // The conversation and its first message go in one request (OPEND-6641).
+      expect(createHostedChat).toHaveBeenCalledWith({
+        title: 'repair',
+        intent: 'game',
+        turn: { requestId: expect.any(String), text: 'Fix the package', mode: 'game', attachments: [attachment] },
+      });
+      expect(startHostedTurn).not.toHaveBeenCalled();
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('in the cloud, upgrading to an original attaches structured compliance metadata without client hiddenInstructions', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      const posts: string[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(String(path));
+        return new Response('{}', { status: 404 });
+      }));
+      gamePublishActions.open({ ...input, revision: '14' });
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'template-risk', { reasons: ['cocos-runtime-dir'] });
+      expect(posts.filter(path => /\/remix$/.test(path))).toEqual([]);
+      const payload = handoff.mock.calls.at(-1)?.[0];
+      expect(payload).toMatchObject({
+        mode: 'game', autoSend: true,
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          title: input.gameTitle,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'remake',
+          publishChecks: ['cocos-runtime-dir'],
+        }],
+        prompt: expect.stringContaining('Built-in template / engine residue'),
+      });
+      expect(payload.hiddenInstructions).toBeUndefined();
+      expect(payload.newChat).toBe(!input.chatId);
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('in the cloud, yellow compliance auto-fix attaches structured compliance reasons and matches prompt copy to actual failures', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      gamePublishActions.open(input);
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: false,
+        reasons: ['raw-emoji-sprite-slop', 'unknown-client-injected'],
+        revision: '14',
+      });
+      const techPayload = handoff.mock.calls.at(-1)?.[0];
+      expect(techPayload).toMatchObject({
+        mode: 'game',
+        autoSend: true,
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          title: input.gameTitle,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          publishChecks: ['raw-emoji-sprite-slop'],
+        }],
+        prompt: expect.stringContaining('Raw emoji icons in scripts'),
+      });
+      expect(techPayload.prompt).not.toContain('China store');
+      expect(techPayload.attachments[0].publishChinaStore).toBeUndefined();
+      expect(techPayload.hiddenInstructions).toBeUndefined();
+
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: true,
+        reasons: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+        revision: '14',
+      });
+      const mixedPayload = handoff.mock.calls.at(-1)?.[0];
+      expect(mixedPayload).toMatchObject({
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          publishChecks: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+          publishChinaStore: true,
+        }],
+      });
+      expect(mixedPayload.prompt).toContain('Missing Health Game Notice');
+      expect(mixedPayload.prompt).toContain('Raw emoji icons in scripts');
+      expect(mixedPayload.hiddenInstructions).toBeUndefined();
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('in local mode, yellow compliance auto-fix passes concrete per-reason guidance and pre/post compliance verification', async () => {
+    setCachedCloudDisklessMode(false);
+    try {
+      gamePublishActions.open(input);
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: false,
+        reasons: ['raw-emoji-sprite-slop'],
+      });
+      const payload = handoff.mock.calls.at(-1)?.[0];
+      expect(payload.prompt).toContain('Raw emoji icons in scripts');
+      expect(payload.prompt).not.toContain('China store');
+      expect(payload.hiddenInstructions).toContain('raw-emoji-sprite-slop');
+      expect(payload.hiddenInstructions).toContain('First call opendesign_verify(studio="game"');
+      expect(payload.hiddenInstructions).toContain('verifier="compliance", params={triage:true, chinaStore:false}');
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('carries the selected build to hosted SDK and guide turns and rebuilds the exact repaired revision', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      vi.stubGlobal('location', new URL('https://studio.example'));
+      const seenRevisions: string[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+        const url = new URL(path, location.origin);
+        if (url.pathname.endsWith('/files')) return Response.json({ files: [{ path: 'index.html' }] });
+        if (url.pathname.endsWith('/export')) {
+          const revision = url.searchParams.get('revision') ?? '';
+          seenRevisions.push(revision);
+          const script = revision === '17' ? '<script src="/assets/game.js"></script>' : '';
+          return new Response(zipStore([{ name: 'index.html', data: `<!doctype html><html><head>${script}</head><body><canvas></canvas></body></html>` }]));
+        }
+        return new Response('missing', { status: 404 });
+      }));
+      startBgTask.mockResolvedValueOnce({ ok: true, chat: { id: 'repair', state: 'idle', remote: { packageRepair: {
+        gameId: input.gameId, sourceRevision: '17', target: 'crazygames', revision: '18',
+      } } } });
+      gamePublishActions.open({ ...input, revision: '17' });
+      gamePublishActions.setLinkToo(input.artifactId, false);
+      gamePublishActions.choose(input.artifactId, 'crazygames');
+      await settle();
+      const repair = startBgTask.mock.calls[0]?.[0];
+      const common = { kind: 'game-project', publishTarget: 'crazygames', versionId: '17', id: input.gameId };
+      expect(repair?.attachments, JSON.stringify(gamePublishSessionFor(input.artifactId)?.package)).toEqual([expect.objectContaining({ ...common, publishAction: 'fix', publishChecks: expect.arrayContaining(['Relative paths']) })]);
+      expect(repair.hiddenInstructions).toBeUndefined();
+      expect(seenRevisions).toContain('18');
+      expect(gamePublishSessionFor(input.artifactId)?.revision).toBe('17');
+      for (const [focus, action] of [['sdk', 'sdk'], ['publish', 'guide']] as const) {
+        gamePublishActions.startCrazyGamesAgent(input.artifactId, { focus });
+        expect(handoff.mock.calls.at(-1)?.[0].attachments).toEqual([expect.objectContaining({ ...common, publishAction: action })]);
+      }
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
   });
 
   it('does not trigger silent auto-adapt when reading game files fails with a transient exception', async () => {
@@ -1274,42 +1442,5 @@ describe('gamePublishStore', () => {
       hiddenInstructions: expect.stringContaining('opendesign_catalog(kind="workflows", action="get", id="game/crazygames")'),
     }));
     expect(gamePublishSessionFor(input.artifactId)?.package?.result?.checks.some(c => c.tone === 'fail')).toBe(false);
-  });
-
-  it('builds accurate prompts and audit-first guidance in requestComplianceUpgrade for technical, China, and remake modes', () => {
-    gamePublishActions.open(input);
-
-    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
-      chinaStore: false,
-      reasons: ['raw-emoji-sprite-slop', 'unknown-injected-reason'],
-    });
-    const techCall = handoff.mock.calls[0]?.[0] as { prompt: string; hiddenInstructions: string };
-    expect(techCall.prompt).toContain('Fix store technical issues');
-    expect(techCall.prompt).toContain('Raw emoji icons in scripts');
-    expect(techCall.prompt).not.toContain('China store compliance');
-    expect(techCall.hiddenInstructions).toContain('raw-emoji-sprite-slop');
-    expect(techCall.hiddenInstructions).not.toContain('unknown-injected-reason');
-    expect(techCall.hiddenInstructions).toContain('First call opendesign_verify(studio="game", projectId="abc12345", verifier="compliance", params={triage:true, chinaStore:false})');
-    expect(techCall.hiddenInstructions).toContain('until passed is true with zero remaining reasons');
-
-    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
-      chinaStore: true,
-      reasons: ['missing-health-game-notice', 'missing-cadpa-age-rating'],
-    });
-    const chinaCall = handoff.mock.calls[1]?.[0] as { prompt: string; hiddenInstructions: string };
-    expect(chinaCall.prompt).toContain('Add China store compliance elements');
-    expect(chinaCall.prompt).toContain('Missing Health Game Notice');
-    expect(chinaCall.prompt).toContain('Missing CADPA age rating');
-    expect(chinaCall.hiddenInstructions).toContain('chinaStore:true');
-
-    gamePublishActions.requestComplianceUpgrade(input.artifactId, 'template-risk', {
-      chinaStore: false,
-      reasons: ['built-in-template-uncached'],
-    });
-    const remakeCall = handoff.mock.calls[2]?.[0] as { prompt: string; hiddenInstructions: string };
-    expect(remakeCall.prompt).toContain('Upgrade “Coin Jar” to a store-ready original remake');
-    expect(remakeCall.prompt).toContain('Built-in template / engine residue');
-    expect(remakeCall.hiddenInstructions).toContain('capture the cover first via opendesign_studio_action(studio="game", action="capture_cover", projectId=newId)');
-    expect(remakeCall.hiddenInstructions).toContain('re-run compliance verification until passed is true and write that passing markdownReport to COMMERCIAL_AUDIT.md');
   });
 });

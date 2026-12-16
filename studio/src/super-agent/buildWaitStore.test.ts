@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildWaitTitleFrom, finishedBuildPhase, readBuildWait, updateBuildWait, writeBuildWait } from './buildWaitStore';
 
 const base = { chatId: 'chat-1', artifactId: 'game:g1', title: 'Fruit Catch', startedAt: 1000, phase: 'building' as const, updatedAt: 0 };
@@ -11,6 +13,54 @@ afterEach(() => {
 });
 
 describe('buildWaitStore', () => {
+  it('purges a hosted build notice when the signed-in workspace changes', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      writeBuildWait(base);
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'second' });
+      expect(readBuildWait()).toBeNull();
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      expect(readBuildWait()).toBeNull();
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
+      setPrivateSwrIdentity(null);
+      expect(readBuildWait()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('does not revive an old build record before the remote sign-out storage event arrives', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      localStorage.removeItem('om:swr:v1:private-scope');
+      writeBuildWait(base);
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('retires the in-memory fallback when leaving an account', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      writeBuildWait(base);
+      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      blocked.mockRestore();
+      setPrivateSwrIdentity({ userId: 'other', workspaceId: 'second' });
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      expect(readBuildWait()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('persists the build across reads so a reload still knows about it', () => {
     writeBuildWait(base);
     expect(JSON.parse(window.localStorage.getItem('opengame.build-wait.v1')!).chatId).toBe('chat-1');

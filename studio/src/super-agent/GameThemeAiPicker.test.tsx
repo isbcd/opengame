@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
 import { getRemixState, remixTemplateFor, resetGameSkinsForTest } from '../motion/game/gameSkins';
 
@@ -40,7 +41,7 @@ vi.mock('./ExecutionTimeline', () => ({
   GateActionCard: ({ card, onResume }: MockCardProps) => <button data-testid="gate-action-card" data-kind={card.kind} onClick={() => onResume?.()}>top up</button>,
 }));
 const { GameRemixPanel } = await import('./GameRemixPanel');
-const { ThemeDrawError } = await import('../motion/game/themeDrawing');
+const { ThemeDrawError, composeThemeThumb } = await import('../motion/game/themeDrawing');
 type Props = import('./GameRemixPanel').GameRemixPanelProps;
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,6 +142,25 @@ describe('Draw a theme with AI', () => {
     expect(onChangeSelection).toHaveBeenCalledTimes(1);
   });
 
+  it('does not store a completed theme if the account changes while composing its thumbnail', async () => {
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'first' });
+    draw.gate = null;
+    let finish!: (value: string) => void;
+    vi.mocked(composeThemeThumb).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      render();
+      await askForTheme();
+      expect(finish).toBeTypeOf('function');
+      await act(async () => setPrivateSwrIdentity({ userId: 'second', workspaceId: 'second' }));
+      finish('data:image/webp;base64,THUMB');
+      await flush();
+      expect(Object.keys(getRemixState().aiThemes)).toEqual([]);
+      expect(onChangeSelection).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => setPrivateSwrIdentity(null));
+    }
+  });
+
   it('keeps the drawn pictures on failure and retries only the rest', async () => {
     draw.gate = null;
     draw.next = async () => { throw new ThemeDrawError(new Error('refused'), { bg: 'data:bg', sky: 'data:sky' }, { assetId: 'a', versionId: 'v' }); };
@@ -187,83 +207,13 @@ describe('Draw a theme with AI', () => {
     expect(q('gate-action-card')!.dataset.kind).toBe('top_up');
   });
 
-  it('shows the plan upgrade card (never top_up) on a runtime ACCOUNT_NOT_ENTITLED refusal for the OpenDesign account', async () => {
-    draw.gate = null;
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
-      String(url).includes('settings/account') ? Response.json({ state: 'signed-in', plan: 'go' }) : Response.json({ available: false })
-    )));
-    draw.next = async () => {
-      throw new ThemeDrawError(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }), {});
-    };
-    render();
-    await askForTheme();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_go');
-    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_upgrade_go');
-  });
-
-  it('clears progress and does not open the upgrade card if the player clicks Stop during pending plan refresh', async () => {
-    draw.gate = null;
-    let resolveAccount!: (value: Response) => void;
-    vi.stubGlobal('fetch', vi.fn((url: string) => (
-      String(url).includes('settings/account')
-        ? new Promise<Response>(resolve => { resolveAccount = resolve; })
-        : Promise.resolve(Response.json({ available: false }))
-    )));
-    draw.next = async () => {
-      throw new ThemeDrawError(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }), {});
-    };
-    render();
-    await click(q('remix-theme-ai'));
-    await click(all('remix-theme-example')[1]);
-    await click(q('remix-theme-generate'));
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-
-    // Waiting on live plan check; click Stop drawing.
-    expect(q('remix-theme-cancel')).toBeTruthy();
-    await click(q('remix-theme-cancel'));
-    await act(async () => {
-      resolveAccount(Response.json({ state: 'signed-in', plan: 'go' }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await flush();
-    expect(q('handoff-card')).toBeNull();
-    expect(q('remix-theme-drawing')).toBeNull();
-    expect(q('remix-theme-failed')).toBeNull();
-
-    // Next attempt draws normally.
-    draw.next = null;
-    await click(q('remix-theme-generate'));
-    await flush();
-    expect(q('remix-theme-drawn')).toBeTruthy();
-  });
-
-  it('does not show a Free upgrade card when a plan refusal resolves against an already-included Plus account', async () => {
-    draw.gate = null;
-    vi.stubGlobal('fetch', vi.fn((url: string) => (
-      String(url).includes('settings/account')
-        ? Promise.resolve(Response.json({ state: 'signed-in', plan: 'plus' }))
-        : Promise.resolve(Response.json({ available: false }))
-    )));
-    draw.next = async () => {
-      throw new ThemeDrawError(Object.assign(new Error('Model temporarily denied'), { status: 403, code: 'model_access_denied' }), {});
-    };
-    render();
-    await askForTheme();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('handoff-card')).toBeNull();
-    expect(q('remix-theme-failed')).toBeTruthy();
-  });
-
-  it('does not offer an OpenDesign top-up or plan upgrade when the player\'s own provider key refuses', async () => {
+  it('does not offer an OpenDesign top-up when the player\'s own provider key is out of balance', async () => {
     draw.gate = null;
     draw.provider = 'wavespeed';
     draw.next = async () => { throw new ThemeDrawError(Object.assign(new Error('balance low'), { status: 402, code: 'BALANCE_LOW' }), {}); };
     render();
     await askForTheme();
     expect(q('gate-action-card')).toBeNull();
-    expect(q('handoff-card')).toBeNull();
     draw.provider = 'account';
   });
 });

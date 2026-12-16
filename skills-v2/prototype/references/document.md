@@ -1,4 +1,4 @@
-# OpenMotion Design — Document Task Profile v3.1.1
+# OpenDesign — Document Task Profile v3.1.1
 
 Use for reports, guides, manuals, and long-form documents. Resolve the audience, purpose, sections, sources, and content that must be preserved. Deliver a standalone HTML document with route=document-html and kind=document. Use the product's existing PDF/image export; do not claim to have generated DOCX.
 
@@ -13,10 +13,10 @@ Cite user-provided or actually read sources; do not invent data, quotations, or 
 - Use one main heading and a sequential section hierarchy. Long documents need a working table of contents; charts need captions and sources. Keep body text and tables fully readable on narrow screens rather than simulating the entire document on a fixed canvas.
 - Hide navigation controls in print styles. Use break-before / break-inside appropriately to avoid orphaned headings or split table rows. Do not replace selectable text with screenshots. Deliver within existing export capabilities; print styles alone do not prove a verified PDF.
 
-## OpenMotion MCP delivery workflow
+## Cloud workspace delivery workflow
 
-1. Discover templates, skills, design systems and craft references with design catalog lookup.
-2. Create or fetch the project with design project management (`action="create"` or `"get"`).
-3. Write complete files with design file editing (`action="write"`, passing `expectedRevision` and a concise `summary`). Every write creates an immutable version snapshot.
-4. When revising from user annotations, call preview annotation management (`action="list"`), apply scoped edits, then mark addressed comments `resolved` with preview annotation management (`action="update"`).
-5. Call design project management (`action="open"`) so the user can review the rendered HTML in Design Studio.
+1. When starting from a named publication aesthetic or template, query the read-only design catalog for matching templates or design systems first.
+2. Create a new design project (`scenario="document"`) only when starting fresh; pass attached template or design system IDs so the mounted project starts from them. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
+3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
+4. When revising from turn-attached preview annotations, apply scoped edits to the targeted sections while preserving untouched content, anchors, and print rules.
+5. Serve the mounted document over local HTTP and verify screen readability (desktop and mobile widths) and print pagination (`@media print`) in headless Chromium; if the user explicitly requested a PDF or image export, generate and verify it under `/workspace/exports/`. Present the updated artifact to the user.

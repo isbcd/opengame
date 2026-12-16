@@ -10,6 +10,7 @@
  *  - builds playable ads per network (store button rewritten to the network CTA, network files added).
  * Every check result is measured on the file the user downloads.
  */
+import { TAPTAP_ZIP_LIMIT } from '../../../../shared/taptap-publish';
 import { parse, type Literal, type Node } from 'acorn';
 import {
   buildMiniGameAdsConfig,
@@ -510,6 +511,9 @@ async function loadOpenPaaSPortDirectory(gameId: string, fetchImpl: typeof fetch
   try { payload = await listRes.json(); } catch { return null; }
   const listed = (payload as { files?: unknown })?.files;
   if (!Array.isArray(listed)) return null;
+  const listedRevision = typeof (payload as { revision?: unknown })?.revision === 'string'
+    ? (payload as { revision: string }).revision.trim()
+    : '';
 
   const targets: Array<{ full: string; rel: string }> = [];
   for (const item of listed) {
@@ -543,7 +547,7 @@ async function loadOpenPaaSPortDirectory(gameId: string, fetchImpl: typeof fetch
     while (cursor < targets.length) {
       const next = targets[cursor++];
       try {
-        const res = await fetchImpl(`${base}${encodeGameRelPath(next.full)}`, { cache: 'no-store' });
+        const res = await fetchImpl(atRevision(`${base}${encodeGameRelPath(next.full)}`, listedRevision || undefined), { cache: 'no-store' });
         if (!res.ok) { missing.push(next.full); continue; }
         files.set(next.rel, new Uint8Array(await res.arrayBuffer()));
       } catch {
@@ -633,11 +637,116 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function loadError(file: string, status: number) {
+  if (status === 403) return new Error(`Access denied while reading ${file} (403). Sign in with the account that owns this game.`);
+  if (status === 404) return new Error(`Game file or revision not found: ${file} (404). Restore the file or select an available revision and retry.`);
+  return new Error(`Could not read ${file} (${status}).`);
+}
+
+function atRevision(url: string, revision?: string) {
+  if (!revision) return url;
+  const target = new URL(url, location.origin);
+  target.searchParams.set('revision', revision);
+  return url.startsWith('/') ? target.pathname + target.search : target.toString();
+}
+
+type LoaderArgs = [revision?: string, fetchImpl?: typeof fetch] | [fetchImpl?: typeof fetch, revision?: string];
+
+export function gameReader(gameId: string, ...[first, second]: LoaderArgs) {
+  const base = `/motion-api/games/${encodeURIComponent(gameId)}`;
+  let pinnedRevision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
+  const fetchImpl = typeof first === 'function' ? first : typeof second === 'function' ? second : fetch;
+  const play = new URL(base + '/play/', location.origin);
+  const readAsset = async (ref: string) => {
+    const url = new URL(ref, play);
+    if (url.origin !== play.origin || !url.pathname.startsWith(play.pathname)) {
+      throw new Error(`File is outside the game directory: ${ref}`);
+    }
+    return fetchImpl(atRevision(url.pathname + url.search, pinnedRevision), { cache: 'no-store' });
+  };
+  async function inventory(): Promise<Array<{ path: string; bytes: number }>> {
+    const response = await fetchImpl(atRevision(base + '/files', pinnedRevision), { cache: 'no-store' });
+    if (!response.ok) throw loadError('game directory', response.status);
+    const payload = (await response.json()) as { files: Array<{ path: string; bytes: number }>; revision?: string };
+    if (!pinnedRevision && typeof payload.revision === 'string' && payload.revision.trim()) {
+      pinnedRevision = payload.revision.trim();
+    }
+    return payload.files;
+  }
+  async function readFile(path: string) {
+    const response = await readAsset(path.split('/').map(encodeURIComponent).join('/'));
+    if (!response.ok) throw loadError(path, response.status);
+    return response;
+  }
+  return { inventory, readAsset, readFile };
+}
+
+/** TapTap requires one top-level folder. Count its UTF-8 names and both ZIP headers for every entry. */
+export async function buildTaptapPackage(gameId: string, slug: string, revision?: string): Promise<GamePackageResult> {
+  const reader = gameReader(gameId, revision);
+  const files = (await reader.inventory()).filter(file =>
+    !EXCLUDED_GAME_PATH.test(file.path)
+    && !file.path.split('/').some(part => part.startsWith('.')));
+  if (!files.some(file => file.path === 'index.html')) throw loadError('index.html', 404);
+  if (files.length > 65535) throw new Error('Too many files for a ZIP. Remove unused game assets and retry.');
+  const encoder = new TextEncoder();
+  const folder = slug.replace(/[^a-z0-9-]/gi, '-') || 'game';
+  let size = files.reduce((total, file) => total + 76 + 2 * encoder.encode(folder + '/' + file.path).length, 22);
+  const checkSize = (bytes: number) => {
+    if (bytes > TAPTAP_ZIP_LIMIT) throw new Error('The H5 package exceeds 64 MiB. Compress large game assets and retry.');
+  };
+  checkSize(files.reduce((total, file) => total + file.bytes, size));
+  const entries = [];
+  for (const file of files) {
+    const response = await reader.readFile(file.path);
+    checkSize(size + Number(response.headers.get('Content-Length') || 0));
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    const stream = response.body?.getReader();
+    if (stream) {
+      try {
+        for (;;) {
+          const { done, value } = await stream.read();
+          if (done) break;
+          size += value.length;
+          checkSize(size);
+          chunks.push(new Uint8Array(value));
+        }
+      } finally {
+        await stream.cancel();
+      }
+    }
+    const data = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    entries.push({ name: folder + '/' + file.path, data });
+  }
+  const data = zipStore(entries);
+  return { fileName: folder + '-taptap.zip', bytes: data.length, limitBytes: TAPTAP_ZIP_LIMIT,
+    checks: [{ label: 'Package size', value: '{size}', vars: { size: formatBytes(data.length) }, tone: 'ok' }],
+    blob: new Blob([data], { type: 'application/zip' }) };
+}
+
+export function gamePackageFetch(gameId: string, ...[first, second]: LoaderArgs): typeof fetch {
+  const revision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
+  const read = typeof first === 'function' ? first : typeof second === 'function' ? second : fetch;
+  if (!revision) return read;
+  const root = '/motion-api/games/' + encodeURIComponent(gameId) + '/';
+  return async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (url.origin !== location.origin || !url.pathname.startsWith(root)) {
+      throw new Error('File is outside the game directory: ' + url.pathname);
+    }
+    return read(atRevision(String(input), revision), init);
+  };
+}
+
 /** Reads the game's index.html and inlines the local files it references (including stitched `.partN` chunks). */
-export async function loadGameHtml(gameId: string, fetchImpl: typeof fetch = fetch): Promise<LoadedGameHtml> {
+export async function loadGameHtml(gameId: string, ...args: LoaderArgs): Promise<LoadedGameHtml> {
+  const fetchImpl = gamePackageFetch(gameId, ...args);
   const base = `/motion-api/games/${encodeURIComponent(gameId)}/play/`;
   const res = await fetchImpl(`${base}index.html`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Could not read the game (${res.status})`);
+  if (!res.ok) {
+    if (res.status === 403 || res.status === 404) throw loadError('index.html', res.status);
+    throw new Error(`Could not read the game (${res.status})`);
+  }
   const source = await res.text();
   const chunkMap = parseChunkMap(source);
   const pageUrl = new URL(`${base}index.html`, location.origin);
@@ -1176,13 +1285,18 @@ export async function loadGameExport(
  * reassembling `.partN` chunks so multi-file Cocos / Three.js games package completely intact.
  * Returns `null` when the file-inventory endpoint is unavailable so callers can fall back to `loadGameHtml`.
  */
-export async function loadGameDirectory(gameId: string, fetchImpl: typeof fetch = fetch): Promise<LoadedGameDirectory | null> {
+export async function loadGameDirectory(gameId: string, ...args: LoaderArgs): Promise<LoadedGameDirectory | null> {
+  const fetchImpl = gamePackageFetch(gameId, ...args);
   const listRes = await fetchImpl(`/motion-api/games/${encodeURIComponent(gameId)}/files`, { cache: 'no-store' }).catch(() => null);
+  if (listRes && !listRes.ok && args.some(value => typeof value === 'string')) throw loadError('game directory', listRes.status);
   if (!listRes?.ok) return null;
   let payload: unknown;
   try { payload = await listRes.json(); } catch { return null; }
   const listed = (payload as { files?: unknown })?.files;
   if (!Array.isArray(listed)) return null;
+  const listedRevision = typeof (payload as { revision?: unknown })?.revision === 'string'
+    ? (payload as { revision: string }).revision.trim()
+    : '';
   const paths = listed
     .map(item => (typeof item === 'object' && item && typeof (item as { path?: unknown }).path === 'string' ? (item as { path: string }).path : ''))
     .filter(rel => Boolean(rel) && !EXCLUDED_GAME_PATH.test(rel));
@@ -1198,7 +1312,7 @@ export async function loadGameDirectory(gameId: string, fetchImpl: typeof fetch 
     while (cursor < paths.length) {
       const rel = paths[cursor++];
       try {
-        const res = await fetchImpl(`${base}${encodeGameRelPath(rel)}`, { cache: 'no-store' });
+        const res = await fetchImpl(atRevision(`${base}${encodeGameRelPath(rel)}`, listedRevision || undefined), { cache: 'no-store' });
         if (!res.ok) { missing.push(rel); continue; }
         files.set(rel, new Uint8Array(await res.arrayBuffer()));
       } catch {
@@ -2926,4 +3040,22 @@ export function downloadPackage(result: Pick<GamePackageResult, 'blob' | 'fileNa
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Build from one authorized source revision and download the package validated by the server. */
+export async function buildHostedChannelPackage(gameId: string, params: URLSearchParams): Promise<GamePackageResult> {
+  params.set('report', '1');
+  const base = '/motion-api/games/' + encodeURIComponent(gameId) + '/export';
+  const response = await fetch(base + '?' + params, { cache: 'no-store' });
+  if (!response.ok) throw new Error('Channel export failed (' + response.status + ')');
+  const report = await response.json() as {
+    fileName: string; bytes: number; limitBytes?: number; downloadUrl: string;
+    checks: Array<{ label: string; detail: string; tone: GamePackageCheck['tone'] }>;
+  };
+  const download = new URL(report.downloadUrl, location.origin);
+  if (download.origin !== location.origin || download.pathname !== base) throw new Error('Invalid game download URL');
+  const result = await fetch(download.href, { cache: 'no-store' });
+  if (!result.ok) throw new Error('Game download failed (' + result.status + ')');
+  return { fileName: report.fileName, bytes: report.bytes, limitBytes: report.limitBytes, blob: await result.blob(),
+    checks: report.checks.map(check => ({ label: check.label, value: check.detail, tone: check.tone })) };
 }

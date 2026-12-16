@@ -1,14 +1,14 @@
+import { MAX_SUPER_AGENT_TOKEN_COUNT, normalizeSuperAgentUsage, sanitizeSuperAgentTokenCount } from './super-agent-usage.ts';
 import { AGENT_RUNTIMES_API, BRIDGE_SCRIPT_VERSION } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 import {
   BLOCKED_EXTERNAL_CLI_PATTERNS,
   BLOCKED_SENSITIVE_PATH_PATTERNS,
   ISOLATED_CODEX_FEATURES_BLOCK,
   PRESERVED_CODEX_CONFIG_KEYS,
-  READONLY_SKILL_UTILITY_RE,
   SYSTEM_READONLY_PATH_RE,
   WRITE_TARGET_CONTEXT_RE,
-  isStrictlyReadonlyShellCommandImpl,
 } from './super-agent-codex.ts';
 
 const SAFE_TOKEN = /^[A-Za-z0-9_-]{12,128}$/;
@@ -122,11 +122,6 @@ export function renderStandaloneBridgeScript(options: {
   );
   const embeddedSystemReadonlyRe = JSON.stringify({ source: SYSTEM_READONLY_PATH_RE.source, flags: SYSTEM_READONLY_PATH_RE.flags });
   const embeddedWriteTargetRe = JSON.stringify({ source: WRITE_TARGET_CONTEXT_RE.source, flags: WRITE_TARGET_CONTEXT_RE.flags });
-  const embeddedReadonlySkillUtilityRe = JSON.stringify({ source: READONLY_SKILL_UTILITY_RE.source, flags: READONLY_SKILL_UTILITY_RE.flags });
-  const embeddedReadonlyShellFn = isStrictlyReadonlyShellCommandImpl.toString().replace(
-    /^function\s+isStrictlyReadonlyShellCommandImpl\b/,
-    'function isStrictlyReadonlyShellCommand',
-  );
 
   return `#!/usr/bin/env node
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -138,11 +133,16 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+const MAX_SUPER_AGENT_TOKEN_COUNT = ${MAX_SUPER_AGENT_TOKEN_COUNT};
+const sanitizeSuperAgentTokenCount = ${sanitizeSuperAgentTokenCount.toString()};
+const normalizeSuperAgentUsage = ${normalizeSuperAgentUsage.toString()};
+
 const BRIDGE_VERSION = ${JSON.stringify(version)};
 const API_PREFIX = ${JSON.stringify(AGENT_RUNTIMES_API)};
 const DEFAULT_SERVER_URL = ${JSON.stringify(defaultServerUrl)};
 const LOCAL_AGENTS = ${embeddedAgents};
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const BRIDGE_ENV = ${JSON.stringify({ server: RuntimeEnv.nameOf('bridgeServer'), token: RuntimeEnv.nameOf('bridgeToken'), runId: RuntimeEnv.nameOf('bridgeRunId'), tools: RuntimeEnv.nameOf('bridgeToolsB64') })};
 
 const PRESERVED_TOP_LEVEL_KEYS = new Set(${embeddedPreservedCodexKeys});
 const ISOLATED_CODEX_FEATURES_BLOCK = ${embeddedCodexFeatures};
@@ -150,8 +150,6 @@ const BLOCKED_EXTERNAL_CLI_PATTERNS = (${embeddedBlockedCliPatterns}).map(p => (
 const BLOCKED_SENSITIVE_PATH_PATTERNS = (${embeddedBlockedPathPatterns}).map(p => ({ re: new RegExp(p.source, p.flags), label: p.label }));
 const SYSTEM_READONLY_PATH_RE = (r => new RegExp(r.source, r.flags))(${embeddedSystemReadonlyRe});
 const WRITE_TARGET_CONTEXT_RE = (r => new RegExp(r.source, r.flags))(${embeddedWriteTargetRe});
-const READONLY_SKILL_UTILITY_RE = (r => new RegExp(r.source, r.flags))(${embeddedReadonlySkillUtilityRe});
-${embeddedReadonlyShellFn}
 
 function shouldPreserveHostCodexHome(env = process.env) {
   const raw = env.OPENMOTION_PRESERVE_CODEX_HOME?.trim().toLowerCase();
@@ -556,9 +554,6 @@ function checkTargetPathAllowed(rawTarget, baseDir, state, options = {}) {
       return { allowed: false, reason: \`Blocked access to protected workspace path "\${path.basename(resolvedTarget)}".\` };
     }
   }
-  if (options.allowReadonlySkills && state.readonlySkillRoots?.some(rootVariants => candidateVariants.some(c => rootVariants.some(r => isSameOrSubpath(c, r))))) {
-    return { allowed: true };
-  }
   if (state.blockedRepoRoots) {
     if (candidateVariants.some(c => state.blockedRepoRoots.some(r => isSameOrSubpath(c, r)))) {
       return { allowed: false, reason: 'Blocked access to OpenMotion source repository internals.' };
@@ -597,7 +592,6 @@ function inspectShellCommandText(command, baseDir, state) {
     if (re.test(command)) return { allowed: false, reason: \`Blocked command referencing \${label}.\` };
   }
   const withoutWebUrls = command.replace(/\\b(?:https?|wss?):\\/\\/[^\\s'"\`<>|;&)]+/gi, ' ');
-  const readonlySkillsAllowed = isStrictlyReadonlyShellCommand(withoutWebUrls);
   const cdRe = /(?:^|[;&|(\\n])\\s*cd\\s+(?:--\\s+)?(?:"([^"]+)"|'([^']+)'|([^\\s;&|)\\n]+))/g;
   for (const match of withoutWebUrls.matchAll(cdRe)) {
     const target = (match[1] ?? match[2] ?? match[3] ?? '').trim();
@@ -607,7 +601,7 @@ function inspectShellCommandText(command, baseDir, state) {
   }
   const fileUriRe = /\\bfile:\\/\\/[^\\s'"\`<>|;&)]+/gi;
   for (const match of withoutWebUrls.matchAll(fileUriRe)) {
-    const verdict = checkTargetPathAllowed(match[0], baseDir, state, { allowReadonlySkills: readonlySkillsAllowed });
+    const verdict = checkTargetPathAllowed(match[0], baseDir, state);
     if (!verdict.allowed) return verdict;
   }
   const homePathRe = /(?:^|[\\s'"\`=(:<>,;|&\\n])((?:~|\\$\\{HOME\\}|\\$HOME)(?:[\\\\/][^\\s'"\`<>|;&),]*)?)/g;
@@ -626,7 +620,7 @@ function inspectShellCommandText(command, baseDir, state) {
     }
     const prefixContext = withoutWebUrls.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
     const looksLikeWriteTarget = WRITE_TARGET_CONTEXT_RE.test(prefixContext);
-    const verdict = checkTargetPathAllowed(token, baseDir, state, { allowSystemBinary: !looksLikeWriteTarget, allowReadonlySkills: readonlySkillsAllowed });
+    const verdict = checkTargetPathAllowed(token, baseDir, state, { allowSystemBinary: !looksLikeWriteTarget });
     if (!verdict.allowed) return verdict;
   }
   const traversalRe = /(?:^|[\\s'"\`=(:<>,;|&\\n])((?:\\.\\.[\\\\/])+[^\\s'"\`<>|;&),]*|\\.\\.(?=$|[\\s'"\`<>|;&),]))/g;
@@ -655,8 +649,7 @@ function evaluateCodexAutoApproval(kind, rawParams, context) {
   ];
   const workingInsideRepo = Boolean(repoRootVariants && explicitWorkingDirVariants?.some(w => repoRootVariants.some(r => isSameOrSubpath(w, r))));
   const blockedRepoRoots = workingInsideRepo ? null : repoRootVariants;
-  const readonlySkillRoots = context.repoRoot?.trim() ? [normalizePathVariants(path.join(context.repoRoot.trim(), 'skills-v2'))] : [];
-  const state = { allowedRoots, protectedRoots, blockedRepoRoots, readonlySkillRoots, homeDir };
+  const state = { allowedRoots, protectedRoots, blockedRepoRoots, homeDir };
 
   const defaultBaseDir = context.explicitWorkingDir || context.chatWorkDir;
   let effectiveCwd = defaultBaseDir;
@@ -666,31 +659,23 @@ function evaluateCodexAutoApproval(kind, rawParams, context) {
     effectiveCwd = path.isAbsolute(params.cwd.trim()) ? path.resolve(params.cwd.trim()) : path.resolve(defaultBaseDir, params.cwd.trim());
   }
 
-  const commands = extractCommandStrings(params);
-  const allCommandsStrictlyReadonly = kind === 'command' && commands.length > 0 && commands.every(cmd => isStrictlyReadonlyShellCommand(cmd));
-
   const extraFs = params.additionalPermissions?.fileSystem;
   if (extraFs && typeof extraFs === 'object') {
     const requestedPaths = [];
     for (const field of ['read', 'write']) {
       if (Array.isArray(extraFs[field])) {
         for (const p of extraFs[field]) {
-          if (typeof p === 'string' && p.trim()) {
-            requestedPaths.push({ path: p.trim(), readonlyAllowed: allCommandsStrictlyReadonly && field === 'read' });
-          }
+          if (typeof p === 'string' && p.trim()) requestedPaths.push(p.trim());
         }
       }
     }
     if (Array.isArray(extraFs.entries)) {
       for (const entry of extraFs.entries) {
-        if (entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path.trim()) {
-          const mode = entry.access ?? entry.mode;
-          requestedPaths.push({ path: entry.path.trim(), readonlyAllowed: allCommandsStrictlyReadonly && mode === 'read' });
-        }
+        if (entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path.trim()) requestedPaths.push(entry.path.trim());
       }
     }
-    for (const req of requestedPaths) {
-      const verdict = checkTargetPathAllowed(req.path, effectiveCwd, state, { allowReadonlySkills: req.readonlyAllowed });
+    for (const reqPath of requestedPaths) {
+      const verdict = checkTargetPathAllowed(reqPath, effectiveCwd, state);
       if (!verdict.allowed) return { allowed: false, reason: \`Additional filesystem permission rejected: \${verdict.reason}\` };
     }
   }
@@ -726,13 +711,12 @@ function evaluateCodexAutoApproval(kind, rawParams, context) {
   if (Array.isArray(params.commandActions)) {
     for (const action of params.commandActions) {
       if (action && typeof action === 'object' && typeof action.path === 'string' && action.path.trim()) {
-        const verdict = checkTargetPathAllowed(action.path.trim(), effectiveCwd, state, {
-          allowReadonlySkills: allCommandsStrictlyReadonly && (action.type === 'read' || action.type === 'listFiles' || action.type === 'search'),
-        });
+        const verdict = checkTargetPathAllowed(action.path.trim(), effectiveCwd, state);
         if (!verdict.allowed) return verdict;
       }
     }
   }
+  const commands = extractCommandStrings(params);
   if (commands.length === 0) {
     return { allowed: false, reason: 'Declined command approval because no command string was provided.' };
   }
@@ -1242,10 +1226,10 @@ async function consumeSse(stream, onFrame) {
 }
 
 async function runMcpRelay() {
-  const serverUrl = process.env.OM_BRIDGE_SERVER || '';
-  const token = process.env.OM_BRIDGE_TOKEN || '';
-  const runId = process.env.OM_BRIDGE_RUN_ID || '';
-  const tools = JSON.parse(Buffer.from(process.env.OM_BRIDGE_TOOLS_B64 || 'W10=', 'base64').toString('utf8'));
+  const serverUrl = process.env[BRIDGE_ENV.server] || '';
+  const token = process.env[BRIDGE_ENV.token] || '';
+  const runId = process.env[BRIDGE_ENV.runId] || '';
+  const tools = JSON.parse(Buffer.from(process.env[BRIDGE_ENV.tools] || 'W10=', 'base64').toString('utf8'));
   const reply = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
@@ -1269,7 +1253,7 @@ async function runMcpRelay() {
         });
         const data = await res.json();
         const verifyParams = toolArgs.params && typeof toolArgs.params === 'object' ? toolArgs.params : {};
-        const hasDesignVerifyOpts = toolArgs.entry !== undefined || toolArgs.viewports !== undefined || toolArgs.steps !== undefined || toolArgs.checkExportedPptx !== undefined || toolArgs.exportId !== undefined || verifyParams.entry !== undefined || verifyParams.viewports !== undefined || verifyParams.steps !== undefined || verifyParams.checkExportedPptx !== undefined || verifyParams.exportId !== undefined;
+        const hasDesignVerifyOpts = toolArgs.viewports !== undefined || toolArgs.steps !== undefined || toolArgs.checkExportedPptx !== undefined || toolArgs.exportId !== undefined || verifyParams.viewports !== undefined || verifyParams.steps !== undefined || verifyParams.checkExportedPptx !== undefined || verifyParams.exportId !== undefined;
         const isVisualVerify = (toolName === 'opendesign_verify' && ((toolArgs.studio === 'game' && toolArgs.verifier === 'playtest') || (toolArgs.studio === 'design' && (toolArgs.verifier === 'verify' || hasDesignVerifyOpts))))
           || toolName === 'openmotion_game_playtest'
           || toolName === 'openmotion_design_verify';
@@ -1644,17 +1628,11 @@ async function runMain() {
               } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
                 const isCumulative = Boolean(p.tokenUsage?.total);
                 const t = p.tokenUsage.total ?? p.tokenUsage.last;
-                const usage = {
-                  ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
-                  ...(typeof t.cachedInputTokens === 'number' ? { cachedInputTokens: t.cachedInputTokens } : {}),
-                  ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
-                  ...(typeof t.reasoningOutputTokens === 'number'
-                    ? { reasoningOutputTokens: t.reasoningOutputTokens, thoughtTokens: t.reasoningOutputTokens }
-                    : {}),
-                  ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
-                };
-                await sendEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
+                const usage = normalizeSuperAgentUsage(t);
+                if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
               } else if (method === 'turn/completed') {
+                const usage = normalizeSuperAgentUsage(p.turn?.usage);
+                if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage });
                 await sendEvent(dispatch.runId, p.turn?.error?.message ? { type: 'turn.failed', error: String(p.turn.error.message) } : { type: 'turn.completed' });
                 rpc.close();
                 finish();
@@ -1690,7 +1668,7 @@ async function runMain() {
               command: process.execPath,
               args: [SCRIPT_PATH, '--mcp-relay'],
               cwd: workRoot,
-              env: { OM_BRIDGE_SERVER: serverUrl, OM_BRIDGE_TOKEN: token, OM_BRIDGE_RUN_ID: dispatch.runId, OM_BRIDGE_TOOLS_B64: toolsB64 },
+              env: { [BRIDGE_ENV.server]: serverUrl, [BRIDGE_ENV.token]: token, [BRIDGE_ENV.runId]: dispatch.runId, [BRIDGE_ENV.tools]: toolsB64 },
             },
           },
         }), { mode: 0o600 });
@@ -1703,6 +1681,7 @@ async function runMain() {
         ];
         const claudeInstructions = dispatch.claudeInstructions || dispatch.instructions || '';
         const { command: claudeCmd, stdinPrompt: claudeStdin } = await claudeCliInvocation(bin, baseCliArgs, claudeInstructions, dispatch.prompt);
+        let modelDurationMs;
         let msgId = randomUUID();
         const toolInputs = new Map();
         await new Promise((resolve, reject) => {
@@ -1751,8 +1730,11 @@ async function runMain() {
                       try { parsed = rawText ? JSON.parse(rawText) : {}; } catch {}
                       await sendEvent(dispatch.runId, { type: 'tool.finished', callId: String(block.tool_use_id), tool: rec.name, args: rec.args, ok: !block.is_error, output: parsed });
                     }
-                  } else if (ev.type === 'result' && ev.is_error) {
-                    throw new Error(typeof ev.result === 'string' ? ev.result : 'Claude turn failed');
+                  } else if (ev.type === 'result') {
+                    modelDurationMs = ev.duration_api_ms;
+                    const usage = normalizeSuperAgentUsage(ev.usage);
+                    if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage });
+                    if (ev.is_error) throw new Error(typeof ev.result === 'string' ? ev.result : 'Claude turn failed');
                   }
                 }).catch(fail);
               } catch {}
@@ -1765,7 +1747,7 @@ async function runMain() {
           });
           child.stdin.end(claudeStdin);
         });
-        await sendEvent(dispatch.runId, { type: 'turn.completed' });
+        await sendEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         return;
       }
 

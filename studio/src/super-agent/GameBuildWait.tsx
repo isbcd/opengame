@@ -7,9 +7,12 @@ import { useI18n } from '../i18n/I18n';
 import { useBuildWait } from './buildWaitStore';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from '../motion/campaignAttribution';
+import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
+import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
+import { interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
+import { isDesktopApp } from '../utils/platformHost';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import './gameBuildWait.css';
 
@@ -113,6 +116,7 @@ export function GameBuildWaitStage({
   followKey,
   onPlayWhileWaiting,
   onEnableNotifications,
+  onCheckout,
 }: {
   startedAt: number | null;
   /** This build; once the player went to play from it, coming back shows the button without the tap hint. */
@@ -120,17 +124,45 @@ export function GameBuildWaitStage({
   /** Absent when there is no community game to offer (outside Game mode). */
   onPlayWhileWaiting?: () => void;
   onEnableNotifications?: () => void;
+  /** Arms the checkout-return refresh in a parent that outlives the build (this stage unmounts when it finishes). */
+  onCheckout?: (entryId: string) => void;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   const showYearEndStrip = campaign && !(account?.state === 'signed-in' && isUltraPlanTier(account.plan));
-  const yearEndHref = campaignPricingUrl(locale, 'openmotion_header_pricing', campaignEntryId, { studioId: 'game', modality: 'all' });
+  const yearEndSource = productCampaignSource('header_pricing');
+  const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
+  const yearEndHref = yearEndHandoff
+    ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
+    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
+  // Touchpoint 09: the speed-up strip while a game builds. "Play games while you wait" keeps its own game_build_wait click.
+  const yearEnd = yearEndFields('ye_09', { account, campaign, targetInterval: 'year' });
+  const v2Context = { studio: 'game', workType: 'game' } as const;
+  // One exposure per build and entry: the entry a click rotates in stays on screen, so it is reported too.
+  useYearEndExposure(showYearEndStrip, yearEndExposureKey(yearEnd, `${String(followKey?.artifactId ?? '')}|${campaignEntryId}`), () => {
+    reportYearEndView('creative_studio', 'game_build_wait', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' });
+    reportYearEndViewV2('build_wait_strip', 'studio', campaignEntryId, v2Context);
+  });
   const openYearEnd = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
-    event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_header_pricing', clickedId, { studioId: 'game', modality: 'all' });
-    routeUpgradeClick(event, 'openmotion_header_pricing', clickedId, { context: { studioId: 'game', modality: 'all' } });
+    const method = interactionMethod(event);
+    event.currentTarget.href = yearEndHandoff
+      ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
+      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
+    // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+    if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
+    else onCheckout?.(clickedId);
+    reportYearEndClickV2('build_wait_strip', 'studio', clickedId, v2Context);
+    const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'game_build_wait', 'open_pricing', {
+      ...yearEnd, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',
+    });
+    // Cloud Web opens Pricing in a new tab from the link itself, so the build keeps running here.
+    if (cloudWeb) report('landing_pricing');
+    else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: 'game', modality: 'all' }, report });
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
   const now = useNow(startedAt !== null);
@@ -172,7 +204,7 @@ export function GameBuildWaitStage({
         <a
           className="om-sa-build-wait-yearend"
           href={yearEndHref}
-          {...pricingLinkTargetProps()}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           onClick={openYearEnd}
           onAuxClick={event => { if (event.button === 1) openYearEnd(event); }}
         >

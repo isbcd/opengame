@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { WorkspaceStore } from '../workspace.ts';
 import { Phase1Service } from '../phase1.ts';
 import { GameProjects, gameProjectsFor } from '../game-projects.ts';
+import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import {
+  collectGameAssetManifestFromDir,
   extractOpenGameKitRefs,
   extractWorkspaceAssetRefs,
   scanGameAssetManifest,
@@ -30,16 +32,16 @@ const TINY_PNG = Buffer.from(
 );
 
 async function createKernelFixture(t: test.TestContext) {
-  const prevTemplateSource = process.env.MOTION_TEMPLATE_SOURCE;
-  const prevTelemetry = process.env.OPENMOTION_TELEMETRY;
-  process.env.MOTION_TEMPLATE_SOURCE = 'repository';
-  process.env.OPENMOTION_TELEMETRY = '0';
+  const prevTemplateSource = process.env.APP_TEMPLATE_SOURCE;
+  const prevTelemetry = process.env.APP_TELEMETRY;
+  process.env.APP_TEMPLATE_SOURCE = 'repository';
+  process.env.APP_TELEMETRY = '0';
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pr2-asset-guard-'));
   t.after(async () => {
-    if (prevTemplateSource === undefined) delete process.env.MOTION_TEMPLATE_SOURCE;
-    else process.env.MOTION_TEMPLATE_SOURCE = prevTemplateSource;
-    if (prevTelemetry === undefined) delete process.env.OPENMOTION_TELEMETRY;
-    else process.env.OPENMOTION_TELEMETRY = prevTelemetry;
+    if (prevTemplateSource === undefined) delete process.env.APP_TEMPLATE_SOURCE;
+    else process.env.APP_TEMPLATE_SOURCE = prevTemplateSource;
+    if (prevTelemetry === undefined) delete process.env.APP_TELEMETRY;
+    else process.env.APP_TELEMETRY = prevTelemetry;
     await rm(dir, { recursive: true, force: true });
   });
   const store = new WorkspaceStore(dir);
@@ -1134,6 +1136,131 @@ const clipMov = '/motion-api/assets/${videoMovId}/versions/${ver}/media'; // cut
     'All unmatched workspace video refs must be skipped while preserving adjacent images and video posters',
   );
   assert.equal(manifest.assets.every(a => a.kind === 'image' && a.source === 'workspace'), true);
+});
+
+test('collectGameAssetManifestFromDir reads remote/Shelf text files via readTextFile without touching disk', async () => {
+  const workspaceAssetId = '99999999-1111-4111-8111-111111111111';
+  const workspaceVerId = '88888888-2222-4222-8222-222222222222';
+  const remoteFiles = new Map<string, string>([
+    ['index.html', `<img src="assets/hero.png"><img src="/motion-api/assets/${workspaceAssetId}/versions/${workspaceVerId}/media">`],
+  ]);
+  const manifest = await collectGameAssetManifestFromDir({
+    dir: path.join(os.tmpdir(), 'nonexistent-shelf-game-dir'),
+    allFiles: [
+      { path: 'index.html', bytes: remoteFiles.get('index.html')!.length },
+      { path: 'assets/hero.png', bytes: 2048 },
+    ],
+    editableKind: 'source',
+    readTextFile: async rel => remoteFiles.get(rel) ?? null,
+  });
+  assert.equal(manifest.summary.total, 2);
+  assert.equal(manifest.summary.bySource.local, 1);
+  assert.equal(manifest.summary.bySource.workspace, 1);
+  assert.ok(manifest.assets.some(a => a.source === 'local' && a.path === 'assets/hero.png' && a.referencedIn.includes('index.html')));
+  assert.ok(manifest.assets.some(a => a.source === 'workspace' && a.assetId === workspaceAssetId && a.versionId === workspaceVerId));
+});
+
+test('Shelf-backed GameProjects detail() reads Shelf remix-state.json and validate() builds assetSummary from Shelf files (including compiled-bundle)', async t => {
+  const { dir } = await createKernelFixture(t);
+  const workspaceAssetId = '11111111-aaaa-4111-8111-111111111111';
+  const workspaceVerId = '22222222-bbbb-4222-8222-222222222222';
+  const projects = new Map<string, { revision: string; files: Map<string, Buffer> }>();
+  let nextProject = 0;
+  const shelfClient = {
+    async createProject() {
+      const projectId = `shelf-manifest-${++nextProject}`;
+      projects.set(projectId, { revision: '1', files: new Map() });
+      return { projectId, revision: '1' };
+    },
+    async list({ projectId }: { projectId: string }) {
+      const entry = projects.get(projectId)!;
+      return {
+        revision: entry.revision,
+        entries: [...entry.files.entries()].map(([filePath, body]) => ({
+          kind: 'file' as const,
+          path: filePath,
+          size: body.length,
+          etag: `"${entry.revision}:${filePath}"`,
+        })),
+      };
+    },
+    async read({ projectId, path: filePath }: { projectId: string; path: string }) {
+      const entry = projects.get(projectId)!;
+      const body = entry.files.get(filePath);
+      if (!body) throw Object.assign(new Error('not found'), { code: 'not_found' });
+      return { status: 'ok' as const, body, revision: entry.revision, etag: `"${entry.revision}:${filePath}"` };
+    },
+  } as unknown as ShelfClient;
+
+  setGameShelfForTesting(shelfClient);
+  t.after(() => setGameShelfForTesting(undefined));
+
+  const games = gameProjectsFor(dir);
+  const createdSource = await games.create({ prompt: 'Shelf manifest source game', genre: 'racing', style: 'pixel', setting: 'space', multiplayer: false, requestId: 'og-manifest:source' });
+  const sourceShelfId = createdSource.game.shelfProjectId!;
+  assert.ok(sourceShelfId, 'expected Shelf project binding for source game');
+  assert.deepEqual(await readdir(path.join(games.root, createdSource.game.id)), ['game.json']);
+
+  projects.set(sourceShelfId, {
+    revision: '7',
+    files: new Map<string, Buffer>([
+      ['index.html', Buffer.from(`<!doctype html><html><body><img src="assets/hero.png"><img src="/motion-api/assets/${workspaceAssetId}/versions/${workspaceVerId}/media"></body></html>`)],
+      ['assets/hero.png', TINY_PNG],
+      ['remix-assets/theme-bg-shelf.webp', TINY_PNG],
+      ['remix-state.json', Buffer.from(JSON.stringify({
+        assets: { 'theme-bg': { src: 'remix-assets/theme-bg-shelf.webp' } },
+      }))],
+    ]),
+  });
+
+  const detail = await games.detail(createdSource.game.id, { includeAssetManifest: true });
+  assert.ok(detail.assetManifest, 'expected assetManifest on Shelf game detail');
+  assert.equal(detail.assetManifest.summary.bySource.local, 2, 'should include both assets/hero.png and remix-assets/theme-bg-shelf.webp from Shelf remix-state.json');
+  assert.equal(detail.assetManifest.summary.bySource.workspace, 1);
+  assert.ok(detail.assetManifest.assets.some(a => a.source === 'local' && a.path === 'remix-assets/theme-bg-shelf.webp' && a.remixSlot === 'theme-bg'));
+  assert.ok(detail.assetManifest.assets.some(a => a.source === 'local' && a.path === 'assets/hero.png'));
+  assert.ok(detail.assetManifest.assets.some(a => a.source === 'workspace' && a.assetId === workspaceAssetId && a.versionId === workspaceVerId));
+
+  const validatedSource = await games.validate(createdSource.game.id);
+  assert.equal(validatedSource.assetSummary.bySource.local, 2);
+  assert.equal(validatedSource.assetSummary.bySource.workspace, 1);
+  assert.equal(validatedSource.assetSummary.skippedReason, undefined);
+
+  // Resetting a Shelf remix writes null to remix-state.json and drops remix-assets/. Stored metadata that still holds
+  // the old selection must not bring it back: validate() agrees with detail(), which reads null as no selection.
+  const sourceGameJson = path.join(games.root, createdSource.game.id, 'game.json');
+  const storedSource = JSON.parse(await readFile(sourceGameJson, 'utf8'));
+  await writeFile(sourceGameJson, JSON.stringify({
+    ...storedSource,
+    remixState: { assets: { 'theme-bg': { src: 'remix-assets/theme-bg-shelf.webp' } } },
+  }));
+  const sourceProject = projects.get(sourceShelfId)!;
+  sourceProject.revision = '8';
+  sourceProject.files.delete('remix-assets/theme-bg-shelf.webp');
+  sourceProject.files.set('remix-state.json', Buffer.from('null'));
+
+  const clearedDetail = await games.detail(createdSource.game.id, { includeAssetManifest: true });
+  assert.equal(clearedDetail.assetManifest!.summary.bySource.local, 1);
+  assert.ok(!clearedDetail.assetManifest!.assets.some(a => a.remixSlot === 'theme-bg'));
+  const validatedCleared = await games.validate(createdSource.game.id);
+  assert.equal(validatedCleared.assetSummary.bySource.local, 1, 'a cleared Shelf remix selection should not be restored from stored metadata');
+
+  const createdCompiled = await games.create({ prompt: 'Shelf compiled bundle game', genre: 'racing', style: 'pixel', setting: 'space', multiplayer: false, requestId: 'og-manifest:compiled' });
+  const compiledShelfId = createdCompiled.game.shelfProjectId!;
+  projects.set(compiledShelfId, {
+    revision: '3',
+    files: new Map<string, Buffer>([
+      ['index.html', Buffer.from('<!doctype html><html><body><script src="src/system.bundle.js"></script><script src="application.js"></script></body></html>')],
+      ['application.js', Buffer.from('export class Application {}')],
+      ['src/system.bundle.js', Buffer.from('window.System = {};')],
+      ['cocos-js/cc.js', Buffer.from('export const cc = {};')],
+      ['assets/main/index.js', Buffer.from('System.register([], () => ({}));')],
+    ]),
+  });
+
+  const validatedCompiled = await games.validate(createdCompiled.game.id);
+  assert.equal(validatedCompiled.assetSummary.skippedReason, 'compiled-bundle');
+  assert.equal(validatedCompiled.assetSummary.total, 0);
 });
 
 test('distribution ships gateway/publish-asset-refs.ts and shared/change-preservation.ts automatically via directory walk', async () => {

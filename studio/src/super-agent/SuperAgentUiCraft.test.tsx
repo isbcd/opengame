@@ -4,9 +4,11 @@ import { Dialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors';
 import type { SuperAgentArtifact, SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider, translate } from '../i18n/I18n';
 import { ComposerMentionMenu } from './ComposerMentionMenu';
+import { fetchWorkspaceResources } from './superAgentClient';
 import { selectPrimaryDeliverableArtifact } from './ConversationStream';
 import { ExecutionTimeline, formatConsumerChatError } from './ExecutionTimeline';
 import { MediaPreviewLightbox } from './MediaPreviewLightbox';
@@ -186,7 +188,212 @@ describe('selectPrimaryDeliverableArtifact', () => {
   });
 });
 
+describe('Design composer attachment menu', () => {
+  function mountPicker() {
+    const anchor = document.body.appendChild(document.createElement('div'));
+    const onSelect = vi.fn();
+    const onUploadFiles = vi.fn();
+    const onRunCommand = vi.fn();
+    vi.mocked(fetchWorkspaceResources).mockClear();
+    mount(
+      <I18nProvider initialLocale="en">
+        <ComposerMentionMenu
+          open
+          source="design-attachments"
+          anchorRef={{ current: anchor }}
+          query=""
+          selected={[{ kind: 'design-project', id: 'added', title: 'Already attached' }]}
+          onQueryChange={vi.fn()}
+          onSelectItem={onSelect}
+          onUploadFiles={onUploadFiles}
+          onUploadFolder={vi.fn()}
+          onRunCommand={onRunCommand}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    return { onSelect, onUploadFiles, onRunCommand };
+  }
+
+  const parentMenu = () => document.querySelector<HTMLElement>('.om-sa-mention-menu[data-source="design-attachments"]')!;
+  const submenu = () => document.querySelector<HTMLElement>('[data-composer-submenu]:not([data-closed])');
+  const menu = () => submenu() ?? parentMenu();
+  const rows = () => [...menu().querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  const button = (name: string) => [...menu().querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === name)!;
+  const click = async (el: HTMLButtonElement) => { await act(async () => el.click()); await flush(); };
+
+  const labels = () => rows().map(row => row.querySelector('strong')?.textContent);
+  const originalRows = ['Local upload', 'From asset library', 'Brand Kit', 'Reference other projects', 'Skills & Workflows', 'Templates'];
+
+  it('omits commands from the Design attachment menu and opens local upload without loading catalogs', async () => {
+    const { onUploadFiles, onRunCommand } = mountPicker();
+    await flush();
+    expect(parentMenu().querySelector('input')).toBeNull();
+    expect(labels()).toEqual(originalRows);
+    await click(button('Local upload'));
+    expect(onUploadFiles).toHaveBeenCalledOnce();
+    expect(onRunCommand).not.toHaveBeenCalled();
+    expect(fetchWorkspaceResources).not.toHaveBeenCalled();
+  });
+
+  it('attaches assets and brand kits from the shared Design menu', async () => {
+    const { onSelect } = mountPicker();
+    await flush();
+    expect(labels()).toEqual(originalRows);
+    expect(fetchWorkspaceResources).not.toHaveBeenCalled();
+    const catalog = {
+      counts: { assets: 2, designProjects: 0, motionProjects: 0, brandKits: 1, officialBrandKits: 0, motionTemplates: 0, designTemplates: 0, skills: 0, designSkills: 0, mediaProvidersAvailable: 0 },
+      generatedAt: 1,
+    };
+    const asset = { kind: 'asset', id: 'poster', versionId: 'v1', title: 'Poster', modality: 'image' } as const;
+    const kit = { kind: 'brand-kit' as const, id: 'studio', title: 'Studio', swatches: ['red', 'blue'] };
+    vi.mocked(fetchWorkspaceResources)
+      .mockResolvedValueOnce({ ...catalog, items: [asset], assetPage: { total: 2, nextOffset: 1 } })
+      .mockResolvedValueOnce({ ...catalog, items: [{ kind: 'asset', id: 'clip', title: 'Clip', modality: 'video' }], assetPage: { total: 2, nextOffset: null } })
+      .mockResolvedValueOnce({ ...catalog, items: [kit] });
+
+    await click(button('From asset library'));
+    expect(menu().querySelector('input')?.placeholder).toBe('Search assets…');
+    expect(labels()).toEqual(['Poster']);
+    await act(async () => { menu().querySelector('[role="listbox"]')!.dispatchEvent(new Event('scroll')); });
+    await flush();
+    expect(labels()).toEqual(['Poster', 'Clip']);
+    await click(rows()[0]);
+    expect(onSelect).toHaveBeenCalledWith(asset);
+
+    await click(button('Brand Kit'));
+    expect(menu().querySelector('input')?.placeholder).toBe('Search brand kits…');
+    expect(labels()).toEqual(['Studio']);
+    expect(menu().querySelectorAll('.om-sa-resource-swatches > span')).toHaveLength(2);
+    await click(rows()[0]);
+    expect(onSelect).toHaveBeenCalledWith(kit);
+    expect(vi.mocked(fetchWorkspaceResources).mock.calls.map(([params]) => [params?.kind, params?.offset])).toEqual([
+      ['asset', 0], ['asset', 1], ['brand-kit', 0],
+    ]);
+  });
+
+  it('loads only the requested categories and reuses the existing attachment actions', async () => {
+    const { onSelect } = mountPicker();
+    await flush();
+    const catalog = {
+      counts: { assets: 0, designProjects: 0, motionProjects: 0, brandKits: 0, officialBrandKits: 0, motionTemplates: 0, designTemplates: 1, skills: 0, designSkills: 1, mediaProvidersAvailable: 0 },
+      generatedAt: 1,
+    };
+    vi.mocked(fetchWorkspaceResources)
+      .mockResolvedValueOnce({ ...catalog, items: [{ kind: 'workflow', id: 'launch', title: 'Launch' }] })
+      .mockResolvedValueOnce({ ...catalog, items: [{ kind: 'design-skill', id: 'layout', title: 'Layout skill' }] })
+      .mockResolvedValueOnce({ ...catalog, items: [{ kind: 'design-template', id: 'hero', title: 'Hero template' }] });
+    await click(button('Skills & Workflows'));
+    expect(labels()).toEqual(['Launch', 'Layout skill']);
+    const input = menu().querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'layout');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(labels()).toEqual(['Layout skill']);
+    await click(rows()[0]);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'layout' }));
+    await click(button('Templates'));
+    expect(labels()).toEqual(['Hero template']);
+    await click(rows()[0]);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'hero' }));
+    expect(vi.mocked(fetchWorkspaceResources).mock.calls.map(([params]) => params?.kind)).toEqual(['workflow', 'skills', 'templates']);
+  });
+
+  it('opens project references beside the attachment menu and adds only a confirmed choice', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (url === '/motion-api/design/projects') return Response.json({ projects: [
+        { id: 'poster', title: 'Poster', entry: 'index.html', scenario: 'prototype', updatedAt: 400 },
+        { id: 'added', title: 'Already attached' },
+        { id: 'removed', title: 'Deleted design', trashedAt: 1 },
+      ] });
+      if (url === '/motion-api/projects') return Response.json({ projects: [
+        { id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video' },
+        { id: 'film', title: 'My film', createdAt: 200 },
+        { id: 'deleted', title: 'Deleted video', trashedAt: 1 },
+      ] });
+      if (url === '/cloud-api/games') return Response.json({ games: [
+        { id: 'g1', title: 'My game', source: 'mine', updatedAt: new Date(300).toISOString() },
+        { id: 'public', title: 'Community game', source: 'community' },
+        { id: 'demo', title: 'Official game', source: 'template' },
+      ] });
+      throw new Error(String(url));
+    });
+    const { onSelect } = mountPicker();
+    await flush();
+    const root = menu();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetchWorkspaceResources).not.toHaveBeenCalled();
+    await click(button('Reference other projects'));
+    expect(parentMenu()).toBe(root);
+    expect(submenu()).toBeTruthy();
+    expect(root.querySelectorAll('[role="option"]')).toHaveLength(originalRows.length);
+    expect(rows().map(row => row.querySelector('strong')?.textContent)).toEqual(['Poster', 'My game', 'My film']);
+    expect(button('Reference project').disabled).toBe(true);
+    await click(rows()[1]);
+    expect(rows()[1].getAttribute('aria-selected')).toBe('true');
+    await click(button('Cancel'));
+    expect(submenu()).toBeNull();
+    expect(parentMenu()).toBe(root);
+    expect(labels()).toEqual(originalRows);
+    expect(onSelect).not.toHaveBeenCalled();
+    await click(button('Reference other projects'));
+    expect(button('Reference project').disabled).toBe(true);
+    const input = menu().querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'film');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(rows()).toHaveLength(1);
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(onSelect).not.toHaveBeenCalled();
+    await click(button('Reference project'));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'motion-project', id: 'film' }));
+  });
+
+  it('recovers from unavailable lists and backs out of empty results with Escape', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unavailable'));
+    const { onSelect } = mountPicker();
+    await flush();
+    await click(button('Reference other projects'));
+    expect(menu().textContent).toContain('Some projects could not be loaded.');
+    fetcher.mockImplementation(async () => Response.json({ projects: [], games: [] }));
+    await click(button('Retry'));
+    expect(menu().textContent).toContain('No projects to reference yet.');
+    await act(async () => { menu().querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(submenu()).toBeNull();
+    expect(parentMenu()).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
 describe('ComposerMentionMenu command localization', () => {
+  it('translates command feedback and saved compaction notices without changing the chat', async () => {
+    const notice = 'Compacted 12 messages into a concise context summary. Your next message will continue seamlessly on a fresh thread.';
+    const chat: SuperAgentChat = {
+      id: 'compact', title: 'History', engine: 'codex', permissionMode: 'on-request',
+      state: 'idle', createdAt: 1, updatedAt: 2, artifacts: [], approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'My request', createdAt: 1 },
+        { id: 'a1', role: 'assistant', text: notice, createdAt: 2, status: 'completed' },
+      ],
+    };
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline chat={chat} busy={false} sending={false} onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} onContinue={vi.fn()} />
+      </I18nProvider>,
+    );
+    await flush();
+    expect(container?.textContent).toContain('已将 12 条消息整理为摘要。');
+    expect(container?.textContent).not.toContain(notice);
+    expect(chat.messages[1].text).toBe(notice);
+    expect(translate('zh-CN', 'Start a conversation first to compact history.')).toBe('请先开始对话，再压缩上下文。');
+    expect(translate('zh-CN', 'Start a conversation first to export its session log.')).toBe('请先开始对话，再导出会话日志。');
+    expect(translate('zh-CN', 'Session feedback')).toBe('会话反馈');
+    expect(translate('zh-CN', 'Feedback saved.')).toBe('反馈已保存。');
+  });
+
   it('localizes Commands, Compact, and command descriptions in zh-CN while preserving English in en', async () => {
     const anchor = document.createElement('div');
     document.body.appendChild(anchor);
@@ -252,6 +459,56 @@ describe('ComposerMentionMenu command localization', () => {
 });
 
 describe('formatConsumerChatError and interrupted session error banner', () => {
+  it('does not instruct signed-in users to sign in again for a persisted Pilot model authentication failure', () => {
+    const oldError = 'The cloud model could not verify your account. Sign in again, then try again.';
+    const newError = 'The cloud model could not be authorized. Contact support if the problem persists.';
+    const tEn = (msg: string) => translate('en', msg);
+    const tZh = (msg: string) => translate('zh-CN', msg);
+    expect(formatConsumerChatError(oldError, tEn)).toEqual({ summary: newError });
+    expect(formatConsumerChatError(newError, tZh)).toEqual({ summary: '云端模型服务鉴权失败。如果问题持续，请联系支持。' });
+  });
+
+  it.each([
+    PILOT_MODEL_AUTH_FAILED_MESSAGE,
+    'The cloud model could not verify your account. Sign in again, then try again.',
+  ])('renders the paused cloud model message even if a persisted error was classified as local auth: %s', async error => {
+    const chat: SuperAgentChat = {
+      id: 'pilot-auth-error',
+      title: 'Cloud task',
+      engine: 'codex',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error,
+      errorCode: 'AUTH_ERROR',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'u1', role: 'user', text: 'Build a puzzle game', createdAt: 1 }],
+      artifacts: [],
+      approvals: [],
+    };
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onContinue={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+    const errorCard = document.querySelector('.om-sa-error-card');
+    expect(errorCard?.textContent).toContain('云端模型服务鉴权失败。如果问题持续，请联系支持。');
+    expect(errorCard?.textContent).toContain('会话已暂停');
+    expect(errorCard?.textContent).toContain('继续');
+  });
+
   it('localizes known interrupted-session errors in zh-CN, preserves en, and passes custom errors through untouched', async () => {
     const interruptedError = 'Agent session was interrupted. Send a message to continue.';
     const turnInterruptedError = 'Agent interrupted the turn before finishing. Click Continue to resume.';
@@ -311,5 +568,19 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     expect(errorCard.textContent).toContain('会话已暂停');
     expect(errorCard.textContent).toContain('Agent 会话已中断，发送消息即可继续。');
     expect(errorCard.textContent).not.toContain('Agent session was interrupted');
+  });
+
+  it('visually separates the left chat header and right viewer tab bar in split-pane Studio view', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, './superAgent.css'), 'utf8');
+    const leftHeadRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-center-slot\s+\.om-sa-stream-head\s*\{[^}]*\}/)?.[0] ?? '';
+    const rightBarRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-viewer-slot\s+\.om-sa-viewer-tabs-bar\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(leftHeadRule).toContain('min-height: 44px');
+    expect(leftHeadRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
+    expect(rightBarRule).toContain('min-height: 44px');
+    expect(leftHeadRule).toContain('background: var(--motion-bg)');
+    expect(rightBarRule).toContain('background: light-dark(var(--motion-panel), var(--motion-bg))');
+    expect(rightBarRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
   });
 });

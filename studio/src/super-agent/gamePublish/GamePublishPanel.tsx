@@ -1,23 +1,29 @@
+import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
+import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../../motion/AccountSettings';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
 import { routeUpgradeClick } from '../../motion/upgradeRouting';
 import { readAccountPlan, useCheckoutReturnRefresh } from '../../motion/entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { gamePublishActions, useGamePublishSession, type GamePublishSession } from './gamePublishStore';
 import { GAME_PUBLISH_PLATFORMS, sessionPublishPlatform, type GamePublishPlatformId } from './platforms';
 import { PLAYABLE_NETWORKS, type PlayableNetworkId } from './playableNetworks';
 import { chinaPublishPlatformIds, resolvePublishMarket, visiblePublishPlatformIds } from './publishAudience';
 import { ChoiceTiles } from '../../components/ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
-import { CompactLink, WechatProgress } from './WechatProgress';
+import { CompactLink, OpenDesignProgress, WechatProgress } from './WechatProgress';
 import { PlatformStepFlow } from './PlatformStepControls';
 import { useOpenDesignPublishSignIn } from './useOpenDesignPublishSignIn';
 import { reportGamePublishClick } from './gamePublishTracking';
 import { GameShareStatsCard } from '../../components/GameShareStatsCard';
+import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
 import { webPublishClient } from '../../components/webPublishClient';
 import type { WebPublishStatusResponse } from '../../../../shared/web-publish';
 import type { GameComplianceAuditSummary } from '../../../../shared/game-contract';
@@ -54,13 +60,21 @@ export function GamePublishPanel({
 }) {
   const { t, locale, localeExplicit } = useI18n();
   const { account, error: accountError } = useAccountSummary();
-  const { startSignIn: startCardSignIn } = useOpenDesignPublishSignIn(artifactId, onNotify, 'game_publish_panel_signin', false);
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const session = useGamePublishSession(artifactId);
   const [localShareStatus, setLocalShareStatus] = useState<WebPublishStatusResponse | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
   const [showChinaPlatforms, setShowChinaPlatforms] = useState(false);
+  const initialShareFetchKeyRef = useRef<string | null>(null);
 
   const effectiveShareStatus = shareStatus !== undefined ? shareStatus : localShareStatus;
+  const cardNeedsSignIn = effectiveShareStatus
+    ? !effectiveShareStatus.accountSignedIn
+    : Boolean(account && account.state !== 'signed-in');
+  const { startSignIn: startCardSignIn } = useOpenDesignPublishSignIn(
+    artifactId, onNotify, 'game_publish_panel_signin', Boolean(sharePlayStatsEnabled && session?.link && !onOpenShare && cardNeedsSignIn &&
+      (effectiveShareStatus?.active?.status !== 'published' || !effectiveShareStatus.active.url)),
+  );
   const onShareStatusChangeRef = useRef(onShareStatusChange);
   onShareStatusChangeRef.current = onShareStatusChange;
   const handleShareStatusChange = (next: WebPublishStatusResponse | null) => {
@@ -73,7 +87,12 @@ export function GamePublishPanel({
 
   useEffect(() => {
     setLocalShareStatus(null);
+    initialShareFetchKeyRef.current = null;
   }, [session?.gameId]);
+
+  useEffect(() => {
+    if (!session?.open) initialShareFetchKeyRef.current = null;
+  }, [session?.open]);
 
   useEffect(() => {
     if (!session?.link || !session.linkUrl || effectiveShareStatus?.active?.status === 'published') return;
@@ -81,6 +100,7 @@ export function GamePublishPanel({
     let cancelled = false;
     void webPublishClient.getStatus('game', session.gameId, {
       title: session.gameTitle,
+      ...(session.revision ? { revision: session.revision } : {}),
       refresh: false,
     }).then(next => {
       if (!cancelled) {
@@ -89,7 +109,30 @@ export function GamePublishPanel({
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [effectiveShareStatus?.active?.status, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl]);
+  }, [effectiveShareStatus?.active?.status, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl, session?.revision]);
+
+  // When GameShareStatsCard is hidden (e.g. Cloud mode), hydrate cached share status once
+  // on panel open so OpenDesignChoice still reflects already-published or stopped links.
+  const hasShareStatus = effectiveShareStatus !== null;
+  useEffect(() => {
+    if (sharePlayStatsEnabled || !session?.open || !session?.link || session.linkUrl || hasShareStatus) return;
+    if (typeof webPublishClient.getStatus !== 'function') return;
+    const fetchKey = `${session.gameId}:${session.revision ?? ''}`;
+    if (initialShareFetchKeyRef.current === fetchKey) return;
+    initialShareFetchKeyRef.current = fetchKey;
+    let cancelled = false;
+    void webPublishClient.getStatus('game', session.gameId, {
+      title: session.gameTitle,
+      ...(session.revision ? { revision: session.revision } : {}),
+      refresh: false,
+    }).then(next => {
+      if (!cancelled) {
+        if (onShareStatusChangeRef.current) onShareStatusChangeRef.current(next);
+        else setLocalShareStatus(next);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [hasShareStatus, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl, session?.open, session?.revision, sharePlayStatsEnabled]);
 
   useEffect(() => {
     setCoverFailed(false);
@@ -193,7 +236,7 @@ export function GamePublishPanel({
     head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
     body = (
       <>
-        <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} chinaStore />
+        <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} onNotify={onNotify} revision={session.revision} chinaStore />
         <WechatProgress session={session} accountState={resolvedAccountState} onNotify={onNotify} />
       </>
     );
@@ -201,6 +244,23 @@ export function GamePublishPanel({
       <>
         <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Hide for now')}</Button>
         <span className="om-gp-spacer" />
+      </>
+    );
+  } else if (getCachedCloudDisklessMode() && platform?.id === 'taptap' && session.view !== 'list') {
+    head = header(platform.name, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
+    const download = async (target: 'taptap' | 'taptap-store') => {
+      const result = await gamePublishActions.buildPackage(artifactId, target);
+      if (result) downloadPackage(result);
+    };
+    body = (
+      <>
+        <div className="om-gp-inline-row">
+          <Button variant="plain" type="button" className="om-gp-secondary" disabled={session.package?.state === 'building'} onClick={() => void download('taptap')}>{t('Download H5 package')}</Button>
+          <Button variant="plain" type="button" className="om-gp-secondary" disabled={session.package?.state === 'building'} onClick={() => void download('taptap-store')}>{t('Download store art')}</Button>
+        </div>
+        {session.package?.state === 'building' && <p role="status">{t('Building the package')}</p>}
+        {session.package?.error && <p role="alert" className="om-gp-error">{session.package.error}</p>}
+        <OpenDesignProgress session={session} onNotify={onNotify} />
       </>
     );
   } else if (session.view === 'list' || !platform) {
@@ -218,8 +278,8 @@ export function GamePublishPanel({
             <p>{t('Pick one to start. Steps are shown one at a time.')}</p>
           </div>
         </div>
-        <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} />
-        {session.link && (
+        <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} onNotify={onNotify} revision={session.revision} />
+        {sharePlayStatsEnabled && session.link && (
           <GameShareStatsCard
             gameId={session.gameId}
             gameTitle={session.gameTitle}
@@ -230,10 +290,7 @@ export function GamePublishPanel({
                 onOpenShare();
                 return;
               }
-              const isSignedOut = effectiveShareStatus
-                ? !effectiveShareStatus.accountSignedIn
-                : Boolean(account && account.state !== 'signed-in');
-              if (isSignedOut) {
+              if (cardNeedsSignIn) {
                 void startCardSignIn();
                 return;
               }
@@ -259,7 +316,7 @@ export function GamePublishPanel({
     body = (
       <>
         {isChinaStorePlatform && (
-          <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} chinaStore />
+          <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} onNotify={onNotify} revision={session.revision} chinaStore />
         )}
         <PlatformStepFlow session={session} accountState={resolvedAccountState} onNotify={onNotify} />
       </>
@@ -298,10 +355,14 @@ export function GamePublishPanel({
 function GameComplianceBanner({
   artifactId,
   gameId,
+  revision,
+  onNotify,
   chinaStore = false,
 }: {
   artifactId: string;
   gameId: string;
+  revision?: string;
+  onNotify?: Notify;
   chinaStore?: boolean;
 }) {
   const { t } = useI18n();
@@ -335,6 +396,7 @@ function GameComplianceBanner({
     setPhase('scanning');
 
     const params = new URLSearchParams();
+    if (revision) params.set('revision', revision);
     if (chinaStore) params.set('chinaStore', '1');
     if (runSeq > 0) params.set('refresh', '1');
     const query = params.toString();
@@ -366,7 +428,7 @@ function GameComplianceBanner({
       cancelled = true;
       controller.abort();
     };
-  }, [gameId, chinaStore, runSeq]);
+  }, [gameId, revision, chinaStore, runSeq]);
 
   if (phase === 'idle') return null;
 
@@ -499,18 +561,21 @@ function GameComplianceBanner({
         className="om-gp-compliance-btn"
         data-tone={isTemplateRisk ? 'danger' : 'warning'}
         disabled={sent}
-        onClick={() => {
+        onClick={async () => {
           setSent(true);
-          if (sentResetRef.current !== null) window.clearTimeout(sentResetRef.current);
-          sentResetRef.current = window.setTimeout(() => {
-            sentResetRef.current = null;
+          try {
+            await gamePublishActions.requestComplianceUpgrade(artifactId,
+              isTemplateRisk ? 'template-risk' : 'needs-compliance', {
+                chinaStore,
+                reasons,
+                ...(audit.revision ?? revision ? { revision: audit.revision ?? revision } : {}),
+              });
+            if (sentResetRef.current !== null) window.clearTimeout(sentResetRef.current);
+            sentResetRef.current = window.setTimeout(() => { sentResetRef.current = null; setSent(false); }, 4000);
+          } catch (error) {
             setSent(false);
-          }, 4000);
-          gamePublishActions.requestComplianceUpgrade(
-            artifactId,
-            isTemplateRisk ? 'template-risk' : 'needs-compliance',
-            { chinaStore, reasons },
-          );
+            onNotify?.(error instanceof Error ? error.message : t('Could not start the game task'), 'error');
+          }
         }}
       >
         {sent ? (
@@ -546,45 +611,63 @@ function OpenDesignChoice({
   onNotify?: Notify;
 }) {
   const { locale, t } = useI18n();
-  const { account, signedIn, authorizing, signingIn, startSignIn: startPanelSignIn } = useOpenDesignPublishSignIn(session.artifactId, onNotify, 'game_publish_panel_signin', false);
+  const { account: panelAccount } = useAccountSummary();
   const campaign = useBlackFridayActive();
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'game_publish_unlisted_upgrade');
   const reportedGateRef = useRef<string | null>(null);
 
-  const plan = readAccountPlan(account);
-  const isFreePlan = signedIn && plan === 'free';
-  const isPaidPlan = signedIn && Boolean(plan) && plan !== 'free';
   const isStopped = shareStatus?.active?.status === 'stopped';
   const liveUrl = isStopped
     ? undefined
     : shareStatus?.active?.status === 'published' && shareStatus.active.url
       ? shareStatus.active.url
       : session.linkUrl;
-  const needsSignIn = Boolean(account && !signedIn && (session.linkToo || session.linkError?.authRequired));
+  const needsSignIn = Boolean(panelAccount && panelAccount.state !== 'signed-in' && (session.linkToo || session.linkError?.authRequired));
+  const { account, signedIn, authorizing, signingIn, startSignIn: startPanelSignIn } = useOpenDesignPublishSignIn(
+    session.artifactId, onNotify, 'game_publish_panel_signin', needsSignIn && !liveUrl,
+  );
+  const plan = readAccountPlan(account);
+  const isFreePlan = signedIn && plan === 'free';
+  const isPaidPlan = signedIn && Boolean(plan) && plan !== 'free';
 
-  // Report gate impression once per distinct state.
   useEffect(() => {
-    if (needsSignIn && reportedGateRef.current !== 'signin') {
-      reportedGateRef.current = 'signin';
-      reportEntitlementGateView('creative_studio', 'game_publish_panel_signin', {
-        studio_id: 'game',
-        publish_target: 'game',
-      });
-    } else if (isFreePlan && reportedGateRef.current !== 'unlisted') {
+    if (isFreePlan && reportedGateRef.current !== 'unlisted') {
       reportedGateRef.current = 'unlisted';
+      trackV2ElementViewed(
+        {
+          page: 'studio',
+          area: 'game_publish',
+          element: 'upgrade',
+          hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+          entry_id: upgradeEntryId,
+          work_id: sanitizeV2EntityId(session.artifactId),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementGateView('creative_studio', 'game_publish_unlisted_upgrade', {
         studio_id: 'game',
         publish_target: 'game',
         entry_id: upgradeEntryId,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       });
     }
-  }, [needsSignIn, isFreePlan, upgradeEntryId, campaign]);
+  }, [isFreePlan, upgradeEntryId, campaign, session.artifactId]);
 
   function handleUpgradeClick(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = upgradeEntryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'game_publish',
+        element: 'upgrade',
+        hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+        entry_id: clickedId,
+        work_id: sanitizeV2EntityId(session.artifactId),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     // The upgrade link shows only to a signed-in Free account: open the console plans dialog directly.
     routeUpgradeClick(event, 'opengame_publish_unlisted', clickedId, {
       context: { studioId: 'game', modality: 'all' },
@@ -594,7 +677,7 @@ function OpenDesignChoice({
         publish_target: 'game',
         entry_id: clickedId,
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
     window.setTimeout(() => setUpgradeEntryId(newCampaignEntryId()), 0);
@@ -605,11 +688,14 @@ function OpenDesignChoice({
   return (
     <div className="om-gp-od-block">
       {liveUrl ? (
-        <div className="om-gp-od-line" data-done>
-          <RemixIcon name="checkbox-circle-fill" size={14} />
-          <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
-          <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
-        </div>
+        <>
+          <div className="om-gp-od-line" data-done>
+            <RemixIcon name="checkbox-circle-fill" size={14} />
+            <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
+            <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
+          </div>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </>
       ) : (
         <div className="om-gp-od-line" data-failed={session.linkError ? true : undefined}>
           <label className="om-gp-od-line-text">

@@ -1,29 +1,21 @@
 // @vitest-environment happy-dom
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { act, type ReactNode } from "react";
 import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
+import { loadStylesheet, STYLES_DIR } from "../../styles/styleSources";
 import { createHappyDomRootHarness } from "./testRootHarness";
 import { AudibleVideoClipContent } from "./AudibleVideoClipContent";
 
 const harness = createHappyDomRootHarness();
-const STYLES_DIR = path.resolve(__dirname, "../../styles");
-const TAILWIND_DIR = path.dirname(
-  createRequire(import.meta.url).resolve("tailwindcss/package.json"),
-);
 
 async function studioCss() {
-  const load = async (id: string, base: string) => {
-    const file =
-      id === "tailwindcss" ? path.join(TAILWIND_DIR, "index.css") : path.resolve(base, id);
-    return { path: file, base: path.dirname(file), content: readFileSync(file, "utf8") };
-  };
-  const compiled = await compile(readFileSync(path.join(STYLES_DIR, "studio.css"), "utf8"), {
-    base: STYLES_DIR,
-    loadStylesheet: load,
-  });
+  const compiled = await compile(
+    '@import "./studio.css";\n@import "./components.css";',
+    {
+      base: STYLES_DIR,
+      loadStylesheet: async (id, base) => loadStylesheet(id, base),
+    },
+  );
   return compiled.build([]);
 }
 

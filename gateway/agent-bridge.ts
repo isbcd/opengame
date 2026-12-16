@@ -1,3 +1,4 @@
+import { normalizeSuperAgentUsage } from './super-agent-usage.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -22,7 +23,6 @@ import {
   type SuperAgentFileOperation,
   type SuperAgentMessagePhase,
   type SuperAgentPlanEntry,
-  type SuperAgentUsage,
 } from '../shared/super-agent.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, withCallerSurfaceEnv } from './agent-discovery.ts';
 import { consumeSseFrames, sanitizeServiceError } from './agent-service-adapter.ts';
@@ -38,6 +38,7 @@ import {
   type AcpMcpServerEntry,
   type ProviderAdapterCallbacks,
 } from './super-agent-adapters.ts';
+import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import { evaluateCodexAutoApproval, prepareManagedCodexHome } from './super-agent-codex.ts';
 
 export type AgentBridgeOptions = {
@@ -221,12 +222,11 @@ const bridgeClaudeRunner: ClaudeTurnRunner = async ({
 };
 
 export async function runMcpRelayFromEnv(): Promise<void> {
-  const serverUrl = process.env.OM_BRIDGE_SERVER || '';
-  const token = process.env.OM_BRIDGE_TOKEN || '';
-  const runId = process.env.OM_BRIDGE_RUN_ID || '';
-  const toolsJson = process.env.OM_BRIDGE_TOOLS_B64
-    ? Buffer.from(process.env.OM_BRIDGE_TOOLS_B64, 'base64').toString('utf8')
-    : '[]';
+  const serverUrl = runtimeEnv.raw('bridgeServer') || '';
+  const token = runtimeEnv.raw('bridgeToken') || '';
+  const runId = runtimeEnv.raw('bridgeRunId') || '';
+  const toolsB64 = runtimeEnv.raw('bridgeToolsB64');
+  const toolsJson = toolsB64 ? Buffer.from(toolsB64, 'base64').toString('utf8') : '[]';
   const tools = JSON.parse(toolsJson) as AgentDynamicToolDef[];
 
   const reply = (value: unknown) => {
@@ -720,17 +720,11 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
                   const isCumulative = Boolean(p.tokenUsage?.total);
                   const t = p.tokenUsage.total ?? p.tokenUsage.last;
-                  const usage: SuperAgentUsage = {
-                    ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
-                    ...(typeof t.cachedInputTokens === 'number' ? { cachedInputTokens: t.cachedInputTokens } : {}),
-                    ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
-                    ...(typeof t.reasoningOutputTokens === 'number'
-                      ? { reasoningOutputTokens: t.reasoningOutputTokens, thoughtTokens: t.reasoningOutputTokens }
-                      : {}),
-                    ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
-                  };
-                  await sendRunEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
+                  const usage = normalizeSuperAgentUsage(t);
+                  if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
                 } else if (method === 'turn/completed') {
+                  const usage = normalizeSuperAgentUsage(p.turn?.usage);
+                  if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage });
                   if (p.turn?.error?.message) {
                     await sendRunEvent(dispatch.runId, {
                       type: 'turn.failed',
@@ -808,16 +802,17 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
               command: process.execPath,
               args: ['--experimental-strip-types', BRIDGE_PATH, '--mcp-relay'],
               cwd: workRoot,
-              env: {
-                OM_BRIDGE_SERVER: serverUrl,
-                OM_BRIDGE_TOKEN: token,
-                OM_BRIDGE_RUN_ID: dispatch.runId,
-                OM_BRIDGE_TOOLS_B64: toolsB64,
-              },
+              env: RuntimeEnv.childEnv({
+                bridgeServer: serverUrl,
+                bridgeToken: token,
+                bridgeRunId: dispatch.runId,
+                bridgeToolsB64: toolsB64,
+              }),
             },
           },
         };
         await writeFile(mcpConfigPath, JSON.stringify(mcpConfig), { mode: 0o600 });
+        let modelDurationMs: number | undefined;
         const runner = options.claudeRunner ?? bridgeClaudeRunner;
         let streamingMsgId = randomUUID();
         const toolInputs = new Map<string, { name: string; args: Record<string, unknown> }>();
@@ -914,21 +909,9 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 });
               }
             } else if (event.type === 'result') {
-              if (event.usage && typeof event.usage === 'object') {
-                const u = event.usage;
-                const inputTokens = typeof u.input_tokens === 'number' ? u.input_tokens : undefined;
-                const outputTokens = typeof u.output_tokens === 'number' ? u.output_tokens : undefined;
-                if (inputTokens !== undefined || outputTokens !== undefined) {
-                  await sendRunEvent(dispatch.runId, {
-                    type: 'usage.update',
-                    usage: {
-                      ...(inputTokens !== undefined ? { inputTokens } : {}),
-                      ...(outputTokens !== undefined ? { outputTokens } : {}),
-                      ...(inputTokens !== undefined && outputTokens !== undefined ? { totalTokens: inputTokens + outputTokens } : {}),
-                    },
-                  });
-                }
-              }
+              modelDurationMs = event.duration_api_ms;
+              const usage = normalizeSuperAgentUsage(event.usage);
+              if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage });
               if (event.is_error || event.is_api_error_message) {
                 throw new Error(typeof event.result === 'string' ? event.result : 'Claude turn failed');
               }
@@ -936,7 +919,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
           },
         });
         if (!runController.signal.aborted) {
-          await sendRunEvent(dispatch.runId, { type: 'turn.completed' });
+          await sendRunEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         }
         return;
       }
@@ -955,12 +938,12 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 name: 'openmotion',
                 command: process.execPath,
                 args: ['--experimental-strip-types', BRIDGE_PATH, '--mcp-relay'],
-                env: [
-                  { name: 'OM_BRIDGE_SERVER', value: serverUrl },
-                  { name: 'OM_BRIDGE_TOKEN', value: token },
-                  { name: 'OM_BRIDGE_RUN_ID', value: dispatch.runId },
-                  { name: 'OM_BRIDGE_TOOLS_B64', value: toolsB64 },
-                ],
+                env: Object.entries(RuntimeEnv.childEnv({
+                  bridgeServer: serverUrl,
+                  bridgeToken: token,
+                  bridgeRunId: dispatch.runId,
+                  bridgeToolsB64: toolsB64,
+                })).map(([name, value]) => ({ name, value })),
               },
             ]
           : [];

@@ -1,13 +1,25 @@
+import { useCloudWebMode } from './entitlementModalBus';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
+import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
-import { BLACK_FRIDAY_CAMPAIGN, COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, readBlackFridayCountdown } from './campaignAttribution';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
-import { routeUpgradeClick } from './upgradeRouting';
+import {
+  isTrackingV2Active,
+  isTrackingV2Protocol,
+  onTrackingV2Activated,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from './trackingV2';
+import { yearEndFields } from './yearEndTracking';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
 
 export { COUNTDOWN_CYCLE_SECONDS, readBlackFridayCountdown };
@@ -26,6 +38,7 @@ export function resetBlackFridayImpression() { impressionReported = false; }
 
 /** `onClose` is the visitor's dismissal; `onExpire` hides the banner when the campaign window ends while the page is open. */
 export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
+  const cloudWeb = useCloudWebMode();
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
@@ -49,14 +62,53 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
     };
   }, [isUltra]);
 
-  // The link's entry id is reported with the click and replaced afterwards, so each click is its own Pricing entry.
-  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  // The link's entry id is reported with the click and replaced afterwards under v1 so each click is its own Pricing entry.
+  const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
+  const entryIdRef = useRef(entryId);
+  entryIdRef.current = entryId;
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const routeCtxRef = useRef(routeCtx);
+  routeCtxRef.current = routeCtx;
+  const v2ImpressionReportedRef = useRef(false);
+  // Touchpoint 03: the exposure may fire before the account is read (plan `unknown`); clicks carry the plan.
+  const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'bf_banner');
   useEffect(() => {
     if (isUltra || impressionReported) return;
     impressionReported = true;
-    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner' });
+    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', ...yearEnd, hook_id: 'bf_banner', entry_id: entryIdRef.current });
   }, [isUltra, trackingPage]);
+
+  // Decouple v2 banner exposure from v1 `impressionReported` so pre-activation mounts and
+  // redirecting routes never permanently drop the banner `element_viewed`, and duplicate
+  // remounts adopt the previously emitted `entry_id`.
+  useEffect(() => {
+    if (isUltra || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
+    const emitV2View = () => {
+      const currentRoute = routeCtxRef.current;
+      if (v2ImpressionReportedRef.current || currentRoute.suppressed || !isTrackingV2Active()) return;
+      const result = trackV2ElementViewedWithEntryId({
+        page: currentRoute.page,
+        ...(currentRoute.scene ? { scene: currentRoute.scene } : {}),
+        area: 'campaign_banner',
+        element: 'banner',
+        hook_id: 'campaign_cta',
+        entry_id: entryIdRef.current,
+      });
+      if (result.status === 'queued' || result.status === 'duplicate') {
+        v2ImpressionReportedRef.current = true;
+        if (result.status === 'duplicate' && result.entryId && result.entryId !== entryIdRef.current) {
+          entryIdRef.current = result.entryId;
+          setEntryId(result.entryId);
+        }
+      }
+    };
+    if (isTrackingV2Active()) {
+      emitV2View();
+      return;
+    }
+    return onTrackingV2Activated(emitV2View);
+  }, [isUltra, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
 
   useEffect(() => {
     if (isUltra) return;
@@ -94,22 +146,48 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
 
   if (isUltra) return null;
 
-  const pricingHref = campaignPricingUrl(locale, 'openmotion_bf_banner', entryId, { studioId: 'header', modality: 'all' });
+  // Hosted web builds open Pricing through this deployment's upgrade handoff (bound to the account and workspace).
+  const bannerHref = (id: string, persistAuthContext?: boolean) =>
+    campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', account, ...(persistAuthContext ? { persistAuthContext } : {}) });
+  const pricingHref = bannerHref(entryId);
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {
-    const clickedEntryId = entryId;
+    const clickedEntryId = entryIdRef.current;
     markCheckoutReturn(clickedEntryId);
     const interactionMethod = method(event);
-    // Stamp the click time on the address the browser is about to open, then replace the id for the next click.
-    event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, { studioId: 'header', modality: 'all' });
-    routeUpgradeClick(event, 'openmotion_bf_banner', clickedEntryId, {
-      context: { studioId: 'header', modality: 'all' },
-      report: destination => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod }),
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'campaign_banner',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedEntryId,
     });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Stamp the click time on the address the browser is about to open, then replace the id for the next click under v1.
+    event.currentTarget.href = bannerHref(clickedEntryId, true);
+    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
+    if (cloudWeb) report('landing_pricing');
+    else routeUpgradeClick(event, productCampaignSource('bf_banner'), clickedEntryId, { context: { studioId: 'header', modality: 'all' }, report });
+    // Preserve the emitted impression's entry_id under v2 so subsequent dismiss or repeat clicks never orphan.
+    if (!isTrackingV2Protocol()) {
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    }
+    if (!event.defaultPrevented && isDesktopApp() && (event.button === 0 || event.button === 1)) {
+      event.preventDefault();
+      void openBillingAndRefreshOnFocus(event.currentTarget.href);
+    }
   }
   function close(event: MouseEvent) {
-    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', interaction_method: method(event) });
+    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', ...yearEnd, hook_id: 'bf_banner', interaction_method: method(event) });
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'campaign_banner',
+      element: 'dismiss',
+      option_value: 'close_button',
+      hook_id: 'campaign_cta',
+      entry_id: entryIdRef.current,
+    });
     onClose();
   }
 
