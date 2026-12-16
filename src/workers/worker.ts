@@ -1,3 +1,4 @@
+import { failScopedRecording, pgTrailerJournal, type TrailerJournal } from '../services/trailer-journal.ts';
 import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -35,6 +36,7 @@ import {
   type BullMqQueueCollectorTarget,
 } from '../observability/metrics.ts';
 import {
+  gameTrailerRecordJobId,
   QueueService,
   extractTraceCarrier,
   hasWaitingUserRenderWork,
@@ -45,7 +47,7 @@ import {
 } from '../infra/queues.ts';
 import { GatewayError } from '../services/model-gateway.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
-import { RedisEventBus, createRedisClient } from '../infra/redis.ts';
+import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
@@ -494,6 +496,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 }
 
 export interface RenderWorkerDeps {
+  readonly trailerJournal?: Pick<TrailerJournal, 'resolve' | 'update'>;
   readonly config: AppConfig;
   readonly db: Database;
   readonly storage: StoragePort;
@@ -647,7 +650,22 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   );
 
   instrumentBullMqWorker(QUEUE_NAMES.renderExport, renderWorker);
+  const pendingFailures = new Set<Promise<void>>();
   renderWorker.on('failed', (job, error) => {
+    // BullMQ also emits failed for retries. Only moveToFinished sets finishedOn.
+    if (job?.name === 'game_trailer_scoped' && job.finishedOn) {
+      const pending = (async () => {
+        const delivery = validateRenderExportPayload('game_trailer_scoped', job.data);
+        if (job.id !== gameTrailerRecordJobId(delivery.runId)) return;
+        if (await failScopedRecording(deps.trailerJournal ?? pgTrailerJournal(db), delivery)) {
+          await eventBus.publish(gameTrailerRecordChannel(delivery.runId), { state: 'failed' });
+        }
+      })().catch(error => {
+        logger.error('Could not finalize scoped recording', { bullJobId: job.id, error });
+      });
+      pendingFailures.add(pending);
+      void pending.finally(() => pendingFailures.delete(pending));
+    }
     const logFailure = () => {
       logger.error('Render worker job failed', {
         queue: QUEUE_NAMES.renderExport,
@@ -674,6 +692,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     heartbeat,
     renderWorker,
     closeConnections: async () => {
+      await Promise.allSettled(pendingFailures);
       await Promise.allSettled([renderConn.quit(), bakeStateConn.quit()]);
     },
   });

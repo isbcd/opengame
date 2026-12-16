@@ -1,3 +1,4 @@
+import type { TrailerDelivery } from '../contracts/trailer-recording.ts';
 import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
@@ -119,4 +120,26 @@ export function pgTrailerJournal(db: Database): TrailerJournal {
       return { runs: rows.map(identity), next: rows.length === SWEEP_BATCH ? rows.at(-1)?.id : end?.id };
     },
   };
+}
+
+export const recording = (row: TrailerRow) => row.state === 'running' && row.status === 'recording' && !row.terminal;
+
+export function closeRecording(row: TrailerRow, success: boolean, now: number) {
+  if (!success) row.stage!.expires = Math.min(row.stage!.expires, now);
+  row.status = success ? 'composing' : 'failed';
+  row.state = success ? 'running' : 'failed';
+  row.terminal = !success;
+  row.stage!.phase = 'closed';
+  delete row.stage!.digest;
+}
+
+// Serialize with broker abort/submit. Only the transaction that closes this dispatch may notify.
+export async function failScopedRecording(journal: Pick<TrailerJournal, 'resolve' | 'update'>, delivery: TrailerDelivery) {
+  const run = await journal.resolve(delivery.workspaceId, delivery.runId);
+  return journal.update(run, (row, now) => {
+    if (!recording(row) || row.stage?.dispatchId !== delivery.dispatchId ||
+        !['issued', 'claimed', 'submitting'].includes(row.stage.phase)) return false;
+    closeRecording(row, false, now);
+    return true;
+  });
 }

@@ -128,7 +128,7 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
   { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
-    const { pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
+    const { failScopedRecording, pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
     const { createTrailerBroker } = await import('../../src/services/trailer-broker.ts');
     const { finishGameTrailerRecording } = await import('../../src/services/game-trailer-store.ts');
     const { gameTrailerStagingPrefix } = await import('../../src/infra/storage.ts');
@@ -178,6 +178,7 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
       const attempt = randomUUID();
       await broker.channel(next, attempt, 'claim');
       await broker.channel(next, attempt, 'fail');
+      assert.equal(await failScopedRecording(journal, next), false, 'broker already closed the recording');
       assert.equal((await store.read(gameId))?.status, 'failed');
       await store.remove(gameId);
       assert.equal(await store.read(gameId), null);
@@ -186,6 +187,14 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
       await broker.sweep();
       assert.equal(files.size, 0);
       await assert.rejects(journal.resolve(owner.workspaceId, next.runId));
+
+      const offline = await begin();
+      assert.equal(await failScopedRecording(journal, { ...offline, dispatchId: randomUUID() }), false);
+      assert.equal((await store.read(gameId))?.status, 'recording');
+      const results = await Promise.all([failScopedRecording(journal, offline), failScopedRecording(journal, offline)]);
+      assert.equal(results.filter(Boolean).length, 1);
+      assert.equal((await store.read(gameId))?.status, 'failed');
+      await assert.rejects(broker.channel(offline, randomUUID(), 'claim'));
     } finally {
       await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]);
       await handle.close();

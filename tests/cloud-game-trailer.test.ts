@@ -888,17 +888,23 @@ test('isolated BullMQ recording through the render worker and API', {
   const good = await scopedFixture(t, false, live);
   const bad = await scopedFixture(t, false, live);
   bad.objects.set(bad.prefix + 'game/game.json', Buffer.from('{'));
-  const runs = [good, bad];
+  const offline = await scopedFixture(t, false, live);
+  const denied = await scopedFixture(t, false, live);
+  const runs = [good, bad, offline, denied];
+  const journalFor = (id: string) => runs.find(f => f.delivery.runId === id)!.journal;
+  const notifications: string[] = [];
   const notices = new Map<string, unknown>();
   const delivered = Promise.withResolvers<void>();
   for (const f of runs) {
     await events.subscribe(gameTrailerRecordChannel(f.delivery.runId), event => {
+      notifications.push(f.delivery.runId);
+      f.gateway.listeners.get(gameTrailerRecordChannel(f.delivery.runId))?.(event);
       notices.set(f.delivery.runId, event);
       if (notices.size === runs.length) delivered.resolve();
     });
     await queues.enqueueRenderExport('game_trailer_scoped', f.delivery);
   }
-  assert.equal(await queues.renderExport.getPrioritizedCount(), 2);
+  assert.equal(await queues.renderExport.getPrioritizedCount(), runs.length);
   const claims: string[] = [];
   globalThis.fetch = async (url, init) => {
     assert.equal(new URL(String(url)).origin, 'https://api.invalid');
@@ -906,18 +912,24 @@ test('isolated BullMQ recording through the render worker and API', {
     const f = runs.find(item => item.delivery.runId === id);
     assert.ok(f);
     if (String(url).endsWith('/claim')) claims.push(f.delivery.runId);
+    if (f === offline) throw new Error('claim network unavailable');
+    if (f === denied) return new Response(null, { status: 403 });
     return f.fetchImpl(url, init);
   };
   const { workers: [worker] } = await startRenderWorker({
     config: { REDIS_URL: url, RENDER_CONCURRENCY: 1, TRAILER_BROKER_ORIGIN: 'https://api.invalid' } as never,
     db: {} as never, storage: {} as never, eventBus: events, queues, logger: createLogger({ sink() {} }),
+    trailerJournal: {
+      resolve: (workspace, id) => journalFor(id).resolve(workspace, id),
+      update: (run, decide) => journalFor(run.runId).update(run, decide),
+    },
     workerId: instance, shutdown,
   });
   const outcomes = new Map<string, string>();
   await new Promise<void>((resolve, reject) => {
     const done = (id: string, state: string) => {
       outcomes.set(id, state);
-      if (outcomes.size === 2) resolve();
+      if (outcomes.size === runs.length) resolve();
     };
     worker.on('completed', job => done(job.id!, 'completed'));
     worker.on('failed', job => done(job!.id!, 'failed'));
@@ -925,8 +937,18 @@ test('isolated BullMQ recording through the render worker and API', {
   });
   assert.equal(outcomes.get(gameTrailerRecordJobId(good.delivery.runId)), 'completed');
   assert.equal(outcomes.get(gameTrailerRecordJobId(bad.delivery.runId)), 'failed');
-  assert.equal(claims.length, 2);
+  assert.equal(claims.length, runs.length);
   await delivered.promise;
+  for (const f of [bad, offline, denied]) {
+    const id = f.delivery.runId;
+    await f.gateway.runner.idle();
+    assert.equal(outcomes.get(gameTrailerRecordJobId(id)), 'failed');
+    assert.deepEqual(notices.get(id), { state: 'failed' });
+    assert.equal(f.row.status, 'failed');
+    assert.equal(f.row.stage?.phase, 'closed');
+    assert.equal(f.gateway.listeners.has(gameTrailerRecordChannel(id)), false);
+  }
+  assert.deepEqual(notifications.sort(), runs.map(f => f.delivery.runId).sort());
   assert.deepEqual(notices.get(good.delivery.runId), { state: 'completed' });
   assert.deepEqual(notices.get(bad.delivery.runId), { state: 'failed' });
   assert.equal(bad.row.status, 'failed');

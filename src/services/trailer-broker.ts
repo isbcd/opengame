@@ -3,23 +3,12 @@ import type { StoragePort } from '../contracts/storage.ts';
 import { detectRasterImageMime } from '../../shared/raster-image-mime.ts';
 import { MAX_TRAILER_FILE, TRAILER_COVER_EXTENSIONS, type TrailerDelivery, type TrailerRecorder } from '../contracts/trailer-recording.ts';
 import { gameTrailerStagingPrefix } from '../infra/storage.ts';
-import { sameRun, type TrailerJournal, type TrailerMode, type TrailerRow, type TrailerRun } from './trailer-journal.ts';
+import { recording, closeRecording as close, sameRun, type TrailerJournal, type TrailerMode, type TrailerRow, type TrailerRun } from './trailer-journal.ts';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const denied = (): never => { throw new Error('Trailer access denied'); };
 const relative = (name: string) => typeof name === 'string' && !/[\\\x00-\x1f]/.test(name) &&
   name.split('/').every(part => part && part !== '.' && part !== '..');
-const recording = (row: TrailerRow) => row.state === 'running' && row.status === 'recording' && !row.terminal;
-
-function close(row: TrailerRow, success: boolean, now: number) {
-  if (!success) row.stage!.expires = Math.min(row.stage!.expires, now);
-  row.status = success ? 'composing' : 'failed';
-  row.state = success ? 'running' : 'failed';
-  row.terminal = !success;
-  row.stage!.phase = 'closed';
-  delete row.stage!.digest;
-}
-
 type Staging = Required<Pick<StoragePort, 'listKeys' | 'getObjectBuffer' | 'putObject' | 'deletePrefix'>>;
 
 // API only. Never expose the factory, registration or sweep operations to a render process.
