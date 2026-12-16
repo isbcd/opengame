@@ -88,6 +88,7 @@ test('Gateway and local SDK send ordinary and controlled turns through Pilot HTT
   const base = 'http://127.0.0.1:' + (sink.address() as AddressInfo).port;
   const env = {
     APP_ENV: 'test', OTEL_EXPORTER_OTLP_ENDPOINT: base,
+    PILOT_LANGFUSE_CAPTURE_CONTENT: 'true',
     PILOT_LANGFUSE_ENABLED: 'true', PILOT_LANGFUSE_BASE_URL: base,
     PILOT_LANGFUSE_PUBLIC_KEY: 'local-public', PILOT_LANGFUSE_SECRET_KEY: 'local-test',
   };
