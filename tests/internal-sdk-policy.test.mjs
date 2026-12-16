@@ -302,13 +302,166 @@ test('enforces monotonic SemVer non-regression and supports [allow-sdk-downgrade
   );
 });
 
+test('PR commit-message escape hatch works via PR_HEAD_REF under synthetic merge checkout and PR_BODY', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-pr-head-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      },
+    }).trim();
+
+  git('init', '--initial-branch=main');
+  const baseFixture = makeLockFixture({ pilotVersion: '0.8.2' });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(baseFixture.packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(baseFixture.packageLockJson));
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', 'base main');
+  const baseSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', baseSha);
+
+  // Create PR branch with [allow-sdk-downgrade] in an earlier PR commit, then a follow-up commit
+  git('checkout', '-b', 'pr-branch');
+  const downFixture = makeLockFixture({ pilotVersion: '0.8.1' });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(downFixture.packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(downFixture.packageLockJson));
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', 'chore: rollback pilot-sdk [allow-sdk-downgrade]');
+  await writeFile(path.join(dir, 'README.md'), 'followup\n');
+  git('add', 'README.md');
+  git('commit', '-m', 'docs: followup');
+  const prHeadSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/pr-head', prHeadSha);
+
+  // Simulate shallow synthetic merge commit on detached HEAD without PR commit history on HEAD
+  git('checkout', '--detach', baseSha);
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(downFixture.packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(downFixture.packageLockJson));
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '--amend', '--no-edit', '-m', 'Merge pull request #123');
+
+  // Without PR_HEAD_REF or PR_BODY, synthetic merge HEAD does not see [allow-sdk-downgrade]
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'pull_request',
+      PR_BASE_REF: 'main',
+    }),
+    1,
+  );
+
+  // With PR_HEAD_REF pointing to fetched PR head, range origin/main..pr-head finds [allow-sdk-downgrade]
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'pull_request',
+      PR_BASE_REF: 'main',
+      PR_HEAD_REF: 'refs/remotes/origin/pr-head',
+    }),
+    0,
+  );
+
+  // PR_BODY escape hatch also works
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'pull_request',
+      PR_BASE_REF: 'main',
+      PR_BODY: 'Intentional rollback\n[allow-sdk-downgrade]',
+    }),
+    0,
+  );
+});
+
+test('enforces fail-closed base non-regression on push and merge_group', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-push-mg-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      },
+    }).trim();
+
+  git('init', '--initial-branch=main');
+  const baseFixture = makeLockFixture({ pilotVersion: '0.8.2' });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(baseFixture.packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(baseFixture.packageLockJson));
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', 'base main');
+  const beforeSha = git('rev-parse', 'HEAD');
+
+  const downFixture = makeLockFixture({ pilotVersion: '0.8.1' });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(downFixture.packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(downFixture.packageLockJson));
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', 'silent downgrade');
+
+  // push: missing before SHA fails closed
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'push',
+      GITHUB_REF: 'refs/heads/main',
+      PUSH_BEFORE_SHA: 'f'.repeat(40),
+    }),
+    1,
+  );
+
+  // push: valid PUSH_BEFORE_SHA detects downgrade and blocks
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'push',
+      GITHUB_REF: 'refs/heads/main',
+      PUSH_BEFORE_SHA: beforeSha,
+    }),
+    1,
+  );
+
+  // merge_group: missing MERGE_GROUP_BASE_SHA fails closed
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'merge_group',
+      GITHUB_REF: 'refs/heads/main',
+      MERGE_GROUP_BASE_SHA: 'e'.repeat(40),
+    }),
+    1,
+  );
+
+  // merge_group: valid MERGE_GROUP_BASE_SHA detects downgrade and blocks
+  assert.equal(
+    await runCli(['--cwd', dir], {
+      GITHUB_EVENT_NAME: 'merge_group',
+      GITHUB_REF: 'refs/heads/main',
+      MERGE_GROUP_BASE_SHA: beforeSha,
+    }),
+    1,
+  );
+});
+
 test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', async () => {
   const ci = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const standalone = ci.split('  standalone:\n')[1];
   assert(standalone.includes('.github/scripts/check-internal-sdk.mjs'));
   assert(standalone.includes('package.json'));
   assert(standalone.includes('package-lock.json'));
-  assert(standalone.includes('git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main'));
+  assert(
+    standalone.includes(
+      'git fetch --no-tags --depth=50 origin +refs/heads/main:refs/remotes/origin/main +refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-head',
+    ),
+  );
+  assert(standalone.includes('PR_HEAD_REF:'));
+  assert(standalone.includes('PUSH_BEFORE_SHA:'));
+  assert(standalone.includes('MERGE_GROUP_BASE_SHA:'));
   const sdkIdx = standalone.indexOf('node .github/scripts/check-internal-sdk.mjs');
   const timingIdx = standalone.indexOf('node .github/scripts/ci-timing.mjs --workflow-budget');
   assert(sdkIdx > 0 && timingIdx > sdkIdx, 'check-internal-sdk.mjs must run before ci-timing.mjs');

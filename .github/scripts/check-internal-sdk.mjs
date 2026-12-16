@@ -266,15 +266,40 @@ function readGitText(cwd, args) {
   }
 }
 
-function hasDowngradeEscapeHatch({ env, cwd, allowDowngradeFlag }) {
+const NON_ZERO_SHA_RE = /^[a-f0-9]{40}$/i;
+
+export function resolveBaseRef(env = process.env, explicitBaseRef = null) {
+  if (explicitBaseRef) return explicitBaseRef;
+  const eventName = env.GITHUB_EVENT_NAME ?? '';
+  if (eventName === 'pull_request') return 'origin/main';
+  if (eventName === 'push') {
+    const before = env.PUSH_BEFORE_SHA ?? '';
+    return NON_ZERO_SHA_RE.test(before) && !/^0+$/.test(before) ? before : 'HEAD~1';
+  }
+  if (eventName === 'merge_group') {
+    const baseSha = env.MERGE_GROUP_BASE_SHA ?? '';
+    return NON_ZERO_SHA_RE.test(baseSha) && !/^0+$/.test(baseSha) ? baseSha : 'origin/main';
+  }
+  return null;
+}
+
+function hasDowngradeEscapeHatch({ env, cwd, allowDowngradeFlag, baseRef }) {
   if (allowDowngradeFlag) return true;
   if ((env.PR_TITLE ?? '').includes(DOWNGRADE_TOKEN)) return true;
+  if ((env.PR_BODY ?? '').includes(DOWNGRADE_TOKEN)) return true;
   if ((env.COMMIT_MESSAGE ?? '').includes(DOWNGRADE_TOKEN)) return true;
 
-  const headMsg = readGitText(cwd, ['log', '-1', '--pretty=%B']);
+  const headRef = env.PR_HEAD_REF || 'HEAD';
+  const headMsg = readGitText(cwd, ['log', '-1', '--pretty=%B', headRef]);
   if (headMsg && headMsg.includes(DOWNGRADE_TOKEN)) return true;
 
-  const rangeMsg = readGitText(cwd, ['log', 'origin/main..HEAD', '--pretty=%B']);
+  if (headRef !== 'HEAD') {
+    const mergeHeadMsg = readGitText(cwd, ['log', '-1', '--pretty=%B', 'HEAD']);
+    if (mergeHeadMsg && mergeHeadMsg.includes(DOWNGRADE_TOKEN)) return true;
+  }
+
+  const rangeBase = baseRef || 'origin/main';
+  const rangeMsg = readGitText(cwd, ['log', `${rangeBase}..${headRef}`, '--pretty=%B']);
   if (rangeMsg && rangeMsg.includes(DOWNGRADE_TOKEN)) return true;
 
   return false;
@@ -319,27 +344,25 @@ export async function runCli(argv = process.argv.slice(2), env = process.env) {
   const packageLockJson = JSON.parse(await readFile(lockPath, 'utf8'));
 
   let basePackageJson = null;
+  const candidateRef = resolveBaseRef(env, opts.baseRef);
   if (opts.basePackageJsonPath) {
     basePackageJson = JSON.parse(await readFile(opts.basePackageJsonPath, 'utf8'));
-  } else {
-    const candidateRef =
-      opts.baseRef ?? (env.GITHUB_EVENT_NAME === 'pull_request' ? 'origin/main' : null);
-    if (candidateRef) {
-      const raw = readGitText(opts.cwd, ['show', `${candidateRef}:package.json`]);
-      if (!raw) {
-        console.error(
-          `Internal SDK main-branch guard failed: could not read base ${candidateRef}:package.json for non-regression check`,
-        );
-        return 1;
-      }
-      basePackageJson = JSON.parse(raw);
+  } else if (candidateRef) {
+    const raw = readGitText(opts.cwd, ['show', `${candidateRef}:package.json`]);
+    if (!raw) {
+      console.error(
+        `Internal SDK main-branch guard failed: could not read base ${candidateRef}:package.json for non-regression check`,
+      );
+      return 1;
     }
+    basePackageJson = JSON.parse(raw);
   }
 
   const allowDowngrade = hasDowngradeEscapeHatch({
     env,
     cwd: opts.cwd,
     allowDowngradeFlag: opts.allowDowngrade,
+    baseRef: candidateRef,
   });
 
   const result = validateInternalSdks({

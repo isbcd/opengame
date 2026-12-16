@@ -797,14 +797,29 @@ jobs:
             package.json
             package-lock.json
           sparse-checkout-cone-mode: false
-      - name: Fetch main base for internal SDK non-regression check
+      - name: Fetch main base and PR commits for internal SDK check
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+        run: git fetch --no-tags --depth=50 origin +refs/heads/main:refs/remotes/origin/main +refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-head
+      - name: Fetch push base commit for internal SDK non-regression check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before != ''
+        run: git fetch --no-tags --depth=1 origin "${{ github.event.before }}"
+      - name: Fetch merge group base for internal SDK non-regression check
+        if: github.event_name == 'merge_group' && (github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'main')
+        run: |
+          if [ -n "${{ github.event.merge_group.base_sha }}" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.event.merge_group.base_sha }}"
+          else
+            git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          fi
       - name: Check internal SDK policy
         env:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event_name == 'pull_request' && 'refs/remotes/origin/pr-head' || '' }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: node .github/scripts/check-internal-sdk.mjs
       - name: Write workflow timing summary and enforce PR critical-path budget
         if: always()
