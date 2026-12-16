@@ -3308,13 +3308,7 @@ function isQuotaOrRateLimitedTurnError(
   return null;
 }
 
-const autoOpenedPilotQuotaKeys = new Set<string>();
-
-export function resetPilotFailureAutoOpened() {
-  autoOpenedPilotQuotaKeys.clear();
-}
-
-function PilotFailureCard({ failure, message, handoffKey, onChooseModel }: {
+function PilotFailureCard({ failure, message, onChooseModel }: {
   failure: SuperAgentPilotFailure;
   message?: string;
   handoffKey?: string;
@@ -3328,7 +3322,6 @@ function PilotFailureCard({ failure, message, handoffKey, onChooseModel }: {
   const hookId = topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade';
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
-  const gateKey = handoffKey ?? `${failure.code}:${message ?? ''}`;
 
   useEffect(() => {
     if (reportedRef.current || routeCtx.suppressed) return;
@@ -3348,19 +3341,6 @@ function PilotFailureCard({ failure, message, handoffKey, onChooseModel }: {
       { studio: resolvedStudio },
     );
   }, [hookId, entryId, resolvedStudio, routeCtx.suppressed]);
-
-  useEffect(() => {
-    if (!topUp || failure.code !== 'quota_exceeded' || routeCtx.suppressed) return;
-    if (autoOpenedPilotQuotaKeys.has(gateKey)) return;
-    autoOpenedPilotQuotaKeys.add(gateKey);
-    openBalanceGate({
-      reason: 'insufficient_balance',
-      pageName: 'creative_studio',
-      studioId: resolvedStudio,
-      entryId,
-      hookId: 'failure_card_topup',
-    });
-  }, [topUp, failure.code, gateKey, resolvedStudio, entryId, routeCtx.suppressed]);
 
   const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
   const primaryAction = topUp

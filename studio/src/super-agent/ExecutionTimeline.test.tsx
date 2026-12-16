@@ -10,7 +10,7 @@ import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { workspacePageHref } from '../motion/workspacePageRouting';
-import { ApprovalCard, ExecutionTimeline, GateActionCard, resetPilotFailureAutoOpened } from './ExecutionTimeline';
+import { ApprovalCard, ExecutionTimeline, GateActionCard } from './ExecutionTimeline';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
 
@@ -29,7 +29,6 @@ afterEach(async () => {
   container?.remove();
   container = null;
   closeMonetizationGate();
-  resetPilotFailureAutoOpened();
   vi.restoreAllMocks();
 });
 
@@ -3506,7 +3505,7 @@ describe('failed turn recovery cards', () => {
     expect(card!.textContent).toContain('Retry');
   });
 
-  it('auto-opens MonetizationGateModal once per failed turn on pilot quota_exceeded and tracks real studio', async () => {
+  it('tracks PilotFailureCard view and manual top-up click with real studio without auto-opening the modal', async () => {
     const viewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
     const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
     const chat: SuperAgentChat = {
@@ -3551,62 +3550,41 @@ describe('failed turn recovery cards', () => {
       </V2RouteContext.Provider>,
     );
 
-    const gate = getMonetizationGateSnapshot();
-    expect(gate).not.toBeNull();
-    expect(gate?.kind).toBe('balance');
-    expect(gate?.reason).toBe('insufficient_balance');
-    expect(gate?.studioId).toBe('design');
-    expect(gate?.hookId).toBe('failure_card_topup');
+    // Rendering the quota_exceeded card must NOT auto-open the balance gate modal.
+    expect(getMonetizationGateSnapshot()).toBeNull();
     expect(viewSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'chat',
         area: 'entitlement_gate',
         element: 'gate',
         hook_id: 'insufficient_balance_gate',
-        entry_id: gate?.entryId,
       }),
       { studio: 'design' },
     );
 
-    // Dismiss modal and re-render same failed turn: single-turn lock prevents auto re-open.
-    await act(async () => {
-      closeMonetizationGate();
-    });
-    expect(getMonetizationGateSnapshot()).toBeNull();
-
-    await render(
-      <V2RouteContext.Provider value={designRouteCtx}>
-        <ExecutionTimeline
-          chat={chat}
-          busy={false}
-          sending={false}
-          onContinue={vi.fn()}
-          onOpenArtifactId={vi.fn()}
-          onPreviewAttachment={vi.fn()}
-          onCopyText={vi.fn()}
-          onApprove={vi.fn()}
-        />
-      </V2RouteContext.Provider>,
-    );
-    expect(getMonetizationGateSnapshot()).toBeNull();
-
-    // Manual CTA click on PilotFailureCard tracks click with real studio and re-opens modal.
+    // Manual CTA click on PilotFailureCard tracks click with real studio and opens modal with the same entry_id.
     const btn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
       .find(b => b.textContent?.includes('Top up credits'));
     expect(btn).toBeDefined();
     await act(async () => {
       btn!.click();
     });
+    const gate = getMonetizationGateSnapshot();
+    expect(gate).not.toBeNull();
+    expect(gate?.kind).toBe('balance');
+    expect(gate?.reason).toBe('insufficient_balance');
+    expect(gate?.studioId).toBe('design');
+    expect(gate?.hookId).toBe('failure_card_topup');
     expect(clickSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'chat',
         area: 'entitlement_gate',
         element: 'recharge',
         hook_id: 'insufficient_balance_gate',
+        entry_id: gate?.entryId,
       }),
       { studio: 'design' },
     );
-    expect(getMonetizationGateSnapshot()?.studioId).toBe('design');
   });
 
   it('passes active V2RouteContext studio through GateActionCard instead of hardcoding game', async () => {
