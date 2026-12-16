@@ -6,8 +6,17 @@ import {
   type RoutePreloadManifest,
 } from '../../src/entrypoints/route-preloads.ts';
 
+test('the root preloads Create unless an explicit destination takes precedence', () => {
+  assert.equal(routePreloadKeyForPath('/'), 'agent');
+  assert.equal(routePreloadKeyForPath('/agent'), 'agent');
+  assert.equal(routePreloadKeyForPath('/', new URLSearchParams('utm_source=campaign')), 'agent');
+  assert.equal(routePreloadKeyForPath('/', new URLSearchParams('page=explore')), 'explore');
+  for (const search of ['project=p1', 'session=s1', 'templates=1', 'hostChrome=1']) {
+    assert.equal(routePreloadKeyForPath('/', new URLSearchParams(search)), null);
+  }
+});
+
 test('routePreloadKeyForPath covers canonical and alias Explore, Design, and Game Studio routes', () => {
-  assert.equal(routePreloadKeyForPath('/'), 'explore');
   assert.equal(routePreloadKeyForPath('/explore'), 'explore');
   assert.equal(routePreloadKeyForPath('/explore/'), 'explore');
 

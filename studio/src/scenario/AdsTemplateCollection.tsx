@@ -9,7 +9,7 @@ import { mediaEditorDestination, type StudioDestination } from '../motion/creati
 import { GallerySearchField } from '../motion/GalleryFilters';
 import { setAdsStudioSeed, type GameDeliverySlotId } from './adsStudioSeed';
 import { reportAdsClick } from './adsTracking';
-import { AdsTemplateRecreateDialog, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
+import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { curatedAdTemplates, type CuratedAdTemplate } from './curatedAdTemplates';
 import { curatedAdTemplatesExtra } from './curatedAdTemplatesExtra';
 import { curatedConversionTemplates } from './curatedConversionTemplates';
@@ -444,6 +444,7 @@ function CollectionCinemaCard({
 }
 
 export function AdsTemplateCollection({
+  templateDraft,
   defaultTab = 'all',
   verticalTrack = 'game',
   onSelectSkill,
@@ -451,6 +452,7 @@ export function AdsTemplateCollection({
   onCreate,
 }: {
   root?: RefObject<HTMLElement | null>;
+  templateDraft?: RefObject<AdsTemplateDraft | null>;
   active?: boolean;
   activeSkillId?: string | null;
   defaultTab?: AdsCollectionTabId;
@@ -889,6 +891,7 @@ export function AdsTemplateCollection({
 
       {recreateTarget && (
         <AdsTemplateRecreateDialog
+          draft={templateDraft}
           template={recreateTarget.template}
           initialAspect={recreateTarget.aspect}
           onClose={() => setRecreateTarget(null)}

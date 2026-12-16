@@ -301,9 +301,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const searchTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Search workspace"]')!;
     await act(async () => searchTrigger.click());
     await act(() => vi.dynamicImportSettled());
-    const searchPanel = document.querySelector('.om-workspace-search')!;
-    expect(searchPanel.querySelector('input[type="search"]')).not.toBeNull();
+    const input = container.querySelector<HTMLInputElement>('.om-app-sidebar-head input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Studio');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(() => vi.dynamicImportSettled());
+    const searchPanel = document.querySelector('.om-sidebar-search-results')!;
     const studios = searchPanel.querySelector('[aria-label="Studios"]')!;
     expect(studios.querySelector('button[aria-label="Motion Studio"]')).not.toBeNull();
     expect(searchPanel.textContent).not.toContain('Design Studio');

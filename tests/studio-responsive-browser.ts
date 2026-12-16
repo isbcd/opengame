@@ -32,7 +32,24 @@ async function checkCreator(page: Page, stacked: boolean) {
   assert.ok(stacked ? geometry.stacked : geometry.aligned, 'The model controls respond to the width of the creator pane');
 }
 
-test('Explore is home and project navigation stays in the workspace', { timeout: 60_000 }, async () => {
+test('the workspace root opens Create without selecting a studio or project', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1200, height: 800 });
+      const origin = (await running.info()).previewUrl;
+      await page.goto(new URL('/', origin).href, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.om-sa-home-hero', { visible: true });
+      await page.waitForFunction(() => location.pathname === '/agent' && !location.search);
+      assert.ok(await page.$('.om-app-sidebar-new-task[aria-current="page"]'));
+      assert.equal(await page.$('.om-explore-host:not([hidden]), .om-project-navigation'), null);
+    } finally { await browser.close(); await running.close(); }
+  });
+});
+
+test('Explore and project navigation stay in the workspace', { timeout: 60_000 }, async () => {
   await fixture(async store => {
     const running = await startServer(store, 0, { editor: true });
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
@@ -44,7 +61,7 @@ test('Explore is home and project navigation stays in the workspace', { timeout:
         localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: 'system' }));
       });
       const origin = (await running.info()).previewUrl;
-      await page.goto(new URL('/', origin).href, { waitUntil: 'domcontentloaded' });
+      await page.goto(new URL('/explore', origin).href, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.om-explore-host:not([hidden])');
       await page.waitForFunction(() => location.pathname === '/explore');
       assert.equal(editorProjectIdFromPath(new URL(page.url()).pathname), null);

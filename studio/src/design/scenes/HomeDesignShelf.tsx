@@ -33,17 +33,12 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   onSelectDesignScene: (scene: DesignTabId) => void;
   onOpenProject: (projectId: string) => void;
 }) {
-  const { t, locale } = useI18n();
-  const { info: integrationInfo } = useIntegrationInfo();
+  const { t } = useI18n();
   const knownCloudGuest = useIsKnownCloudGuest();
   const accountEpoch = useCloudAccountEpoch();
-  const toast = useToast();
   const [scenario, setScenario] = useState<DesignScenarioId | 'all'>('all');
   const [templates, setTemplates] = useState<DesignTemplateSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
-  const [remixing, setRemixing] = useState(false);
-  const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const [nearView, setNearView] = useState(() => typeof IntersectionObserver === 'undefined');
 
@@ -89,10 +84,57 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     // Design Studio has no all-scenario view: "All" lands on its default first tab (Prototype), as the top nav does.
     onSelectDesignScene(scenario === 'all' ? 'prototype' : scenario);
   };
+  const categories: readonly (readonly [DesignScenarioId | 'all', string])[] = [['all', 'All'],
+    ...SCENARIOS.map(id => [id, findDesignScenario(id)?.label ?? id] as const)];
+  const items = templates ?? [];
+
+  if (knownCloudGuest) return null;
+
+  return <ExploreShelf<DesignScenarioId | 'all'> sectionRef={sectionRef} title="Design templates" categoriesLabel="Design scenarios" categories={categories} selected={scenario}
+    onCategory={next => {
+      if (next === scenario) return;
+      setScenario(next);
+      trackV2ElementClicked(
+        {
+          page: 'explore',
+          area: 'home_design_shelf',
+          element: 'filter',
+          option_value: sanitizeSnakeEnum(next),
+        },
+        { studio: 'design', workType: 'design' },
+      );
+      send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', studio_id: 'design', filter_group: 'uses', ...optionId(next) });
+    }}
+    action="All templates" onOpen={openAll}>
+    <div className="om-studio-template-grid">
+      {!templates && !failed && Array.from({ length: HOME_LIMIT }, (_, index) => <Skeleton key={index} />)}
+      <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject}
+        onPreview={(template, index) => reportCreativeClick('explore', 'explore_feed', 'open_template',
+          { studio: 'design', scene: template.scenario, template: template.id, position: index + 1 })} />
+    </div>
+    {templates && !items.length && <p className="om-muted">{t('No matching templates.')}</p>}
+    {failed && <p className="om-muted" role="alert">{t('Templates could not be loaded.')}</p>}
+    {templates && items.length >= HOME_LIMIT && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
+      {t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+  </ExploreShelf>;
+}
+
+export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
+  active: boolean;
+  items: DesignTemplateSummary[];
+  onOpenProject: (projectId: string) => void;
+  onPreview?: (template: DesignTemplateSummary, index: number) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { info: integrationInfo } = useIntegrationInfo();
+  const toast = useToast();
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [remixing, setRemixing] = useState(false);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const openPreview = (index: number, trigger: HTMLButtonElement, template: DesignTemplateSummary) => {
     previewTrigger.current = trigger;
     setPreviewIdx(index);
-    reportCreativeClick('explore', 'explore_feed', 'open_template', { studio: 'design', scene: template.scenario, template: template.id, position: index + 1 });
+    onPreview?.(template, index);
   };
   const closePreview = () => {
     setPreviewIdx(null);
@@ -128,51 +170,23 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     }
   };
 
-  const categories: readonly (readonly [DesignScenarioId | 'all', string])[] = [['all', 'All'],
-    ...SCENARIOS.map(id => [id, findDesignScenario(id)?.label ?? id] as const)];
-  const items = templates ?? [];
-
-  if (knownCloudGuest) return null;
-
-  return <ExploreShelf<DesignScenarioId | 'all'> sectionRef={sectionRef} title="Design templates" categoriesLabel="Design scenarios" categories={categories} selected={scenario}
-    onCategory={next => {
-      if (next === scenario) return;
-      setScenario(next);
-      trackV2ElementClicked(
-        {
-          page: 'explore',
-          area: 'home_design_shelf',
-          element: 'filter',
-          option_value: sanitizeSnakeEnum(next),
-        },
-        { studio: 'design', workType: 'design' },
-      );
-      send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', studio_id: 'design', filter_group: 'uses', ...optionId(next) });
-    }}
-    action="All templates" onOpen={openAll}>
-    <div className="om-studio-template-grid">
-      {!templates && !failed && Array.from({ length: HOME_LIMIT }, (_, index) => <Skeleton key={index} />)}
-      {items.map((template, index) => {
-        const scene = findDesignScenario(template.scenario);
-        return <article key={template.id} className="om-gallery-card" data-design-template={template.id}>
-          <div className="om-gallery-card-media om-home-design-cover">
-            <ScaledPreviewThumb key={template.previewUrl} active={active && previewIdx === null} brandedFallback playOnHover={false}
-              src={template.previewUrl} title={template.title} />
-            <Button variant="plain" type="button" className="om-home-design-open" aria-label={template.title}
-              onClick={event => openPreview(index, event.currentTarget, template)} />
-          </div>
-          <strong className="om-home-design-title">{template.title}</strong>
-          {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
-        </article>;
-      })}
-    </div>
-    {templates && !items.length && <p className="om-muted">{t('No matching templates.')}</p>}
-    {failed && <p className="om-muted" role="alert">{t('Templates could not be loaded.')}</p>}
-    {templates && items.length >= HOME_LIMIT && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
-      {t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+  return <>
+    {items.map((template, index) => {
+      const scene = findDesignScenario(template.scenario);
+      return <article key={template.id} className="om-gallery-card" data-design-template={template.id}>
+        <div className="om-gallery-card-media om-home-design-cover">
+          <ScaledPreviewThumb key={template.previewUrl} active={active && previewIdx === null} brandedFallback playOnHover={false}
+            src={template.previewUrl} title={template.title} />
+          <Button variant="plain" type="button" className="om-home-design-open" aria-label={template.title}
+            onClick={event => openPreview(index, event.currentTarget, template)} />
+        </div>
+        <strong className="om-home-design-title">{template.title}</strong>
+        {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
+      </article>;
+    })}
     {previewIdx !== null && <DesignTemplateDetailModal templates={items} index={previewIdx} remixing={remixing}
       onNavigate={setPreviewIdx} onClose={closePreview} onRemix={template => { void remix(template); }}
       onUseWithAgent={template => { void useWithAgent(template); }} />}
     <StudioToastViewport toasts={toast.toasts} dismissToast={toast.dismissToast} />
-  </ExploreShelf>;
+  </>;
 }

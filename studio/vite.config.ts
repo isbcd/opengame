@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
@@ -17,7 +17,8 @@ import { openmotionI18nPlugin } from './vite-i18n-plugin';
 import { studioPreviewAssets } from '../scripts/studio-preview-assets';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
-const previewAssets = [...studioPreviewAssets(local('..'))];
+const studioPreviews = studioPreviewAssets(local('..'));
+const previewAssets = [...studioPreviews];
 const skillPreviewUrls = Object.fromEntries(
   previewAssets.filter(([name]) => !name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
 );
@@ -148,7 +149,9 @@ function openmotionPreloadMainPlugin() {
         };
       };
 
+      const agentChunk: [string, string] = ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'];
       const manifest = {
+        agent: buildRouteSpec([agentChunk], []),
         explore: buildRouteSpec(
           [
             ['ExploreStudios', '/studio/src/motion/ExploreStudios.tsx'],
@@ -166,7 +169,7 @@ function openmotionPreloadMainPlugin() {
         ),
         game: buildRouteSpec(
           [
-            ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'],
+            agentChunk,
             ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
           ],
           [],
@@ -268,6 +271,14 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        // Let Vite serve hydrated drafts with byte ranges. A Git LFS pointer needs the hosted file.
+        if (pathname.startsWith('/preview-media/')) {
+          const asset = studioPreviews.get(pathname.slice('/preview-media/'.length));
+          if (asset && (!asset.source || (await stat(asset.source).catch(() => null))?.size !== asset.lock.bytes)) {
+            res.writeHead(302, { Location: asset.lock.url });
+            return res.end();
+          }
+        }
         const preview = /^\/game-preview-drafts\/([a-z0-9-]+\.mp4)$/.exec(pathname);
         if (preview) {
           req.url = '/@fs' + local('../library/game-previews/' + preview[1]);

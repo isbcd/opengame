@@ -472,6 +472,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Write the words you want spoken.',
   'Your OpenDesign account',
   'Your browser didn\'t open — use Continue in browser.',
+  'Your creative tasks will appear here.',
   'Your creative workspace, connected.',
   'Your game',
   'Your game is ready',

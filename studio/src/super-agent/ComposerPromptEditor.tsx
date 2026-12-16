@@ -5,6 +5,7 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import {
+  $addUpdateTag,
   $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
@@ -76,6 +77,7 @@ export type ComposerPromptEditorHandle = {
     text: string,
     segments?: SuperAgentPromptSegment[],
     attachments?: SuperAgentResourceAttachment[],
+    options?: { resetHistory?: boolean },
   ) => void;
   insertMention: (
     item: SuperAgentResourceAttachment,
@@ -226,6 +228,13 @@ function appendLinesToParagraphs(root: ReturnType<typeof $getRoot>, text: string
   });
 }
 
+function $replacePlainText(text: string) {
+  const root = $getRoot();
+  root.clear();
+  appendLinesToParagraphs(root, text);
+  root.selectEnd();
+}
+
 function detectTriggerInSelection(): ComposerMentionTrigger {
   const selection = $getSelection();
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) return null;
@@ -300,9 +309,16 @@ function removeAdjacentMentionOnDelete(): boolean {
   return false;
 }
 
+type ComposerExample = {
+  text: string;
+  hint: string;
+  onAccept?: () => void;
+};
+
 function EditorPlugins({
   editorRef,
   disabled,
+  example,
   mentionMenuOpen,
   onMenuKey,
   onChange,
@@ -315,6 +331,7 @@ function EditorPlugins({
 }: {
   editorRef: React.MutableRefObject<LexicalEditor | null>;
   disabled: boolean;
+  example?: ComposerExample;
   mentionMenuOpen: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
   onChange: (snapshot: ComposerSnapshot) => void;
@@ -328,6 +345,8 @@ function EditorPlugins({
   const [editor] = useLexicalComposerContext();
   editorRef.current = editor;
 
+  const exampleRef = useRef(example);
+  exampleRef.current = example;
   const mentionMenuOpenRef = useRef(mentionMenuOpen);
   mentionMenuOpenRef.current = mentionMenuOpen;
   const onMenuKeyRef = useRef(onMenuKey);
@@ -404,9 +423,19 @@ function EditorPlugins({
       editor.registerCommand(
         KEY_TAB_COMMAND,
         event => {
-          if (!mentionMenuOpenRef.current) return false;
-          event?.preventDefault();
-          onMenuKeyRef.current?.('confirm');
+          if (mentionMenuOpenRef.current) {
+            event?.preventDefault();
+            onMenuKeyRef.current?.('confirm');
+            return true;
+          }
+          const current = exampleRef.current;
+          if (!current || !event || event.defaultPrevented || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+            || event.isComposing || event.keyCode === 229 || editor.isComposing() || !editor.isEditable()
+            || $getRoot().getTextContentSize() !== 0) return false;
+          event.preventDefault();
+          $addUpdateTag(HISTORY_PUSH_TAG);
+          $replacePlainText(current.text);
+          current.onAccept?.();
           return true;
         },
         COMMAND_PRIORITY_HIGH,
@@ -577,6 +606,7 @@ export const ComposerPromptEditor = forwardRef<
   {
     ariaLabel: string;
     placeholder: string;
+    example?: ComposerExample;
     disabled?: boolean;
     mentionMenuOpen?: boolean;
     onMenuKey?: (action: MenuKeyAction) => void;
@@ -592,6 +622,7 @@ export const ComposerPromptEditor = forwardRef<
   {
     ariaLabel,
     placeholder,
+    example,
     disabled = false,
     mentionMenuOpen = false,
     onMenuKey,
@@ -607,6 +638,8 @@ export const ComposerPromptEditor = forwardRef<
 ) {
   const editorRef = useRef<LexicalEditor | null>(null);
   const [isEmpty, setIsEmpty] = useState(true);
+  const visibleExample = isEmpty && !disabled ? example : undefined;
+  const tabExample = mentionMenuOpen ? undefined : visibleExample;
 
   const initialConfig = useMemo(
     () => ({
@@ -699,23 +732,21 @@ export const ComposerPromptEditor = forwardRef<
       setPlainText(text: string) {
         const editor = editorRef.current;
         if (!editor) return;
-        editor.update(() => {
-          const root = $getRoot();
-          root.clear();
-          appendLinesToParagraphs(root, text);
-          root.selectEnd();
-        });
+        editor.update(() => $replacePlainText(text));
       },
-      setStructuredContent(text, segments, attachments = []) {
+      setStructuredContent(text, segments, attachments = [], options) {
         const editor = editorRef.current;
         if (!editor) return;
+        const resetHistory = options?.resetHistory;
+        const keepFocus = !resetHistory || editor.getRootElement() === document.activeElement;
         const byKey = new Map(attachments.map(item => [resourceAttachmentKey(item), item]));
         editor.update(() => {
           const root = $getRoot();
           root.clear();
           if (!segments?.length) {
             appendLinesToParagraphs(root, text);
-            root.selectEnd();
+            if (keepFocus) root.selectEnd();
+            else $setSelection(null);
             return;
           }
           let para = $createParagraphNode();
@@ -739,8 +770,11 @@ export const ComposerPromptEditor = forwardRef<
               });
             }
           }
-          para.selectEnd();
-        });
+          if (keepFocus) para.selectEnd();
+          else $setSelection(null);
+        }, resetHistory ? { discrete: true } : undefined);
+        // Undo must stay inside the studio that owns this draft.
+        if (resetHistory) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
       },
       insertMention(item, opts) {
         const editor = editorRef.current;
@@ -838,13 +872,26 @@ export const ComposerPromptEditor = forwardRef<
                 aria-label={ariaLabel}
                 aria-multiline="true"
                 aria-disabled={disabled ? 'true' : undefined}
-                data-placeholder={placeholder}
+                aria-keyshortcuts={tabExample ? 'Tab' : undefined}
+                aria-description={tabExample ? `${tabExample.text} ${tabExample.hint}` : visibleExample?.text}
+                data-placeholder={example?.text ?? placeholder}
                 spellCheck
               />
             }
             placeholder={
               <div className="om-sa-composer-placeholder" aria-hidden="true">
-                {placeholder}
+                {visibleExample ? (
+                  <>
+                    <span className="om-sa-example-text">{visibleExample.text}</span>
+                    {tabExample && (
+                      <span className="om-sa-example-hint">
+                        {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>
+                          part === 'Tab' ? <kbd className="ui-kbd" key={index}>{part}</kbd> : part
+                        )}
+                      </span>
+                    )}
+                  </>
+                ) : placeholder}
               </div>
             }
             ErrorBoundary={LexicalErrorBoundary}
@@ -853,6 +900,7 @@ export const ComposerPromptEditor = forwardRef<
           <EditorPlugins
             editorRef={editorRef}
             disabled={disabled}
+            example={tabExample}
             mentionMenuOpen={mentionMenuOpen}
             onMenuKey={onMenuKey}
             onChange={onChange}

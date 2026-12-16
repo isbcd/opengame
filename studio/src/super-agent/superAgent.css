@@ -262,6 +262,10 @@
   line-height: 1.45;
 }
 
+.om-sa-chat-group > .om-sa-chat-empty {
+  color: var(--motion-dim);
+}
+
 .om-sa-chat-row {
   --om-sa-chat-action-size: 24px;
   position: relative;
@@ -954,80 +958,6 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-}
-
-.om-sa-starter-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--motion-muted);
-}
-
-.om-sa-starter-icon[data-tone='coding'] {
-  color: var(--motion-accent);
-}
-
-.om-sa-starter-icon[data-tone='image'] {
-  color: var(--motion-creative-image);
-}
-
-.om-sa-starter-icon[data-tone='video'] {
-  color: var(--motion-creative-video);
-}
-
-.om-sa-starter-icon[data-tone='audio'] {
-  color: var(--motion-creative-audio);
-}
-
-.om-sa-starter-icon[data-tone='agent'] {
-  color: var(--motion-creative-agent);
-}
-
-.om-sa-more-popover {
-  min-width: min(352px, calc(100vw - 24px));
-  max-width: calc(100vw - 24px);
-  padding: var(--motion-space-8);
-  border-radius: var(--motion-radius-lg);
-}
-
-.om-sa-more-menu {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--motion-space-4);
-  border: 0;
-  background: transparent;
-}
-
-.om-sa-more-item {
-  display: flex;
-  align-items: center;
-  gap: var(--motion-space-10);
-  width: 100%;
-  min-height: 36px;
-  padding: var(--motion-space-8) var(--motion-space-10);
-  border-radius: var(--motion-radius-md);
-  background: transparent;
-  border: 0;
-  color: var(--motion-text);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.om-sa-more-item:hover {
-  border: 0;
-  background: var(--motion-hover);
-}
-
-@media (max-width: 420px) {
-  .om-sa-more-popover {
-    min-width: min(220px, calc(100vw - 24px));
-  }
-
-  .om-sa-more-menu {
-    grid-template-columns: 1fr;
-  }
 }
 
 .om-sa-tone-icon {
@@ -2138,7 +2068,7 @@
   align-items: center;
   justify-content: flex-start;
   gap: var(--motion-space-4);
-  padding: 4px var(--motion-space-10);
+  padding: var(--motion-space-4) var(--motion-space-10);
   border-radius: 999px;
   border: 0;
   background: var(--motion-inset);
@@ -2154,15 +2084,13 @@
   background: light-dark(color-mix(in srgb, var(--motion-text) 6%, var(--motion-inset)), var(--motion-hover));
 }
 
-.om-sa-attachment-chip[data-kind='browser-annotation'],
-.om-sa-attachment-chip.om-sa-game-remix-chip {
+.om-sa-attachment-chip[data-kind='browser-annotation'] {
   padding-left: 5px;
   border: 0;
   background: color-mix(in srgb, var(--motion-accent) 10%, var(--motion-inset));
 }
 
-.om-sa-attachment-chip[data-kind='browser-annotation']:hover,
-.om-sa-attachment-chip.om-sa-game-remix-chip:hover {
+.om-sa-attachment-chip[data-kind='browser-annotation']:hover {
   background: color-mix(in srgb, var(--motion-accent) 16%, var(--motion-inset));
 }
 
@@ -2176,6 +2104,10 @@
   background: transparent;
   color: inherit;
   font: inherit;
+}
+
+.om-sa-chip-main > svg {
+  flex-shrink: 0;
 }
 
 .om-sa-chip-main:hover,
@@ -2514,7 +2446,6 @@
 /* Keep Super Agent floating menus opaque over hero cards and ambient gradients (OPEND-6659). */
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-model-popover,
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-settings-popover,
-:root[data-motion-ui] .hf-od-floating-surface.om-sa-more-popover,
 :root[data-motion-ui] .hf-od-floating-surface.om-sa-mode-popover {
   background: var(--motion-floating-surface);
   background-image: none;
@@ -6659,6 +6590,11 @@
   width: min(580px, calc(100% - var(--motion-space-32)));
   height: 64px;
   border: 1px solid var(--motion-brand);
+}
+
+.om-sa-home .om-sa-dock-slot[data-position='compact'] .om-sa-dock-frame,
+.om-sa-home .om-sa-dock-slot[data-position='expanded'] .om-sa-dock-frame:focus-within {
+  border-color: var(--motion-border-strong);
 }
 
 [data-motion-studio][data-theme='paper'] .om-sa-dock-slot[data-position='compact'] .om-sa-dock-frame,
@@ -13048,14 +12984,17 @@
   justify-content: flex-end;
 }
 
+.om-sa-home .om-sa-composer-bar,
 .om-sa-stream[data-mode='game'] .om-sa-composer-bar {
   flex-wrap: wrap;
 }
 
+.om-sa-home .om-sa-composer-tools,
 .om-sa-stream[data-mode='game'] .om-sa-composer-tools {
   flex-grow: 0;
 }
 
+.om-sa-home .om-sa-composer-send[data-compact-agent],
 .om-sa-stream[data-mode='game'] .om-sa-composer-send[data-compact-agent] {
   /* Reserve two control widths for the collapsed picker and one each for approval and send. */
   flex-basis: calc(4 * var(--motion-control) + 2 * var(--motion-space-6));
@@ -13888,7 +13827,6 @@
 }
 
 .om-sa-settings-trigger,
-.om-sa-starter-card-more,
 .om-sa-game-showcase-card,
 .om-sa-approval,
 .om-sa-thinking {
@@ -14452,6 +14390,16 @@
 }
 
 /* Lexical inline mention composer, inline chips, categorized menu, and workspace file viewer */
+.om-sa-prompt-row {
+  display: contents;
+}
+
+.om-sa-prompt-row:has(> .om-sa-template-chip),
+.om-sa-composer-editor {
+  max-height: min(200px, 30dvh);
+  overflow-y: auto;
+}
+
 .om-sa-composer-editor-shell {
   position: relative;
   width: 100%;
@@ -14462,8 +14410,6 @@
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  max-height: min(200px, 30dvh);
-  overflow-y: auto;
   border: 0;
   outline: none;
   background: transparent;
@@ -14496,6 +14442,47 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.om-sa-home .om-sa-composer-placeholder {
+  color: var(--motion-dim);
+}
+
+.om-sa-composer-placeholder:has(.om-sa-example-text) {
+  display: flex;
+  align-items: baseline;
+  column-gap: var(--motion-space-8);
+}
+
+.om-sa-composer-placeholder:has(.om-sa-example-text),
+.om-sa-home .om-sa-dock-frame:has(.om-sa-example-text) .om-sa-dock-summary span {
+  color: light-dark(var(--motion-placeholder), var(--motion-neutral-n7));
+}
+
+.om-sa-example-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-sa-example-hint {
+  flex: none;
+}
+
+.om-sa-example-hint .ui-kbd {
+  display: inline-block;
+  color: inherit;
+  background: var(--motion-hover);
+  border-radius: var(--motion-radius-sm);
+  border-bottom-width: var(--motion-space-2);
+  font: inherit;
+  line-height: 1;
+}
+
+@container sa-stream (max-width: 520px) {
+  .om-sa-composer-placeholder:has(.om-sa-example-text) {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .om-sa-mention-slot {

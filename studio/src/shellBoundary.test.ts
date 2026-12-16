@@ -425,8 +425,11 @@ describe("workspace route registry", () => {
 
   it("resolves active routes, tracking pages, and arrival views consistently", () => {
     const defaultRoot = readWorkspacePage("");
-    expect(resolveActiveWorkspaceRoute(defaultRoot, { templatesPage: false, standaloneMcp: false }).id).toBe("explore");
-    expect(defaultRoot.superAgent).toBe(false);
+    expect(resolveActiveWorkspaceRoute(defaultRoot, { templatesPage: false, standaloneMcp: false }).id).toBe("agent");
+    expect(defaultRoot.superAgent).toBe(true);
+    expect(defaultRoot.superAgentMode).toBeUndefined();
+    expect(defaultRoot.explore).toBe(false);
+    expect(resolveRouteArrival(defaultRoot, false)).toBe("agent");
     expect(isWorkspacePageOpen(defaultRoot, false)).toBe(true);
     const retiredApi = readWorkspacePage("?page=api");
     expect(resolveActiveWorkspaceRoute(retiredApi, { templatesPage: false, standaloneMcp: false }).id).toBe("agent");
@@ -471,7 +474,8 @@ describe("workspace route registry", () => {
   });
 
   it("maps initial URLs to the exact lazy page chunk rendered by RouteViewport", () => {
-    expect(resolveInitialRoutePreloadKey("/", "")).toBe("explore");
+    expect(resolveInitialRoutePreloadKey("/", "")).toBe("agent");
+    expect(resolveInitialRoutePreloadKey("/", "?page=explore")).toBe("explore");
     expect(resolveInitialRoutePreloadKey("/agent", "?mode=game")).toBe("agent");
     expect(resolveInitialRoutePreloadKey("/", "?page=agent")).toBe("agent");
     expect(resolveInitialRoutePreloadKey("/", "?page=api")).toBe("agent");
@@ -495,6 +499,7 @@ describe("workspace route registry", () => {
   });
 
   it("maps initial URLs to minimal route-scoped i18n namespaces", () => {
+    expect(resolveInitialI18nNamespaces("/", "")).toEqual(resolveInitialI18nNamespaces("/agent", ""));
     expect(resolveInitialI18nNamespaces("/explore", "")).toEqual(["skills", "design"]);
     expect(resolveInitialI18nNamespaces("/design/projects", "")).toEqual(["design"]);
     expect(resolveInitialI18nNamespaces("/design/projects/proj-1", "")).toEqual(["design", "super-agent"]);
