@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { apiUrl } from "../../../../shared/api-paths";
 import { getCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
@@ -33,7 +34,7 @@ function mergeProgress(old: RenderJob, data: Snapshot): RenderJob {
 // EventSource hides the HTTP status. Local hosts expose attempts through project history only.
 async function checkProgress(projectId: string, nativeId: string, signal: AbortSignal): Promise<Snapshot | number | undefined> {
   const cloud = getCachedCloudDisklessMode();
-  const url = cloud ? `/motion-api/exports/${encodeURIComponent(nativeId)}` : buildProjectApiPath(projectId, "/renders");
+  const url = cloud ? apiUrl(`exports/${encodeURIComponent(nativeId)}`) : buildProjectApiPath(projectId, "/renders");
   const response = await studioApiFetch(url, { signal, cache: "no-store" });
   if ([401, 403, 404].includes(response.status)) return response.status;
   if (!response.ok) return;
@@ -95,6 +96,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
     timer = delay === undefined
       ? setTimeout(() => manualCheck(), 5_000)
       : setTimeout(connect, delay + Math.floor(Math.random() * 250));
+    // fail-open: a failed status lookup leaves the scheduled retry or manual check in place.
     const result = await checkProgress(projectId, nativeId, controller.signal).catch(() => undefined);
     if (controller.signal.aborted) return;
     if (typeof result === "number") return manualCheck(result === 404);

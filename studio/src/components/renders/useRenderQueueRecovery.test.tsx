@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiUrl } from "../../../../shared/api-paths";
 import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { mountRenderQueue } from "./renderQueueTestHarness";
 
@@ -364,7 +365,7 @@ describe("render progress reconnection", () => {
     const mounted = await start();
     fetchMock.mockResolvedValueOnce(json({}, code));
     await disconnect();
-    expect(fetchMock).toHaveBeenCalledWith("/motion-api/exports/native-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl("exports/native-1"), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", requestNotFound: code === 404 });
     expect(mounted.api().isRendering).toBe(false);
     await advance(60_000);
