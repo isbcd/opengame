@@ -1338,15 +1338,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
             const start = range?.start ?? 0;
             const end = range?.end ?? file.sizeBytes - 1;
+            const isDownload = url.searchParams.get('download') === '1';
+            const isInlinePassiveMedia = !isDownload
+              && (/^(?:video|audio)\//.test(file.mimeType) || (/^image\//.test(file.mimeType) && file.mimeType !== 'image/svg+xml'));
             res.writeHead(range ? 206 : 200, {
               'Content-Type': file.mimeType,
               'Content-Length': end - start + 1,
               'Accept-Ranges': 'bytes',
               ...(range ? { 'Content-Range': `bytes ${start}-${end}/${file.sizeBytes}` } : {}),
-              ...(url.searchParams.get('download') === '1' ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
+              ...(isDownload ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
-              'Content-Security-Policy': "default-src 'none'; sandbox",
+              ...(isInlinePassiveMedia ? {} : { 'Content-Security-Policy': "default-src 'none'; sandbox" }),
             });
             if (req.method === 'HEAD' || !file.sizeBytes) res.end();
             else await pipeline(file.handle.createReadStream({ start, end }), res).catch(() => res.destroy());

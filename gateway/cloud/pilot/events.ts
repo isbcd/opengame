@@ -127,7 +127,8 @@ function generatedMediaLocation(
   outputsFileUrl: PilotOutputsFileUrl | undefined,
 ): { path: string; previewUrl?: string } | undefined {
   if (isSafeMediaAssetPath(savedPath)) {
-    const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath);
+    const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath)
+      ?? (!gameId && outputsFileUrl ? outputsFileUrl(savedPath) : undefined);
     return { path: savedPath, ...(previewUrl ? { previewUrl } : {}) };
   }
   const path = outputsFileUrl ? outputsRelativePath(savedPath) : undefined;

@@ -156,15 +156,19 @@ test('pilot progress: media saved into the conversation outputs project gets a c
     media('1', JSON.stringify({ path: '/workspace/projects/_outputs/assets/tree.png', projectPath: 'assets/tree.png', bytes: 2048, mimeType: 'image/png', kind: 'image' })),
     media('2', JSON.stringify({ path: '/workspace/projects/_outputs/../secret.png', bytes: 1, kind: 'image' })),
     media('3', JSON.stringify({ path: '/workspace/projects/game-a/assets/x.png', bytes: 1, kind: 'image' })),
+    media('4', JSON.stringify({ path: 'assets/smoke/clip.mp4', bytes: 4096, mimeType: 'video/mp4', kind: 'video' })),
   ] as StreamUpdate[]) await translator.apply(update);
   const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished[0].fileOp, { action: 'create', path: 'assets/tree.png', binary: true, sizeBytes: 2048, previewUrl: '/outputs/assets/tree.png' });
   assert.equal(finished[1].fileOp, undefined);
   assert.equal(finished[2].fileOp, undefined);
+  assert.deepEqual(finished[3].fileOp, { action: 'create', path: 'assets/smoke/clip.mp4', binary: true, sizeBytes: 4096 });
   const completed = jobs.filter(job => job.state === 'completed');
-  assert.equal(completed.length, 1);
+  assert.equal(completed.length, 2);
   assert.equal(completed[0].path, 'assets/tree.png');
   assert.equal(completed[0].previewUrl, '/outputs/assets/tree.png');
+  assert.equal(completed[1].path, 'assets/smoke/clip.mp4');
+  assert.equal(completed[1].previewUrl, '/outputs/assets/smoke/clip.mp4');
 });
 
 test('pilot progress: opendesign media jobs saved into the conversation outputs project get a card and a file preview (OPEND-6755)', async () => {
