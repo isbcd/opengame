@@ -99,7 +99,16 @@ test('release requires the exact frozen revision and one merged PR per squash', 
   release.base.sha = base;
   release.head.sha = head;
   const linked = { merged_at: '2026-12-16', merge_commit_sha: head, number: 17, base: { ref: lane, repo: { full_name: repo } } };
-  const verify = rows => checkPull(release, cutoff, path => path.startsWith('rules/') ? frozen : rows);
+  const verify = (rows, next = []) => checkPull(release, cutoff, path => {
+    if (path.startsWith('rules/')) return frozen;
+    assert.match(path, /^pulls\?state=closed&base=daily%2F261216&per_page=100&page=[12]$/);
+    return path.endsWith('=1') ? rows : next;
+  });
+  const page = Array(100).fill({ ...linked, merged_at: null });
+  assert.match(verify(page, [linked]), /#17/);
+  assert.throws(() => verify([linked, ...page.slice(1)], [linked]), /unique/);
+  assert.throws(() => verify([{ ...linked, base: { ...linked.base, ref: 'daily/261215' } }]), /unique/);
+  assert.throws(() => verify([{ ...linked, base: { ref: lane, repo: { full_name: 'fork/opengame' } } }]), /unique/);
   assert.match(verify([linked]), /#17/);
   for (const rows of [[], [linked, linked], [{ ...linked, merged_at: null }], [{ ...linked, merge_commit_sha: base }]]) {
     assert.throws(() => verify(rows), /unique/);
@@ -115,7 +124,7 @@ function client(t) {
   const mock = (name, script) => writeFileSync(join(dir, '.git', name), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
   const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
   mock('git', 'if [ "$1" = fetch ]; then exit 0; fi\nexec "' + real + '" "$@"');
-  mock('gh', 'case "$2" in */rules/*) echo "$RULES";; */pulls*) echo "$PRIOR";; *) exit 9;; esac');
+  mock('gh', 'case "$2" in */rules/*) echo "$RULES";; */pulls*) echo "$2" > .git/query; echo "$PRIOR";; *) exit 9;; esac');
   mock('odc', 'printf "%s\\n" "$@" > .git/submitted');
   git('remote', 'add', 'origin', 'https://github.com/nexu-io/opengame.git');
   const root = commit('shared');
@@ -154,6 +163,7 @@ test('migration preserves the original and avoids mixed authors, merged work and
   git('config', 'user.email', 'qa@example.invalid');
   env.PRIOR = '[{"merged_at":"today"}]';
   assert.match(run('migrate'), /Previous merge/);
+  assert.match(readFileSync('.git/query', 'utf8'), /head=nexu-io:feature%2Fold&/);
   env.PRIOR = '[]';
   git('update-ref', 'refs/remotes/origin/' + lane, old);
   assert.match(run('migrate'), /already landed/);
@@ -179,4 +189,29 @@ test('conflicting migration stops on a separate branch with an abort path', t =>
   assert.equal(git('rev-parse', 'feature/two'), old);
   git('cherry-pick', '--abort');
   assert.equal(git('status', '--porcelain'), '');
+});
+
+test('fork migration checks the push owner and stops on merged or truncated history', t => {
+  const { run, commit, env } = client(t);
+  git('remote', 'rename', 'origin', 'upstream');
+  git('remote', 'add', 'origin', 'git@github.com:fork-owner/opengame.git');
+  assert.equal(run('start', 'feature/fork'), 'ok');
+  git('config', 'branch.feature/fork.gh-merge-base', 'daily/261215');
+  commit('fork-work');
+  env.PRIOR = '[{"merged_at":"today"}]';
+  assert.match(run('migrate'), /Previous merge/);
+  assert.match(readFileSync('.git/query', 'utf8'), /head=fork-owner:feature%2Ffork&/);
+  git('remote', 'add', 'custom', 'https://github.com/another-owner/renamed.git');
+  git('config', 'branch.feature/fork.remote', 'custom');
+  git('config', 'branch.feature/fork.merge', 'refs/heads/feature/remote-name');
+  assert.match(run('migrate'), /Previous merge/);
+  assert.match(readFileSync('.git/query', 'utf8'), /head=another-owner:feature%2Fremote-name&/);
+  git('config', 'branch.feature/fork.remote', 'upstream');
+  git('config', 'branch.feature/fork.pushRemote', 'custom');
+  env.PRIOR = JSON.stringify(Array(100).fill({ merged_at: null }));
+  assert.match(run('migrate'), /incomplete history/);
+  assert.match(readFileSync('.git/query', 'utf8'), /head=another-owner:feature%2Ffork&/);
+  git('remote', 'set-url', '--push', 'custom', 'https://example.invalid/other/opengame.git');
+  assert.match(run('migrate'), /unique GitHub push owner/);
+  assert.equal(git('branch', '--show-current'), 'feature/fork');
 });

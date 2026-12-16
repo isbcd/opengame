@@ -49,6 +49,22 @@ function recorded(name) {
   return { lane, start };
 }
 
+function previousHead(name) {
+  // daily:start uses --no-track. Prefer an explicit push remote, then tracking, then origin.
+  const config = key => {
+    try { return git('config', '--get', key); } catch { return ''; }
+  };
+  const branch = 'branch.' + name + '.';
+  const tracking = config(branch + 'remote');
+  const remote = config(branch + 'pushRemote') || config('remote.pushDefault') || tracking || 'origin';
+  const url = git('remote', 'get-url', '--push', '--all', '--', remote);
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+)\/[a-z0-9_.-]+\/?$/i.exec(url);
+  requireThat(match, 'Cannot determine a unique GitHub push owner. Check the branch remote before migrating.');
+  const tracked = config(branch + 'merge');
+  const ref = remote === tracking && tracked.startsWith('refs/heads/') ? tracked.slice('refs/heads/'.length) : name;
+  return match[1] + ':' + encodeURIComponent(ref);
+}
+
 function migrate(name, old, lane, base, main, next) {
   requireThat(old.lane !== lane, 'Already on the current lane.');
   const email = git('config', 'user.email');
@@ -58,7 +74,7 @@ function migrate(name, old, lane, base, main, next) {
     'Expected unmerged linear feature work. Inspect the old branch manually.');
   requireThat(git('log', '--format=%ae', range).split('\n').every(author => author === email),
     'Mixed authorship. Select your own commits manually.');
-  const prior = api('pulls?state=closed&head=nexu-io:' + encodeURIComponent(name) + '&per_page=100');
+  const prior = api('pulls?state=closed&head=' + previousHead(name) + '&per_page=100');
   requireThat(prior.length < 100 && !prior.some(pr => pr.merged_at), 'Previous merge or incomplete history. Check for duplicate work.');
   requireThat(git('cherry', base, head, old.start).split('\n').every(line => line.startsWith('+ ')) &&
     git('rev-list', '--count', head, '--not', base, old.start) === git('rev-list', '--count', range),

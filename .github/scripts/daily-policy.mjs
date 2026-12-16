@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 export const repo = 'nexu-io/opengame';
 export const daily = /^daily\/[0-9]{6}$/;
 export const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trimEnd();
-export const api = path => JSON.parse(execFileSync('gh', ['api', 'repos/' + repo + '/' + path], { encoding: 'utf8' }));
+export const api = path => JSON.parse(execFileSync('gh', ['api', 'repos/' + repo + '/' + path], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }));
 export function requireThat(ok, message) {
   if (!ok) throw new Error(message);
 }
@@ -76,11 +76,21 @@ export function releaseSummary(pr, request = api) {
   const { base, head } = pr;
   const commits = git('rev-list', '--reverse', base.sha + '..' + head.sha).split('\n');
   requireThat(commits[0] && !git('rev-list', '--merges', '-1', base.sha + '..' + head.sha), 'Expected a nonempty, squash-only release.');
+  // A daily squash may never appear on the default branch. Index the lane itself.
+  const bySha = new Map(commits.map(sha => [sha, []]));
+  for (let page = 1; ; page++) {
+    requireThat(page <= 100, 'Incomplete lane PR history. Inspect before release.');
+    const pulls = request('pulls?state=closed&base=' + encodeURIComponent(head.ref) + '&per_page=100&page=' + page);
+    for (const pull of pulls) {
+      if (!pull.merged_at || pull.base.repo.full_name !== repo || pull.base.ref !== head.ref) continue;
+      bySha.get(pull.merge_commit_sha)?.push(pull.number);
+    }
+    if (pulls.length < 100) break;
+  }
   const rows = commits.map(sha => {
-    const matches = request('commits/' + sha + '/pulls?per_page=100').filter(p =>
-      p.merged_at && p.base.repo.full_name === repo && p.base.ref === head.ref && p.merge_commit_sha === sha);
+    const matches = bySha.get(sha);
     requireThat(matches.length === 1, 'No unique merged lane PR for ' + sha + '. Inspect before release.');
-    return '- [#' + matches[0].number + '](https://github.com/' + repo + '/pull/' + matches[0].number + ') · ' + sha.slice(0, 12);
+    return '- [#' + matches[0] + '](https://github.com/' + repo + '/pull/' + matches[0] + ') · ' + sha.slice(0, 12);
   });
   return ['### ' + head.ref + ' → main · ' + rows.length + ' PRs', git('diff', '--shortstat', base.sha, 'HEAD'), ...rows,
     '', 'QA must verify the deployed revision and acceptance results before manually merging.'].join('\n');
