@@ -325,10 +325,15 @@ it.each([
 
 it.each([true, false])('copies the home racing template only on Send and restores it on failure (cloud=%s)', async cloud => {
   const template = bundledGames.find(game => game.id === 'apex-drift-3d')!;
-  const requests: unknown[] = [];
+  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+  const requests: Record<string, unknown>[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === 'POST' && String(input).includes('/games/apex-drift-3d/remix')) {
-      requests.push(JSON.parse(String(init.body)));
+    const url = String(input);
+    if ((!init?.method || init.method === 'GET') && url.includes('/games/apex-drift-3d/card')) {
+      return Response.json({ ...template, templatePublicationId: publicationId });
+    }
+    if (init?.method === 'POST' && url.includes('/games/apex-drift-3d/remix')) {
+      requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       return Response.json({
         game: { ...template, id: 'racing-copy', source: 'mine', remixOf: template.id, status: 'ready' },
         agentInstruction: 'Edit racing-copy',
@@ -348,7 +353,12 @@ it.each([true, false])('copies the home racing template only on Send and restore
     expect(requests).toEqual([]);
     expect(sends).toEqual([]);
     await clickSend();
-    expect(requests).toEqual([expect.objectContaining({ genre: 'racing', orientation: 'portrait' })]);
+    expect(requests).toEqual([expect.objectContaining({
+      genre: 'racing',
+      orientation: 'portrait',
+      ...(cloud ? { templatePublicationId: publicationId, requestId: expect.any(String) } : {}),
+    })]);
+    if (!cloud) expect(requests[0].templatePublicationId).toBeUndefined();
     expect(sends[0].text).toMatch(/^Use a winter track\.\nBuild a portrait 3D drift racer/);
     expect(sends[0].meta).toMatchObject({
       mode: 'game',
