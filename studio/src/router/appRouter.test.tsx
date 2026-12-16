@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { gameShellTarget } from '../utils/gameShell';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -62,6 +63,7 @@ describe('createAppRouter semantic route handles', () => {
     ['/audio/sfx', 'studio', false, true],
     ['/studios/game', 'game', false, true],
     ['/studios/game/text-to-video', 'studio', false, true],
+    ['/studios/game/image-to-video', 'studio', false, true],
     ['/game/app', 'game', false, true],
     ['/studios/game/app/explore', 'explore', true, true],
     ['/studios/game/explore', 'explore', true, true],
@@ -808,6 +810,55 @@ describe('Game shell navigation', () => {
     return <Link to={mcp}>{useLocation().pathname}</Link>;
   }
 
+  it.each([
+    ['/studios/game', '/studios/game', null],
+    ['/studios/game/', '/studios/game/', '/studios/game'],
+    ['/studios/game/explore', '/studios/game/explore', '/explore'],
+    ['/studios/game/editor/my%20game/', '/studios/game/editor/my%20game/', '/editor/my%20game'],
+    ['/studios/game/play/one', '/studios/game/play/one', '/studios/game?game=one'],
+    ['/studios/game/app', '/studios/game', '/studios/game'],
+    ['/studios/game/app/explore', '/studios/game/explore', '/explore'],
+    ['/studios/game/app/editor/p1', '/studios/game/editor/p1', '/editor/p1'],
+    ['/studios/game/text-to-video', null, null],
+    ['/studios/game/image-to-video', null, null],
+    ['/studios/game/app/play/one', null, null],
+    ['/studios/game/editor', null, null],
+    ['/studios/game/play', null, null],
+    ['/studios/game/shorts', null, null],
+    ['/studios/game/future/one', null, null],
+    ['/studios/game/editor/a%2Fb', null, null],
+    ['/studios/game/play/bad%FF', null, null],
+    ['/studios/game/editor/a%20', null, '/editor/a%20'],
+    ['/studios/game/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/editor/a%20/', null, '/editor/a%20'],
+    ['/studios/game/app/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/play/a%20/', null, '/studios/game?game=a+'],
+    ['/studios/game/play/%61', null, '/studios/game?game=a'],
+    ['/studios/game/app/editor/a.b', null, '/editor/a.b'],
+  ])('respects document ownership with the switch on and off for %s', (path, mounted, standalone) => {
+    const url = new URL(path, location.origin);
+    expect(gameShellTarget(url)).toBe(mounted);
+    meta.removeAttribute('data-game-shell');
+    expect(gameShellTarget(url)).toBeNull();
+    expect(resolveLegacyQueryRedirect(path, '')).toBe(standalone);
+  });
+
+  it.each(['text-to-video', 'image-to-video'])('renders %s on direct load and legacy navigation', async scene => {
+    const path = '/studios/game/' + scene;
+    vi.stubGlobal('location', Object.assign(new URL(path, location.origin), { assign, replace }));
+    const save = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}><Workspace save={save} /></StudioRouterProvider>,
+    ));
+    expect(container.textContent).toBe(path);
+    await act(async () => navigateWorkspaceHistory('/settings'));
+    await act(async () => navigateWorkspaceHistory('/?page=game&scene=' + scene));
+    expect(container.textContent).toBe(path);
+    expect(save).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it('keeps MCP links inside the SPA by default', async () => {
     meta.removeAttribute('data-game-shell');
     const save = vi.fn();
@@ -857,10 +908,10 @@ describe('Game shell navigation', () => {
     expect(workspaceHistoryIndex()).toBe(0);
   });
 
-  it('hands off arbitrary descendants after navigate and returns to the prior page in one Back', async () => {
+  it('hands off mounted editors after navigate and returns to the prior page in one Back', async () => {
     const router = createAppRouter(<span>Workspace</span>, { memory: true, initialEntries: ['/settings'] });
     await act(async () => root.render(<RouterProvider router={router} />));
-    const target = '/studios/game/future/one?tag=1&tag=2#part';
+    const target = '/studios/game/editor/%E6%B8%B8%E6%88%8F?tag=1&tag=2#part';
     await act(async () => router.navigate(target));
     expect(replace).toHaveBeenCalledExactlyOnceWith(target);
     expect(container.textContent).toBe('');
