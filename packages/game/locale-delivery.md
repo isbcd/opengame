@@ -18,6 +18,30 @@ session or an assertion. Preserve the response bytes and the public one-year
 immutable cache policy. Only the listed files with matching lengths and
 SHA-256 digests are served. Missing or invalid files return an uncached 404.
 
+## Package rollback
+
+The [archive manifest](locale-archive/manifest.json) pins all asset digests from
+the supported rollback source, including lazy feature and community files.
+The compiler reuses identical current bytes and reads only missing digests from
+the archive. Missing or corrupt archive files fail the build. Both backend
+images copy the resulting `locale-assets` directory. The release manifest lists
+the union in `assets`, marks extra files with `rollbackOnly: true` and keeps
+`versions` and client imports on the current catalog. Leftover output files
+remain outside the allowlist.
+
+Update the pin when the designated rollback package changes. Use its source
+commit and the sorted `sha256` values of its generated `assets` excluding
+`rollbackOnly` entries. Copy the public JSON bytes for each digest absent from
+the new build into `locale-archive/` without reformatting. Keep the pin in
+place across subsequent edits and archive any shared files that cease to be
+generated. Remove obsolete files only after the rollback window closes.
+Update the [route test](../../tests/cloud/game-locales.test.ts) from the
+independent rollback build, including the SHA-256 of the sorted digests joined
+by LF without a trailing newline. Run `node --test tests/cloud/game-locales.test.ts`
+and compare both builds' files with the served bytes before switching packages.
+
+## Development and community data
+
 The Game dev server serves the same generated data at the product path. Both
 clients verify each digest before applying it. Offline or during a version
 mismatch, entry labels remain localized and other messages use the source text.

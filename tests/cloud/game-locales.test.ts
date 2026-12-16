@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, get as httpGet } from 'node:http';
 import { buffer } from 'node:stream/consumers';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { gameLocaleFiles, gameLocaleHttp, readGameLocale } from '../../gateway/game-locales.ts';
+import { buildGameLocales } from '../../packages/game/src/locales/plugin.ts';
 import { createGameExternalRoutes } from '../../src/routes/games/external.ts';
 
 function asset(text: string) {
@@ -76,4 +77,39 @@ test('distribution and locale reads exclude stale files and reject invalid or mi
   await writeFile(join(directory, 'manifest.json'), 'invalid');
   await assert.rejects(gameLocaleFiles(root));
   assert.equal(await readGameLocale(file, root), null);
+});
+
+test('the release serves every pinned rollback digest alongside the current catalog', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'game-rollback-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, 'packages/game/locale-assets');
+  buildGameLocales(directory);
+  const archive = join(import.meta.dirname, '../../packages/game/locale-archive');
+  const { digests } = JSON.parse(await readFile(join(archive, 'manifest.json'), 'utf8'));
+  // Independent fingerprint of all sorted asset digests from 41f150701, including lazy and community packs.
+  assert.equal(createHash('sha256').update(digests.join('\n')).digest('hex'),
+    '3eb5ef92af6026cedcd98c786c5214ef7af56fd30a3e87d7d126ccb475ca9853');
+  const { versions, assets } = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
+  const router = createGameExternalRoutes(root);
+  const get = (digest: string) => router.request('/locales/' + digest + '.json');
+  const released = new Set<string>(assets.map((entry: { sha256: string }) => entry.sha256));
+  for (const digest of digests) assert.ok(released.has(digest), digest);
+  for (const digest of released) {
+    const response = await get(digest);
+    assert.equal(response.status, 200, digest);
+    assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(createHash('sha256').update(new Uint8Array(await response.arrayBuffer())).digest('hex'), digest);
+  }
+
+  const old = '547ec6bfa9e3e0d4a79bbc258dfb66a85fad524d99aa90950a6944c0fecaaba0';
+  assert.notEqual(versions['zh-CN'], old);
+  const bytes = await readFile(join(archive, old + '.json'));
+  assert.deepEqual(Buffer.from(await (await get(old)).arrayBuffer()), bytes);
+  bytes[0] ^= 1;
+  await writeFile(join(directory, old + '.json'), bytes);
+  for (const digest of [old, '0'.repeat(64)]) {
+    const response = await get(digest);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  }
 });
