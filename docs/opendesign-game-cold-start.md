@@ -2,21 +2,23 @@
 
 ## Mounted Game with on-demand editor plugins
 
-The comparison uses the complete `pilot/mfe` integration at `4b56b0db8` and the same signed-out Chromium probe on both builds. The earlier A–F measurements below describe a different combination of changes.
+The comparison uses the complete `pilot/mfe` integration at `ad5d1abbd` and the same signed-out Chromium probe on both builds. The earlier A–F measurements below describe a different combination of changes.
 
 | Gzip bytes | Before | After | Change |
 | --- | ---: | ---: | ---: |
-| Static entry and its dependencies | 40,273 | 42,284 | +2,011 |
-| Cold home, three independent launches | 965,252 each | 148,272 each | −816,980 |
-| All of dist excluding maps | 1,441,691 | 1,446,472 | +4,781 |
+| Static entry and its dependencies | 40,274 | 42,285 | +2,011 |
+| Cold home, three independent launches | 965,250 each | 148,386 each | −816,864 |
+| All of dist excluding maps | 1,441,678 | 1,446,675 | +4,997 |
 
-The first visible editor fits the temporary 196,608-byte registration by 48,336 bytes. It exceeds 102,400 bytes by 45,872. The full package fits the 2,000,000-byte ceiling.
+The first visible editor fits the temporary 196,608-byte registration by 48,222 bytes. It exceeds 102,400 bytes by 45,986. The full package fits the 2,000,000-byte ceiling.
 
 The bare home route mounts Lexical with text entry, history, multiline input and paste. Focus and ordinary typing stay on that path. A mention, slash command, attachment, send, More options or Explore loads the workspace, including its command plugin, rich mention UI and copy/cut handlers. Both surfaces use the same editor instance and undo history. The transition waits for composition to finish. Direct links and validated return intents open the full workspace. An unavailable session offers retry and keeps the draft local.
 
 Use the pack and probe commands under [Inputs and method](#inputs-and-method) with this branch. Each fresh Chromium 159.0.8154.6 process requested 14 product files through the first visible editor plus two animation frames. The local HTTP fixture counts level 9 gzip and excludes shell peers and service responses. Run the probe separately with `--missing-session` or `--degraded-session` to exercise retry. These measurements cover the root route with a fake shell. They do not measure network latency or the cost of a direct link.
 
-Both dev-runtime 0.1.0-alpha.2 and the CLI built from [od-platform `af2111c59`](https://github.com/nexu-io/od-platform/tree/af2111c596e267647fa8c148e7e166cb9c97cb50) passed `register --check` on the same unpacked archive. Platform main passed L2 on home, explore, edit and play. It reported the one-time Lexical listener as a warning and allowed loading with optional models missing and session and billing degraded. The npm CLI still fails the listener and timer teardown checks on all four routes, as on the baseline. See the checker notes below.
+If loading the workspace fails after a file paste, retrying Send waits for the retained files. A failed or incomplete upload or a user edit cancels automatic submission. Successful uploads extend the queued prompt with their attachment mentions.
+
+Both dev-runtime 0.1.0-alpha.3 and the CLI built from [od-platform `0b5c9e60e`](https://github.com/nexu-io/od-platform/tree/0b5c9e60ecaa3c15c7f3b4d9364e9e0688f5db82) passed `register --check` and `check --tier L2` on the same unpacked archive. Each route passed 18 checks with one warning for the shared Lexical listener. The worker recorded 2 offline GET attempts on home, 14 on explore and 16 each on edit and play across two mounts. Home requested only runtime configuration. Both CLIs allowed loading with optional models missing and session and billing degraded.
 
 ## Historical A–F integration with the split composer and alpha.4
 
