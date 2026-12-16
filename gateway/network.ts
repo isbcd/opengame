@@ -456,8 +456,14 @@ function queryDnsJson(endpointUrl: string, serverIp: string, signal: AbortSignal
       response.on('error', reject);
       response.on('end', () => {
         try {
-          if (response.statusCode !== 200) throw new Error('Public DNS lookup failed');
+          if (response.statusCode !== 200) {
+            throw Object.assign(new Error('Public DNS lookup failed'), { status: response.statusCode });
+          }
           const answer = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          // Preserve the same distinction as the system resolver for NXDOMAIN and SERVFAIL.
+          if (answer.Status === 3 || answer.Status === 2) {
+            throw Object.assign(new Error('Public DNS lookup failed'), { code: answer.Status === 3 ? 'ENOTFOUND' : 'EAI_AGAIN' });
+          }
           if (answer.Status !== 0 || !Array.isArray(answer.Answer)) throw new Error('Public DNS lookup failed');
           resolve(
             answer.Answer
@@ -490,6 +496,9 @@ export async function resolvePublicDns(hostname: string, signal: AbortSignal): P
   );
 }
 
+/** Distinguish an address policy refusal from a failed DNS lookup. */
+export class NonPublicAddressError extends Error {}
+
 export async function resolvePublicAddresses(
   hostname: string,
   signal: AbortSignal,
@@ -501,7 +510,7 @@ export async function resolvePublicAddresses(
 ): Promise<PublicAddress[]> {
   const family = isIP(hostname);
   if (family) {
-    if (!isPublicAddress(hostname)) throw new Error(errorMessage);
+    if (!isPublicAddress(hostname)) throw new NonPublicAddressError(errorMessage);
     return [{ address: hostname, family }];
   }
   let addresses = await dependencies.lookup(hostname);
@@ -512,7 +521,7 @@ export async function resolvePublicAddresses(
   }
   signal.throwIfAborted();
   if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
-    throw new Error(errorMessage);
+    throw new NonPublicAddressError(errorMessage);
   }
   return addresses;
 }

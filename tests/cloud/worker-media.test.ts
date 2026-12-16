@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import dns from 'node:dns/promises';
 import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { UnrecoverableError } from 'bullmq';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
@@ -52,6 +56,7 @@ import {
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
   LIBRARY_COPY_JOB_OPTIONS,
+  QUEUE_DEFAULT_JOB_OPTIONS,
   QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
@@ -86,7 +91,7 @@ import {
   OpenDesignModelGateway,
   type ModelCatalogCache,
 } from '../../src/services/opendesign-adapter.ts';
-import { buildMediaWorkerFailureLogFields } from '../../src/workers/worker.ts';
+import { buildMediaWorkerFailureLogFields, logMediaWorkerFailure } from '../../src/workers/worker.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   processMediaGenerateJob,
@@ -593,6 +598,189 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe('worker-media: import failures', () => {
+  async function runFailure(
+    name: 'url_fetch' | 'upload_commit',
+    overrides: Partial<MediaIngestDeps>,
+    url = 'https://cdn.example.com/clip.mp4',
+  ) {
+    const updates: Record<string, unknown>[] = [];
+    const tickets: Record<string, unknown>[] = [];
+    const events: Record<string, unknown>[] = [];
+    const logs: Array<Record<string, unknown> & { error: Record<string, unknown> }> = [];
+    const storage = new InMemoryStorage();
+    await storage.putObject(uploadStagingKey(WID_A, UID_A), Buffer.from('invalid media'), 'video/mp4');
+    const db = createFakeDb({
+      selectQueue: [[{ id: UID_A, maxBytes: 1024 }]],
+      onUpdate(table, values) {
+        (table === jobs ? updates : tickets).push(values as Record<string, unknown>);
+        return [];
+      },
+    });
+    const logger = createLogger({ sink: (_, line) => logs.push(JSON.parse(line)) });
+    const deps: MediaIngestDeps = {
+      db, storage, logger, workerId: 'media-test', isFinalAttempt: false,
+      eventBus: { async publish(_channel, event) { events.push(event as Record<string, unknown>); return 1; } },
+      ...overrides,
+    };
+    const payload = { workspaceId: WID_A, jobId: JID_A, name: 'clip.mp4', targetProjectId: PID_A };
+    const result = name === 'upload_commit'
+      ? handleUploadCommitJob(deps, { ...payload, uploadId: UID_A, purpose: 'library_asset' })
+      : handleUrlFetchJob(deps, { ...payload, url, requestId: 'test' });
+    const error: unknown = await result.catch((err: unknown) => err);
+    assert.ok(error instanceof Error);
+    logMediaWorkerFailure(logger, 'media-ingest', { name, id: JID_A }, error);
+    assert.equal(logs.length, 1);
+    const [log] = logs;
+    assert.equal(log.queue, 'media-ingest');
+    assert.equal(log.bullJobId, JID_A);
+    assert.equal(log.jobName, name);
+    assert.equal(log.msg, 'Media worker job failed');
+    const original = error instanceof UnrecoverableError ? error.cause : error;
+    assert.ok(original instanceof Error);
+    assert.equal(log.error.name, original.name);
+    assert.equal(log.error.message, original.message);
+    assert.equal(log.error.stack, original.stack);
+    assert.equal(log.error.code, 'code' in original ? original.code : undefined);
+    const failed = events.filter((event) => event.state === 'failed');
+    if (error instanceof UnrecoverableError || overrides.isFinalAttempt) {
+      assert.equal(updates.at(-1)?.state, 'failed');
+      assert.equal(updates.at(-1)?.failureStage, name);
+      assert.ok(updates.at(-1)?.terminalAt instanceof Date);
+      assert.equal(failed.length, 2);
+      assert.equal(failed[0].errorCode, updates.at(-1)?.errorCode);
+      assert.equal(failed[1].type, 'media-ingest-status');
+      if (name === 'upload_commit') assert.equal(tickets.at(-1)?.state, 'failed');
+    } else {
+      assert.equal(updates.at(-1)?.state, 'queued');
+      assert.ok(updates.every((update) => !update.terminalAt));
+      assert.ok(tickets.every((ticket) => ticket.state !== 'failed'));
+      assert.equal(failed.length, 0);
+    }
+    return { error, log, job: updates.at(-1)! };
+  }
+
+  it('stops blocked URLs and unsupported uploads on the first attempt, logging the original refusal at WARN', async () => {
+    const blocked = await runFailure('url_fetch', {}, 'https://127.0.0.1/clip.mp4');
+    const unsupported = await runFailure('upload_commit', {
+      runFfmpegCommand: async () => ({ code: 0, stdout: '{"streams":[]}', stderr: '' }),
+    });
+    for (const result of [blocked, unsupported]) {
+      assert.ok(result.error instanceof UnrecoverableError);
+      assert.equal(result.log.level, 'warn');
+      assert.equal(result.log.error.code, result.job.errorCode);
+    }
+    assert.equal(blocked.job.errorCode, 'SSRF_BLOCKED');
+    assert.equal(unsupported.job.errorCode, 'INVALID_ARGUMENT');
+  });
+
+  it('distinguishes a missing URL host from infrastructure DNS failures and temporary DNS errors', async () => {
+    const missing = Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+    const rejected = await runFailure('url_fetch', { fetchPublicUrlToFile: async () => { throw missing; } });
+    assert.ok(rejected.error instanceof UnrecoverableError);
+    assert.equal(rejected.log.level, 'warn');
+    assert.equal(rejected.log.error.code, 'ENOTFOUND');
+
+    const storage = new InMemoryStorage();
+    storage.getObjectStream = async () => { throw missing; };
+    const infra = await runFailure('upload_commit', { storage });
+    assert.equal(infra.error, missing);
+    assert.equal(infra.log.level, 'error');
+    for (const code of ['EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET']) {
+      const temporary = Object.assign(new Error(code), { code });
+      const result = await runFailure('url_fetch', { fetchPublicUrlToFile: async () => { throw temporary; } });
+      assert.equal(result.error, temporary);
+      assert.equal(result.log.level, 'error');
+    }
+  });
+
+  it('uses the real download status to distinguish permanent HTTP errors from retryable responses', async (t) => {
+    let status = 404;
+    t.mock.method(https, 'get', (_url: URL, _opts: unknown, respond: (res: unknown) => void) => {
+      respond({ statusCode: status, resume() {} });
+      return { setTimeout() {}, on() {} };
+    });
+    for (status of [404, 408, 429, 502, 503]) {
+      const result = await runFailure('url_fetch', {
+        fetchPublicUrlToFile: (url, dest) => safePublicHttpsFetchToFile(url, dest, {
+          resolveDns: async () => [{ address: '1.1.1.1', family: 4 }],
+        }),
+      });
+      assert.equal(result.error instanceof UnrecoverableError, status === 404);
+      assert.equal(result.log.level, status === 404 ? 'warn' : 'error');
+      assert.match(String(result.log.error.message), new RegExp('HTTP ' + status));
+    }
+  });
+
+  it('keeps DNS failures distinct from address policy refusals with the Fake-IP fallback enabled', async (t) => {
+    const lookup = t.mock.method(dns, 'lookup', async () => [{ address: '198.18.0.1', family: 4 }]);
+    syncBuiltinESMExports();
+    t.after(() => {
+      lookup.mock.restore();
+      syncBuiltinESMExports();
+    });
+    let answer: unknown;
+    t.mock.method(https, 'get', (_url: URL, _opts: unknown, respond: (res: unknown) => void) => {
+      respond(Object.assign(Readable.from([Buffer.from(JSON.stringify(answer))]), { statusCode: 200 }));
+      return { setTimeout() {}, on() {} };
+    });
+    for (const [response, code, level] of [
+      [{ Status: 0, Answer: [{ type: 1, data: '127.0.0.1' }] }, 'SSRF_BLOCKED', 'warn'],
+      [{ Status: 3 }, 'ENOTFOUND', 'warn'],
+      [{ Status: 2 }, 'EAI_AGAIN', 'error'],
+    ] as const) {
+      answer = response;
+      const result = await runFailure('url_fetch', { allowDohFakeIpFallback: true });
+      assert.equal(result.log.error.code, code);
+      assert.equal(result.log.level, level);
+      assert.equal(result.error instanceof UnrecoverableError, level === 'warn');
+    }
+  });
+
+  it('stops permanent asset and target rejections while honoring explicit retry hints', async () => {
+    for (const failure of [
+      libraryStorageLimit(),
+      new CloudError('ASSET_TOO_LARGE', 'Too large'),
+      new CloudError('PROJECT_TRASHED', 'Trashed project'),
+      new CloudError('ASSET_VERSION_UNAVAILABLE', 'No parent version'),
+      new CloudError('INVALID_PATH', 'Invalid target path'),
+    ]) {
+      const result = await runFailure('upload_commit', { probeMedia: async () => { throw failure; } });
+      assert.ok(result.error instanceof UnrecoverableError);
+      assert.equal(result.log.level, 'warn');
+      assert.equal(result.job.errorCode, failure.code);
+    }
+    const conflict = new CloudError('BLOB_GC_IN_PROGRESS', 'Try again', { retryable: true });
+    const result = await runFailure('upload_commit', { probeMedia: async () => { throw conflict; } });
+    assert.equal(result.error, conflict);
+    assert.equal(result.log.level, 'error');
+  });
+
+  it('preserves bounded backoff and only publishes a terminal failure after transient attempts run out', async () => {
+    const opts = QUEUE_DEFAULT_JOB_OPTIONS['media-ingest'];
+    assert.equal(opts.attempts, 3);
+    assert.deepEqual(opts.backoff, { type: 'exponential', delay: 2_000 });
+    const error = new CloudError('STORAGE_ERROR', 'Storage unavailable', { status: 503 });
+    for (const isFinalAttempt of [false, true]) {
+      const result = await runFailure('upload_commit', { probeMedia: async () => { throw error; }, isFinalAttempt });
+      assert.equal(result.error, error);
+      assert.equal(result.log.level, 'error');
+      assert.equal(result.job.state, isFinalAttempt ? 'failed' : 'queued');
+    }
+  });
+
+  it('keeps unexpected failures at ERROR without replaying them or suppressing other worker errors', async () => {
+    const result = await runFailure('upload_commit', { probeMedia: async () => { throw new Error('broken invariant'); } });
+    assert.ok(result.error instanceof UnrecoverableError);
+    assert.equal(result.log.level, 'error');
+    const levels: string[] = [];
+    const logger = createLogger({ sink: (level) => levels.push(level) });
+    logMediaWorkerFailure(logger, 'media-ingest', { name: 'export_archive' }, new UnrecoverableError('unexpected'));
+    logMediaWorkerFailure(logger, 'media-generate', { name: 'generate_media' }, new CloudError('INVALID_ARGUMENT', 'bad'));
+    assert.deepEqual(levels, ['error', 'error']);
   });
 });
 

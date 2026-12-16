@@ -61,7 +61,7 @@ import {
   type GatewayTaskPollResult,
   type PlatformModelGateway,
 } from './media-generate.ts';
-import { processMediaIngestJob } from './media-ingest.ts';
+import { processMediaIngestJob, TerminalMediaImportError } from './media-ingest.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
 import {
@@ -332,6 +332,18 @@ export function buildMediaWorkerFailureLogFields(
   };
 }
 
+export function logMediaWorkerFailure(
+  logger: Logger,
+  queue: string,
+  job: Pick<Job, 'id' | 'name'> | undefined,
+  error: unknown,
+): void {
+  const terminal = error instanceof TerminalMediaImportError;
+  const fields = buildMediaWorkerFailureLogFields(queue, job, terminal ? error.cause : error);
+  const level = terminal && error.rejected ? 'warn' : 'error';
+  logger[level]('Media worker job failed', fields);
+}
+
 /**
  * Start BullMQ consumers for `WORKER_ROLE=media`:
  * - `media-ingest` (`concurrency = config.MEDIA_CONCURRENCY`)
@@ -476,9 +488,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
       if (error instanceof DelayedError) return;
-      const logFailure = () => {
-        logger.error('Media worker job failed', buildMediaWorkerFailureLogFields(worker.name, job, error));
-      };
+      const logFailure = () => logMediaWorkerFailure(logger, worker.name, job, error);
       if (lens) {
         lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {
           requestId: job?.id ? String(job.id) : undefined,
