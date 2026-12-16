@@ -1,15 +1,4 @@
-.om-sa-home:has(.om-sa-home-templates) {
-  justify-content: flex-start;
-  padding-top: clamp(var(--motion-space-16), 4cqi, var(--motion-space-48));
-}
-
-.om-sa-home-templates {
-  width: 100%;
-  min-height: 100dvh;
-  margin-top: var(--motion-space-40);
-  padding-block: var(--motion-space-8) calc(var(--motion-space-64) + max(var(--motion-space-24), env(safe-area-inset-bottom)));
-  color: var(--motion-strong);
-}
+/* Outer .om-sa-home:has(.om-sa-home-templates) and .om-sa-home-templates geometry live in creationHome.css so the lazy slot paints with zero CLS. */
 
 .om-home-template-heading,
 .om-home-template-group-heading,

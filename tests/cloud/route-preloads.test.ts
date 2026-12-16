@@ -54,7 +54,7 @@ test('renderRoutePreloadHints emits image, module, and style preloads while dedu
 
   assert.match(html, /<link rel="preload" as="image" href="\/editor-assets\/studio-glass-sculpture-D8YlUmGd\.avif" fetchpriority="high">/);
   assert.match(html, /<link rel="modulepreload" crossorigin href="\/editor-assets\/DesignScenePage-BAOM39Es\.js">/);
-  assert.match(html, /<link rel="preload" as="style" href="\/editor-assets\/DesignScenePage-abc123\.css">/);
+  assert.match(html, /<link rel="preload" as="style" crossorigin href="\/editor-assets\/DesignScenePage-abc123\.css">/);
   assert.doesNotMatch(html, /HomeTopNav-B6XBGywO\.js/);
   assert.equal(renderRoutePreloadHints(manifest, routePreloadKeyForPath('/design/projects/p1'), existingHtml), '');
 });

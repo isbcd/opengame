@@ -6,6 +6,8 @@ import { Skeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { currentReturnToPath } from '../../motion/authRecoveryStore';
+import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from '../../motion/entitlementModalBus';
 import { ExploreShelf } from '../../motion/ExploreShelf';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
@@ -13,7 +15,7 @@ import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
-import { designClient } from '../designClient';
+import { DesignApiError, designClient } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
@@ -127,6 +129,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
 }) {
   const { t, locale } = useI18n();
   const { info: integrationInfo } = useIntegrationInfo();
+  const knownCloudGuest = useIsKnownCloudGuest();
   const toast = useToast();
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [remixing, setRemixing] = useState(false);
@@ -140,18 +143,47 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
     setPreviewIdx(null);
     requestAnimationFrame(() => previewTrigger.current?.focus({ preventScroll: true }));
   };
-  const remix = async (template: DesignTemplateSummary) => {
+  const promptGuestRemix = (template: DesignTemplateSummary, gateReason: EntitlementGateReason) => {
+    // Close the Base UI detail dialog without returning focus to the card trigger so it never
+    // fights or steals focus from the native sign-in modal.
+    setPreviewIdx(null);
+    openEntitlementModal({
+      mode: 'guest',
+      hookId: 'template_use',
+      preferPopup: true,
+      returnTo: currentReturnToPath(),
+      attribution: {
+        studioId: 'design',
+        sceneId: template.scenario,
+        templateId: template.id,
+        gateReason,
+      },
+      onAuthSuccess: () => createProjectFromTemplate(template),
+    });
+  };
+  const createProjectFromTemplate = async (template: DesignTemplateSummary) => {
     if (remixing) return;
     setRemixing(true);
     try {
       const { project } = await designClient.createProject({ scenario: template.scenario, templateId: template.id });
       setPreviewIdx(null);
       onOpenProject(project.id);
-    } catch {
+    } catch (err) {
+      if (err instanceof DesignApiError && err.status === 401 && isCloudWebMode()) {
+        promptGuestRemix(template, 'session_expired');
+        return;
+      }
       toast.showToast(t('Could not create project'), 'error', 'feedback');
     } finally {
       setRemixing(false);
     }
+  };
+  const remix = async (template: DesignTemplateSummary) => {
+    if (knownCloudGuest) {
+      promptGuestRemix(template, 'guest_signin');
+      return;
+    }
+    await createProjectFromTemplate(template);
   };
   const useWithAgent = async (template: DesignTemplateSummary) => {
     const prompt = designBriefPrompt({

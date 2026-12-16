@@ -38,15 +38,12 @@ export function effectiveEngineForRuntime(
   return runtime.runnableAgentIds[0] ?? runtime.agents[0]?.id;
 }
 
-const STUDIO_DEFAULT_MODEL = 'deepseek-v4.1-flash-1214';
-
-export function isStudioDefaultModel(id: string): boolean {
-  return id === STUDIO_DEFAULT_MODEL || id.endsWith(`/${STUDIO_DEFAULT_MODEL}`);
-}
-
-/** Restore a valid user choice first. Keep the exact route advertised by Pilot for the Studio default. */
+/**
+ * The cloud model to preselect for an engine on the Pilot runtime: the user's last pick while the runtime
+ * still lists it, else the model Pilot marks as default (OPEND-6233).
+ */
 export function preferredCloudModel(runtime: AgentRuntimeInfo, engine: string, lastPick: string | null | undefined): string | undefined {
   const models = runtime.agents.find(agent => agent.id === engine)?.models ?? [];
   if (lastPick && models.some(model => model.id === lastPick)) return lastPick;
-  return models.find(model => isStudioDefaultModel(model.id))?.id ?? models.find(model => model.default)?.id;
+  return models.find(model => model.default)?.id;
 }

@@ -1,5 +1,5 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import type { GameCard } from '../../../shared/game-contract';
@@ -68,6 +68,56 @@ const LazyHomeTemplateGallery = lazyWithChunkReload(async () => {
   ]);
   return { default: gallery.HomeTemplateGallery };
 });
+
+const HOME_GALLERY_PLACEHOLDER = <section className="om-sa-home-templates" aria-hidden="true" />;
+
+/**
+ * Defer importing the below-the-fold template gallery chunk and its 4 extra locale namespaces
+ * until after the Create hero and composer have painted, while reserving the gallery slot so
+ * `.om-sa-home:has(.om-sa-home-templates)` keeps the hero top-aligned with zero CLS.
+ */
+function DeferredHomeTemplateGallery(props: ComponentProps<typeof LazyHomeTemplateGallery>) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!props.active || ready) return;
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const activate = () => {
+      if (cancelled) return;
+      startTransition(() => setReady(true));
+    };
+    const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          const ric = (window as Window & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          }).requestIdleCallback;
+          if (typeof ric === 'function') {
+            idleId = ric(activate, { timeout: 250 });
+          } else {
+            timerId = setTimeout(activate, 0);
+          }
+        })
+      : null;
+    if (rafId === null) timerId = setTimeout(activate, 0);
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof window !== 'undefined') window.cancelAnimationFrame?.(rafId);
+      if (idleId !== null && typeof window !== 'undefined') {
+        (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
+      }
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [props.active, ready]);
+
+  if (!ready) return HOME_GALLERY_PLACEHOLDER;
+  return (
+    <Suspense fallback={HOME_GALLERY_PLACEHOLDER}>
+      <LazyHomeTemplateGallery {...props} />
+    </Suspense>
+  );
+}
 
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
 function RouteSurface({ children }: { children: ReactNode }) {
@@ -712,14 +762,12 @@ export function RouteViewport({
             onOpenGameStudio={gameStudioEnabled ? openGameStudioDetail : undefined}
             onOpenModelHub={openModelHub}
             homeTemplates={
-              <Suspense fallback={null}>
-                <LazyHomeTemplateGallery
-                  active={unifiedSuperAgentActive}
-                  onOpenGame={openGameStudioDetail}
-                  onNavigate={openStudio}
-                  onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
-                />
-              </Suspense>
+              <DeferredHomeTemplateGallery
+                active={unifiedSuperAgentActive}
+                onOpenGame={openGameStudioDetail}
+                onNavigate={openStudio}
+                onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
+              />
             }
           />
         </RouteSurface>

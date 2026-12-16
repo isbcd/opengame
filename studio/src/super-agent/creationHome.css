@@ -147,6 +147,18 @@
   padding-block: var(--motion-space-8) var(--motion-space-16);
   color: var(--motion-strong);
 }
+/* Keep Create top-aligned from the first paint when the template gallery slot is mounted (zero CLS). */
+.om-sa-home:has(.om-sa-home-templates) {
+  justify-content: flex-start;
+  padding-top: clamp(var(--motion-space-16), 4cqi, var(--motion-space-48));
+}
+.om-sa-home-templates {
+  width: 100%;
+  min-height: 100dvh;
+  margin-top: var(--motion-space-40);
+  padding-block: var(--motion-space-8) calc(var(--motion-space-64) + max(var(--motion-space-24), env(safe-area-inset-bottom)));
+  color: var(--motion-strong);
+}
 /* Bias the group upward without adding scroll space in short windows. */
 .om-sa-home::after {
   content: '';

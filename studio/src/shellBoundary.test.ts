@@ -308,6 +308,27 @@ describe("Studio entry shell dependency boundary", () => {
     ]) {
       expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
     }
+
+    const homeGallery = path.resolve(studioSrcDir, "super-agent/HomeTemplateGallery.tsx");
+    const galleryGraph = collectStaticImportGraph(homeGallery);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/model-hubs/curatedCases.ts",
+      nanoBananaCatalog,
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(galleryGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeTemplateGallery must not statically import ${heavyModule}`).toBe(false);
+    }
+  });
+
+  it("keeps open-design-ui-tabs Tailwind @source scoped to the exact tabs chunk", () => {
+    const studioCss = readFileSync(path.resolve(studioSrcDir, "styles/studio.css"), "utf8");
+    const sourceMatch = /@source\s+"(\.\.\/\.\.\/\.\.\/node_modules\/open-design-ui-tabs\/dist\/chunks\/[^"]+\.js)"/.exec(studioCss);
+    expect(sourceMatch, "studio.css must pin a specific open-design-ui-tabs chunk").not.toBeNull();
+    const resolvedChunk = path.resolve(studioSrcDir, "styles", sourceMatch![1]);
+    expect(existsSync(resolvedChunk), `Narrowed @source chunk missing: ${resolvedChunk}`).toBe(true);
+    const tabsEntry = readFileSync(path.resolve(studioSrcDir, "../../node_modules/open-design-ui-tabs/dist/tabs.js"), "utf8");
+    expect(tabsEntry).toContain(path.basename(resolvedChunk));
   });
 
   it("captures side-effect imports and resolves bundler .js -> .ts/.tsx specifiers", () => {

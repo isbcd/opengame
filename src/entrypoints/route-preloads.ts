@@ -60,7 +60,7 @@ export function renderRoutePreloadHints(
   }
   for (const href of entry.styles ?? []) {
     if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
-      tags.push(`<link rel="preload" as="style" href="${href}">`);
+      tags.push(`<link rel="preload" as="style" crossorigin href="${href}">`);
     }
   }
   return tags.join('');

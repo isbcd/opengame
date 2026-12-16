@@ -151,7 +151,7 @@ function openmotionPreloadMainPlugin() {
 
       const agentChunk: [string, string] = ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'];
       const manifest = {
-        agent: buildRouteSpec([agentChunk], []),
+        agent: buildRouteSpec([agentChunk], [findAsset('game-reference', '.webp')]),
         explore: buildRouteSpec(
           [
             ['ExploreStudios', '/studio/src/motion/ExploreStudios.tsx'],
@@ -216,7 +216,7 @@ function openmotionPreloadMainPlugin() {
         for (const css of [...cssPreloads].sort()) {
           const href = `/${css}`;
           if (!html.includes(`href="${href}"`)) {
-            tags.push(`    <link rel="preload" as="style" href="${href}" />`);
+            tags.push(`    <link rel="preload" as="style" crossorigin href="${href}" />`);
           }
         }
         if (tags.length === 0) return html;

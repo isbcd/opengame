@@ -643,6 +643,164 @@ async function renderNewConversation(chatId: string | null, changeChat: (...args
   await flush();
 }
 
+it('keeps unedited starter prompt, parked studio drafts, and guest draft across embedded/popup/stale-scope auth hydration', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  // Seed a stale expired scope in localStorage to verify unverified cold-tab scope clearing does not wipe a guest draft.
+  localStorage.setItem('om:swr:v1:private-scope', 'expired:workspace');
+  const modal = vi.fn();
+  const unsubscribe = subscribeEntitlementModal(modal);
+  const draftKey = 'om:sa-guest-send-draft';
+  onTestFinished(() => {
+    unsubscribe();
+    sessionStorage.removeItem(draftKey);
+    localStorage.removeItem('om:swr:v1:private-scope');
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  // Click an unedited Create starter card ("Product launch film").
+  const launchStarter = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(btn => btn.textContent?.includes('Product launch film'))!;
+  expect(launchStarter).toBeDefined();
+  await act(async () => launchStarter.click());
+  const starterText = getComposerEditor(container).textContent ?? '';
+  expect(starterText.length).toBeGreaterThan(20);
+
+  // Stale cold-tab scope timeout clears to null without wiping the guest's active draft.
+  await act(async () => { setPrivateSwrIdentity(null); });
+  expect(getComposerEditor(container).textContent).toBe(starterText);
+
+  // Guest clicks Send -> embedded sign-in writes GUEST_SEND_DRAFT_KEY and signs in in place.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  modal.mock.calls[0][0].onBeforeAuthRedirect();
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/\/account\/summary(?:\?|$)/.test(String(input))) return Response.json({
+      authenticated: true, user: { id: 'signed-in' }, activeWorkspace: { id: 'ws-1' }, billing: { plan: 'free' },
+    });
+    return fallback(input, init);
+  });
+  await act(async () => {
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'signed-in', workspaceId: 'ws-1' });
+  });
+  expect(sessionStorage.getItem(draftKey)).toBeNull();
+  expect(getComposerEditor(container).textContent).toBe(starterText);
+  expect(container.querySelector('.om-sa-template-chip')?.textContent).toContain('Product launch film');
+  expect(container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.disabled).toBe(false);
+});
+
+it('parks vertical studio drafts when opening a feature mode and never resurrects a Create starter on Clear mode', async () => {
+  const changeChat = vi.fn();
+  const renderWithMode = async (requestedMode: 'motion' | 'coding' | null) => {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={null}
+            requestedMode={requestedMode}
+            onChatIdChange={changeChat}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+  };
+
+  // 1. Motion Studio draft must not leak into Coding and must survive round-trip.
+  await renderWithMode('motion');
+  await typeInComposer(getComposerEditor(container), 'Motion Studio unique brief');
+  await renderWithMode('coding');
+  expect(getComposerEditor(container).textContent).toBe('');
+  await renderWithMode('motion');
+  expect(getComposerEditor(container).textContent).toBe('Motion Studio unique brief');
+
+  // 2. Picking a Create starter, switching to Coding, typing an unrelated prompt, then Clear mode must not resurrect the starter.
+  await renderWithMode(null);
+  const launchStarter = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(btn => btn.textContent?.includes('Product launch film'))!;
+  expect(launchStarter).toBeDefined();
+  await act(async () => launchStarter.click());
+  expect(container.querySelector('.om-sa-template-chip')?.textContent).toContain('Product launch film');
+  await renderWithMode('coding');
+  await typeInComposer(getComposerEditor(container), 'Explain React hooks');
+  const clearModeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Clear mode"]');
+  expect(clearModeBtn).not.toBeNull();
+  await act(async () => clearModeBtn!.click());
+  await flush();
+  expect(container.querySelector('.om-sa-template-chip')).toBeNull();
+});
+
+it('clears an active Create starter template when the user explicitly attaches another template via + -> Templates', async () => {
+  clearSuperAgentCache();
+  const turns = vi.fn();
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
+      return Response.json({ conversation: { ...sampleChat, id: 'chat-k6', state: 'running', messages: [] }, turnStarted: true });
+    }
+    if (url === `${SUPER_AGENT_API}/chats/chat-k6/turn` && init?.method === 'POST') {
+      turns(JSON.parse(String(init.body)));
+      return Response.json({ conversation: { ...sampleChat, id: 'chat-k6', state: 'running', messages: [] } });
+    }
+    if (url.startsWith(`${SUPER_AGENT_API}/resources`)) {
+      return Response.json({
+        ...sampleResources,
+        items: [
+          ...sampleResources.items,
+          { id: 'custom-saas-kit', kind: 'design-template', title: 'SaaS Dashboard Kit', subtitle: 'prototype', scenario: 'prototype' },
+        ],
+      });
+    }
+    return fallback(input, init);
+  });
+  await renderNewConversation(null, vi.fn());
+  const brandStarter = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(btn => btn.textContent?.includes('Interactive brand site'))!;
+  expect(brandStarter).toBeDefined();
+  await act(async () => brandStarter.click());
+  expect(container.querySelector('.om-sa-template-chip')?.textContent).toContain('Interactive brand site');
+
+  // Open + menu -> Templates -> select custom-saas-kit.
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.click());
+  await flush();
+  const menu = document.querySelector<HTMLElement>('.om-sa-mention-menu[data-source="design-attachments"]')!;
+  const tplOption = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    .find(btn => btn.textContent?.trim() === 'Templates')!;
+  expect(tplOption).toBeDefined();
+  await act(async () => tplOption.click());
+  const submenu = document.querySelector<HTMLElement>('[data-composer-submenu][data-source="templates"]')!;
+  await vi.waitFor(async () => {
+    await flush();
+    expect(submenu.textContent).toContain('SaaS Dashboard Kit');
+  }, { timeout: 3000 });
+  const pickBtn = [...submenu.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    .find(btn => btn.textContent?.includes('SaaS Dashboard Kit'))!;
+  expect(pickBtn).toBeDefined();
+  await act(async () => pickBtn.click());
+  await flush();
+  expect(container.querySelector('.om-sa-template-chip')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
+  const turnBody = turns.mock.calls[0][0] as { attachments?: Array<{ kind: string; id: string }>; hiddenInstructions?: string };
+  const sentAtts = turnBody.attachments ?? [];
+  expect(sentAtts.filter(a => a.kind === 'design-template').map(a => a.id)).toEqual(['custom-saas-kit']);
+  expect(turnBody.hiddenInstructions ?? '').not.toContain('lovable-aesthetics');
+});
+
 it.each(['embedded', 'hosted'])('keeps the guest prompt through %s sign-in and refresh, then clears it on account switch', async method => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('guest');
@@ -1296,7 +1454,8 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   // Dedicated studios (Design / Game) hide the redundant cross-studio mode switcher pill.
   expect(container.querySelector('[role="combobox"][aria-label="创作模式"]')).toBeNull();
 
-  // Lightweight Agent modes retain the creation mode switcher and preserve drafts.
+  // Lightweight Agent modes retain the creation mode switcher and preserve drafts across mode switches,
+  // while the Game Studio draft remains parked separately.
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
@@ -1317,6 +1476,9 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
     );
   });
   await flush();
+  expect(getComposerEditor(container).textContent).toBe('');
+  const researchDraft = '分析近期小游戏趋势';
+  await typeInComposer(getComposerEditor(container), researchDraft);
   const modeSelect = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="创作模式"]')!;
   expect(modeSelect.textContent).toBe('深度研究');
   await act(async () => modeSelect.click());
@@ -1329,6 +1491,29 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   await act(async () => audio.click());
   expect(onChangeRequestedMode).toHaveBeenCalledWith('audio');
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('audio');
+  expect(getComposerEditor(container).textContent).toBe(researchDraft);
+  // Returning to Game Studio restores its separate parked draft.
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <SuperAgentWorkspace
+          active
+          isGameStudioRoute
+          chatId={null}
+          requestedMode="game"
+          onChangeRequestedMode={onChangeRequestedMode}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
   expect(getComposerEditor(container).textContent).toBe(draft);
 });
 
@@ -3038,16 +3223,16 @@ it.each([
   expect(saved).not.toHaveBeenCalled();
 });
 
-it('sends the Studio default shown in the composer even when Pilot advertises another default', async () => {
+it('follows the Pilot default even when deepseek-v4.1-flash-1214 is also listed and sends default on first turn', async () => {
   const chat: SuperAgentChat = { ...sampleChat, runtimeId: 'service:pilot', engine: 'pilot', model: 'provider/a',
     state: 'idle', messages: [], approvals: [], artifacts: [], activeArtifactId: undefined };
   const turns = vi.fn();
   const extraModel = { id: 'deepseek/deepseek-v4.1-flash-1214', label: 'deepseek-v4.1-flash-1214' };
   const { triggerName, saved } = await renderCloudModelPicker(undefined, { chat, extraModel, onTurn: turns, gameMode: false });
-  await vi.waitFor(() => expect(triggerName()).toBe(extraModel.label));
+  await vi.waitFor(() => expect(triggerName()).toBe('Model A'));
   await typeInComposer(getComposerEditor(), 'Make a game.');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
-  await vi.waitFor(() => expect(turns).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: extraModel.id })));
+  await vi.waitFor(() => expect(turns).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'default' })));
   expect(saved).not.toHaveBeenCalled();
 });
 

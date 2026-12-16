@@ -1,4 +1,5 @@
 import type { DesignScenarioId } from '../../../shared/design-project';
+import { isLocale, translate, type Locale, type Translate } from '../i18n/messages';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
 import aestheticsPoster from './art/example-aesthetics.webp';
 import driftPoster from '../../../templates/games/apex-drift-3d/cover.webp';
@@ -66,7 +67,9 @@ export interface StudioPromptStarter {
 
 interface LocalizedFeaturedCard extends Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> {
   en: { label: string; hint: string; prompt: string };
-  zh: { label: string; hint: string; prompt: string };
+  zh?: { label: string; hint: string; prompt: string };
+  /** Proper-noun hints (e.g. brand + work title) kept literal across locales. */
+  literalHint?: boolean;
 }
 
 interface LocalizedInspirationPool {
@@ -90,11 +93,6 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
         hint: 'Dodge traffic and chain drifts',
         prompt: 'Build a portrait 3D drift racer for mobile. Steer with one finger from a top-down view, dodge traffic and collect stars. Reward consecutive drifts with a score multiplier and show a one-tap restart when the run ends.',
       },
-      zh: {
-        label: '极速漂移3D小游戏',
-        hint: '躲避车流，连漂加分',
-        prompt: '做一款手机竖屏的 3D 漂移赛车小游戏。用俯视视角，单指滑动控制赛车，在高速公路上躲避车流、收集星星。连续漂移可以叠加分数倍率，结束后显示本局得分，支持一键重玩。',
-      },
     },
     {
       id: 'default-featured-launch-film',
@@ -102,15 +100,11 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       coverUrl: aestheticsPoster,
       // Keep the 4.31s thumbnail out of the film's opening sequence.
       preview: { video: launchPreviewUrl, aspect: 'landscape' },
+      literalHint: true,
       en: {
         label: 'Product launch film',
         hint: 'Lovable · Aesthetics',
         prompt: 'Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.',
-      },
-      zh: {
-        label: '产品发布大片',
-        hint: 'Lovable · Aesthetics',
-        prompt: '参考 Lovable 的《Aesthetics》，为我的产品发布大会制作一支约 54 秒的 16:9 开场片。用一句提问开场，跟随音乐节拍快速切换橙粉蓝渐变几何图形、材质特写和动态排版。随后放慢节奏，演示用户如何输入需求、选择设计方案，再通过批注修改细节。最后展示成品，用品牌口号回应开场的提问。',
       },
     },
     {
@@ -123,11 +117,6 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
         hint: 'Velar · Luxury real estate',
         prompt: 'Build an interactive brand site for Velar, a luxury real estate firm. Open with a red building against a pale blue sky and oversized black type. As visitors scroll, bring the building forward and reveal the brand story and animated figures. Expand property videos on hover and let visitors tap to explore them on mobile.',
       },
-      zh: {
-        label: '可交互的品牌官网',
-        hint: 'Velar · 高端地产品牌官网',
-        prompt: '为高端地产品牌 Velar 设计一个可交互的官网。首屏用浅蓝天空和红色建筑搭配黑色大标题。向下滚动时，建筑逐渐放大，接着展示品牌故事和动态数字。房源视频画廊支持悬停展开，手机上轻点即可查看。',
-      },
     },
     {
       id: 'default-featured-product-detail',
@@ -137,11 +126,6 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
         label: 'Product detail page',
         hint: 'Browse photos, choose a color and buy',
         prompt: 'Design a mobile product detail page for Aura Pro noise-cancelling headphones. Lead with a black and gold product gallery and a $249 sale price, down from $299. Highlight active noise cancellation and 60-hour battery life. Let shoppers swipe through photos, select a color, check specs and use a sticky Buy now button.',
-      },
-      zh: {
-        label: '商品详情页',
-        hint: '浏览商品图、选色和购买',
-        prompt: '为 Aura Pro 头戴式降噪耳机设计一张手机端商品详情页。首屏用黑金色商品特写，展示活动价 249 美元和原价 299 美元，突出主动降噪和 60 小时续航。支持滑动浏览商品图、切换颜色和展开规格参数，底部固定「立即购买」按钮。',
       },
     },
   ],
@@ -578,33 +562,28 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
 };
 
 // The creation home rotates short examples in order, independently of Random inspiration.
-const HOME_PLACEHOLDER_PROMPTS: LocalizedInspirationPool = {
-  zh: [
-    '做一个能用方向键接住星星的小游戏',
-    '为海边音乐节设计一张橙蓝色海报',
-    '让一颗星球绕着标题转一圈，无缝循环',
-    '剪一支 15 秒的露营短片，从日落拍到篝火',
-    '做一个可以选座和确认订单的购票原型',
-    '做一个能查看房型和价格的民宿网站',
-    '用 5 页介绍咖啡豆从采摘到烘焙的过程',
-    '做一张能按月份筛选的门店销售看板',
-    '按示例截图复刻书店首页',
-  ],
-  en: [
-    'Make a game where you catch stars with the arrow keys',
-    'Design an orange and blue poster for a beach music festival',
-    'Make a planet orbit the title once in a seamless loop',
-    'Cut a 15-second camping video from sunset to the campfire',
-    'Prototype a ticket booking flow with seat selection and order confirmation',
-    'Build a guesthouse website that shows room types and prices',
-    'Show how coffee beans go from harvest to roasting in 5 slides',
-    'Create a store sales dashboard with a month filter',
-    'Recreate the bookstore homepage from the reference screenshot',
-  ],
-};
+// Localized across all supported locales in studio/src/i18n/super-agent-ui/*.json.
+const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
+  'Make a game where you catch stars with the arrow keys',
+  'Design an orange and blue poster for a beach music festival',
+  'Make a planet orbit the title once in a seamless loop',
+  'Cut a 15-second camping video from sunset to the campfire',
+  'Prototype a ticket booking flow with seat selection and order confirmation',
+  'Build a guesthouse website that shows room types and prices',
+  'Show how coffee beans go from harvest to roasting in 5 slides',
+  'Create a store sales dashboard with a month filter',
+  'Recreate the bookstore homepage from the reference screenshot',
+];
 
-export function getHomePlaceholderPrompts(locale: string): readonly string[] {
-  return locale.toLowerCase().startsWith('zh') ? HOME_PLACEHOLDER_PROMPTS.zh : HOME_PLACEHOLDER_PROMPTS.en;
+function resolveStarterLocale(locale?: string): Locale {
+  if (locale && isLocale(locale)) return locale;
+  return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+export function getHomePlaceholderPrompts(locale: string, translateFn?: Translate): readonly string[] {
+  const resolved = resolveStarterLocale(locale);
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return HOME_PLACEHOLDER_PROMPTS.map(tr);
 }
 
 // Each studio also uses its random inspiration pool for placeholders outside the creation home.
@@ -880,12 +859,25 @@ export function resolvePromptStarterStudio(
 export function getStudioPromptStarters(
   studio: PromptStarterStudio,
   locale?: string,
+  translateFn?: Translate,
 ): StudioPromptStarter[] {
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  return FEATURED_CARDS[studio].map(({ en, zh, ...card }) => ({
-    ...card,
-    ...(isZh ? zh : en),
-  }));
+  const resolved = resolveStarterLocale(locale);
+  const isZh = resolved.startsWith('zh');
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
+    if (studio === 'default') {
+      return {
+        ...card,
+        label: tr(en.label),
+        hint: literalHint ? en.hint : tr(en.hint),
+        prompt: tr(en.prompt),
+      };
+    }
+    return {
+      ...card,
+      ...(isZh && zh ? zh : en),
+    };
+  });
 }
 
 export function getStudioRandomInspirations(

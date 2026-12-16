@@ -4,10 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
+import { designClient } from '../design/designClient';
+import { subscribeEntitlementModal, type EntitlementModalRequest } from '../motion/entitlementModalBus';
 import { buildGptImageShowcaseCases } from '../motion/model-hubs/curatedCases';
 import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
@@ -70,6 +73,9 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setCloudAuthHint(null);
+  setCachedCloudDisklessMode(null);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -292,4 +298,120 @@ test('search narrows recommendations and Escape restores the groups', async () =
   await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   expect(group('motion').querySelectorAll('article')).toHaveLength(8);
   expect(group('deck')).not.toBeNull();
+});
+
+test('cloud guest clicking Remix on a Design template opens guest sign-in instead of calling createProject', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  const createSpy = vi.spyOn(designClient, 'createProject').mockRejectedValue(new Error('should not be called'));
+  const modalRequests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => modalRequests.push(request));
+  try {
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+      </I18nProvider>,
+    ));
+    await click('[data-design-template="prototype"] button');
+    const remixBtn = [...document.querySelectorAll<HTMLButtonElement>('.om-design-tpl-detail-popup button')]
+      .find(btn => btn.textContent?.trim() === 'Remix')!;
+    expect(remixBtn).toBeDefined();
+    await act(async () => remixBtn.click());
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(document.querySelector('.om-design-tpl-detail-popup')).toBeNull();
+    expect(modalRequests).toHaveLength(1);
+    expect(modalRequests[0]).toMatchObject({
+      mode: 'guest',
+      hookId: 'template_use',
+      preferPopup: true,
+      attribution: { studioId: 'design', sceneId: 'prototype', templateId: 'prototype', gateReason: 'guest_signin' },
+    });
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('PromptCard debounces rapid mouse sweeps, honors reduced motion, and stops on scroll offscreen or hidden tab', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+
+  // 1. Rapid mouse sweep under 150ms never mounts a video element.
+  vi.useFakeTimers();
+  const card = group('video').querySelector<HTMLButtonElement>('.om-home-template-card')!;
+  // React 19 maps onPointerEnter/onPointerLeave from bubbling pointerover/pointerout events in jsdom.
+  const makeMousePointer = (type: 'pointerover' | 'pointerout') => {
+    const ev = new MouseEvent(type, { bubbles: true });
+    Object.defineProperty(ev, 'pointerType', { value: 'mouse' });
+    return ev;
+  };
+  await act(async () => {
+    card.dispatchEvent(makeMousePointer('pointerover'));
+    vi.advanceTimersByTime(100);
+    card.dispatchEvent(makeMousePointer('pointerout'));
+    vi.advanceTimersByTime(200);
+  });
+  expect(card.querySelector('video')).toBeNull();
+
+  // Staying hovered for 150ms mounts the preview video.
+  await act(async () => {
+    card.dispatchEvent(makeMousePointer('pointerover'));
+    vi.advanceTimersByTime(160);
+  });
+  expect(card.querySelector('video')).not.toBeNull();
+  await act(async () => { card.dispatchEvent(makeMousePointer('pointerout')); });
+  expect(card.querySelector('video')).toBeNull();
+  vi.useRealTimers();
+
+  // 2. Hidden tab stops focused video playback immediately.
+  const visSpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  await act(async () => card.focus());
+  expect(card.querySelector('video')).not.toBeNull();
+  visSpy.mockReturnValue('hidden');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(card.querySelector('video')).toBeNull();
+  visSpy.mockReturnValue('visible');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(card.querySelector('video')).not.toBeNull();
+  await act(async () => card.blur());
+
+  // 3. Reduced motion suppresses PromptCard video playback completely.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  await act(async () => root.render(null));
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+    </I18nProvider>,
+  ));
+  const reducedCard = group('video').querySelector<HTMLButtonElement>('.om-home-template-card')!;
+  await act(async () => reducedCard.focus());
+  expect(reducedCard.querySelector('video')).toBeNull();
+});
+
+test('PromptCard stops playing when a focused video card leaves the message scroller', async () => {
+  host.classList.add('om-sa-messages');
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  let visibility!: (visible: boolean) => void;
+  let observedRoot: IntersectionObserverInit['root'];
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
+    observe(target: Element) {
+      if (!target.classList.contains('om-home-template-card')) return;
+      observedRoot = this.options.root;
+      visibility = visible => this.callback([{
+        target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
+      } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const card = group('video').querySelector<HTMLButtonElement>('.om-home-template-card')!;
+  await act(async () => card.focus());
+  expect(observedRoot).toBe(host);
+  await act(async () => visibility(true));
+  expect(card.querySelector('video')).not.toBeNull();
+  await act(async () => visibility(false));
+  expect(card.querySelector('video')).toBeNull();
 });

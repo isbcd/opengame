@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NON_ENGLISH_LOCALES } from '../i18n/manifest';
 import { bundledGames } from '../motion/game/gameCatalog';
 import {
   getHomePlaceholderPrompts,
@@ -124,5 +125,31 @@ describe('studioPromptStarters', () => {
     expect(cards[3].projectTemplate).toBeUndefined();
     expect(cards[3].prompt).toContain('商品详情页');
     expect(cards[3].prompt).toContain('立即购买');
+  });
+
+  it('localizes the nine home placeholders and four Create starters across all supported non-English locales', () => {
+    const enPlaceholders = getHomePlaceholderPrompts('en');
+    const enCards = getStudioPromptStarters('default', 'en');
+    for (const locale of NON_ENGLISH_LOCALES) {
+      const placeholders = getHomePlaceholderPrompts(locale);
+      expect(placeholders).toHaveLength(9);
+      for (let i = 0; i < enPlaceholders.length; i++) {
+        expect(placeholders[i], `${locale} placeholder ${i}`).not.toBe(enPlaceholders[i]);
+      }
+      const cards = getStudioPromptStarters('default', locale);
+      expect(cards).toHaveLength(4);
+      for (let i = 0; i < enCards.length; i++) {
+        expect(cards[i].label, `${locale} card ${i} label`).not.toBe(enCards[i].label);
+        expect(cards[i].prompt, `${locale} card ${i} prompt`).not.toBe(enCards[i].prompt);
+        if (cards[i].id === 'default-featured-launch-film') {
+          expect(cards[i].hint).toBe('Lovable · Aesthetics');
+          expect(cards[i].prompt).toContain('Aesthetics');
+        } else {
+          expect(cards[i].hint, `${locale} card ${i} hint`).not.toBe(enCards[i].hint);
+        }
+      }
+      expect(cards[2].prompt).toContain('Velar');
+      expect(cards[3].prompt).toContain('Aura Pro');
+    }
   });
 });

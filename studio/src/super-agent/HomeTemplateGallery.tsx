@@ -19,9 +19,6 @@ import { useWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { bundledGames, communityGames, gameApi, genreLabels, isMarketGame } from '../motion/game/gameCatalog';
 import { localizedGameTitle } from '../motion/game/gameSuperAgent';
 import { useGameGallery } from '../motion/game/useGameGallery';
-import { buildGptImageShowcaseCases } from '../motion/model-hubs/curatedCases';
-import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
-import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { MODEL_HUB_LATEST_MODELS, type ModelHubId } from '../motion/modelHubMeta';
 import { aspectRatioLabel } from '../motion/showcaseAspectRatio';
 import { mediaEditorDestination, type StudioDestination } from '../motion/studioDestinations';
@@ -31,6 +28,7 @@ import { useTemplatePlayback } from '../motion/useTemplatePlayback';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { loadDesignTemplateSummaries } from './composerCatalog';
+import { HOME_FEATURED_HAPPYWAN_VIDEOS, HOME_FEATURED_IMAGES } from './homeFeaturedMedia';
 import { buildCinemaCardsByCategory, buildImageCardsByCategory } from './ModeResourceShowcase';
 import eclipsePoster from './art/home-hw-v097.webp';
 import dragonPoster from './art/home-hw-v107.webp';
@@ -67,30 +65,16 @@ type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
   community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
 };
 
-// Alternate community collections so the four-, six- and eight-card layouts show both equally.
-const featuredImages = [
-  { id: 'gi-11' }, { id: 'nb3-059', posterPosition: '50% 12%' },
-  { id: 'gi-16' }, { id: 'nb3-044', posterPosition: '50% 75%' },
-  { id: 'gi-28' }, { id: 'nb3-211' },
-  { id: 'gi-12', posterPosition: '50% 24%' }, { id: 'nb3-018' },
-];
-
 function imageRecommendations(isZh: boolean): MediaTemplate[] {
-  const gpt = buildGptImageShowcaseCases(mediaEditorDestination('text-to-image'));
-  return featuredImages.flatMap(({ id, posterPosition }): MediaTemplate[] => {
-    const item = gpt.find(example => example.id === id)
-      ?? nanoCatalog.aestheticTemplates.find(example => example.id === id);
-    if (!item) return [];
-    const hubId = 'imageUrl' in item ? 'nano-banana-3' : 'gpt-image-2-6';
-    return [{
-      id, posterPosition,
-      title: 'title' in item ? item.title : isZh ? item.titleZh : item.titleEn,
-      poster: 'poster' in item ? item.poster : item.imageUrl,
-      prompt: item.prompt,
-      subtitle: [MODEL_HUB_LATEST_MODELS[hubId]],
-      community: { hubId, aspectRatio: item.aspectRatio },
-    }];
-  });
+  return HOME_FEATURED_IMAGES.map(item => ({
+    id: item.id,
+    posterPosition: item.posterPosition,
+    title: item.title ?? (isZh ? item.titleZh! : item.titleEn!),
+    poster: item.poster,
+    prompt: item.prompt,
+    subtitle: [MODEL_HUB_LATEST_MODELS[item.hubId]],
+    community: { hubId: item.hubId, aspectRatio: item.aspectRatio },
+  }));
 }
 
 // Match each card to the opening frame of its 4:3 preview. Remix uses the original media.
@@ -110,22 +94,29 @@ const featuredVideoIds = [
 ];
 
 // Silent, fast-start copies cropped to the cards' 4:3 viewport. Keep full-size clips for remix.
+// Use literal keys so Rollup folds __STUDIO_PREVIEW_URLS__ down to these 8 URLs instead of inlining all 256.
 declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
-const featuredVideoPreviews = new Map(featuredVideoIds.map(id => {
-  const file = `home-${id}.mp4`;
-  return [id, import.meta.env.DEV ? `/preview-media/${file}` : __STUDIO_PREVIEW_URLS__[file]];
-}));
+const featuredVideoPreviews = new Map<string, string>([
+  ['hw-v107', import.meta.env.DEV ? '/preview-media/home-hw-v107.mp4' : __STUDIO_PREVIEW_URLS__['home-hw-v107.mp4']],
+  ['sd-lilac-ethereal-fantasy-couture-portrait', import.meta.env.DEV ? '/preview-media/home-sd-lilac-ethereal-fantasy-couture-portrait.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-lilac-ethereal-fantasy-couture-portrait.mp4']],
+  ['hf-alien-ice-moon-astronaut-giant-eye-below', import.meta.env.DEV ? '/preview-media/home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4']],
+  ['sd-crimson-shades-editorial-fashion-film', import.meta.env.DEV ? '/preview-media/home-sd-crimson-shades-editorial-fashion-film.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-crimson-shades-editorial-fashion-film.mp4']],
+  ['hw-v097', import.meta.env.DEV ? '/preview-media/home-hw-v097.mp4' : __STUDIO_PREVIEW_URLS__['home-hw-v097.mp4']],
+  ['hf-night-market-courier-animal-mask-thieves', import.meta.env.DEV ? '/preview-media/home-hf-night-market-courier-animal-mask-thieves.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-night-market-courier-animal-mask-thieves.mp4']],
+  ['cc-waves-crashing-freezing-into-snow', import.meta.env.DEV ? '/preview-media/home-cc-waves-crashing-freezing-into-snow.mp4' : __STUDIO_PREVIEW_URLS__['home-cc-waves-crashing-freezing-into-snow.mp4']],
+  ['sd-4k-pixar-grade-fuzzy-monster-adventure', import.meta.env.DEV ? '/preview-media/home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4']],
+]);
 
 function videoRecommendations(videos: MediaTemplate[]) {
   const picks = featuredVideoIds.flatMap<MediaTemplate>(id => {
-    const entry = HAPPYWAN_TEMPLATE_ENTRIES.find(item => item.id === id);
+    const entry = HOME_FEATURED_HAPPYWAN_VIDEOS.find(item => item.id === id);
     if (!entry) return videos.find(item => item.cinemaTemplate?.id === id) ?? [];
     return {
       id, title: entry.title, poster: entry.poster, prompt: entry.prompt,
       subtitle: [MODEL_HUB_LATEST_MODELS.happywan],
       community: {
         hubId: 'happywan', aspectRatio: entry.aspectRatio,
-        video: entry.videoHd ?? entry.video, durationSec: entry.durationSec,
+        video: entry.video, durationSec: entry.durationSec,
       },
     };
   });
@@ -141,12 +132,22 @@ type GalleryProps = {
   onNavigate: (target: StudioDestination, draft: AssetDraft) => void;
 };
 
-function PromptCard({ item, kind, onNavigate }: {
-  item: MediaTemplate; kind: 'image' | 'video'; onNavigate: GalleryProps['onNavigate'];
+const HOVER_INTENT_MS = 150;
+
+function PromptCard({ active, item, kind, onNavigate }: {
+  active: boolean; item: MediaTemplate; kind: 'image' | 'video'; onNavigate: GalleryProps['onNavigate'];
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [card, setCard] = useState<HTMLButtonElement | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+  );
+  const [pageVisible, setPageVisible] = useState(() =>
+    typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
   const title = t(item.title);
   const remix = t('Remix');
   // Curated templates list the model first, or the scene for model-independent prompts.
@@ -156,7 +157,47 @@ function PromptCard({ item, kind, onNavigate }: {
   const video = cinema?.video ?? community?.video;
   const poster = featuredPosters.get(item.id) ?? item.poster;
   const preview = featuredVideoPreviews.get(cinema?.id ?? item.id);
+  const near = useNearViewport(card, active && Boolean(video) && playing, {
+    rootSelector: '.om-sa-messages',
+    rootMargin: '0px',
+  });
+
+  const cancelHover = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+
+  const stopPlayback = useCallback(() => {
+    cancelHover();
+    setPlaying(false);
+  }, [cancelHover]);
+
+  useEffect(() => {
+    if (!active) stopPlayback();
+    return () => cancelHover();
+  }, [active, cancelHover, stopPlayback]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReducedMotion(Boolean(query.matches));
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sync = () => setPageVisible(document.visibilityState !== 'hidden');
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+
   const applyPrompt = () => {
+    stopPlayback();
     const options = item.optionsPatch;
     const model = kind === 'image' ? options?.imageModelId : options?.videoModelId;
     // A model hub denotes a family. Only concrete model IDs can be pinned in the editor URL.
@@ -172,24 +213,38 @@ function PromptCard({ item, kind, onNavigate }: {
       guideExample: { title, prompt, poster: item.referenceImage?.url ?? item.poster, posterAspect: community?.aspectRatio, clip: video },
     });
   };
+  const showVideo = Boolean(active && playing && video && !reducedMotion && pageVisible && near);
   return (
     <Button
+      ref={setCard}
       variant="plain" type="button" className="om-home-template-card om-hub-showcase-card"
       aria-label={`${remix} · ${title}`}
-      onPointerEnter={event => { if (event.pointerType === 'mouse') setPlaying(true); }}
-      onPointerLeave={() => setPlaying(false)}
-      onFocus={() => setPlaying(true)} onBlur={() => setPlaying(false)}
+      onPointerEnter={event => {
+        if (event.pointerType !== 'mouse' || !video || !active) return;
+        cancelHover();
+        hoverTimerRef.current = setTimeout(() => {
+          hoverTimerRef.current = null;
+          setPlaying(true);
+        }, HOVER_INTENT_MS);
+      }}
+      onPointerLeave={stopPlayback}
+      onFocus={() => {
+        if (!video || !active) return;
+        cancelHover();
+        setPlaying(true);
+      }}
+      onBlur={stopPlayback}
       onClick={applyPrompt}
     >
       <span className="om-hub-showcase-media" aria-hidden="true">
         {poster && !failed ? (
           <img src={poster} alt="" loading="lazy" decoding="async" style={{ objectPosition: item.posterPosition }} onError={() => setFailed(true)} />
         ) : <CoverPlaceholder fill />}
-        {playing && video && (
+        {showVideo && (
           <AssetHoverVideo
             className="om-hub-showcase-video"
-            src={preview ?? video}
-            fallback={preview && <AssetHoverVideo className="om-hub-showcase-video" src={video} />}
+            src={preview ?? video!}
+            fallback={preview && <AssetHoverVideo className="om-hub-showcase-video" src={video!} />}
           />
         )}
         {badge && <span className="om-hub-showcase-model-tag">{t(badge)}</span>}
@@ -298,7 +353,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       return {
         count: list.length,
         grid: <div className="om-home-template-grid">
-          {list.slice(0, size).map(item => <PromptCard key={item.id} item={item} kind={id} onNavigate={onNavigate} />)}
+          {list.slice(0, size).map(item => <PromptCard key={item.id} active={active} item={item} kind={id} onNavigate={onNavigate} />)}
         </div>,
       };
     }

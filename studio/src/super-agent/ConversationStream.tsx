@@ -993,6 +993,7 @@ export function ConversationStream({
     editing = false,
   ) => {
     const resolved = resolveCreationModeEntry(mode, designModule);
+    setSelectedStarterId(null);
     setActiveModeId(resolved.modeId);
     if (resolved.modeId !== 'game') setRemixBorderGlow(false);
     const mergedPatch = {
@@ -1301,15 +1302,18 @@ export function ConversationStream({
   const starterStudio = resolvePromptStarterStudio(activeMode?.id, modeOptions.audioType);
   const routeCtx = useV2RouteContext({ page: 'chat', studio: normalizeStudio(starterStudio) });
   const promptStarters = useMemo(
-    () => (starterStudio ? getStudioPromptStarters(starterStudio, locale) : []),
-    [starterStudio, locale],
+    () => (starterStudio ? getStudioPromptStarters(starterStudio, locale, t) : []),
+    [starterStudio, locale, t],
   );
   const randomInspirations = useMemo(
     () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale) : []),
     [starterStudio, locale],
   );
   const isHomeComposer = !chat && starterStudio === 'default';
-  const placeholderPrompts = isHomeComposer ? getHomePlaceholderPrompts(locale) : randomInspirations;
+  const placeholderPrompts = useMemo(
+    () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
+    [isHomeComposer, locale, t, randomInspirations],
+  );
   const initialStarterIndex = isHomeComposer ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
@@ -1621,7 +1625,7 @@ export function ConversationStream({
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || cloneUrl);
+    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || draft.projectStarterId || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
@@ -1789,6 +1793,7 @@ export function ConversationStream({
       }
       enterMode(requestedMode, requestedDesignModule, undefined, requestedModeExplicit ? ['mode'] : []);
     } else if (!requestedMode && priorMode && !chat?.id && !draftSeed?.mode) {
+      setSelectedStarterId(null);
       setActiveModeId(null);
       pendingContextTagsRef.current = undefined;
       resetModeOptions();
@@ -1815,6 +1820,7 @@ export function ConversationStream({
       (Boolean(prevId) || Boolean(chat?.messages.length))
       && (!draftSeed || appliedDraftSeedRef.current !== draftSeed.id || !draftSeed.mode)
     ) {
+      setSelectedStarterId(null);
       setActiveModeId(null);
       pendingHiddenInstructionsRef.current = undefined;
       pendingContextTagsRef.current = undefined;
@@ -1878,7 +1884,18 @@ export function ConversationStream({
       if (!saved || typeof saved.text !== 'string') return;
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
-    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
+    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
+    // overwriting it with the plain-text redirect backup.
+    const liveSnap = composerRef.current?.getSnapshot();
+    const hasLiveDraft = Boolean(
+      liveSnap?.text.trim()
+      || liveSnap?.mentions.length
+      || attachmentsRef.current.length
+      || modeOptionsRef.current.gameTemplate
+      || selectedStarterId
+      || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
+    );
+    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1897,7 +1914,10 @@ export function ConversationStream({
     }
     if (saved.example) {
       // Still the prefilled example (template or genre): restore it as one, so a later pick replaces it.
-      setGameExampleDraft(picked && !homeRemix ? getGameRemixPrompt(picked) : saved.text);
+      fillExampleDraft(
+        picked && !homeRemix ? getGameRemixPrompt(picked) : saved.text,
+        (picked && !homeRemix) || saved.modeId === 'game' ? 'game' : 'suggestion',
+      );
     } else if (saved.text.trim()) {
       setText(saved.text);
       composerRef.current?.setPlainText(saved.text);
@@ -1915,11 +1935,21 @@ export function ConversationStream({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
   }, [active, cloudGuest, awaitingCloudIdentity]);
 
+  const isExplicitProjectTemplate = (item: SuperAgentResourceAttachment) =>
+    item.kind === 'design-template' || item.kind === 'motion-template';
+
+  const clearHomeStarterForTemplate = useCallback((items: readonly SuperAgentResourceAttachment[]) => {
+    if (!isHomeComposer || !items.some(isExplicitProjectTemplate)) return;
+    setSelectedStarterId(null);
+    setHomeGame(null);
+  }, [isHomeComposer, setHomeGame]);
+
   const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
     // Replace before enforcing the limit so a full tray can still switch templates.
-    const selected = activeModeId === 'design' ? keepLatestDesignTemplate(items) : items;
+    const singleDesignTemplate = activeModeId === 'design' || isHomeComposer;
+    const selected = singleDesignTemplate ? keepLatestDesignTemplate(items) : items;
     const next = selected.slice(0, 30);
-    if (activeModeId === 'design') {
+    if (singleDesignTemplate) {
       // An old inline template would otherwise be added back by the editor on Send.
       for (const mention of composerRef.current?.getSnapshot().mentions ?? []) {
         if (mention.kind === 'design-template' && !next.some(item => resourceKey(item) === resourceKey(mention))) {
@@ -1930,7 +1960,7 @@ export function ConversationStream({
     attachmentsRef.current = next;
     onAttachmentsChange(next);
     return next;
-  }, [activeModeId, onAttachmentsChange]);
+  }, [activeModeId, isHomeComposer, onAttachmentsChange]);
 
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
@@ -1952,11 +1982,12 @@ export function ConversationStream({
       const existingKeys = new Set(currentAtts.map(resourceKey));
       const added = snap.mentions.filter(item => !existingKeys.has(resourceKey(item)));
       if (removed.size > 0 || added.length > 0) {
+        clearHomeStarterForTemplate(added);
         const filtered = currentAtts.filter(item => !removed.has(resourceKey(item)));
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [updatePickedResources],
+    [clearHomeStarterForTemplate, updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -1977,6 +2008,7 @@ export function ConversationStream({
 
   const handleSelectMentionItem = useCallback(
     (item: SuperAgentResourceAttachment) => {
+      clearHomeStarterForTemplate([item]);
       const replaceTrigger = mentionMenuSourceRef.current === 'at';
       composerRef.current?.insertMention(item, { replaceTrigger });
       const key = resourceKey(item);
@@ -1991,7 +2023,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [updatePickedResources, activeModeId, updateModeOptions],
+    [clearHomeStarterForTemplate, updatePickedResources, activeModeId, updateModeOptions],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -2013,6 +2045,7 @@ export function ConversationStream({
       return false;
     }
     if (!updatePickedResources([...current, item]).includes(item)) return false;
+    clearHomeStarterForTemplate([item]);
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -2073,6 +2106,7 @@ export function ConversationStream({
     sampleUploadAbortRef.current = null;
     autoSampleKeyRef.current = null;
     pendingSampleUploadRef.current = null;
+    setSelectedStarterId(null);
     setActiveModeId(null);
     resetModeOptions();
     pendingContextTagsRef.current = undefined;
@@ -2182,6 +2216,7 @@ export function ConversationStream({
     const mode = findSuperAgentMode(value);
     if (!mode) return;
     if (activeModeId !== mode.id) {
+      setSelectedStarterId(null);
       resetModeOptions();
       pendingContextTagsRef.current = undefined;
     }
@@ -2306,7 +2341,7 @@ export function ConversationStream({
           mergedAttachments.push(m);
         }
       }
-      const resources = activeModeId === 'design' ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
+      const resources = (activeModeId === 'design' || isHomeComposer) ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
       let cappedAttachments = resources.slice(0, MAX_TURN_ATTACHMENTS);
       const draftSnapshot = {
         scopeKey: scopeAtStart,
@@ -4479,6 +4514,7 @@ export function ConversationStream({
                 if (!loading && !hasPendingApproval) void handleFilesUpload(files);
               }}
               onRestoreMentions={restored => {
+                clearHomeStarterForTemplate(restored);
                 const next = [...attachmentsRef.current];
                 for (const item of restored) {
                   if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
