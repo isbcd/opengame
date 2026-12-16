@@ -17,6 +17,9 @@ Their original paths, embedded images and colors are preserved.
 
 [sources.json](sources.json) records each upstream source path and revision.
 `codex-mark.svg` reuses the color glyph from `codex-color.svg` with its white tile removed.
+`xiaomi-mark.svg` uses the orange MI mark from the [Xiaomi Global](https://www.mi.com/global/)
+header to identify MiMo in compact model pickers. It preserves the original paths and
+colors, omits the animated home glyph and fits the mark in the shared avatar inset.
 `opendesign.svg` extracts the existing editor mark from `../opendesign-dark.svg`
 without altering its geometry; see the existing [logo provenance](../opendesign-logo-SOURCE.md).
 The TokenHub preset uses a generic cloud symbol because this asset collection

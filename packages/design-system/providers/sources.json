@@ -282,6 +282,10 @@
       "source": "lobe",
       "path": "packages/static-svg/icons/xiaomimimo.svg"
     },
+    "xiaomi-mark.svg": {
+      "source": "xiaomi",
+      "path": "svg.logo__mi"
+    },
     "zai.svg": {
       "source": "lobe",
       "path": "packages/static-svg/icons/zai.svg"
@@ -404,6 +408,11 @@
     "package": "@lobehub/icons-static-svg",
     "version": "1.102.0",
     "license": "lobe-icons-LICENSE.txt"
+  },
+  "xiaomi": {
+    "url": "https://www.mi.com/global/",
+    "retrieved": "2026-12-16",
+    "note": "Static MI mark from the site header, excluding the animated home glyph."
   },
   "sandai": {
     "url": "https://sand.ai/migrated/assets/svg/favicon.svg",

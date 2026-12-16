@@ -221,7 +221,7 @@ export const providerIcons = Object.freeze({
   },
   "mimo": {
     "file": "providers/xiaomimimo.svg",
-    "monochrome": true
+    "markFile": "providers/xiaomi-mark.svg"
   },
   "zai": {
     "file": "providers/zai.svg"
