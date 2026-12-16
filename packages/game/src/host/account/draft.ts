@@ -7,6 +7,12 @@ import { SIGN_IN_TIMEOUT_MS } from './signIn.ts';
 // a redirect. An unbound legacy storage value cannot prove who signed in.
 export const draftKey = 'om:sa-guest-send-draft';
 const drafts = new WeakMap<AbortSignal, string>();
+const interactions = new WeakSet<AbortSignal>();
+
+export function hasWorkspaceIntent() {
+  const scope = gameAccount().publishSession();
+  return drafts.has(scope) || interactions.has(scope);
+}
 
 export function readDraft() {
   return drafts.get(gameAccount().publishSession()) ?? null;
@@ -50,6 +56,12 @@ export async function restoreDraft() {
   const result = await host.session.readPendingIntent();
   if (!active() || !result.ok) return;
   const intent = result.data.intent;
+  // The workspace owns replay of these intents, even on a bare home URL.
+  if (intent?.action === 'game_reaction' || intent?.action === 'game_favorite') {
+    interactions.add(scope);
+    host.storage.notify('session', draftKey);
+    return;
+  }
   if (intent?.action !== 'game_draft' || !intent.idempotencyKey?.startsWith('game:')) return;
   const cleared = await host.session.clearPendingIntent();
   if (!active() || !cleared.ok || !intent.data || host.route.current().searchParams.has('auth_cancelled') ||

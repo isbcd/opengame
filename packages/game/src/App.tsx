@@ -11,12 +11,13 @@ import type { GameFeedback } from "./GameWorkspace";
 import { GameHostProvider } from "./host/context";
 import type { BoundGameHost } from "./host/types";
 import { createGameAccount } from "./host/account/session";
-import { createGameStorage } from "./host/storage";
+import { createGameStorage, gameStorageConfig } from "./host/storage";
+import { hasWorkspaceIntent, restoreDraft } from "./host/account/draft";
 import { createGameTracking } from "./host/tracking";
 import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
-import { createGameRoute, knownPage } from "./host/router/routes";
+import { createGameRoute, knownPage, relativeGamePath } from "./host/router/routes";
 import { gameI18n, isLocale, useI18n } from "./host/i18n";
 import "./mount.css";
 
@@ -135,15 +136,26 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     project = activeGameProject(host);
     feedback.selectProject = project.select;
     cleanups.push(bindGameHost(host));
-    workspace = await import("./GameWorkspace");
+    async function loadWorkspace() {
+      const module = await import("./GameWorkspace");
+      signal.throwIfAborted();
+      if (disposing) throw new Error("Game is closing");
+      workspace = module;
+      return module;
+    }
+    await restoreDraft().catch(() => account.unavailable("sign-in"));
     signal.throwIfAborted();
-    await workspace.restoreDraft().catch(() => account.unavailable("sign-in"));
+    const current = route.current();
+    // A validated session draft or community intent needs the full workspace.
+    const home = relativeGamePath(current.pathname, basePath) === "/" && !current.search &&
+      !hasWorkspaceIntent() && !gameStorageConfig.legacyKeys.some(({ area, key, legacy }) =>
+        key === "community.open-target" && storage.read(area, legacy));
+    const Surface = home ? (await import("./GameHome")).GameHome : (await loadWorkspace()).GameWorkspace;
     signal.throwIfAborted();
-    const { GameWorkspace } = workspace;
     const missing = <MissingPage />;
     function WorkspaceRoute() {
       const { pathname } = useLocation();
-      return knownPage(pathname) ? <GameWorkspace feedback={feedback} /> : missing;
+      return knownPage(pathname) ? <Surface load={loadWorkspace} feedback={feedback} /> : missing;
     }
     const element = <WorkspaceRoute />;
     router = createBrowserRouter([

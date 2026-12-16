@@ -23,8 +23,6 @@ import { gamePage, updateGamePage, navigateShell } from "./host/router/routes";
 import { useI18n } from "./host/i18n";
 import manifest from "../open-design.json" with { type: "json" };
 
-export { restoreDraft } from "./host/account/draft";
-
 type Unavailable = "billing" | "sign-in";
 export interface GameFeedback {
   selectProject?: (id: string | null) => void;

@@ -4,9 +4,11 @@ import { createFakeHost } from "@opendesignai/contracts/testing";
 import { act } from "react";
 
 export function checkAvailability({ browser, entry, manifest }) {
-  for (const recovery of ["retry", "event"]) {
-    test(`a redirect draft survives an unavailable session and restores once after ${recovery}`, async t => {
-      const returnTo = "/studios/game?mode=game";
+  const home = "/studios/game";
+  const routes = [home, home + "?mode=game"];
+  const sendSelector = "[data-game-home] [data-primary], .om-sa-send-btn";
+  for (const returnTo of routes) for (const recovery of ["retry", "event"]) {
+    test(`a redirect draft survives an unavailable session and restores once after ${recovery} at ${returnTo}`, async t => {
       const { document } = browser(t, returnTo);
       const element = document.body.appendChild(document.createElement("div"));
       const text = "Make a winter platformer";
@@ -29,7 +31,7 @@ export function checkAvailability({ browser, entry, manifest }) {
           if (cycle === 0) {
             assert.deepEqual(host.state.pendingIntent, pendingIntent);
             assert.equal(clears(), 0);
-            const retry = () => element.querySelector(".om-sa-send-btn").click();
+            const retry = () => element.querySelector(sendSelector).click();
             await act(async () => { retry(); });
             assert.equal(clears(), 0);
             host.state.account = recovery === "retry"
@@ -38,6 +40,9 @@ export function checkAvailability({ browser, entry, manifest }) {
               if (recovery === "retry") retry();
               else host.emit("session@1", "accountChanged", host.state.account);
             });
+            for (let i = 0; i < 50 && element.querySelector("[data-game-home]"); i++) {
+              await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+            }
             assert.equal(editor().textContent, text);
             await act(async () => { host.emit("session@1", "accountChanged", host.state.account); });
             assert.equal(host.state.pendingIntent, null);
@@ -57,8 +62,8 @@ export function checkAvailability({ browser, entry, manifest }) {
       ? { capabilities: capabilities.filter(value => value !== id) }
       : { status: { [id]: "degraded" } };
 
-    test(`a ${mode} session offers retry without sending or discarding the composer`, async t => {
-      const { document } = browser(t, "/studios/game?mode=game");
+    for (const route of routes) test(`a ${mode} session offers retry without discarding the composer at ${route}`, async t => {
+      const { document } = browser(t, route);
       const element = document.body.appendChild(document.createElement("div"));
       const host = createFakeHost({
         product: manifest.name, ...offer("session@1"), state: { account: { state: "unavailable" } },
@@ -67,14 +72,16 @@ export function checkAvailability({ browser, entry, manifest }) {
       let handle;
       await act(async () => { handle = await mount(element, host.context()); });
       try {
-        const action = () => element.querySelector(".om-sa-send-btn");
+        const action = () => element.querySelector(sendSelector);
+        const label = () => action()?.getAttribute("aria-label") ?? action()?.textContent;
+        assert.equal(!!element.querySelector("[data-game-home]"), route === home);
         const editor = element.querySelector('[contenteditable="true"]');
         assert.ok(editor);
-        assert.equal(action()?.getAttribute("aria-label"), "Retry");
+        assert.equal(label(), "Retry");
         assert.equal(action().disabled, false);
         host.state.account = { state: "signed-out" };
         await act(async () => { action().click(); });
-        assert.equal(action()?.getAttribute("aria-label"), mode === "missing" ? "Retry" : "Sign in to send");
+        assert.equal(label(), mode === "missing" ? "Retry" : "Sign in to send");
         assert.equal(element.querySelector('[contenteditable="true"]'), editor);
         assert.ok(!host.calls.some(call => call.method === "requestSignIn"));
         assert.ok(!host.calls.some(call => call.capability === "billing@1"));

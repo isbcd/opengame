@@ -253,6 +253,94 @@ test("five workspace mounts reuse one Lexical textInput capture listener", async
   }
 });
 
+test("opening the full workspace after a cold mount reuses the same window textInput listener across cycles", async t => {
+  const window = browser(t);
+  const element = document.body.appendChild(document.createElement("div"));
+  const host = createFakeHost({ product: manifest.name });
+  const { mount } = await import(entry);
+  const listeners = () => window[PropertySymbol.listeners].capturing.get("textInput") ?? [];
+  let first;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    try {
+      first ??= listeners()[0];
+      assert.ok(first);
+      assert.deepEqual(listeners(), [first]);
+      const explore = element.querySelector("[data-game-home] > section > button");
+      assert.ok(explore);
+      await act(async () => { explore.click(); });
+      for (let i = 0; i < 50 && element.querySelector("[data-game-home]"); i++) {
+        await act(async () => { await delay(20); });
+      }
+      assert.equal(element.querySelector("[data-game-home]"), null);
+      assert.ok(element.querySelector(".om-sa-composer [contenteditable=true]"));
+      assert.deepEqual(listeners(), [first]);
+    } finally {
+      await act(async () => handle.unmount());
+    }
+    assert.deepEqual(listeners(), [first]);
+    assert.equal(host.activeSubscriptions(), 0);
+  }
+});
+
+test("unmount aborts pending home requests and releases timers and subscriptions before late responses", async t => {
+  const window = browser(t);
+  const element = document.body.appendChild(document.createElement("div"));
+  const host = createFakeHost({ product: manifest.name });
+  const requests = [];
+  const timers = new Set();
+  for (const target of [globalThis, window]) {
+    for (const [start, stop] of [["setTimeout", "clearTimeout"], ["setInterval", "clearInterval"]]) {
+      const schedule = target[start].bind(target);
+      const cancel = target[stop].bind(target);
+      t.mock.method(target, start, (callback, ms, ...args) => {
+        const handle = schedule((...params) => {
+          if (start === "setTimeout") timers.delete(handle);
+          callback(...params);
+        }, ms, ...args);
+        timers.add(handle);
+        return handle;
+      });
+      t.mock.method(target, stop, handle => {
+        timers.delete(handle);
+        cancel(handle);
+      });
+    }
+  }
+  t.mock.method(globalThis, "fetch", (input, init) => {
+    const response = Promise.withResolvers();
+    const url = input instanceof Request ? input.url : String(input);
+    const signal = init?.signal ?? input.signal;
+    requests.push({ url, signal, response });
+    return response.promise;
+  });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    assert.ok(requests.some(({ url }) => url.endsWith("/games/runtime-config")));
+    assert.ok(requests.every(({ signal }) => signal && !signal.aborted));
+  } finally {
+    await act(async () => handle.unmount());
+  }
+  assert.ok(requests.every(({ signal }) => signal.aborted));
+  assert.equal(timers.size, 0);
+  assert.equal(host.activeSubscriptions(), 0);
+  const calls = host.calls.length;
+  const count = requests.length;
+  const decode = t.mock.fn(async () => ({}));
+  await act(async () => {
+    for (const { response } of requests) response.resolve({ ok: true, json: decode });
+    await delay(0);
+  });
+  assert.equal(decode.mock.callCount(), 0);
+  assert.equal(requests.length, count);
+  assert.equal(host.calls.length, calls);
+  assert.equal(timers.size, 0);
+  assert.equal(element.childElementCount, 0);
+});
+
 test("Game follows the nearest theme and only moves portals into its own fullscreen stage", async t => {
   const { document, Event } = browser(t);
   const element = document.body.appendChild(document.createElement("main"));
@@ -817,9 +905,12 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
   }
 });
 
-test("only the lazy workspace ships Game controls and neither bundle resets the shell", () => {
+test("the cold composer defers workspace controls and no bundle resets the shell", () => {
   const mount = builtStyle("App.css");
+  const home = builtStyle("GameHome.css");
   const workspace = builtStyle("GameWorkspace.css");
+  assert.match(home, /om-sa-composer-editor/);
+  assert.doesNotMatch(home, /@layer utilities|om-select-popup/);
   assert.match(mount, /data-game-root/);
   assert.doesNotMatch(mount, /@layer utilities|om-select-popup|hf-toast-viewport/);
   assert.match(workspace, /@layer utilities/);
@@ -827,8 +918,12 @@ test("only the lazy workspace ships Game controls and neither bundle resets the 
   assert.match(workspace, /hf-toast-viewport/);
   assert.match(workspace, /var\(--motion-yearend-arcade-violet,/);
   assert.match(workspace, /light-dark\(/);
-  for (const css of [mount, workspace]) {
-    assert.doesNotMatch(css, /@layer properties|--timeline-|--motion-bg:|color-scheme:|--om-desktop-titlebar-height:/);
+  for (const css of [mount, home, workspace]) {
+    assert.doesNotMatch(css, /@layer properties|--timeline-/);
+    // Embedded SVG marks can contain prefers-color-scheme queries inside their data URLs.
+    postcss.parse(css).walkDecls(({ prop }) => {
+      assert.doesNotMatch(prop, /^(?:--motion-bg|color-scheme|--om-desktop-titlebar-height)$/);
+    });
     assert.doesNotMatch(css, /\[data-od-product=game\]\) \*(?:,|\{)/);
   }
 });

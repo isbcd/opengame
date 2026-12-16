@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { gameAccount, reportAuthFailure } from './index.ts';
 import { getGameHost } from '../binding.ts';
-import { draftKey, readDraft } from './draft.ts';
+import { draftKey, hasWorkspaceIntent, readDraft } from './draft.ts';
 import type { GameAccount } from './session.ts';
 
 function hint(account: GameAccount) {
@@ -60,6 +60,10 @@ function subscribeDraft(listener: () => void) {
   return getGameHost().storage.subscribe('session', ({ key }) => {
     if (key === draftKey) listener();
   });
+}
+
+export function useWorkspaceIntent() {
+  return useSyncExternalStore(subscribeDraft, hasWorkspaceIntent);
 }
 
 export function useGameDraftReady() {

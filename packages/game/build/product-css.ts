@@ -23,6 +23,7 @@ function retainControls(layer: AtRule) {
     if (rule.parent?.type === "atrule" && /keyframes$/.test(rule.parent.name)) return;
     if (rule.some(node => node.type === "decl" && node.prop === "--design-card")) return;
     const selectors = rule.selectors.filter(selector => {
+      if (layer.params === "game-home-controls") return selector.startsWith("[data-motion-studio] .om-button");
       if (selector.startsWith("[data-menu-panel]")) return true;
       const name = selector.match(/\.om-([\w-]+)/)?.[1];
       if (name) return controls.has(name) || name.startsWith("select-") || name.startsWith("choice-tile-");
@@ -40,7 +41,7 @@ export function productCss(): Plugin {
     Once(root) {
       root.walkAtRules("layer", (rule) => {
         if (rule.params === "theme") rule.walkDecls(/^--timeline-/, decl => { decl.remove(); });
-        if (rule.params === "game-controls") retainControls(rule);
+        if (rule.params === "game-controls" || rule.params === "game-home-controls") retainControls(rule);
       });
       const names = new Map<string, string>();
       root.walkAtRules((rule) => {

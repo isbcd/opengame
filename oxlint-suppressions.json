@@ -8860,9 +8860,6 @@
     }
   },
   "studio/src/motion/game/gameFeedEngine.ts": {
-    "od/no-swallowed-catch": {
-      "count": 3
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }
@@ -10951,12 +10948,6 @@
   "studio/src/super-agent/ComposerPromptEditor.tsx": {
     "od/no-product-token": {
       "count": 2
-    },
-    "od/no-swallowed-catch": {
-      "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "studio/src/super-agent/ComposerSubmenu.tsx": {
@@ -10966,7 +10957,7 @@
   },
   "studio/src/super-agent/ConversationStream.tsx": {
     "no-unused-vars": {
-      "count": 2
+      "count": 1
     },
     "od/no-api-path-literal": {
       "count": 2
