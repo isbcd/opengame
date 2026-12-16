@@ -829,6 +829,10 @@ describe('Game shell navigation', () => {
     ['/studios/game/editor/a%2Fb', null, null],
     ['/studios/game/play/bad%FF', null, null],
     ['/studios/game/editor/a%20', null, '/editor/a%20'],
+    ['/studios/game/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/editor/a%20/', null, '/editor/a%20'],
+    ['/studios/game/app/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/play/a%20/', null, '/studios/game?game=a+'],
     ['/studios/game/play/%61', null, '/studios/game?game=a'],
     ['/studios/game/app/editor/a.b', null, '/editor/a.b'],
   ])('respects document ownership with the switch on and off for %s', (path, mounted, standalone) => {

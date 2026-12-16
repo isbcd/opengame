@@ -14,10 +14,14 @@ const gameBase = '/studios/game';
 function isMountedGamePath(pathname: string): boolean {
   if (!pathname.startsWith(gameBase)) return false;
   const suffix = pathname.slice(gameBase.length);
-  // The gateway only allows escaped spaces and non-ASCII bytes in these paths.
-  if (/%(?!20|[89a-f])/i.test(suffix) || suffix.endsWith('%20')) return false;
+  if (/^(?:\/explore)?\/?$/.test(suffix)) return true;
+  const segment = /^\/(?:editor|play)\/([^/]+)\/?$/.exec(suffix)?.[1];
+  // The gateway only allows escaped spaces and non-ASCII bytes in these IDs.
+  if (!segment || /%(?!20|[89a-f])/i.test(segment)) return false;
   try {
-    return /^(?:\/explore|\/(?:editor|play)\/[\p{L}\p{M}\p{N}_~ -]+)?\/?$/u.test(decodeURIComponent(suffix));
+    // The mounted Game router also requires object IDs without outer whitespace.
+    const id = decodeURIComponent(segment);
+    return id.trim() === id && /^[\p{L}\p{M}\p{N}_~ -]+$/u.test(id);
   } catch {
     // fail-open: leave malformed URL escapes to the original Studio router.
     return false;
