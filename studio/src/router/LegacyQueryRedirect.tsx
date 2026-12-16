@@ -2,6 +2,7 @@ import { Navigate, useLocation } from 'react-router';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { gameBookmarkRedirect } from '../../../shared/spa-routes';
 import { findLandingScene } from '../../../shared/studio-catalog';
+import { gameShellTarget } from '../utils/gameShell';
 import { peekCachedGateway } from '../motion/gatewayClient';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { unresolvedCreateSceneId, workspacePageHref } from '../motion/workspacePageRouting';
@@ -61,6 +62,8 @@ export function resolveLegacyQueryRedirect(
   const origin = 'http://workspace.local';
   const current = `${normalizedPath}${search}${hash}`;
   const query = new URLSearchParams(search);
+  const mounted = gameShellTarget({ pathname: normalizedPath, search, hash });
+  if (mounted) return mounted === current ? null : mounted;
   const gameTarget = gameBookmarkRedirect(normalizedPath, search, hash);
   if (gameTarget || normalizedPath !== '/') return gameTarget;
 

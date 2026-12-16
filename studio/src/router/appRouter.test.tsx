@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
+import { Link, RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StudioRouterProvider,
   createAppRouter,
   type AppRouteHandle,
 } from './createAppRouter';
+import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
 import { resolveLegacyQueryRedirect } from './LegacyQueryRedirect';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
@@ -730,5 +732,170 @@ describe('LegacyQueryRedirect', () => {
     expect(isWorkspaceSettingsPage('?page=create&scene=upscale-4k', '', liveCatalog)).toBe(true);
     expect(resolveLegacyQueryRedirect('/', '?page=create&scene=upscale-4k', '', liveCatalog)).toBe('/create/upscale-4k');
     expect(readWorkspacePage('', '', '/create/upscale-4k', liveCatalog).studio?.scene.id).toBe('upscale-4k');
+  });
+});
+
+describe('Motion lane navigation', () => {
+  beforeEach(installMotionLane);
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('waits for saves and keeps the old page mounted if navigation fails', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/explore'), { assign }));
+    const save = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
+    const error = vi.fn();
+    function Harness() {
+      useWorkspaceBlocker({ enabled: true, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
+      return <span>{useLocation().pathname}</span>;
+    }
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/explore']}><Harness /></StudioRouterProvider>,
+    ));
+    await act(async () => navigateWorkspaceHistory('/agent?mode=motion'));
+    expect(error).toHaveBeenCalledWith('Not saved');
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => navigateWorkspaceHistory('/motion'));
+    expect(assign).toHaveBeenCalledWith('/motion?returnTo=%2Fexplore');
+    expect(container.textContent).toBe('/explore');
+  });
+
+  it('does not refresh a Motion page repeatedly if the gateway returns the Game shell', async () => {
+    const replace = vi.fn();
+    const path = '/motion?returnTo=%2Fexplore';
+    vi.stubGlobal('location', Object.assign(new URL(path, 'https://game-ogsd.example.test'), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
+  });
+
+  it('replaces the legacy bookmark before mounting the workspace', async () => {
+    const replace = vi.fn();
+    const href = 'https://game-ogsd.example.test/?page=motion&returnTo=%2Fassets#demo';
+    vi.stubGlobal('location', Object.assign(new URL(href), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/?page=motion&returnTo=%2Fassets#demo']}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).toHaveBeenCalledWith('/motion?returnTo=%2Fassets#demo');
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('Game shell navigation', () => {
+  const mcp = '/studios/game?game=project-a&utm_source=local_agent&utm_medium=mcp&utm_campaign=codex&utm_content=game_studio';
+  const assign = vi.fn();
+  const replace = vi.fn();
+  let meta: HTMLMetaElement;
+
+  beforeEach(() => {
+    meta = document.createElement('meta');
+    meta.name = 'openmotion-runtime';
+    meta.dataset.gameShell = '1';
+    document.head.append(meta);
+    vi.stubGlobal('location', Object.assign(new URL('/settings', location.origin), { assign, replace }));
+  });
+
+  afterEach(() => {
+    meta.remove();
+    vi.unstubAllGlobals();
+    assign.mockClear();
+    replace.mockClear();
+  });
+
+  function Workspace({ save, error = vi.fn() }: { save: () => Promise<void>; error?: (message: string | null) => void }) {
+    useWorkspaceBlocker({ enabled: false, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
+    return <Link to={mcp}>{useLocation().pathname}</Link>;
+  }
+
+  it('keeps MCP links inside the SPA by default', async () => {
+    meta.removeAttribute('data-game-shell');
+    const save = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}><Workspace save={save} /></StudioRouterProvider>,
+    ));
+    await act(async () => container.querySelector('a')!.click());
+    expect(container.textContent).toBe('/studios/game');
+    expect(save).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('flushes saves before leaving via a Link and keeps the source entry available for Back', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('Save failed')).mockResolvedValue(undefined);
+    const error = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}><Workspace save={save} error={error} /></StudioRouterProvider>,
+    ));
+    await act(async () => container.querySelector('a')!.click());
+    expect(error).toHaveBeenCalledWith('Save failed');
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('a')!.click());
+    expect(assign).toHaveBeenCalledExactlyOnceWith(mcp);
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('/settings');
+    expect(workspaceHistoryIndex()).toBe(0);
+    await act(async () => navigateWorkspaceHistory('/studios/game/play/one?lang=de#start', true));
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/studios/game/play/one?lang=de#start');
+  });
+
+  it.each([
+    ['/?page=game&id=old&tag=1&tag=2&next=%2F#play', '/studios/game?tag=1&tag=2&next=%2F&game=old#play'],
+    ['/game?id=old', '/studios/game?game=old'],
+    ['/game/app/explore?tag=1&tag=2', '/studios/game/explore?tag=1&tag=2'],
+    ['/game/app/editor/my%20game?project=a#start', '/studios/game/editor/my%20game?project=a#start'],
+    ['/game/play/one?lang=ja#start', '/studios/game/play/one?lang=ja#start'],
+    ['/studios/game/app/editor/pinned', '/studios/game/editor/pinned'],
+  ])('replaces the legacy bookmark %s without mounting the original workspace', async (source, target) => {
+    const url = new URL(source, location.origin);
+    expect(resolveLegacyQueryRedirect(url.pathname, url.search, url.hash)).toBe(target);
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[source]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(container.textContent).toBe('');
+    expect(replace).toHaveBeenCalledExactlyOnceWith(target);
+    expect(workspaceHistoryIndex()).toBe(0);
+  });
+
+  it('hands off arbitrary descendants after navigate and returns to the prior page in one Back', async () => {
+    const router = createAppRouter(<span>Workspace</span>, { memory: true, initialEntries: ['/settings'] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    const target = '/studios/game/future/one?tag=1&tag=2#part';
+    await act(async () => router.navigate(target));
+    expect(replace).toHaveBeenCalledExactlyOnceWith(target);
+    expect(container.textContent).toBe('');
+    await act(async () => router.navigate(-1));
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(container.textContent).toBe('Workspace');
+    router.dispose();
+  });
+
+  it('replays a blocked Back to a Game entry in place without losing Forward', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const router = createAppRouter(<Workspace save={save} />, { memory: true, initialEntries: [mcp, '/settings'] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    await act(async () => router.navigate(-1));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledExactlyOnceWith(mcp);
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => router.navigate(1));
+    expect(container.textContent).toBe('/settings');
+    router.dispose();
+  });
+
+  it('does not reload a misrouted initial document or mount the original Game UI', async () => {
+    vi.stubGlobal('location', Object.assign(new URL(mcp, location.origin), { assign, replace }));
+    await act(async () => root.render(<StudioRouterProvider memory initialEntries={[mcp]}>Workspace</StudioRouterProvider>));
+    expect(container.textContent).toBe('');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('leaves adjacent routes alone and honors document navigation before the bridge mounts', async () => {
+    for (const path of ['/studios/games', '/game/preview/p1', ...RESERVED_BACKEND_PREFIXES.map(prefix => prefix + '/games'), '/auth', '/?page=settings']) {
+      await navigateWorkspaceHistory(path);
+    }
+    expect(assign).not.toHaveBeenCalled();
+    await navigateWorkspaceHistory(mcp);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(mcp);
   });
 });

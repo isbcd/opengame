@@ -2,7 +2,7 @@ import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
 import { createPortal } from 'react-dom';
-import { useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
+import { useGameDraftGuard, useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
@@ -1303,14 +1303,14 @@ export function ConversationStream({
   const gameTemplate = activeMode?.id === 'game' ? modeOptions.gameTemplate : homeStarter?.options.gameTemplate;
   const hasGameStudioBrief = Boolean(gameTemplate)
     || (activeMode?.id === 'game' && (!hasAttachedGameProject || copyReplacedByOptions) && Boolean(gameBrief));
-  const hasInlineMentions = inlineMentions.length > 0;
   // Local machine only: a Bridge or hosted runtime is not fixed by going back to the launching app.
   // The copied prompt asks for a game, so other creation modes keep the plain setup notice.
   const showHostHandoff = !cloud && Boolean(hostAppLabel(launchHostAgent))
     && (activeMode ? activeMode.id === 'game' : !chat?.messages.length || chat.intent === 'game')
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
   const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
-  const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
+  const hasDraft = Boolean(text.trim() || cloneUrl) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
+  useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;

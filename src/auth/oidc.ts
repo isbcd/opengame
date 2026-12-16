@@ -115,6 +115,7 @@ interface OidcTransactionRecord {
   txSecretHash: string;
   popup?: boolean;
   popupAttemptId?: string;
+  previousUserId?: string;
   createdAt: number;
 }
 
@@ -253,6 +254,7 @@ export class OidcService {
       statePrefix?: string;
       popup?: boolean;
       popupAttemptId?: string;
+      previousUserId?: string;
       v2Handoff?: Record<string, string>;
     } = {},
   ): Promise<{
@@ -273,6 +275,7 @@ export class OidcService {
       returnTo: assertSafeReturnTo(returnTo),
       txSecretHash: sha256Hex(txCookieValue),
       ...(options.popup ? { popup: true } : {}),
+      ...(options.previousUserId ? { previousUserId: options.previousUserId } : {}),
       ...(options.popup && options.popupAttemptId ? { popupAttemptId: options.popupAttemptId } : {}),
       createdAt: Date.now(),
     };
@@ -412,6 +415,7 @@ export class OidcService {
     returnTo: string;
     popup: boolean;
     popupAttemptId?: string;
+    sameAccount: boolean;
     oneTapVerified: boolean;
     idToken: string;
     motionSessionProof: string | null;
@@ -545,7 +549,7 @@ export class OidcService {
         ? payload.motion_session_proof.trim()
         : null;
 
-    return { membership, isNewUser: !existedBefore, returnTo: safeReturnTo, popup, popupAttemptId, oneTapVerified, idToken: tokenJson.id_token, motionSessionProof, amrPilotIdentity };
+    return { membership, sameAccount: tx.previousUserId === membership.user.id, isNewUser: !existedBefore, returnTo: safeReturnTo, popup, popupAttemptId, oneTapVerified, idToken: tokenJson.id_token, motionSessionProof, amrPilotIdentity };
   }
 
   /**
