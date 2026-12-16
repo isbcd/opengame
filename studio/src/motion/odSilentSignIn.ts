@@ -163,6 +163,7 @@ export function pendingGameLogout(): { raw: string; userId?: string } | null {
     if (value?.from !== 'game' || typeof value.revision !== 'string') return null;
     return { raw, userId: typeof value.userId === 'string' ? value.userId : undefined };
   } catch {
+    // fail-open: Leave malformed markers in storage to keep automatic sign-in disabled.
     return null;
   }
 }

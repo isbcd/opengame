@@ -1,6 +1,7 @@
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
-import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
+import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
+import { parseSignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -87,76 +88,7 @@ function formatTokenDate(value: string | null): string {
   return parsed.toISOString().slice(0, 10);
 }
 
-/** Free and Go accounts are guided to Plus; other plans, unknown billing and signed-out accounts are not. */
-export interface CloudWorkspaceSummary {
-  id: string;
-  slug: string;
-  name: string;
-  role: 'owner' | 'admin' | 'editor' | 'viewer';
-  externalWorkspaceId?: string | null;
-}
-
-export interface CloudAccountSummary extends AccountSummary {
-  userId?: string;
-  appUserId?: string | null;
-  authMode?: 'oidc' | 'dev';
-  authMethod?: 'session_cookie' | 'pat' | 'oauth_bearer' | 'oidc_jwt' | 'dev_bypass';
-  upgradeHandoffEnabled?: boolean;
-  patAuthEnabled?: boolean;
-  activeWorkspace?: CloudWorkspaceSummary | null;
-  workspaces?: CloudWorkspaceSummary[];
-  mediaEntitlement?: 'included' | 'not-included' | 'unknown';
-  signupGrant?: SignupGrant | null;
-  modelGateway?: {
-    provider: string;
-    mode: 'opendesign' | 'mock';
-    availableModelCount?: number;
-  };
-}
-
-interface CloudSummaryApiResponse {
-  authenticated?: boolean;
-  authMode?: 'oidc' | 'dev';
-  authMethod?: CloudAccountSummary['authMethod'];
-  upgradeHandoffEnabled?: boolean;
-  patAuthEnabled?: boolean;
-  consoleUrl?: string;
-  user?: {
-    id?: string;
-    appUserId?: string | null;
-    email?: string | null;
-    displayName?: string | null;
-    name?: string | null;
-    avatarUrl?: string | null;
-    planTier?: string | null;
-  } | null;
-  activeWorkspace?: CloudWorkspaceSummary | null;
-  workspaces?: CloudWorkspaceSummary[];
-  billing?: {
-    plan?: string;
-    mediaEntitlement?: 'included' | 'not-included' | 'unknown';
-    hasBalance?: boolean;
-    signupGrant?: unknown;
-    balanceUsd?: number | null;
-    billingInterval?: 'month' | 'year';
-    unavailable?: boolean;
-  };
-  modelGateway?: {
-    provider: string;
-    mode: 'opendesign' | 'mock';
-    availableModelCount?: number;
-  };
-  // Legacy AccountSummary fields (accepted for mocked unit tests)
-  state?: AccountSummary['state'];
-  plan?: string;
-  balance?: string | number | null;
-  billingInterval?: AccountSummary['billingInterval'];
-  quota?: AccountSummary['quota'];
-  billingUnavailable?: boolean;
-  billingError?: { status: number; code?: string };
-  error?: string;
-  errorCode?: AccountSummary['errorCode'];
-}
+export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
 
 function normalizeBalance(value: string | number | null | undefined): string | null | undefined {
   if (value === undefined || value === null) return value;
@@ -730,8 +662,12 @@ subscribeRemoteAccountChange(change => {
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
   const pending = beginLaneLogout(hostedAccountSummary?.userId);
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  if (!response.ok || (pending && (await response.json().catch(() => null))?.ok !== true)) {
-    throw new Error('Could not sign out');
+  if (!response.ok) throw new Error('Could not sign out');
+  if (pending) {
+    const result = await response.json().catch(cause => {
+      throw new Error('Could not sign out', { cause });
+    });
+    if (result?.ok !== true) throw new Error('Could not sign out');
   }
   finishLaneLogout(pending);
   suppressOneTapAfterConfirmedLogout();

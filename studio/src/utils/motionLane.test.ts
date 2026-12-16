@@ -1,3 +1,4 @@
+import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { afterEach, expect, it, vi } from 'vitest';
 import { motionLaneTarget, newMotionTarget } from './motionLane';
 
@@ -29,7 +30,7 @@ it.each(['/agent?mode=motion', '/agent?mode=motion&chat=', '/agent?mode=motion&c
   },
 );
 
-it.each(['/motion-api', '/motionless', '/agent/chat1?mode=motion', '/agent?mode=motion&chat=old',
+it.each([LEGACY_API_PREFIX, '/motionless', '/agent/chat1?mode=motion', '/agent?mode=motion&chat=old',
   '/editor/old', '/editor?session=old', '/#project/old', '/?project=old', '/create/video', '/agent?mode=media',
   'https://other.example/motion'])('leaves %s alone', path => {
   expect(resolve(path)).toBeNull();

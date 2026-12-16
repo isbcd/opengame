@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ cloud: true, desktop: false }));
@@ -121,7 +122,7 @@ it('loads a hidden frame and settles on load or after the timeout, removing the 
 });
 
 it('leaves the lane pending marker untouched on other hosts', () => {
-  localStorage.setItem('ogsd.logoutPending.v1', 'pending');
+  safeLocalStorage()!.setItem('ogsd.logoutPending.v1', 'pending');
   expect(beginLaneLogout()).toBeNull();
   expect(isOdSilentSignInOptedOut()).toBe(false);
 });
@@ -131,12 +132,12 @@ it('does not clear a newer logout from another tab or auto-login with inaccessib
   try {
     const first = beginLaneLogout();
     const next = JSON.stringify({ from: 'motion', revision: crypto.randomUUID(), startedAt: Date.now() });
-    localStorage.setItem('ogsd.logoutPending.v1', next);
+    safeLocalStorage()!.setItem('ogsd.logoutPending.v1', next);
     finishLaneLogout(first);
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBe(next);
+    expect(safeLocalStorage()!.getItem('ogsd.logoutPending.v1')).toBe(next);
     resetOdSilentSignInAfterSignIn();
     expect(isOdSilentSignInOptedOut()).toBe(true);
-    localStorage.removeItem('ogsd.logoutPending.v1');
+    safeLocalStorage()!.removeItem('ogsd.logoutPending.v1');
     resetOdSilentSignInAfterSignIn();
     expect(isOdSilentSignInOptedOut()).toBe(false);
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('Storage unavailable'); });

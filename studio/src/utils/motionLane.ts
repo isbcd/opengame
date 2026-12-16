@@ -1,6 +1,8 @@
+import lane from './motionLane.json';
+
 /** This test branch is deployed without support for custom runtime settings. */
 export function motionLaneEnabled(): boolean {
-  return typeof location !== 'undefined' && location.hostname === 'opengame-ogsd.powerformer.net';
+  return typeof location !== 'undefined' && location.hostname === lane.hostname;
 }
 
 function mounted(path: string): boolean {
@@ -50,7 +52,7 @@ export function newMotionTarget(): string | null {
   return motionLaneTarget(new URL('/motion', location.origin), new URL(location.href));
 }
 
-const confirmedLogout = 'motion:confirmed-logout';
+const draftGuards = new Set<() => void>();
 
 /** A retained composer can still have unsent input while Account settings is open. */
 export function guardLaneDraft() {
@@ -61,14 +63,14 @@ export function guardLaneDraft() {
   };
   const remove = () => {
     window.removeEventListener('beforeunload', warn);
-    window.removeEventListener(confirmedLogout, remove);
+    draftGuards.delete(remove);
   };
   window.addEventListener('beforeunload', warn);
-  window.addEventListener(confirmedLogout, remove);
+  draftGuards.add(remove);
   return remove;
 }
 
 export function redirectAfterLogout(): void {
-  if (motionLaneEnabled()) window.dispatchEvent(new Event(confirmedLogout));
+  for (const remove of draftGuards) remove();
   window.location.replace('/');
 }

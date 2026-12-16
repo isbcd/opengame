@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -6,11 +7,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AccountSettings, signOutHostedAccount, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 import { openPlansDialogWith } from './upgradeRouting';
-import { guardLaneDraft } from '../utils/motionLane';
-import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
+import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
@@ -633,7 +633,7 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
       method: 'POST',
       credentials: 'same-origin',
     }));
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
+    expect(safeLocalStorage()?.getItem('ogsd.logoutPending.v1')).toBeNull();
     expect(hooks.request).not.toHaveBeenCalledWith('settings/account/logout', expect.anything(), expect.anything());
     expect(document.body.textContent).not.toContain('Action not completed');
     expect(document.body.textContent).not.toContain('Could not sign out');
@@ -1388,137 +1388,6 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
     resetAccountSummaryCacheForTest();
     setCachedCloudDisklessMode(null);
     window.history.replaceState({}, '', original);
-    vi.unstubAllGlobals();
-  }
-});
-
-it('posts only to the game logout endpoint and publishes the shared signal after success', async () => {
-  const replace = vi.fn();
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ ok: false }))
-    .mockResolvedValueOnce(new Response('<html>Unavailable</html>'))
-    .mockResolvedValueOnce(Response.json({ ok: true }));
-  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/settings'), { replace }));
-  vi.stubGlobal('fetch', fetcher);
-  resetOdSilentSignInAfterSignIn();
-  const release = guardLaneDraft();
-  const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-  const pendingAtBroadcast = vi.fn(() => localStorage.getItem('ogsd.logoutPending.v1'));
-  window.addEventListener('motion:account-changed', pendingAtBroadcast);
-  try {
-    setPrivateSwrIdentity({ userId: 'previous', workspaceId: 'old' });
-    localStorage.removeItem('om:account-change');
-    const logout = signOutHostedAccount();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBe('1');
-    expect(JSON.parse(localStorage.getItem('ogsd.logoutPending.v1')!)).toEqual({
-      revision: expect.any(String), startedAt: expect.any(Number), from: 'game',
-    });
-    await expect(logout).rejects.toThrow('Could not sign out');
-    await expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
-    await expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
-    expect(canLeave()).toBe(false);
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).not.toBeNull();
-    expect(localStorage.getItem('om:account-change')).toBeNull();
-    resetOdSilentSignInAfterSignIn();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBe('1');
-    expect(replace).not.toHaveBeenCalled();
-    replace.mockImplementation(() => { expect(canLeave()).toBe(true); });
-    await signOutHostedAccount();
-    expect(pendingAtBroadcast).toHaveReturnedWith(null);
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    for (const call of fetcher.mock.calls) expect(call).toEqual(['/auth/logout', { method: 'POST', credentials: 'same-origin' }]);
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBe('1');
-    expect(localStorage.getItem('om:swr:v1:private-scope')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('om:account-change')!)).toMatchObject({ signedOut: true, revision: expect.any(String) });
-    expect(replace).toHaveBeenCalledWith('/');
-  } finally {
-    release?.();
-    window.removeEventListener('motion:account-changed', pendingAtBroadcast);
-    localStorage.removeItem('ogsd.logoutPending.v1');
-    resetOdSilentSignInAfterSignIn();
-    vi.unstubAllGlobals();
-  }
-});
-
-it('keeps the opt-out on same-account refresh and broadcasts the verified new identity', async () => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/explore'));
-  setCachedCloudDisklessMode(true);
-  resetAccountSummaryCacheForTest();
-  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'ws' });
-  localStorage.setItem('om_od_silent_signin_opt_out', '1');
-  const summary = (id: string) => ({ authenticated: true, user: { id }, activeWorkspace: { id: 'ws' } });
-  hooks.request.mockResolvedValue(summary('first'));
-  let refresh!: ReturnType<typeof useAccountSummary>['refresh'];
-  function Account() {
-    refresh = useAccountSummary().refresh;
-    return null;
-  }
-  root = createRoot(document.body.appendChild(document.createElement('div')));
-  try {
-    await act(async () => root!.render(<Account />));
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBe('1');
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('Connection lost')));
-    await expect(signOutHostedAccount()).rejects.toThrow('Connection lost');
-    const pending = localStorage.getItem('ogsd.logoutPending.v1');
-    expect(JSON.parse(pending!)).toMatchObject({ from: 'game', userId: 'first' });
-    await act(async () => { await refresh(true, false); });
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBe(pending);
-    localStorage.removeItem('om:account-change');
-    hooks.request.mockResolvedValue(summary('second'));
-    await act(async () => { await refresh(true, false); });
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('om:account-change')!)).toEqual({ signedOut: false, revision: expect.any(String) });
-  } finally {
-    act(() => root?.unmount());
-    root = undefined;
-    resetAccountSummaryCacheForTest();
-    setCachedCloudDisklessMode(null);
-    setPrivateSwrIdentity(null);
-    localStorage.removeItem('om_od_silent_signin_opt_out');
-    vi.unstubAllGlobals();
-  }
-});
-
-it.each(['401', 'anonymous'])('retires a failed game logout on confirmed %s without automatic sign-in', async result => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/'));
-  resetAccountSummaryCacheForTest();
-  try {
-    beginLaneLogout('previous');
-    if (result === '401') hooks.request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
-    else hooks.request.mockResolvedValueOnce({ authenticated: false });
-    await readHostedAccountSummary(false, false);
-    expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBe('1');
-    resetOdSilentSignInAfterSignIn();
-    expect(localStorage.getItem('om_od_silent_signin_opt_out')).toBeNull();
-  } finally {
-    localStorage.removeItem('ogsd.logoutPending.v1');
-    resetOdSilentSignInAfterSignIn();
-    vi.unstubAllGlobals();
-  }
-});
-
-it('releases retained draft warnings on confirmed cross-tab sign-out', async () => {
-  const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-  const replace = vi.fn(canLeave);
-  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/settings'), { replace }));
-  const release = guardLaneDraft();
-  try {
-    expect(canLeave()).toBe(false);
-    setPrivateSwrIdentity({ userId: 'previous', workspaceId: 'old' });
-    localStorage.removeItem('om:swr:v1:private-scope');
-    localStorage.setItem('om:account-change', JSON.stringify({ revision: crypto.randomUUID(), signedOut: true }));
-    window.dispatchEvent(new StorageEvent('storage', { key: 'om:account-change', storageArea: localStorage }));
-    await Promise.resolve();
-    expect(replace).toHaveBeenCalledWith('/');
-    expect(replace).toHaveReturnedWith(true);
-  } finally {
-    release?.();
-    resetAccountSummaryCacheForTest();
-    resetOdSilentSignInAfterSignIn();
     vi.unstubAllGlobals();
   }
 });

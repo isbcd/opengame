@@ -1,3 +1,4 @@
+import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
@@ -61,7 +62,7 @@ import {
   trackV2PageViewed,
 } from './trackingV2';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
-import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, preloadSidebarFlyoutMenus, type AppNavigationProps } from './AppSidebar';
+import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
@@ -92,10 +93,10 @@ import { SourceUpdateNotice } from './SourceUpdateNotice';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { StudioRouterProvider } from '../router/createAppRouter';
 import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
-import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide, preloadAllWorkspacePages, preloadStudioRoute } from '../router/lazyPages';
+import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type WorkspaceSurfaceKey } from './WorkspaceChromeContext';
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 // The home top bar pulls in the studio scene catalog, so it loads on demand instead of with the entry shell.
@@ -118,14 +119,7 @@ class OptionalModalErrorBoundary extends Component<
   }
 }
 
-export function preloadWorkspaceSurface(surface: WorkspaceSurfaceKey): void {
-  preloadStudioRoute(surface === 'scenarios' ? 'workflows' : surface);
-}
-
-export async function preloadAllWorkspaceSurfaces(): Promise<void> {
-  await Promise.all([preloadAllWorkspacePages(), preloadSidebarFlyoutMenus()]);
-}
-
+export { preloadWorkspaceSurface, preloadAllWorkspaceSurfaces } from './workspacePreload';
 export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from './WorkspaceChromeContext';
 
 // Right after sign-in the API can briefly answer 503 (for example while a new pod loads the
