@@ -275,16 +275,33 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     const node = moreRef.current;
     if (!node || !hasMore || effectiveSuppressed || typeof IntersectionObserver === 'undefined') return;
     const main = mainRef.current;
-    const mainOverflow = main && typeof getComputedStyle === 'function' ? getComputedStyle(main).overflowY : '';
-    const scrollRoot = main && (mainOverflow === 'auto' || mainOverflow === 'scroll') ? main : null;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        setVisibleCount(count => count + PAGE_SIZE);
-        reportCommunityShowMore(trackingRouteContext);
-      }
-    }, { root: scrollRoot, rootMargin: '600px 0px' });
-    observer.observe(node);
-    return () => observer.disconnect();
+    const resolveRoot = (): HTMLElement | null => {
+      if (!main || typeof getComputedStyle !== 'function') return null;
+      const overflowY = getComputedStyle(main).overflowY;
+      return overflowY === 'auto' || overflowY === 'scroll' ? main : null;
+    };
+    let currentRoot: HTMLElement | null | undefined;
+    let observer: IntersectionObserver | null = null;
+    const bind = () => {
+      const nextRoot = resolveRoot();
+      if (observer && nextRoot === currentRoot) return;
+      observer?.disconnect();
+      currentRoot = nextRoot;
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setVisibleCount(count => count + PAGE_SIZE);
+          reportCommunityShowMore(trackingRouteContext);
+        }
+      }, { root: nextRoot, rootMargin: '600px 0px' });
+      observer.observe(node);
+    };
+    bind();
+    const resizeObserver = main && typeof ResizeObserver === 'function' ? new ResizeObserver(bind) : null;
+    if (main) resizeObserver?.observe(main);
+    return () => {
+      resizeObserver?.disconnect();
+      observer?.disconnect();
+    };
   // The list unmounts while a post is open, so the observer is rebound to the new sentinel when it returns.
   }, [hasMore, visibleCount, openId, effectiveSuppressed, trackingRouteContext]);
 

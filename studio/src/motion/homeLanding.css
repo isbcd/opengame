@@ -1179,6 +1179,9 @@
   .om-explore[data-home-community] .om-game-community-layout:not([data-community-detail]) .om-game-community-rail {
     padding-block-start: calc(var(--motion-space-20) + var(--motion-space-4) + var(--motion-control) + 2 * var(--motion-space-2) + var(--motion-space-12));
   }
+  .om-explore[data-home-community] .om-game-community-layout:not([data-community-detail]):has(.om-game-community-fresh) .om-game-community-rail {
+    padding-block-start: calc(var(--motion-space-20) + var(--motion-space-4) + var(--motion-control) + 2 * var(--motion-space-2) + var(--motion-space-12) + var(--motion-control-sm) + var(--motion-space-12));
+  }
 }
 
 @media (max-width: 1100px) {
