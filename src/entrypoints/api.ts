@@ -6564,7 +6564,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname), renderedHtml);
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
       const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled

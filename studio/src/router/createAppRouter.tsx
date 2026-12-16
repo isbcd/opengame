@@ -2,11 +2,13 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import {
   Outlet,
   useLocation,
+  useNavigationType,
   RouterProvider,
   createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
 } from 'react-router';
+import { gameShellEnabled, gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
 import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
@@ -46,7 +48,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
   return [
     {
       path: '/',
-      element: shellElement,
+      element: gameShellEnabled() ? <GameShellBoundary>{shellElement}</GameShellBoundary> : shellElement,
       children: [
         { index: true, handle: handleFor('agent'), element: <LegacyQueryRedirect /> },
         leaf('explore', 'explore'),
@@ -127,6 +129,23 @@ export function createAppRouter(shellElement: ReactNode, options?: AppRouterOpti
   return options?.memory
     ? createMemoryRouter(routes, { initialEntries: options.initialEntries ?? ['/'] })
     : createBrowserRouter(routes);
+}
+
+function GameShellBoundary({ children }: { children: ReactNode }) {
+  const route = useLocation();
+  const action = useNavigationType();
+  const target = gameShellTarget(route);
+  const initialKey = useRef(route.key);
+  useLayoutEffect(() => {
+    if (!target) return;
+    // An initial document already served here by a misconfigured gateway
+    // must not reload itself. Later navigations have committed a history
+    // entry, so replace that entry to preserve Back and Forward.
+    if (action === 'POP' && route.key === initialKey.current &&
+        target === location.pathname + location.search + location.hash) return;
+    location.replace(target);
+  }, [target, action, route.key]);
+  return target ? null : children;
 }
 
 const ShellSlotContext = createContext<ReactNode>(null);
