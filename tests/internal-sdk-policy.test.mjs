@@ -1,0 +1,305 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  GUARDED_PACKAGES,
+  parseSemver,
+  resolveEnforcementScope,
+  runCli,
+  semverCompare,
+  validateInternalSdks,
+} from '../.github/scripts/check-internal-sdk.mjs';
+
+const VALID_SHA512 = `sha512-${Buffer.alloc(64, 0xab).toString('base64')}`;
+
+function makeLockFixture({
+  pilotVersion = '0.8.2',
+  shelfVersion = '0.1.0',
+  pilotResolved = undefined,
+  shelfResolved = 'https://npm.powerformer.net/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.1.0.tgz',
+  pilotIntegrity = VALID_SHA512,
+  shelfIntegrity = VALID_SHA512,
+} = {}) {
+  const packageJson = {
+    name: 'opengame-fixture',
+    dependencies: {
+      ...(pilotVersion !== null ? { '@powerformer-internal/pilot-sdk': pilotVersion } : {}),
+      ...(shelfVersion !== null ? { '@powerformer-internal/shelf-sdk': shelfVersion } : {}),
+    },
+  };
+  const packages = {
+    '': {
+      dependencies: { ...packageJson.dependencies },
+    },
+  };
+  if (pilotVersion !== null) {
+    packages['node_modules/@powerformer-internal/pilot-sdk'] = {
+      version: pilotVersion,
+      ...(pilotIntegrity !== null ? { integrity: pilotIntegrity } : {}),
+      ...(pilotResolved !== undefined ? { resolved: pilotResolved } : {}),
+    };
+  }
+  if (shelfVersion !== null) {
+    packages['node_modules/@powerformer-internal/shelf-sdk'] = {
+      version: shelfVersion,
+      ...(shelfIntegrity !== null ? { integrity: shelfIntegrity } : {}),
+      ...(shelfResolved !== undefined ? { resolved: shelfResolved } : {}),
+    };
+  }
+  return {
+    packageJson,
+    packageLockJson: { lockfileVersion: 3, packages },
+  };
+}
+
+test('accepts valid stable internal SDK locks (omitted or exact resolved)', () => {
+  const { packageJson, packageLockJson } = makeLockFixture();
+  const result = validateInternalSdks({ packageJson, packageLockJson });
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.deepEqual(result.errors, []);
+});
+
+test('passes when guarded internal SDKs are not yet adopted (Wave 1 baseline)', () => {
+  const result = validateInternalSdks({
+    packageJson: { name: 'opengame', dependencies: { express: '5.0.0' } },
+    packageLockJson: { lockfileVersion: 3, packages: { '': { dependencies: { express: '5.0.0' } } } },
+  });
+  assert.equal(result.ok, true);
+});
+
+test('rejects prereleases, build metadata, leading zeros, ranges, and non-registry protocols on main', () => {
+  const badVersions = [
+    '0.1.0-test.5',
+    '0.1.0-rc.1',
+    '0.1.0+build.1',
+    '01.0.0',
+    '^0.1.0',
+    '~0.1.0',
+    '>=0.1.0',
+    'file:../shelf-sdk',
+    'git+https://github.com/nexu-io/shelf-sdk.git',
+    'workspace:*',
+  ];
+  for (const version of badVersions) {
+    const { packageJson, packageLockJson } = makeLockFixture({
+      shelfVersion: version,
+      shelfResolved: undefined,
+    });
+    const result = validateInternalSdks({ packageJson, packageLockJson });
+    assert.equal(result.ok, false, `Expected rejection for ${version}`);
+    assert.match(result.errors[0], /strict canonical SemVer/);
+  }
+});
+
+test('enforces only on main targets and passes through on non-main branches and PRs', async t => {
+  assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' }).enforce, true);
+  assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'pull_request', PR_BASE_REF: 'main' }).enforce, true);
+  assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'merge_group', GITHUB_REF: 'refs/heads/main' }).enforce, true);
+
+  for (const env of [
+    { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/cloud/main' },
+    { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/daily/2026-12-16' },
+    { GITHUB_EVENT_NAME: 'pull_request', PR_BASE_REF: 'cloud/main' },
+    { GITHUB_EVENT_NAME: 'pull_request', PR_BASE_REF: 'feat/test-branch' },
+    { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main' },
+  ]) {
+    assert.equal(resolveEnforcementScope(env).enforce, false);
+  }
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-passthrough-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { packageJson, packageLockJson } = makeLockFixture({
+    shelfVersion: '0.1.0-test.5',
+    shelfResolved: undefined,
+  });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(packageLockJson));
+
+  const nonMainExit = await runCli(['--cwd', dir], {
+    GITHUB_EVENT_NAME: 'pull_request',
+    PR_BASE_REF: 'cloud/main',
+  });
+  assert.equal(nonMainExit, 0);
+
+  const mainExit = await runCli(['--cwd', dir], {
+    GITHUB_EVENT_NAME: 'pull_request',
+    PR_BASE_REF: 'main',
+  });
+  assert.equal(mainExit, 1);
+});
+
+test('rejects 3-point version mismatches and non-dependencies placement', () => {
+  const mismatchRoot = makeLockFixture();
+  mismatchRoot.packageLockJson.packages[''].dependencies['@powerformer-internal/shelf-sdk'] = '0.1.1';
+  assert.equal(validateInternalSdks(mismatchRoot).ok, false);
+
+  const mismatchEntry = makeLockFixture();
+  mismatchEntry.packageLockJson.packages['node_modules/@powerformer-internal/shelf-sdk'].version = '0.1.1';
+  assert.equal(validateInternalSdks(mismatchEntry).ok, false);
+
+  const missingLockEntry = makeLockFixture();
+  delete missingLockEntry.packageLockJson.packages['node_modules/@powerformer-internal/shelf-sdk'];
+  assert.equal(validateInternalSdks(missingLockEntry).ok, false);
+
+  const devDep = makeLockFixture({ shelfVersion: null });
+  devDep.packageJson.devDependencies = { '@powerformer-internal/shelf-sdk': '0.1.0' };
+  const devResult = validateInternalSdks(devDep);
+  assert.equal(devResult.ok, false);
+  assert.match(devResult.errors[0], /devDependencies/);
+});
+
+test('rejects missing or invalid sha512 integrity', () => {
+  for (const integrity of [
+    null,
+    '',
+    'sha256-abcdef',
+    `sha512-${Buffer.alloc(32, 0xab).toString('base64')}`,
+    'sha512-not-valid-base64!',
+  ]) {
+    const fixture = makeLockFixture({ pilotIntegrity: integrity });
+    const result = validateInternalSdks(fixture);
+    assert.equal(result.ok, false, `Expected failure for integrity=${String(integrity)}`);
+    assert.match(result.errors[0], /sha512/);
+  }
+});
+
+test('rejects bad resolved URLs, internal SDK overrides, and nested duplicate copies', () => {
+  const badResolved = makeLockFixture({
+    shelfResolved: 'https://registry.npmjs.org/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.1.0.tgz',
+  });
+  assert.equal(validateInternalSdks(badResolved).ok, false);
+
+  const wrongVersionResolved = makeLockFixture({
+    shelfResolved: 'https://npm.powerformer.net/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.0.9.tgz',
+  });
+  assert.equal(validateInternalSdks(wrongVersionResolved).ok, false);
+
+  const withOverride = makeLockFixture();
+  withOverride.packageJson.overrides = { '@powerformer-internal/shelf-sdk': '0.1.0' };
+  const overrideResult = validateInternalSdks(withOverride);
+  assert.equal(overrideResult.ok, false);
+  assert.match(overrideResult.errors[0], /override/i);
+
+  const withNestedOverride = makeLockFixture();
+  withNestedOverride.packageJson.overrides = {
+    'some-pkg': { '@powerformer-internal/pilot-sdk': '0.8.2' },
+  };
+  assert.equal(validateInternalSdks(withNestedOverride).ok, false);
+
+  const withNestedCopy = makeLockFixture();
+  withNestedCopy.packageLockJson.packages['node_modules/foo/node_modules/@powerformer-internal/shelf-sdk'] = {
+    version: '0.1.0',
+    integrity: VALID_SHA512,
+  };
+  const nestedResult = validateInternalSdks(withNestedCopy);
+  assert.equal(nestedResult.ok, false);
+  assert.match(nestedResult.errors[0], /Nested duplicate/);
+});
+
+test('enforces monotonic SemVer non-regression and supports [allow-sdk-downgrade]', async t => {
+  assert.equal(semverCompare('0.1.0', '0.1.0-test.5'), 1);
+  assert.equal(semverCompare('0.1.0-test.10', '0.1.0-test.5'), 1);
+  assert.equal(semverCompare('0.8.1', '0.8.2'), -1);
+  assert.equal(semverCompare('0.8.2', '0.8.2+build.9'), 0);
+  assert.throws(() => parseSemver('01.0.0'));
+
+  const upgrade = validateInternalSdks({
+    ...makeLockFixture({ shelfVersion: '0.1.0' }),
+    basePackageJson: {
+      dependencies: {
+        '@powerformer-internal/pilot-sdk': '0.8.2',
+        '@powerformer-internal/shelf-sdk': '0.1.0-test.5',
+      },
+    },
+  });
+  assert.equal(upgrade.ok, true, upgrade.errors.join('\n'));
+
+  const downgrade = validateInternalSdks({
+    ...makeLockFixture({ pilotVersion: '0.8.1' }),
+    basePackageJson: {
+      dependencies: {
+        '@powerformer-internal/pilot-sdk': '0.8.2',
+        '@powerformer-internal/shelf-sdk': '0.1.0',
+      },
+    },
+  });
+  assert.equal(downgrade.ok, false);
+  assert.match(downgrade.errors[0], /downgrade blocked/);
+
+  const allowedFlag = validateInternalSdks({
+    ...makeLockFixture({ pilotVersion: '0.8.1' }),
+    basePackageJson: {
+      dependencies: {
+        '@powerformer-internal/pilot-sdk': '0.8.2',
+        '@powerformer-internal/shelf-sdk': '0.1.0',
+      },
+    },
+    allowDowngrade: true,
+  });
+  assert.equal(allowedFlag.ok, true);
+
+  // End-to-end CLI check with git commit / PR title escape hatch and base-package-json
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-downgrade-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { packageJson, packageLockJson } = makeLockFixture({ pilotVersion: '0.8.1' });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify(packageJson));
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(packageLockJson));
+  const basePath = path.join(dir, 'base-package.json');
+  await writeFile(
+    basePath,
+    JSON.stringify({
+      dependencies: {
+        '@powerformer-internal/pilot-sdk': '0.8.2',
+        '@powerformer-internal/shelf-sdk': '0.1.0',
+      },
+    }),
+  );
+
+  assert.equal(
+    await runCli(['--cwd', dir, '--base-package-json', basePath, '--enforce'], {}),
+    1,
+  );
+  assert.equal(
+    await runCli(['--cwd', dir, '--base-package-json', basePath, '--enforce'], {
+      PR_TITLE: 'chore: rollback pilot-sdk [allow-sdk-downgrade]',
+    }),
+    0,
+  );
+
+  // Verify git commit message escape hatch
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      },
+    });
+  git('init', '--initial-branch=main');
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', 'chore: rollback pilot-sdk [allow-sdk-downgrade]');
+  assert.equal(
+    await runCli(['--cwd', dir, '--base-package-json', basePath, '--enforce'], {}),
+    0,
+  );
+});
+
+test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', async () => {
+  const ci = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const standalone = ci.split('  standalone:\n')[1];
+  assert(standalone.includes('.github/scripts/check-internal-sdk.mjs'));
+  assert(standalone.includes('package.json'));
+  assert(standalone.includes('package-lock.json'));
+  assert(standalone.includes('git fetch --no-tags --depth=1 origin main'));
+  const sdkIdx = standalone.indexOf('node .github/scripts/check-internal-sdk.mjs');
+  const timingIdx = standalone.indexOf('node .github/scripts/ci-timing.mjs --workflow-budget');
+  assert(sdkIdx > 0 && timingIdx > sdkIdx, 'check-internal-sdk.mjs must run before ci-timing.mjs');
+  assert.equal(GUARDED_PACKAGES.length, 2);
+});
