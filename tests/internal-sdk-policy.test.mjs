@@ -98,7 +98,6 @@ test('rejects prereleases, build metadata, leading zeros, ranges, and non-regist
 test('enforces only on main targets and passes through on non-main branches and PRs', async t => {
   assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' }).enforce, true);
   assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'pull_request', PR_BASE_REF: 'main' }).enforce, true);
-  assert.equal(resolveEnforcementScope({ GITHUB_EVENT_NAME: 'merge_group', GITHUB_REF: 'refs/heads/main' }).enforce, true);
 
   for (const env of [
     { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/cloud/main' },
@@ -377,8 +376,8 @@ test('PR commit-message escape hatch works via PR_HEAD_REF under synthetic merge
   );
 });
 
-test('enforces fail-closed base non-regression on push and merge_group', async t => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-push-mg-'));
+test('enforces fail-closed base non-regression on push', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-guard-push-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const git = (...args) =>
     execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
@@ -426,26 +425,6 @@ test('enforces fail-closed base non-regression on push and merge_group', async t
     }),
     1,
   );
-
-  // merge_group: missing MERGE_GROUP_BASE_SHA fails closed
-  assert.equal(
-    await runCli(['--cwd', dir], {
-      GITHUB_EVENT_NAME: 'merge_group',
-      GITHUB_REF: 'refs/heads/main',
-      MERGE_GROUP_BASE_SHA: 'e'.repeat(40),
-    }),
-    1,
-  );
-
-  // merge_group: valid MERGE_GROUP_BASE_SHA detects downgrade and blocks
-  assert.equal(
-    await runCli(['--cwd', dir], {
-      GITHUB_EVENT_NAME: 'merge_group',
-      GITHUB_REF: 'refs/heads/main',
-      MERGE_GROUP_BASE_SHA: beforeSha,
-    }),
-    1,
-  );
 });
 
 test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', async () => {
@@ -461,7 +440,6 @@ test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', 
   );
   assert(standalone.includes('PR_HEAD_REF:'));
   assert(standalone.includes('PUSH_BEFORE_SHA:'));
-  assert(standalone.includes('MERGE_GROUP_BASE_SHA:'));
   const sdkIdx = standalone.indexOf('node .github/scripts/check-internal-sdk.mjs');
   const timingIdx = standalone.indexOf('node .github/scripts/ci-timing.mjs --workflow-budget');
   assert(sdkIdx > 0 && timingIdx > sdkIdx, 'check-internal-sdk.mjs must run before ci-timing.mjs');

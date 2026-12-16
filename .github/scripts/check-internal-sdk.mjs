@@ -24,22 +24,12 @@ export function resolveEnforcementScope(env = process.env, { enforce = false } =
   const eventName = env.GITHUB_EVENT_NAME ?? '';
   const ref = env.GITHUB_REF ?? '';
   const baseRef = env.PR_BASE_REF || env.GITHUB_BASE_REF || '';
-  const mergeGroupBaseRef = env.MERGE_GROUP_BASE_REF ?? '';
 
   if (eventName === 'push' && ref === 'refs/heads/main') {
     return { enforce: true, reason: 'push to refs/heads/main' };
   }
   if (eventName === 'pull_request' && baseRef === 'main') {
     return { enforce: true, reason: 'pull_request targeting main' };
-  }
-  if (
-    eventName === 'merge_group' &&
-    (ref === 'refs/heads/main' ||
-      mergeGroupBaseRef === 'refs/heads/main' ||
-      mergeGroupBaseRef === 'main' ||
-      baseRef === 'main')
-  ) {
-    return { enforce: true, reason: 'merge_group targeting refs/heads/main' };
   }
 
   return {
@@ -275,10 +265,6 @@ export function resolveBaseRef(env = process.env, explicitBaseRef = null) {
   if (eventName === 'push') {
     const before = env.PUSH_BEFORE_SHA ?? '';
     return NON_ZERO_SHA_RE.test(before) && !/^0+$/.test(before) ? before : 'HEAD~1';
-  }
-  if (eventName === 'merge_group') {
-    const baseSha = env.MERGE_GROUP_BASE_SHA ?? '';
-    return NON_ZERO_SHA_RE.test(baseSha) && !/^0+$/.test(baseSha) ? baseSha : 'origin/main';
   }
   return null;
 }
