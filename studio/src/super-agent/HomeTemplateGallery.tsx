@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -204,10 +204,13 @@ function PromptCard({ item, kind, onNavigate }: {
 
 function MotionCards({ active, items }: { active: boolean; items: GalleryTemplate[] }) {
   const { openLibrary } = useWorkspaceChrome();
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement | null>(null);
+  const setGrid = useCallback((grid: HTMLDivElement | null) => {
+    root.current = grid?.closest<HTMLElement>('.om-sa-messages') ?? grid;
+  }, []);
   const [priority, setPriority] = useState<string | null>(null);
   const playing = useTemplatePlayback(root, items.map(item => item.id).join('|'), active, true, priority, true);
-  return <div ref={root} className="om-home-template-grid">
+  return <div ref={setGrid} className="om-home-template-grid">
     {items.map(item => (
       <TemplateGalleryCard key={item.id} template={item} active={playing.has(item.id)} onPriority={setPriority}
         onSelect={(template, trigger) => openLibrary(trigger, template)} />
@@ -304,7 +307,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       const list = (templates ?? []).filter(item => matches(item.title, item.authorName, item.author, item.brand));
       return {
         count: list.length, pending: !templates && !motion.failed, retry: motion.failed ? motion.retry : undefined,
-        grid: <MotionCards active={active} items={list.slice(0, size)} />,
+        grid: <MotionCards active={enabled} items={list.slice(0, size)} />,
       };
     }
     const list = (designs ?? []).filter(item =>

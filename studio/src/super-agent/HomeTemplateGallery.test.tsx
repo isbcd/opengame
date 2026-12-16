@@ -10,7 +10,9 @@ import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
 
-const catalog = Array.from({ length: 12 }, (_, i) => ({ id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '' }));
+const catalog = Array.from({ length: 12 }, (_, i) => ({
+  id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '', previewUrl: '/film-' + i + '.mp4',
+}));
 const game = { id: 'race', title: 'Race', genre: 'racing', cover: '/race.webp' };
 const media = { id: 'leaf', title: 'Leaf', poster: '/leaf.webp', prompt: 'A leaf in sunlight' };
 const openLibrary = vi.fn();
@@ -104,6 +106,40 @@ test('More opens each group without a separate dropdown in the category row', as
     await click('[data-tab-id="recommended"]');
     expect(host.querySelector(`[data-tab-id="${id}"]`)).toBeNull();
   }
+});
+
+test('Motion previews stop when a focused card leaves the message scroller', async () => {
+  await click('[data-tab-id="game"]');
+  host.classList.add('om-sa-messages');
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  let visibility!: (visible: boolean) => void;
+  let playbackRoot: IntersectionObserverInit['root'];
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
+    observe(target: Element) {
+      if (target.getAttribute('data-template-id') !== 'motion-0') return;
+      playbackRoot = this.options.root;
+      visibility = visible => this.callback([{
+        target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
+      } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+
+  await click('[data-tab-id="motion"]');
+  expect(playbackRoot).toBe(host);
+  const card = group('motion').querySelector<HTMLElement>('[data-template-id="motion-0"]')!;
+  await act(async () => {
+    visibility(true);
+    card.querySelector('button')!.focus();
+  });
+  expect(card.querySelector('video')?.getAttribute('src')).toBe('/film-0.mp4');
+  await act(async () => visibility(false));
+  expect(card.querySelector('video')?.hasAttribute('src')).toBe(false);
 });
 
 test('recommendations group previews in category order and More removes the two-row cap', async () => {
