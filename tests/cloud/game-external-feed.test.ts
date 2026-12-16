@@ -411,6 +411,12 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       'cookie', 'authorization', 'accept-encoding', 'cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code',
     ]));
     const guestHtml = await guestRes.text();
+    assert.ok(!guestHtml.includes('data-motion-lane'));
+    const lane = createOidcTestApi(runtimeRoot, {
+      APP_DATA_DIR: runtimeRoot, APP_PUBLIC_ORIGIN: 'https://opengame-ogsd.example.test',
+    });
+    const laneHtml = await (await lane.app.request('/explore')).text();
+    assert.ok(laneHtml.includes('data-motion-lane="opengame-ogsd.example.test"'));
     const guestTag = guestRes.headers.get('etag');
     assert.equal(guestTag, `"sha256:${createHash('sha256').update(guestHtml).digest('hex')}"`);
     assert.ok(guestHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));

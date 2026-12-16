@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -781,7 +782,8 @@ it('forwards details.currentTitle from a 409 VERSION_CONFLICT response and respe
 
 it('hands off blank creations after saving without creating projects in the old workspace', async () => {
   const assign = vi.fn();
-  vi.stubGlobal('location', Object.assign(new URL('https://opengame-ogsd.powerformer.net/assets'), { assign }));
+  installMotionLane();
+  vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/assets'), { assign }));
   const wait = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
   await mount(wait, first);
   await act(async () => { expect(await workspace.create()).toBe(false); });

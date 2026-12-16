@@ -4707,7 +4707,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // -------------------------------------------------------------------------
 
   const runtimeProductId = config.APP_PRODUCT;
-  const externalMcpCapabilities = runtimeProductId === 'opengame'
+  const isGame = runtimeProductId === 'opengame';
+  const motionLane = isGame && appOriginUrl.hostname.split('.')[0] === `${runtimeProductId}-ogsd`
+    ? ` data-motion-lane="${appOriginUrl.hostname}"` : '';
+  const externalMcpCapabilities = isGame
     ? { protocol: 1, tools: hostedOpenGameTools.map(tool => tool.name) }
     : mcpCapabilities;
 
@@ -6558,13 +6561,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname),
-        renderedHtml,
-      );
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname), renderedHtml);
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
       const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled

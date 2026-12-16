@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -128,7 +129,8 @@ it('leaves the lane pending marker untouched on other hosts', () => {
 });
 
 it('does not clear a newer logout from another tab or auto-login with inaccessible storage', () => {
-  vi.stubGlobal('location', new URL('https://opengame-ogsd.powerformer.net/'));
+  installMotionLane();
+  vi.stubGlobal('location', new URL('https://game-ogsd.example.test/'));
   try {
     const first = beginLaneLogout();
     const next = JSON.stringify({ from: 'motion', revision: crypto.randomUUID(), startedAt: Date.now() });
