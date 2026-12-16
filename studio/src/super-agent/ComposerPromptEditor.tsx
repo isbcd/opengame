@@ -1,7 +1,7 @@
 import { serializeLexicalEditorState, type ComposerSnapshot } from './composerSnapshot';
 import { resourceAttachmentKey } from '../../../shared/resourceAttachmentKey';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
-import { ComposerHandoff } from './ComposerHandoff';
+import { ComposerHandoff, HANDOFF_UPLOAD_TAG } from './ComposerHandoff';
 import { LexicalComposerContext, useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
@@ -129,9 +129,11 @@ function EditorPlugins({
 
   useEffect(() => {
     let lastTriggerJson = '';
-    const notify = (editorState: EditorState) => {
+    const notify = (editorState: EditorState, insertedUpload = false) => {
       const snap = serializeLexicalEditorState(editorState);
       onEmptyChangeRef.current(snap.text.length === 0 && snap.mentions.length === 0);
+      // Only the upload itself may extend a queued prompt. User edits still cancel it.
+      if (insertedUpload && handoff?.submit != null && !handoff.consumed) handoff.submit = snap.text;
       onChangeRef.current(snap);
       editorState.read(() => {
         if (editor.isComposing()) return;
@@ -144,7 +146,7 @@ function EditorPlugins({
       });
     };
     if (handoff?.editor && !handoff.consumed) notify(editor.getEditorState());
-    return editor.registerUpdateListener(({ editorState }) => notify(editorState));
+    return editor.registerUpdateListener(({ editorState, tags }) => notify(editorState, tags.has(HANDOFF_UPLOAD_TAG)));
   }, [editor, handoff]);
 
   useEffect(() => {

@@ -1,6 +1,8 @@
 import type { LexicalComposerContextWithEditor } from '@lexical/react/LexicalComposerContext';
 import { createEmptyHistoryState } from '@lexical/react/LexicalHistoryPlugin';
-import { createContext, useEffect, useEffectEvent } from 'react';
+import { createContext, useEffect, useEffectEvent, useState } from 'react';
+
+export const HANDOFF_UPLOAD_TAG = 'game-handoff-upload';
 
 /** One mount's editor, retained while the full conversation surface loads. */
 export function createComposerHandoff() {
@@ -25,10 +27,11 @@ export function useComposerHandoff(
     uploadReady: boolean;
     submitReady: boolean;
     openAttachments: () => void;
-    upload: (files: File[]) => Promise<void>;
+    upload: (files: File[]) => Promise<boolean | undefined>;
     submit: () => Promise<void>;
   },
 ) {
+  const [awaitingFiles, setAwaitingFiles] = useState(() => Boolean(handoff?.files.length));
   const attach = useEffectEvent(openAttachments);
   const sendFiles = useEffectEvent(upload);
   const send = useEffectEvent(submit);
@@ -42,12 +45,20 @@ export function useComposerHandoff(
       handoff.attach = false;
       attach();
     }
-    if (handoff.files.length && uploadReady) void sendFiles(handoff.files.splice(0));
+    if (awaitingFiles) {
+      if (!uploadReady || !handoff.files.length) return;
+      // Recheck the live draft and submit eligibility on a render after upload completion.
+      void sendFiles(handoff.files.splice(0)).then(complete => {
+        if (!complete) handoff.submit = null;
+        setAwaitingFiles(false);
+      });
+      return;
+    }
     if (handoff.submit !== null && handoff.submit === text && game && submitReady) {
       handoff.consumed = true;
       void send();
-    } else if (handoff.submit === null && !handoff.files.length) {
+    } else if (handoff.submit === null) {
       handoff.consumed = true;
     }
-  }, [active, game, handoff, submitReady, text, uploadReady]);
+  }, [active, awaitingFiles, game, handoff, submitReady, text, uploadReady]);
 }

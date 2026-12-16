@@ -27,6 +27,7 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { type SuperAgentPromptSegment, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { $createMentionNode, $isMentionNode, MentionEditorContext, MentionView } from './ComposerMention';
+import { HANDOFF_UPLOAD_TAG } from './ComposerHandoff';
 import { ComposerPromptEditor, COMPOSER_FRAGMENT_MIME, type ComposerPromptEditorProps } from './ComposerPromptEditor';
 import { MentionDecoratorView } from './MentionNode';
 export type { ComposerSnapshot } from './composerSnapshot';
@@ -46,7 +47,7 @@ export type ConversationPromptEditorHandle = {
   ) => void;
   insertMention: (
     item: SuperAgentResourceAttachment,
-    options?: { replaceTrigger?: boolean },
+    options?: { replaceTrigger?: boolean; handoffUpload?: boolean },
   ) => void;
   removeMentionByKey: (attachmentKey: string) => void;
 };
@@ -419,7 +420,7 @@ export const ConversationPromptEditor = forwardRef<
           const trailingSpace = $createTextNode(' ');
           selection.insertNodes([mentionNode, trailingSpace]);
           trailingSpace.selectEnd();
-        });
+        }, opts?.handoffUpload ? { discrete: true, tag: HANDOFF_UPLOAD_TAG } : undefined);
       },
       removeMentionByKey(attachmentKey) {
         const editor = editorRef.current;

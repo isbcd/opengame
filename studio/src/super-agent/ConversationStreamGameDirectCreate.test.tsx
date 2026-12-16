@@ -15,6 +15,12 @@ import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ConversationStream } from './ConversationStream';
 
+const uploadFile = vi.hoisted(() => vi.fn());
+vi.mock('./superAgentClient', async importOriginal => ({
+  ...(await importOriginal<typeof import('./superAgentClient')>()),
+  uploadSuperAgentFile: uploadFile,
+}));
+
 vi.mock('../motion/tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 
 let container: HTMLDivElement | null = null;
@@ -25,6 +31,7 @@ const flush = async () => {
 };
 
 beforeEach(() => {
+  uploadFile.mockReset();
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -156,6 +163,40 @@ it('sends a signed-in cold draft once through the normal Game submit path', asyn
   await act(async () => { harness.releaseSend(); });
   await flush();
   expect(harness.sends).toHaveLength(1);
+});
+
+it.each(['success', 'failed', 'edited'])('waits for retained paste uploads when retrying Send after a cold load failure (%s)', async outcome => {
+  const prompt = 'Build a puzzle game';
+  const handoff = await coldDraft(prompt);
+  // A failed workspace import retains the pasted files. Retrying Send adds the prompt.
+  const file = new File(['sprite'], 'sprite.png', { type: 'image/png' });
+  handoff.files.push(file);
+  handoff.submit = prompt;
+  const attachment = { kind: 'file', id: 'sprite', title: file.name, filePath: file.name, mimeType: file.type, sizeBytes: file.size };
+  let finish!: () => void;
+  uploadFile.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => outcome === 'failed' ? reject(new Error('Upload failed')) : resolve(attachment);
+  }));
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(uploadFile).toHaveBeenCalledTimes(1);
+  expect(harness.sends).toHaveLength(0);
+  if (outcome === 'edited') {
+    await act(async () => {
+      handoff.editor![0].update(() => { $getRoot().clear().append($createParagraphNode().append($createTextNode('New draft'))); });
+    });
+  }
+  await act(async () => { finish(); });
+  await flush();
+  if (outcome === 'success') {
+    expect(harness.sends).toHaveLength(1);
+    expect(harness.sends[0]?.text).toContain(prompt);
+    expect(harness.sends[0]?.meta?.overrideAttachments).toEqual([attachment]);
+    await act(async () => { harness.releaseSend(); });
+    expect(harness.sends).toHaveLength(1);
+  } else {
+    expect(harness.sends).toHaveLength(0);
+  }
 });
 
 async function openShowcaseTab(id: 'leaderboards' | 'assets' | 'news') {

@@ -2774,7 +2774,7 @@ export function ConversationStream({
       setMentionCategory('all');
       setMentionMenuOpen(true);
     },
-    upload: files => runUploads({ files }),
+    upload: files => runUploads({ files }, true),
     submit: () => signInToSend ? startSignInToSend() : handleSubmit(),
   });
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
@@ -2793,7 +2793,7 @@ export function ConversationStream({
     void handleSubmitRef.current();
   }, [autoSendPromptTick, canSubmit]);
 
-  const runUploads = async (request: UploadRequest) => {
+  const runUploads = async (request: UploadRequest, handoffUpload = false) => {
     if (activeUploadIdRef.current !== null) return;
     const all = selectUploads(request);
     const retry = 'retry' in request;
@@ -2811,7 +2811,7 @@ export function ConversationStream({
     try {
       const { added, uploaded, failed, uploadedMedia } = await uploadBatch(all.slice(0, room), {
         id, chatId: activeUploadChatIdRef.current, signal: controller.signal, t,
-        insert: attachment => composerRef.current?.insertMention(attachment, { replaceTrigger: false }),
+        insert: attachment => composerRef.current?.insertMention(attachment, { replaceTrigger: false, handoffUpload }),
       });
       if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
       if (uploadSessionRef.current !== sessionAtStart) return;
@@ -2836,6 +2836,7 @@ export function ConversationStream({
         if (!retry) setMentionMenuOpen(false);
         requestAnimationFrame(() => composerRef.current?.focus());
       }
+      return !failed.length && uploaded.length === all.length;
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       if (activeUploadIdRef.current === id) {
