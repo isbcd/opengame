@@ -2401,6 +2401,11 @@
   border: 0;
 }
 
+.om-sa-model-avatar .om-provider-avatar[data-mark="true"] img:not([data-padded]) {
+  width: var(--motion-space-16);
+  height: var(--motion-space-16);
+}
+
 .om-sa-model-trigger-name {
   min-width: 0;
   overflow: hidden;
@@ -2408,6 +2413,24 @@
   white-space: nowrap;
   font-weight: var(--motion-weight-medium);
   color: var(--motion-text);
+}
+
+.om-sa-model-trigger[data-compact] {
+  gap: var(--motion-space-8);
+  padding-inline: var(--motion-space-12);
+  background: var(--motion-bg);
+}
+
+.om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
+  max-width: 200px;
+}
+
+.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--motion-hover);
+}
+
+.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) .om-sa-status-dot[data-ready] {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--motion-success) 20%, transparent);
 }
 
 .om-sa-model-trigger-sub {
@@ -12977,8 +13000,7 @@
 }
 
 .om-sa-composer-send[data-compact-agent] {
-  /* Keep line breaking independent of the animated model name. */
-  flex: 1 0 228px;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   justify-content: flex-end;
@@ -12992,49 +13014,6 @@
 .om-sa-home .om-sa-composer-tools,
 .om-sa-stream[data-mode='game'] .om-sa-composer-tools {
   flex-grow: 0;
-}
-
-.om-sa-home .om-sa-composer-send[data-compact-agent],
-.om-sa-stream[data-mode='game'] .om-sa-composer-send[data-compact-agent] {
-  /* Reserve two control widths for the collapsed picker and one each for approval and send. */
-  flex-basis: calc(4 * var(--motion-control) + 2 * var(--motion-space-6));
-}
-
-.om-sa-model-trigger[data-compact] {
-  gap: 0;
-  padding-inline: var(--motion-space-12);
-  background: var(--motion-bg);
-}
-
-.om-sa-model-trigger[data-compact] .om-sa-status-dot {
-  margin-inline-end: var(--motion-space-8);
-}
-
-.om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
-  max-width: 0;
-  opacity: 0;
-}
-
-.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) {
-  background: var(--motion-hover);
-}
-
-.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) .om-sa-model-trigger-name {
-  margin-inline-start: var(--motion-space-8);
-  max-width: 200px;
-  opacity: 1;
-}
-
-.om-sa-model-trigger[data-compact]:is(:hover, :focus-visible, [aria-expanded='true']) .om-sa-status-dot[data-ready] {
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--motion-success) 20%, transparent);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .om-sa-model-trigger[data-compact] .om-sa-model-trigger-name {
-    transition: max-width var(--motion-duration-normal) var(--motion-ease-out),
-      margin-inline-start var(--motion-duration-fast) var(--motion-ease-out),
-      opacity var(--motion-duration-fast) var(--motion-ease-out);
-  }
 }
 
 @container sa-stream (max-width: 800px) {

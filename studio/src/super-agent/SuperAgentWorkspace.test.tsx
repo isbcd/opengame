@@ -2916,7 +2916,14 @@ async function openDouyinPublishPanel(lookup: 'linked' | 'empty' | 'failed', loo
   return { render, panel, chatPath, linkedChat, onChatIdChange, lookupChat, loadLinkedChat, postToChat };
 }
 
-async function renderCloudModelPicker(storedModel: string | undefined, options: { failRead?: boolean; chat?: SuperAgentChat; onTurn?: (body: unknown) => void; gameMode?: boolean; runtimesAfterChat?: boolean } = {}) {
+async function renderCloudModelPicker(storedModel: string | undefined, options: {
+  failRead?: boolean;
+  chat?: SuperAgentChat;
+  onTurn?: (body: unknown) => void;
+  gameMode?: boolean;
+  runtimesAfterChat?: boolean;
+  extraModel?: { id: string; label: string };
+} = {}) {
   const shell = document.createElement('meta');
   shell.name = 'openmotion-runtime';
   shell.content = 'cloud-diskless';
@@ -2927,6 +2934,7 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     { id: 'provider/a', label: 'Model A', default: true },
     { id: 'provider/b', label: 'Model B' },
     { id: 'provider/c', label: 'Model C' },
+    ...(options.extraModel ? [options.extraModel] : []),
   ];
   const agent = { id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in', models };
   const saved = vi.fn();
@@ -3027,6 +3035,19 @@ it.each([
   await vi.waitFor(() => expect(preferenceReads()).toBe(1));
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
   await vi.waitFor(() => expect(triggerName()).toBe('Model B'));
+  expect(saved).not.toHaveBeenCalled();
+});
+
+it('sends the Studio default shown in the composer even when Pilot advertises another default', async () => {
+  const chat: SuperAgentChat = { ...sampleChat, runtimeId: 'service:pilot', engine: 'pilot', model: 'provider/a',
+    state: 'idle', messages: [], approvals: [], artifacts: [], activeArtifactId: undefined };
+  const turns = vi.fn();
+  const extraModel = { id: 'deepseek/deepseek-v4.1-flash-1214', label: 'deepseek-v4.1-flash-1214' };
+  const { triggerName, saved } = await renderCloudModelPicker(undefined, { chat, extraModel, onTurn: turns, gameMode: false });
+  await vi.waitFor(() => expect(triggerName()).toBe(extraModel.label));
+  await typeInComposer(getComposerEditor(), 'Make a game.');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  await vi.waitFor(() => expect(turns).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: extraModel.id })));
   expect(saved).not.toHaveBeenCalled();
 });
 
@@ -11504,6 +11525,7 @@ it('switches Agent, model, thinking level across Antigravity/Claude/Codex and bo
       checkedAt: '2026-11-24T00:00:00.000Z',
       models: [
         { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', source: 'cli', reasoning: ['low', 'medium', 'high', 'xhigh'] },
+        { id: 'gpt-5.3', label: 'GPT-5.3', source: 'cli' },
       ],
     },
     {
@@ -11630,7 +11652,8 @@ it('switches Agent, model, thinking level across Antigravity/Claude/Codex and bo
   expect(codexTab.querySelector('[data-mark="true"] img')?.getAttribute('src')).toContain('codex-mark');
   await act(async () => codexTab.click());
   await flush();
-  expect(document.querySelector('.om-sa-model-row-main [data-provider="codex"][data-mark="true"]')).not.toBeNull();
+  const codexModel = [...document.querySelectorAll('.om-sa-model-row-main')].find(row => row.textContent?.includes('GPT-5.3 Codex'));
+  expect(codexModel?.querySelector('[data-provider="codex"][data-mark="true"] img')?.getAttribute('src')).toContain('codex-mark');
   expect(document.querySelector('.om-sa-model-row-main [data-provider="openai"][data-monochrome="true"]')).not.toBeNull();
 
   // Open Favorites tab while empty -> one-click CTA bookmarks the active model (Gemini 4 Neon)

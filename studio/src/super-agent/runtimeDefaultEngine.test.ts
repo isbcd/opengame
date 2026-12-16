@@ -52,6 +52,16 @@ describe('preferredCloudModel', () => {
     expect(preferredCloudModel(runtime, 'pilot', 'vela/b')).toBe('vela/b');
   });
 
+  it('selects the exact Studio release when listed and preserves any valid user choice', () => {
+    const target = 'deepseek-v4.1-flash-1214';
+    for (const id of [target, `deepseek/${target}`]) {
+      const catalog = pilot([{ id: 'vela/flash', default: true }, { id: `${id}-eco` }, { id }]);
+      expect(preferredCloudModel(catalog, 'pilot', null)).toBe(id);
+      expect(preferredCloudModel(catalog, 'pilot', 'retired')).toBe(id);
+      expect(preferredCloudModel(catalog, 'pilot', 'vela/flash')).toBe('vela/flash');
+    }
+  });
+
   it('uses the Pilot default for a new user or a model that is no longer listed', () => {
     expect(preferredCloudModel(runtime, 'pilot', null)).toBe('vela/flash');
     expect(preferredCloudModel(runtime, 'pilot', undefined)).toBe('vela/flash');

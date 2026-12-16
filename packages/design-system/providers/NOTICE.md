@@ -38,4 +38,8 @@ Model mark added 2026-12-07: the Sand AI mark (`models/sandai.svg`, used for MAG
 Model mark added 2026-12-10: the HappyWan mark (`models/happywan.svg`, used for Happywan / Happywan Lite) is the unmodified site icon published at https://www.happywan.com/icon.svg; it identifies the model brand and implies no endorsement.
 
 `claude-color.svg` is the Claude mark from the MIT-licensed Lobe Icons static
-SVG package 1.102.0. It identifies Claude Desktop separately from Claude Code.
+SVG package 1.102.0. It identifies Claude models and Claude Desktop separately from Claude Code.
+
+The ChatGLM, Hunyuan and Muse model marks in `models/` are unmodified SVGs from
+[Lobe Icons](https://github.com/lobehub/lobe-icons) static SVG package 1.107.0
+under the included [MIT license](lobe-icons-LICENSE.txt).

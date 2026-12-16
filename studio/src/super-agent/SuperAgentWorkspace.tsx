@@ -6,7 +6,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
-import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
+import { defaultEngineForRuntime, effectiveEngineForRuntime, isStudioDefaultModel, preferredCloudModel } from './runtimeDefaultEngine';
 import type { AgentChoice, LocalAgent } from '../../../shared/local-agents';
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
 import { assetRequest } from '../motion/assetClient';
@@ -1305,7 +1305,7 @@ export function SuperAgentWorkspace({
 
     const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
     if (current?.id === PILOT_RUNTIME_ID && !activeChat?.threadId && !userPickedEngineRef.current) {
-      // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
+      // Refresh the draft when the available models or the saved preference change.
       const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
       if (draftModel && selection.model !== draftModel) {
         setSelection(previous => ({ ...previous, model: draftModel }));
@@ -1331,7 +1331,6 @@ export function SuperAgentWorkspace({
     // Wait for the user's last pick so the picker does not show Pilot's default first (OPEND-6233).
     if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return;
     const firstEngine = engineFor(preferred) ?? selection.engine;
-    // The cloud preselects a concrete model: the user's last pick, else the one Pilot marks as default (OPEND-5964).
     const cloudDefault = preferred.id === PILOT_RUNTIME_ID
       ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
       : undefined;
@@ -2101,9 +2100,10 @@ export function SuperAgentWorkspace({
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
 
-  // Pilot resolves automatic selections when the request arrives and keeps established sessions pinned.
-  // The user's remembered pick is not automatic, so it is sent as chosen (OPEND-6233).
-  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
+  // Send the Studio default by its catalog route. Let Pilot resolve fallback defaults and pinned sessions.
+  const useStudioDefault = !activeChat?.threadId && isStudioDefaultModel(selection.model);
+  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current
+    && selection.model !== lastCloudModel && !useStudioDefault
     ? 'default'
     : selection.model;
   const resumeRequestIds = useRef(new Map<string, string>());
