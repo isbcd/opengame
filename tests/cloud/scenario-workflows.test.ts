@@ -160,7 +160,7 @@ test('ScenarioRuns diskless cloud mode: CRUD, generation sync, ZIP bundle export
   const jobId = randomUUID();
 
   const host = {
-    origin: () => 'https://apps.open-design.powerformer.net',
+    origin: () => 'https://apps.open-design.example',
     assets: async (input: Record<string, unknown>) => {
       if (input.action === 'generate') {
         return { job: { id: jobId, state: 'queued', phase: 'queued' } };
