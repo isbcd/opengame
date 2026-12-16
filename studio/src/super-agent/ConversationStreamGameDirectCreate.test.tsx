@@ -2,6 +2,9 @@
 // Leaderboard actions: Remix stages the reference template with an editable prompt and focuses the
 // composer without auto-sending, while Create-original auto-sends once and clears stale attachments.
 import { act } from 'react';
+import { $createParagraphNode, $createTextNode, $getRoot } from 'lexical';
+import { ComposerHandoff, createComposerHandoff } from './ComposerHandoff';
+import { ComposerPromptEditor } from './ComposerPromptEditor';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -58,6 +61,7 @@ function renderStream(
   attachments: SuperAgentResourceAttachment[] = [],
   sidebarOpen = false,
   mode: 'game' | 'motion' | null = 'game',
+  handoff: ReturnType<typeof createComposerHandoff> | null = null,
 ): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
@@ -68,7 +72,7 @@ function renderStream(
     releaseSend: () => resolveSend?.(true),
   };
   act(() => {
-    root!.render(
+    const stream = (
       <I18nProvider initialLocale="en">
         <ConversationStream
           active
@@ -107,11 +111,37 @@ function renderStream(
           onOpenMcp={vi.fn()}
           onError={vi.fn()}
         />
-      </I18nProvider>,
+      </I18nProvider>
     );
+    root!.render(handoff ? <ComposerHandoff.Provider value={handoff}>{stream}</ComposerHandoff.Provider> : stream);
   });
   return harness;
 }
+
+it('sends a signed-in cold draft once through the normal Game submit path', async () => {
+  const handoff = createComposerHandoff();
+  act(() => {
+    root!.render(
+      <ComposerHandoff.Provider value={handoff}>
+        <ComposerPromptEditor ariaLabel="Message" placeholder="Game"
+          onChange={vi.fn()} onTriggerChange={vi.fn()} />
+      </ComposerHandoff.Provider>,
+    );
+  });
+  const prompt = 'Build a puzzle game';
+  await act(async () => {
+    handoff.editor![0].update(() => {
+      $getRoot().clear().append($createParagraphNode().append($createTextNode(prompt)));
+    });
+  });
+  handoff.submit = prompt;
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(harness.sends.map(send => send.text)).toEqual([prompt]);
+  await act(async () => { harness.releaseSend(); });
+  await flush();
+  expect(harness.sends).toHaveLength(1);
+});
 
 async function openShowcaseTab(id: 'leaderboards' | 'assets' | 'news') {
   const tab = container!.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${id}"]`);

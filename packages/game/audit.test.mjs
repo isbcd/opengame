@@ -69,3 +69,24 @@ test("the local audit records the original workspace and resolved imports", () =
     if (!name.startsWith("virtual/")) assert.deepEqual(bytes, readFileSync(join("../..", name)), name);
   }
 });
+
+test("home runs the Lexical input without the workspace command plugins or toast catalogue", () => {
+  const { graph } = JSON.parse(readFileSync("out/npm/sources.json", "utf8"));
+  const seen = new Set();
+  function visit(id) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const dependency of graph[id].imports) visit(dependency);
+  }
+  visit("packages/game/src/App.tsx");
+  visit("packages/game/src/GameHome.tsx");
+  assert.ok(seen.has("studio/src/super-agent/ComposerPromptEditor.tsx"));
+  const deferred = [
+    "studio/src/super-agent/ConversationPromptEditor.tsx",
+    "studio/src/super-agent/SuperAgentWorkspace.tsx",
+    "studio/src/hooks/useToast.ts",
+  ];
+  for (const path of deferred) assert.ok(!seen.has(path), path);
+  visit("packages/game/src/GameWorkspace.tsx");
+  for (const path of deferred) assert.ok(seen.has(path), path);
+});

@@ -1,3 +1,5 @@
+import { mergeSeededOptionTags } from './mergeSeededOptionTags';
+import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
 import { createPortal } from 'react-dom';
 import { useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
@@ -6,7 +8,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -62,11 +64,11 @@ import {
   type MentionMenuCategory,
 } from './ComposerMentionMenu';
 import {
-  ComposerPromptEditor,
+  ConversationPromptEditor,
   type ComposerMentionTrigger,
-  type ComposerPromptEditorHandle,
+  type ConversationPromptEditorHandle,
   type ComposerSnapshot,
-} from './ComposerPromptEditor';
+} from './ConversationPromptEditor';
 import {
   getStudioPromptStarters,
   getStudioRandomInspirations,
@@ -223,33 +225,6 @@ export function selectPrimaryDeliverableArtifact(
     }
   }
   return undefined;
-}
-
-function mergeSeededOptionTags(
-  saved: SuperAgentContextTag[] | undefined,
-  current: SuperAgentContextTag[],
-  edited: ReadonlySet<string>,
-  editingQueue: boolean,
-): SuperAgentContextTag[] | undefined {
-  if (!saved?.length) return current.length ? current : undefined;
-  if (!edited.size && (editingQueue || !current.length)) return saved;
-  // A module/engine change can hide fields from the original turn. Its still-visible choices survive.
-  const keyOf = (tag: SuperAgentContextTag) => tag.optionKey ?? (tag.kind === 'mode' ? 'mode' : undefined);
-  const groupChanged = ['mode', 'designFormat', 'designScenario', 'motionEngine', 'mediaSubMode', 'audioType', 'imageModelId', 'videoModelId', 'audioModelId']
-    .some(key => edited.has(key));
-  const visible = new Set(current.map(keyOf));
-  const retained = saved.filter(tag => {
-    if (tag.kind === 'skill') return true;
-    const key = keyOf(tag);
-    if (key && edited.has(key)) return false;
-    return !groupChanged || (tag.kind !== 'mode' && visible.has(key));
-  });
-  const additions = current.filter(tag => {
-    const key = keyOf(tag);
-    if (editingQueue && !groupChanged && !(key && edited.has(key))) return false;
-    return !retained.some(savedTag => key && keyOf(savedTag) ? keyOf(savedTag) === key : savedTag.kind === tag.kind && savedTag.label === tag.label);
-  });
-  return [...retained, ...additions];
 }
 
 export function resolveCreationModeEntry(
@@ -1003,7 +978,7 @@ export function ConversationStream({
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const mentionMenuRef = useRef<ComposerMentionMenuHandle>(null);
-  const composerRef = useRef<ComposerPromptEditorHandle>(null);
+  const composerRef = useRef<ConversationPromptEditorHandle>(null);
   const dockRef = useRef<DockableComposerHandle>(null);
   // A single portal keeps the Lexical editor, mentions and undo history alive as its placement changes.
   const [composerHost] = useState(() => {
@@ -1630,7 +1605,9 @@ export function ConversationStream({
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
-    if (gameDraftReady && (hasDraft || modeOptionsRef.current.gameTemplate || attachments.length)) return;
+    // On a cold handoff the first render precedes the editor's initial snapshot.
+    if (gameDraftReady && (hasDraft || composerRef.current?.getSnapshot().text.trim() ||
+        modeOptionsRef.current.gameTemplate || attachments.length)) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1681,11 +1658,13 @@ export function ConversationStream({
     return next;
   }, [activeModeId, onAttachmentsChange]);
 
+  const handoff = useContext(ComposerHandoff);
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
       if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
         exampleDraftRef.current = null;
       }
+      if (handoff && !handoff.consumed && handoff.submit !== snap.text) handoff.submit = null;
       setText(snap.text);
       setSegments(snap.segments);
       setInlineMentions(snap.mentions);
@@ -1705,7 +1684,7 @@ export function ConversationStream({
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [updatePickedResources],
+    [handoff, updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -2785,6 +2764,18 @@ export function ConversationStream({
     }
   };
 
+  useComposerHandoff(handoff, {
+    active: active && !chat, text, game: activeMode?.id === 'game',
+    uploadReady: !loading && !hasPendingApproval, submitReady: signInToSend || canSubmit,
+    openAttachments() {
+      setMentionMenuSource('attachments');
+      setMentionQuery('');
+      setMentionCategory('all');
+      setMentionMenuOpen(true);
+    },
+    upload: files => runUploads({ files }),
+    submit: () => signInToSend ? startSignInToSend() : handleSubmit(),
+  });
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   handleSubmitRef.current = () => handleSubmit();
   useEffect(() => {
@@ -4038,7 +4029,7 @@ export function ConversationStream({
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
           )}
-          <ComposerPromptEditor
+          <ConversationPromptEditor
             ref={composerRef}
             ariaLabel={t('Message Super Agent')}
             placeholder={(() => {

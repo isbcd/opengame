@@ -7,11 +7,11 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import {
   COMPOSER_FRAGMENT_MIME,
-  ComposerPromptEditor,
+  ConversationPromptEditor,
   type ComposerMentionTrigger,
-  type ComposerPromptEditorHandle,
+  type ConversationPromptEditorHandle,
   type ComposerSnapshot,
-} from './ComposerPromptEditor';
+} from './ConversationPromptEditor';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,7 +27,7 @@ afterEach(async () => {
   container = null;
 });
 
-async function setDomEditableText(editable: HTMLElement, ref: React.RefObject<ComposerPromptEditorHandle | null>, text: string) {
+async function setDomEditableText(editable: HTMLElement, ref: React.RefObject<ConversationPromptEditorHandle | null>, text: string) {
   ref.current?.clear();
   ref.current?.focus();
   await Promise.resolve();
@@ -40,19 +40,19 @@ async function setDomEditableText(editable: HTMLElement, ref: React.RefObject<Co
   );
 }
 
-function renderEditor(props: Partial<React.ComponentProps<typeof ComposerPromptEditor>> & { ref?: React.Ref<ComposerPromptEditorHandle> } = {}) {
+function renderEditor(props: Partial<React.ComponentProps<typeof ConversationPromptEditor>> & { ref?: React.Ref<ConversationPromptEditorHandle> } = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   const snapshots: ComposerSnapshot[] = [];
   const triggers: ComposerMentionTrigger[] = [];
-  const defaultRef = createRef<ComposerPromptEditorHandle>();
+  const defaultRef = createRef<ConversationPromptEditorHandle>();
 
   const ref = props.ref ?? defaultRef;
   act(() => {
     root!.render(
       <I18nProvider>
-        <ComposerPromptEditor
+        <ConversationPromptEditor
           ref={ref}
           ariaLabel="Message Super Agent"
           placeholder="Ask Super Agent…"
@@ -289,7 +289,7 @@ describe('ComposerPromptEditor', () => {
     await act(async () => {
       root!.render(
         <I18nProvider>
-          <ComposerPromptEditor
+          <ConversationPromptEditor
             ref={ref}
             ariaLabel="Message Super Agent"
             placeholder="Ask Super Agent…"

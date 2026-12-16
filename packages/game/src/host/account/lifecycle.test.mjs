@@ -4,7 +4,7 @@ import { createGameApi } from '../api/index.ts';
 import { apiUrl } from '../api/paths.ts';
 import { readStorage, writeStorage } from '../storage/boundary.ts';
 import { openEntitlementModal } from '../billing/upgrade.ts';
-import { draftKey, restoreDraft } from './draft.ts';
+import { draftKey, hasWorkspaceIntent, restoreDraft } from './draft.ts';
 import { currentReturnToPath, reportAuthFailure } from './index.ts';
 import { requestInteractionSignIn, resumeGameInteraction } from './prompt.ts';
 import { SIGN_IN_TIMEOUT_MS } from './signIn.ts';
@@ -44,6 +44,20 @@ test('only a live session intent restores a composer draft on redirect or guest 
     assert.equal(readStorage('session', draftKey), null);
     abort();
   }
+});
+
+test('a late community intent wakes the home composer only for its current session', async t => {
+  const { host, state } = await mount(t, { state: 'unavailable' });
+  state.intent = { action: 'game_favorite', idempotencyKey: 'game:redirect', returnTo: currentReturnToPath() };
+  await restoreDraft();
+  assert.equal(hasWorkspaceIntent(), false);
+  state.change(signedIn());
+  await settle();
+  assert.equal(hasWorkspaceIntent(), true);
+  assert.equal(host.storage.notify.mock.callCount(), 1);
+  assert.equal(state.intent.action, 'game_favorite');
+  state.change(signedIn('other'));
+  assert.equal(hasWorkspaceIntent(), false);
 });
 
 test('deferred restoration stays with the live mount and rechecks expiry on recovery', async t => {

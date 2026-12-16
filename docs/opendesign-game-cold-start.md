@@ -1,6 +1,24 @@
 # Game cold start and mount diagnostics
 
-## A–F integration with the split composer and alpha.4
+## Mounted Game with on-demand editor plugins
+
+The comparison uses the complete `pilot/mfe` integration at `4b56b0db8` and the same signed-out Chromium probe on both builds. The earlier A–F measurements below describe a different combination of changes.
+
+| Gzip bytes | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Static entry and its dependencies | 40,273 | 42,283 | +2,010 |
+| Cold home, three independent launches | 965,252 each | 148,271 each | −816,981 |
+| All of dist excluding maps | 1,441,691 | 1,446,457 | +4,766 |
+
+The first visible editor fits the temporary 196,608-byte registration by 48,337 bytes. It exceeds 102,400 bytes by 45,871. The full package fits the 2,000,000-byte ceiling.
+
+The bare home route mounts Lexical with text entry, history, multiline input and paste. Focus and ordinary typing stay on that path. A mention, slash command, attachment, send, More options or Explore loads the workspace, including its command plugin, rich mention UI and copy/cut handlers. Both surfaces use the same editor instance and undo history. The transition waits for composition to finish. Direct links and validated return intents open the full workspace. An unavailable session offers retry and keeps the draft local.
+
+Use the pack and probe commands under [Inputs and method](#inputs-and-method) with this branch. Each fresh Chromium 159.0.8154.6 process requested 14 product files through the first visible editor plus two animation frames. The local HTTP fixture counts level 9 gzip and excludes shell peers and service responses. Run the probe separately with `--missing-session` or `--degraded-session` to exercise retry. These measurements cover the root route with a fake shell. They do not measure network latency or the cost of a direct link.
+
+Both dev-runtime 0.1.0-alpha.2 and the CLI built from [od-platform `af2111c59`](https://github.com/nexu-io/od-platform/tree/af2111c596e267647fa8c148e7e166cb9c97cb50) passed `register --check` on the same unpacked archive. Platform main passed L2 on home, explore, edit and play. It reported the one-time Lexical listener as a warning and allowed loading with optional models missing and session and billing degraded. The npm CLI still fails the listener and timer teardown checks on all four routes, as on the baseline. See the checker notes below.
+
+## Historical A–F integration with the split composer and alpha.4
 
 **L2 and registration passed on platform main.** The published dev-runtime 0.1.0-alpha.2 still reports two teardown failures per route on the same archive. All four mounts returned a handle. Editor and play now complete their checks without the late `Game host is not mounted` error. The [individual packaging candidate](opendesign-game-checks.md) has a different dependency graph.
 
@@ -35,7 +53,7 @@ Three fresh Chromium 159.0.8154.6 launches each requested 11 product files total
 
 ### Options for the 102,400-byte cold budget
 
-These are planning estimates for a signed-out home visit. The measured 148,905 bytes include 106,584 bytes in `models-C2MNm6Jg.js`. Grouping the emitted modules by source marker and recompressing at gzip level 9 leaves about 23,407 bytes in that chunk after excluding Lexical, its bindings, signals, the editor and handoff helpers. This gives a 65,728-byte starting estimate before adding the replacement input, transfer logic and styles. Bundling and compression can change the savings. No option has been implemented or benchmarked.
+These are planning estimates for a signed-out home visit. The measured 148,905 bytes include 106,584 bytes in `models-C2MNm6Jg.js`. Grouping the emitted modules by source marker and recompressing at gzip level 9 leaves about 23,407 bytes in that chunk after excluding Lexical, its bindings, signals, the editor and handoff helpers. This gives a 65,728-byte starting estimate before adding the replacement input, transfer logic and styles. Bundling and compression can change the savings. The plugin-only option was subsequently measured on the integrated branch above.
 
 | Option | Estimated cold gzip bytes | Input behavior and trade-offs | Effort including tests |
 | --- | ---: | --- | --- |
