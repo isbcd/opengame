@@ -1620,10 +1620,18 @@ export class McpToolDispatcher {
       const command = String(scenario.command ?? '');
       if (['catalog', 'list', 'get'].includes(command)) {
         requireToolScopes(auth, ['assets:read']);
+      } else if (command === 'sync') {
+        requireToolScopes(auth, ['assets:read', 'assets:write']);
       } else if (['generate', 'cancel'].includes(command)) {
         requireToolScopes(auth, ['assets:write', 'media:generate']);
+      } else if (['link_design', 'link_motion'].includes(command)) {
+        requireToolScopes(auth, ['assets:write', 'projects:read']);
+      } else if (command === 'add_pool') {
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:read']);
       } else if (['create_page', 'embed_image', 'create_motion'].includes(command)) {
-        requireToolScopes(auth, ['assets:write', 'projects:write']);
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:write']);
+      } else if (command === 'export') {
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:read']);
       } else {
         requireToolScopes(auth, ['assets:write']);
       }

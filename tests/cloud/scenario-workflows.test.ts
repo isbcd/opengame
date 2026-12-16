@@ -291,6 +291,94 @@ test('ScenarioRuns diskless cloud mode: CRUD, generation sync, ZIP bundle export
     }, host),
     /UNSUPPORTED/,
   );
+
+  // 8. Cloud `cancelling` media job state stays pending until `sync` observes terminal `cancelled`
+  const cancelJobId = randomUUID();
+  let cancelStatusState: 'cancelling' | 'cancelled' = 'cancelling';
+  const cancelHost = {
+    ...host,
+    assets: async (input: Record<string, unknown>) => {
+      if (input.action === 'generate') {
+        return { job: { id: cancelJobId, state: 'running', phase: 'running' } };
+      }
+      if (input.action === 'cancel') {
+        return { job: { id: cancelJobId, state: 'cancelling' } };
+      }
+      if (input.action === 'status') {
+        return { job: { id: cancelJobId, state: cancelStatusState } };
+      }
+      return {};
+    },
+  };
+  const genForCancel = await scenarioOperation(runs, {
+    command: 'generate',
+    runId: run.id,
+    expectedRevision: syncedRun.revision,
+    requestId: 'req-gen-cancel',
+    stepId: 'product-images',
+    modality: 'image',
+    model: 'opendesign:nano-banana-3',
+    prompt: 'Cancel me',
+  }, cancelHost);
+  const cancelIterId = genForCancel.iteration.id as string;
+  const afterCancel = await scenarioOperation(runs, {
+    command: 'cancel',
+    runId: run.id,
+    expectedRevision: (genForCancel.run as ScenarioRun).revision,
+    requestId: 'req-cancel-1',
+    stepId: 'product-images',
+    iterationId: cancelIterId,
+  }, cancelHost);
+  const cancellingIter = (afterCancel.run as ScenarioRun).steps['product-images'].iterations.find(it => it.id === cancelIterId);
+  assert.equal(cancellingIter?.job?.state, 'cancelling');
+
+  // List summary counts `cancelling` as a pending job
+  const listedWhileCancelling = await scenarioOperation(runs, { command: 'list' }, cancelHost);
+  assert.equal(listedWhileCancelling.runs[0].pendingJobs, 1);
+
+  // Sync polls `cancelling` and transitions it to terminal `cancelled`
+  cancelStatusState = 'cancelled';
+  const afterSyncCancel = await scenarioOperation(runs, { command: 'sync', runId: run.id }, cancelHost);
+  const finalIter = (afterSyncCancel.run as ScenarioRun).steps['product-images'].iterations.find(it => it.id === cancelIterId);
+  assert.equal(finalIter?.job?.state, 'cancelled');
+  const listedAfterCancelled = await scenarioOperation(runs, { command: 'list' }, cancelHost);
+  assert.equal(listedAfterCancelled.runs[0].pendingJobs, 0);
+
+  // 9. DesignError failures from host.design (missing template / deleted project) map cleanly to CloudError (404/400/409/501)
+  const { DesignError } = await import(new URL('../../design-projects.ts', import.meta.url).href);
+  const { mapScenarioErrorToCloudError } = await import('../../src/entrypoints/api.ts');
+  const { isCloudError } = await import('../../src/contracts/errors.ts');
+  const missingDesignHost = {
+    ...host,
+    design: {
+      create: async () => {
+        throw new DesignError('NOT_FOUND', 'Design template missing-tpl not found');
+      },
+      get: async () => {
+        throw new DesignError('NOT_FOUND', 'Design project deleted-proj not found');
+      },
+    },
+  };
+  await assert.rejects(
+    scenarioOperation(runs, {
+      command: 'create_page',
+      runId: run.id,
+      expectedRevision: (afterSyncCancel.run as ScenarioRun).revision,
+      requestId: 'req-missing-tpl',
+      stepId: 'detail-page',
+      mode: 'template',
+      templateId: 'missing-tpl',
+    }, missingDesignHost),
+    /INVALID_ARGUMENT:.*missing-tpl/,
+  );
+  assert.throws(
+    () => mapScenarioErrorToCloudError(new DesignError('NOT_FOUND', 'Design project missing')),
+    (err: unknown) => isCloudError(err) && err.code === 'NOT_FOUND' && err.status === 404 && err.applied === false,
+  );
+  assert.throws(
+    () => mapScenarioErrorToCloudError(new DesignError('VERSION_CONFLICT', 'Revision mismatch')),
+    (err: unknown) => isCloudError(err) && err.code === 'VERSION_CONFLICT' && err.status === 409,
+  );
 });
 
 test('PostgreSQL scenario stores: multi-replica runs, per-user isolation, receipts, advisory locks, and S3 bundles',

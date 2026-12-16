@@ -45,6 +45,12 @@ export type IterationOutput =
   | { type: 'script'; text: string }
   | { type: 'social'; posts: SocialPost[] };
 
+export type ScenarioJobState = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
+
+export function isScenarioJobPending(state: ScenarioJobState | string | undefined): boolean {
+  return state === 'queued' || state === 'running' || state === 'cancelling';
+}
+
 export type StepIteration = {
   id: string;
   number: number;
@@ -56,7 +62,7 @@ export type StepIteration = {
   outputs: IterationOutput[];
   job?: {
     jobId: string;
-    state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+    state: ScenarioJobState;
     phase?: string;
     modality: 'image' | 'video' | 'audio';
     model: string;

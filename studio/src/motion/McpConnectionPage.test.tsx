@@ -6,6 +6,7 @@ import englishReadme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import { I18nProvider, languages, translate, type Locale } from '../i18n/I18n';
 import { McpConnectionPage } from './McpConnectionPage';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { formatMcpAgentPrompt, localizedMcpExample, mcpHeroBeats, mcpShowcaseModules } from './mcpShowcaseData';
 import { mcpGalleryCards } from './mcpGallery';
@@ -275,7 +276,7 @@ it('preserves cloud connection, manual download and project-file guidance on the
     expect(document.querySelector('[data-mcp-endpoint]')?.textContent).toContain('https://motion.example.com/mcp');
     expect(document.querySelectorAll('[data-mcp-gallery-card]')).toHaveLength(10);
     expect(document.querySelector('[data-mcp-scenario="review-comments"]')).toBeNull();
-    expect(document.querySelector('[data-mcp-scenario="scenario-workflows"]')).toBeNull();
+    expect(document.querySelector('[data-mcp-scenario="scenario-workflows"]')).not.toBeNull();
     await act(async () => tab('ChatGPT').click());
     await act(async () => button('Manual setup').click());
     const download = document.querySelector<HTMLAnchorElement>('a[download="openmotion-chatgpt.json"]');
@@ -292,6 +293,21 @@ it('preserves cloud connection, manual download and project-file guidance on the
     await act(async () => tab('More troubleshooting Q&A').click());
     expect(document.querySelector('.om-mcp-dev-faq-list')?.textContent).not.toMatch(/open.source/i);
   } finally {
+    setCloudFeatureOverridesForTest(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides scenario-workflows on the cloud MCP page when workflows is explicitly gated off', async () => {
+  const cloud = buildCloudIntegrationInfo({ publicOrigin: 'https://motion.example.com', version: '1', workspaceId: 'w', authMode: 'oidc', tools: info.tools });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(cloud)));
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ workflows: false });
+  try {
+    await mount('en', 'project');
+    expect(document.querySelector('[data-mcp-scenario="scenario-workflows"]')).toBeNull();
+  } finally {
+    setCloudFeatureOverridesForTest(null);
     setCachedCloudDisklessMode(null);
   }
 });

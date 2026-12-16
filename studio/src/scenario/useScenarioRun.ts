@@ -40,7 +40,7 @@ export function countPendingJobs(run: ScenarioRun | null): number {
   let total = 0;
   for (const step of Object.values(run.steps)) {
     for (const iteration of step.iterations) {
-      if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) {
+      if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) {
         total += 1;
       }
     }
@@ -52,7 +52,7 @@ export function countStepPendingJobs(state: ScenarioStepState | undefined): numb
   if (!state) return 0;
   let total = 0;
   for (const iteration of state.iterations) {
-    if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) {
+    if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) {
       total += 1;
     }
   }

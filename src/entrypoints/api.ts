@@ -2597,16 +2597,16 @@ function loadScenarioRunsModule(): Promise<ScenarioRunsModule> {
   return scenarioRunsModulePromise;
 }
 
-function mapScenarioErrorToCloudError(error: unknown): never {
+export function mapScenarioErrorToCloudError(error: unknown): never {
   if (error instanceof CloudError) throw error;
   const err = error as { code?: unknown; message?: unknown; applied?: unknown };
   const code = typeof err?.code === 'string' ? err.code : '';
   const message = typeof err?.message === 'string' ? err.message : String(error);
   const applied = err?.applied === true;
-  if (code === 'SCENARIO_CONFLICT' || code === 'DESIGN_CONFLICT') {
+  if (code === 'SCENARIO_CONFLICT' || code === 'DESIGN_CONFLICT' || code === 'VERSION_CONFLICT') {
     throw new CloudError('VERSION_CONFLICT', message, { status: 409, applied, details: { scenarioCode: code } });
   }
-  if (['RUN_NOT_FOUND', 'SCENARIO_NOT_FOUND', 'STEP_NOT_FOUND', 'POOL_ITEM_NOT_FOUND', 'ASSET_NOT_FOUND'].includes(code)) {
+  if (['RUN_NOT_FOUND', 'SCENARIO_NOT_FOUND', 'STEP_NOT_FOUND', 'POOL_ITEM_NOT_FOUND', 'ASSET_NOT_FOUND', 'NOT_FOUND'].includes(code)) {
     throw new CloudError('NOT_FOUND', message, { status: 404, applied, details: { scenarioCode: code } });
   }
   if (code === 'PROVIDER_UNAVAILABLE') {
@@ -2615,7 +2615,7 @@ function mapScenarioErrorToCloudError(error: unknown): never {
   if (code === 'UNSUPPORTED') {
     throw new CloudError('FEATURE_DEFERRED_P2', message, { status: 501, applied, details: { scenarioCode: code } });
   }
-  if (code === 'INVALID_ARGUMENT' || code === 'LIMIT_EXCEEDED') {
+  if (code === 'INVALID_ARGUMENT' || code === 'LIMIT_EXCEEDED' || code === 'REQUEST_ID_CONFLICT') {
     throw new CloudError('INVALID_ARGUMENT', message, { status: 400, applied, details: { scenarioCode: code } });
   }
   throw error;
@@ -6539,8 +6539,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const SCENARIO_BUNDLE_UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
   app.on(['GET', 'HEAD'], '/motion-api/scenarios/bundles/:bundleId/file', authMiddleware, async (c) => {
     const auth = getAuthContext(c);
-    if (!hasScope(auth, 'assets:read')) {
-      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope: assets:read" }, 403);
+    if (!hasScope(auth, 'assets:read') || !hasScope(auth, 'projects:read')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: 'Missing required scopes: assets:read, projects:read' }, 403);
     }
     const bundleId = c.req.param('bundleId') ?? '';
     if (!SCENARIO_BUNDLE_UUID_RE.test(bundleId)) {

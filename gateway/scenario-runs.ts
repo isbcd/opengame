@@ -8,11 +8,13 @@ import { applyImageToHtml, scenarioStarterPage, type EmbedImageTarget } from '..
 import { generatedScenarioMediaName } from '../shared/scenario-media-names.ts';
 import { isAutomaticScenarioPrompt, scenarioStepPrompt } from '../shared/scenario-prompts.ts';
 import {
+  isScenarioJobPending,
   SCENARIO_LIMITS,
   type IterationOutput,
   type PoolItem,
   type PoolRef,
   type ScenarioBundleReceipt,
+  type ScenarioJobState,
   type ScenarioRun,
   type ScenarioRunSummary,
   type ScenarioStepState,
@@ -203,7 +205,7 @@ function summarizeRun(run: ScenarioRun): ScenarioRunSummary {
   let pendingJobs = 0;
   for (const step of stepStates) {
     for (const iter of step.iterations) {
-      if (iter.job && (iter.job.state === 'queued' || iter.job.state === 'running')) {
+      if (iter.job && isScenarioJobPending(iter.job.state)) {
         pendingJobs += 1;
       }
     }
@@ -1324,7 +1326,7 @@ export class ScenarioRuns {
     const pending: { stepId: string; iterationId: string; jobId: string; modality: 'image' | 'video' | 'audio' }[] = [];
     for (const step of Object.values(snapshot.steps)) {
       for (const iter of step.iterations) {
-        if (iter.job && (iter.job.state === 'queued' || iter.job.state === 'running')) {
+        if (iter.job && isScenarioJobPending(iter.job.state)) {
           pending.push({ stepId: step.stepId, iterationId: iter.id, jobId: iter.job.jobId, modality: iter.job.modality });
         }
       }
@@ -1337,7 +1339,7 @@ export class ScenarioRuns {
     type SyncUpdate = {
       stepId: string;
       iterationId: string;
-      state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+      state: ScenarioJobState;
       phase?: string;
       error?: string;
       resolvedAssets: { assetId: string; versionId: string; label: string; kind: PoolKind }[];
@@ -1529,39 +1531,48 @@ export class ScenarioRuns {
         const pageTitle = input.title ? validateTitle(input.title) : `${snapshot.title} · ${stepDef.title}`.slice(0, 120);
 
         const design = this.requireDesign(host);
-        if (input.mode === 'template') {
-          if (!input.templateId) throw new ScenarioError('INVALID_ARGUMENT', 'templateId is required for template mode');
-          const project = await design.create(
-            { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, templateId: input.templateId, title: pageTitle },
-            host.origin(),
-          );
-          return project;
-        }
-        if (input.mode === 'blank') {
-          const project = await design.create(
+        try {
+          if (input.mode === 'template') {
+            if (!input.templateId) throw new ScenarioError('INVALID_ARGUMENT', 'templateId is required for template mode');
+            const project = await design.create(
+              { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, templateId: input.templateId, title: pageTitle },
+              host.origin(),
+            );
+            return project;
+          }
+          if (input.mode === 'blank') {
+            const project = await design.create(
+              { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
+              host.origin(),
+            );
+            return project;
+          }
+          // starter
+          const created = await design.create(
             { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
             host.origin(),
           );
-          return project;
+          const files = scenarioStarterPage(stepDef.page.recipe, snapshot.brief, snapshot.locale);
+          const written = await design.write(
+            created.id,
+            {
+              requestId: derivedRequestId(input.requestId, 'design-write'),
+              expectedRevision: created.revision,
+              files,
+              summary: 'Scenario starter page',
+              source: 'manual',
+            },
+            host.origin(),
+          );
+          return written.project;
+        } catch (error) {
+          if (error instanceof DesignError) {
+            if (error.code === 'VERSION_CONFLICT') throw new ScenarioError('DESIGN_CONFLICT', error.message);
+            if (error.code === 'UNSUPPORTED') throw new ScenarioError('UNSUPPORTED', error.message);
+            throw new ScenarioError('INVALID_ARGUMENT', error.message);
+          }
+          throw error;
         }
-        // starter
-        const created = await design.create(
-          { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
-          host.origin(),
-        );
-        const files = scenarioStarterPage(stepDef.page.recipe, snapshot.brief, snapshot.locale);
-        const written = await design.write(
-          created.id,
-          {
-            requestId: derivedRequestId(input.requestId, 'design-write'),
-            expectedRevision: created.revision,
-            files,
-            summary: 'Scenario starter page',
-            source: 'manual',
-          },
-          host.origin(),
-        );
-        return written.project;
       },
       (run, scenario, project) => {
         const stepDef = this.requireStep(scenario, input.stepId);
@@ -1951,6 +1962,11 @@ export class ScenarioRuns {
       this.trackRun(run, 'export', 'failure', Date.now() - startedAt);
       if (error instanceof BundleBuildError) {
         throw new ScenarioError(error.code, error.message.replace(/^[A-Z_]+:\s*/, ''));
+      }
+      if (error instanceof DesignError) {
+        if (error.code === 'VERSION_CONFLICT') throw new ScenarioError('DESIGN_CONFLICT', error.message);
+        if (error.code === 'UNSUPPORTED') throw new ScenarioError('UNSUPPORTED', error.message);
+        throw new ScenarioError('INVALID_ARGUMENT', error.message);
       }
       throw error;
     }
