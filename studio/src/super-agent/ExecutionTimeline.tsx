@@ -3894,12 +3894,12 @@ export function GateActionCard({
 
   function handleViewBilling() {
     if (hookId) {
-      reportAgentGateClickV2('view_billing', hookId, entryId);
+      reportAgentGateClickV2('view_billing', hookId, entryId, { studio: resolvedStudio });
       reportEntitlementGateClick(
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
     }
     if (onOpenSettings) {
@@ -3909,7 +3909,7 @@ export function GateActionCard({
     openBalanceGate({
       reason: 'billing_past_due',
       pageName: 'creative_studio',
-      studioId: 'game',
+      studioId: resolvedStudio,
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
       ...(handleRecovered ? { onRecovered: handleRecovered } : {}),

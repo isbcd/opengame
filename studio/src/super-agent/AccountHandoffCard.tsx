@@ -8,6 +8,7 @@ import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
@@ -30,6 +31,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { locale, t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
   const cloud = useCloudWebMode();
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
@@ -53,16 +56,24 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     viewed.current = true;
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
-      studio_id: 'game', entry_id: entryId,
+      studio_id: resolvedStudio, entry_id: entryId,
       ...campaignFields,
     });
-    reportAgentGateViewV2(hookId, entryId);
-  }, [entryId, hookId, campaign, publish, card.targetKind]);
+    if (resolvedStudio !== 'game') {
+      reportAgentGateViewV2(hookId, entryId, resolvedStudio);
+    } else {
+      reportAgentGateViewV2(hookId, entryId);
+    }
+  }, [entryId, hookId, campaign, publish, card.targetKind, resolvedStudio]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) => {
-    reportAgentGateClickV2(element, hookId, id);
-    reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
+    if (resolvedStudio !== 'game') {
+      reportAgentGateClickV2(element, hookId, id, { studio: resolvedStudio });
+    } else {
+      reportAgentGateClickV2(element, hookId, id);
+    }
+    reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: resolvedStudio, entry_id: id, ...campaignFields });
   };
-  const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' }) : undefined;
+  const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' }) : undefined;
   const upgradeLabel = campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus');
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
@@ -74,16 +85,20 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (!stored) return;
     if (cloud) {
       event.currentTarget.href = campaignPricingUrl(locale, 'opengame_agent_upgrade', stored, {
-        studioId: 'game',
+        studioId: resolvedStudio,
         modality: 'all',
         persistAuthContext: true,
       });
       return;
     }
     routeUpgradeClick(event, 'opengame_agent_upgrade', stored, {
-      context: { studioId: 'game', modality: 'all' },
+      context: { studioId: resolvedStudio, modality: 'all' },
       signedIn: true,
-      report: destination => { reportAgentGateClickV2('open_pricing', hookId, stored); reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: stored, destination, ...campaignFields }); },
+      report: destination => {
+        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, stored, { studio: resolvedStudio });
+        else reportAgentGateClickV2('open_pricing', hookId, stored);
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: stored, destination, ...campaignFields });
+      },
     });
   };
   // The plans anchor shows only to a signed-in Free/Go account, so it opens the console plans dialog directly.
@@ -91,7 +106,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (!pricingUrl) return;
     if (cloud) {
       const clickPricingUrl = campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, {
-        studioId: 'game',
+        studioId: resolvedStudio,
         modality: 'all',
         persistAuthContext: true,
       });
@@ -101,9 +116,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       return;
     }
     routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
-      context: { studioId: 'game', modality: 'all' },
+      context: { studioId: resolvedStudio, modality: 'all' },
       signedIn: true,
-      report: destination => { reportAgentGateClickV2('open_pricing', hookId, entryId); reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: entryId, destination, ...campaignFields }); },
+      report: destination => {
+        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, entryId, { studio: resolvedStudio });
+        else reportAgentGateClickV2('open_pricing', hookId, entryId);
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: entryId, destination, ...campaignFields });
+      },
     });
     openPlans(pricingUrl);
   };
@@ -116,7 +135,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
     if (autoOpenedEntries.has(entryId)) return;
     autoOpenedEntries.add(entryId);
-    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' });
+    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' });
     // Start the upgrade wait first: it lives in the shared handoff session, so a card remounted while the dialog is
     // opening keeps waiting and still resumes after payment. "Continue in browser" reopens the dialog if it did not open.
     // This card owns the upgrade now: an older remembered upgrade must not open a second dialog for the same sign-in.

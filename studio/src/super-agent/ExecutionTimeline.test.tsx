@@ -3647,4 +3647,54 @@ describe('failed turn recovery cards', () => {
     });
     expect(getMonetizationGateSnapshot()?.studioId).toBe('motion');
   });
+
+  it('threads active V2RouteContext studio through billing_attention handleViewBilling and detectMonetizationGateFromError', async () => {
+    const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+    const designRouteCtx = {
+      arrival: {
+        page: 'chat' as const,
+        studio: 'design' as const,
+        workType: 'design' as const,
+      },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={designRouteCtx}>
+        <GateActionCard
+          card={{ id: 'card-design-billing', kind: 'billing_attention', entry: 'agent_billing_attention' }}
+          handoffKey="chat-design:1:card-design-billing"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const billingBtn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.includes('View billing') || b.textContent?.includes('Open billing') || b.textContent?.includes('Manage'));
+    expect(billingBtn).toBeDefined();
+    await act(async () => {
+      billingBtn!.click();
+    });
+    expect(clickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'manage_subscription',
+      }),
+      { studio: 'design' },
+    );
+    expect(getMonetizationGateSnapshot()?.studioId).toBe('design');
+
+    // detectMonetizationGateFromError should default studioId to active V2 studio when caller omits it.
+    vi.spyOn(trackingV2, 'getV2ActivePageContext').mockReturnValue({
+      page: 'chat',
+      studio: 'super_agent',
+      workType: 'none',
+    } as ReturnType<typeof trackingV2.getV2ActivePageContext>);
+    const { detectMonetizationGateFromError } = await import('../motion/monetization/monetizationGateBus');
+    const req = detectMonetizationGateFromError(
+      { code: 'insufficient_balance', status: 402 },
+      { pageName: 'creative_studio', provider: 'opendesign' },
+    );
+    expect(req?.studioId).toBe('super_agent');
+  });
 });
