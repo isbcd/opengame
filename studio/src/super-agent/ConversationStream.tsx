@@ -172,6 +172,7 @@ import {
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
@@ -1862,8 +1863,11 @@ export function ConversationStream({
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
   // Authentication only restores the draft. The next Send must be an explicit user action.
+  // A hosted redirect can mount before the account summary arrives. Wait for the owner
+  // reset before consuming the draft. A confirmed guest can also return after cancellation.
+  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
-    if (!active) return;
+    if (!active || awaitingCloudIdentity) return;
     let saved: GuestSendDraft | null = null;
     try {
       const raw = sessionStorage.getItem(GUEST_SEND_DRAFT_KEY);
@@ -1908,8 +1912,8 @@ export function ConversationStream({
         ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore only when the originating composer is active
-  }, [active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
+  }, [active, cloudGuest, awaitingCloudIdentity]);
 
   const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
     // Replace before enforcing the limit so a full tray can still switch templates.

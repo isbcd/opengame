@@ -780,12 +780,15 @@ export function SuperAgentWorkspace({
   const studio: DraftStudio | null = !active || chatId ? null
     : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
     : requestedMode ? null : 'create';
-  const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, chatOwner, key: 0 });
+  // Account refreshes also invalidate the chat cache (e.g. immediately after sign-in).
+  // Retire drafts only at a storage boundary such as a workspace switch or sign-out.
+  const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${getPrivateStorageEpoch()}`;
+  const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
   const prev = composerScopeRef.current;
   // A mode-picker change or Clear mode keeps the current editor. Studio navigation
   // and leaving a landing for another page park its draft and invalidate uploads.
   const modeSwitch = active && prev.active && (studio === null || (prev.studio === null && studio === 'create'));
-  const reset = prev.homeVisit !== homeVisit || prev.blankResetSeq !== blankResetSeq || prev.chatOwner !== chatOwner;
+  const reset = prev.homeVisit !== homeVisit || prev.blankResetSeq !== blankResetSeq || prev.draftOwner !== draftOwner;
   const scopeChanged = reset || prev.chatId !== chatId || (!modeSwitch && prev.studio !== studio);
   const pending = pendingMaterializedRef.current;
   const materializedInPlace = !reset && prev.chatId === null && chatId !== null
@@ -795,8 +798,8 @@ export function SuperAgentWorkspace({
   // or a retry of the still-visible route would clear its draft before we can save it.
   useLayoutEffect(() => {
     if (scopeChanged) pendingMaterializedRef.current = null;
-    composerScopeRef.current = { chatId, homeVisit, blankResetSeq, studio, active, chatOwner, key: composerScopeKey };
-  }, [chatId, homeVisit, blankResetSeq, studio, active, chatOwner, composerScopeKey, scopeChanged]);
+    composerScopeRef.current = { chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: composerScopeKey };
+  }, [chatId, homeVisit, blankResetSeq, studio, active, draftOwner, composerScopeKey, scopeChanged]);
   const [loadingChat, setLoadingChat] = useState(() => Boolean(active && chatId && !initialCachedChat));
   const [loadFailed, setLoadFailed] = useState(false);
   const [chatRetry, setChatRetry] = useState(0);
@@ -4205,7 +4208,7 @@ export function SuperAgentWorkspace({
             routedChatId={chatId}
             composerScopeKey={composerScopeKey}
             draftStudio={studio}
-            draftOwner={chatOwner}
+            draftOwner={draftOwner}
             homeVisit={homeVisit}
             conversations={conversations}
             activeArtifacts={viewerArtifacts}

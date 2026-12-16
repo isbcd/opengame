@@ -643,6 +643,60 @@ async function renderNewConversation(chatId: string | null, changeChat: (...args
   await flush();
 }
 
+it.each(['embedded', 'hosted'])('keeps the guest prompt through %s sign-in and refresh, then clears it on account switch', async method => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  setPrivateSwrIdentity(null);
+  const modal = vi.fn();
+  const unsubscribe = subscribeEntitlementModal(modal);
+  const draftKey = 'om:sa-guest-send-draft';
+  onTestFinished(() => {
+    unsubscribe();
+    sessionStorage.removeItem(draftKey);
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  const prompt = 'Build a canyon glider race.';
+  await typeInComposer(getComposerEditor(container), prompt);
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  modal.mock.calls[0][0].onBeforeAuthRedirect();
+  if (method === 'hosted') {
+    // The return page may mount before the first account summary has resolved.
+    await act(async () => root.render(null));
+    setCloudAuthHint('unknown');
+    await renderNewConversation(null, changeChat);
+    expect(getComposerEditor(container).textContent).toBe('');
+  }
+  expect(JSON.parse(sessionStorage.getItem(draftKey)!)).toMatchObject({ text: prompt });
+
+  // The model picker verifies the signed-in account again on the refresh notification.
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/\/account\/summary(?:\?|$)/.test(String(input))) return Response.json({
+      authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'workspace' }, billing: { plan: 'free' },
+    });
+    return fallback(input, init);
+  });
+  await act(async () => {
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'workspace' });
+  });
+  expect(sessionStorage.getItem(draftKey)).toBeNull();
+  expect(getComposerEditor(container).textContent).toBe(prompt);
+  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await flush();
+  expect(getComposerEditor(container).textContent).toBe(prompt);
+  expect(changeChat).not.toHaveBeenCalled();
+
+  await act(async () => { setPrivateSwrIdentity({ userId: 'second', workspaceId: 'workspace' }); });
+  expect(getComposerEditor(container).textContent).toBe('');
+});
+
 it('does not pull the user back to a first send that finishes after they opened another conversation (OPEND-6641)', async () => {
   clearSuperAgentCache();
   const fallback = globalThis.fetch;
