@@ -166,27 +166,21 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
       const { mount } = await import(entry);
       return {
         async mount(element, context) {
-          // The contract wraps each callback in a dispatch function and removes
-          // it at the end of a run. Exercise both cycles under one watcher so
-          // the browser can deduplicate Lexical's identical timestamp callback.
-          async function cycle() {
-            let handle;
-            await act(async () => { handle = await mount(element, context); });
-            assert.ok(element.querySelector(".om-super-agent"));
-            assert.equal(callbacks().length, 1);
-            timestamp ??= callbacks()[0];
-            assert.equal(callbacks()[0], timestamp);
-            return async () => {
+          // The checker runs both mount cycles and preserves the shared window listener.
+          let handle;
+          await act(async () => { handle = await mount(element, context); });
+          assert.ok(element.querySelector(".om-super-agent"));
+          assert.equal(callbacks().length, 1);
+          timestamp ??= callbacks()[0];
+          assert.equal(callbacks()[0], timestamp);
+          return {
+            async unmount() {
               await act(async () => handle.unmount());
               assert.equal(element.childElementCount, 0);
               assert.deepEqual(callbacks(), [timestamp]);
               cycles++;
-            };
-          }
-          const close = await cycle();
-          await act(async () => { await delay(550); });
-          await close();
-          return { unmount: await cycle() };
+            },
+          };
         },
       };
     },
@@ -202,6 +196,8 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
       assert.ok(reads() > prior, "The account switch reads a new storage partition");
     },
   });
+  assertContract(report);
+  assert.ok(report.runtimeChecks.some(({ id, status }) => id === "mount.remount" && status === "pass"));
   assert.equal(cycles, 2, formatReport(report));
   const failures = [...report.checks, ...report.runtimeChecks].filter((check) => check.status === "fail");
   // Lexical registers one timestamp callback per window. This pin must be
@@ -211,8 +207,8 @@ test("the workspace observes the shell account, reacts to changes, and cleans up
   const module = readFileSync(new URL("dist/Lexical.prod.js", lexical));
   assert.equal(createHash("sha256").update(module).digest("hex"),
     "1c907970cf54c14fa4e4fce4bcaf067389854c0434ad3df654945c857c4074b3");
-  assert.deepEqual(failures.map(({ id, details }) => [id, details]),
-    [["unmount.releases-listeners", ["window: textInput (capture)"]]], formatReport(report));
+  assert.deepEqual(failures.map(({ id, severity, details }) => [id, severity, details]),
+    [["unmount.releases-listeners", "warning", ["window: textInput (capture)"]]], formatReport(report));
 });
 
 test("the native contract runs its full remount checks on a page without a Lexical editor", async (t) => {

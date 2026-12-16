@@ -1,6 +1,23 @@
 # Game 0.1.0-alpha.2 verification
 
-## Candidate on `pilot/mfe` at `85fdf4071`
+## Platform alpha.5 verification
+
+Game pins both the peer and development versions of contracts and shell-sdk to `0.1.0-alpha.5`. The manifest schema points at the same contracts release. The published dev-runtime `0.1.0-alpha.3` resolves the same contracts instance.
+
+On the unpacked product built from `pilot/mfe` at `4b56b0db8` with these pins, both the npm CLI and [od-platform main at `f99ddfb6d`](https://github.com/nexu-io/od-platform/tree/f99ddfb6d1d3f93bb771987fc6e3bc6c172de37a) passed `check --tier L2` and `register --check`. Both validated the manifest, source boundary, styles, distribution budgets and registration conflicts. The fake host allowed loading without optional `models@1` and with degraded `session@1` and `billing@1`.
+
+| Route | Passed | Warnings | Offline GET attempts over two mounts |
+| --- | ---: | ---: | ---: |
+| `/studios/game` | 18 | 1 | 14 |
+| `/studios/game/explore` | 18 | 1 | 14 |
+| `/studios/game/editor/catch-goose-3d` | 18 | 1 | 16 |
+| `/studios/game/play/catch-goose-3d` | 18 | 1 | 16 |
+
+Each isolated window kept one Lexical `textInput` capture listener after the first mount. The remount and timer checks passed. The worker recorded local diagnostics for `games/runtime-config`, `games/external-feed`, `settings/agents`, `agent-runtimes`, `super-agent/chats`, `super-agent/resources` and `games` under `/api/game/`. Edit and play also requested `games/catch-goose-3d/card`. No real network requests left the worker.
+
+The static entry measured 40,274 gzip bytes and the distribution measured 1,441,678 gzip bytes. Three separate Chromium home probes each measured 965,250 gzip bytes through the first visible editor. This baseline predates #1137 and exceeds the 196,608-byte temporary cold budget. The CLI measures the static graph.
+
+## Historical candidate on `pilot/mfe` at `85fdf4071`
 
 Registration passed with both CLIs on the same extracted archive. The [build and measurement instructions](opendesign-game-product.md#pack-and-audit-the-platform-product) reproduce the checks. Node 26.11.1 packed 468 audited source files and a 3,319,842-byte tarball. The distribution budget covers `dist/` excluding source maps.
 
