@@ -2480,12 +2480,13 @@
 .om-sa-model-menu {
   display: flex;
   flex-direction: column;
-  width: min(348px, calc(100vw - 24px));
+  width: 348px;
+  max-width: 100%;
   background: var(--motion-floating-surface);
 }
 
 .om-sa-model-menu[data-has-thinking] {
-  width: min(556px, calc(100vw - 24px));
+  width: 556px;
 }
 
 .om-sa-model-menu > .om-sa-runtime-pills {
@@ -3180,7 +3181,7 @@
 @media (max-width: 560px) {
   .om-sa-model-menu,
   .om-sa-model-menu[data-has-thinking] {
-    width: min(356px, calc(100vw - 24px));
+    width: 356px;
   }
 
   .om-sa-model-grid,

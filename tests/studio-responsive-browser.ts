@@ -49,6 +49,32 @@ test('the workspace root opens Create without selecting a studio or project', { 
   });
 });
 
+test('the Create model menu fits its popup when the shared settings styles load last', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      const origin = (await running.info()).previewUrl;
+      await page.goto(new URL('/agent', origin).href, { waitUntil: 'domcontentloaded' });
+      const trigger = '.om-sa-home .om-sa-model-trigger';
+      await page.waitForSelector(trigger, { visible: true });
+      // Exercise the same cascade as loading the shared settings stylesheet after Super Agent.
+      await page.addStyleTag({ content: '.om-agent-settings-popover { width: 300px; max-width: calc(100vw - 32px); }' });
+      for (const width of [1200, 320]) {
+        await page.setViewport({ width, height: 800 });
+        await page.click(trigger);
+        const popup = '.om-sa-model-popover';
+        await page.waitForSelector(popup, { visible: true });
+        assert.ok(await page.$eval(popup, panel => panel.clientWidth > 0 && panel.scrollWidth <= panel.clientWidth),
+          `The menu and its actions fit inside the model popup at ${width}px`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector(popup, { hidden: true });
+      }
+    } finally { await browser.close(); await running.close(); }
+  });
+});
+
 test('Explore and project navigation stay in the workspace', { timeout: 60_000 }, async () => {
   await fixture(async store => {
     const running = await startServer(store, 0, { editor: true });
