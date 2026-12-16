@@ -1,6 +1,6 @@
 .om-sa-home:has(.om-sa-home-templates) {
   justify-content: flex-start;
-  padding-top: clamp(var(--motion-space-24), 6cqi, var(--motion-space-70));
+  padding-top: clamp(var(--motion-space-16), 4cqi, var(--motion-space-48));
 }
 
 .om-sa-home-templates {

@@ -154,7 +154,7 @@
   max-height: var(--motion-space-40);
 }
 .om-sa-home-hero {
-  margin: 0 0 var(--motion-space-40);
+  margin: 0 0 var(--motion-space-32);
   text-align: center;
   font-size: var(--motion-creation-home-title-size);
   line-height: 1.45;
@@ -370,7 +370,7 @@
   .om-sa-game-cta { min-height: var(--motion-control-sm); padding-inline: var(--motion-space-10); }
 }
 @container creation-home (max-width: 799px) {
-  .om-sa-home-hero { margin-bottom: var(--motion-space-24); }
+  .om-sa-home-hero { margin-bottom: var(--motion-space-20); }
   .om-sa-starter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .om-sa-home .om-sa-game-feature { grid-column: 1 / -1; grid-row: auto; min-height: 160px; }
   .om-sa-game-feature .om-sa-starter-surface::before { background-position: left, center 77%; background-size: 100% 100%, cover; }
