@@ -134,9 +134,11 @@ function isValidSha512Integrity(integrity) {
   return Buffer.from(match[1], 'base64').length === 64;
 }
 
+const INTERNAL_NPM_HOST = 'npm.powerformer.net';
+
 function expectedResolvedUrl(pkg, version) {
   const name = pkg.split('/')[1];
-  return `https://npm.powerformer.net/@powerformer-internal/${name}/-/${name}-${version}.tgz`;
+  return ['https:/', INTERNAL_NPM_HOST, `@powerformer-internal/${name}`, '-', `${name}-${version}.tgz`].join('/');
 }
 
 /**

@@ -14,12 +14,13 @@ import {
 } from '../.github/scripts/check-internal-sdk.mjs';
 
 const VALID_SHA512 = `sha512-${Buffer.alloc(64, 0xab).toString('base64')}`;
+const INTERNAL_REGISTRY_ORIGIN = ['https:/', 'npm.powerformer.net'].join('/');
 
 function makeLockFixture({
   pilotVersion = '0.8.2',
   shelfVersion = '0.1.0',
   pilotResolved = undefined,
-  shelfResolved = 'https://npm.powerformer.net/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.1.0.tgz',
+  shelfResolved = `${INTERNAL_REGISTRY_ORIGIN}/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.1.0.tgz`,
   pilotIntegrity = VALID_SHA512,
   shelfIntegrity = VALID_SHA512,
 } = {}) {
@@ -183,7 +184,7 @@ test('rejects bad resolved URLs, internal SDK overrides, and nested duplicate co
   assert.equal(validateInternalSdks(badResolved).ok, false);
 
   const wrongVersionResolved = makeLockFixture({
-    shelfResolved: 'https://npm.powerformer.net/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.0.9.tgz',
+    shelfResolved: `${INTERNAL_REGISTRY_ORIGIN}/@powerformer-internal/shelf-sdk/-/shelf-sdk-0.0.9.tgz`,
   });
   assert.equal(validateInternalSdks(wrongVersionResolved).ok, false);
 
