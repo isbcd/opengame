@@ -67,6 +67,16 @@ describe('@openmotion/observability/browser', () => {
     delete (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY];
   });
 
+  it('removes project selectors from stream breadcrumbs and spans', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0.1 } });
+    const options = getOptions()!;
+    const url = '/api/render/job/progress?projectId=PRIVATE_MARKER';
+    const span = { name: 'GET ' + url, attributes: { 'url.full': url, 'url.query': 'PRIVATE_MARKER' } };
+    expect((options.beforeSendSpan as Function)(span)).toEqual({ name: 'GET Studio SSE', attributes: {} });
+    expect((options.beforeBreadcrumb as Function)({ category: 'fetch', data: { url } })).toBeNull();
+  });
+
   it.each([false, true])('omits trace headers on storage redirect routes (custom targets: %s)', custom => {
     const { sdk, getOptions } = createFakeSdk();
     const origin = window.location.origin;

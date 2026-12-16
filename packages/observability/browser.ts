@@ -1,3 +1,4 @@
+import { studioTraceRoute } from './studioTrace.ts';
 import type * as SentryTypes from '@sentry/react';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
@@ -131,7 +132,7 @@ function resolveTracePropagationTargets(
     ));
   }
   // A pathname target matches only same-origin requests in the browser SDK.
-  return [new RegExp(`^(?!${storagePath})${apiPrefix}`)];
+  return [new RegExp(`^(?!${storagePath})${apiPrefix}`), studioTraceRoute];
 }
 
 function resolveBrowserAppName(): string {
@@ -268,6 +269,13 @@ function installEarlyBootListeners(): () => void {
   };
 }
 
+// Fetch instrumentation sees the project selector on render streams. Keep
+// request URLs, project IDs and query attributes out of the new SSE telemetry.
+const streamUrl = /\/(?:api\/render\/[^/?#]+\/progress|(?:cloud|motion)-api\/super-agent\/chats\/[^/?#]+\/events)(?:[?#]|$)/;
+function isStreamUrl(value: unknown): boolean {
+  return typeof value === 'string' && streamUrl.test(value);
+}
+
 function initializeSdkInstance(
   sdk: SentryBrowserSdkLike,
   config: BrowserObservabilityConfig,
@@ -283,6 +291,16 @@ function initializeSdkInstance(
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
         renderCrashClient = sdk.init({
           ...initOptions,
+          beforeBreadcrumb(crumb, hint) {
+            if (isStreamUrl(crumb.data?.url)) return null;
+            return initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb;
+          },
+          beforeSendSpan(span) {
+            if (isStreamUrl(span.name) || Object.values(span.attributes ?? {}).some(isStreamUrl)) {
+              span = { ...span, name: 'GET Studio SSE', attributes: {} };
+            }
+            return initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
+          },
           beforeSendTransaction(event, hint) {
             if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
               return null;
@@ -312,7 +330,7 @@ function initializeSdkInstance(
       replay: false,
       captureHttpErrors: {
         enabled: true,
-        ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
+        excludeUrls: [...previewExcludeUrls, streamUrl],
       },
       captureResourceErrors: {
         enabled: true,

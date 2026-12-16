@@ -1,3 +1,4 @@
+import { openStudioStream, type StudioStream } from '../../utils/studioStream';
 import { useCallback, useEffect, useRef } from "react";
 import { studioProjectUrl } from "../../utils/studioApiFetch";
 import type { RenderJob } from "./useRenderQueue";
@@ -6,7 +7,7 @@ import { readRenderArchive, readRenderStatus } from "./renderQueueState";
 type UpdateJobs = (update: (jobs: RenderJob[]) => RenderJob[]) => void;
 
 export function useRenderProgress(projectId: string | null, jobs: RenderJob[], updateJobs: UpdateJobs) {
-  const streams = useRef(new Map<string, EventSource>());
+  const streams = useRef(new Map<string, StudioStream>());
   const project = useRef(projectId);
   project.current = projectId;
   const closeProgress = useCallback((id?: string) => {
@@ -27,7 +28,7 @@ export function useRenderProgress(projectId: string | null, jobs: RenderJob[], u
     if (!projectId) return;
     for (const job of jobs) {
       if (!watching.has(job.id) || !job.nativeJobId || streams.current.has(job.id)) continue;
-      const stream = new EventSource(studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/progress`, projectId));
+      const stream = openStudioStream(studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/progress`, projectId));
       streams.current.set(job.id, stream);
       const current = () => project.current === projectId && streams.current.get(job.id) === stream;
       stream.addEventListener("progress", event => {
