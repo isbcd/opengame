@@ -4880,7 +4880,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   }
 
   app.route('/', createAuthRoutes({
-    ...authDeps,
+    ...authDeps, motionLane: Boolean(motionLane),
     authRateLimiter: requestRateLimiter,
     cloudTracking,
     onBrowserLogout: async sessionKey => {
