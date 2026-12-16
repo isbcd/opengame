@@ -182,6 +182,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Brand Kit preview',
   'Build a minigame in minutes',
   'Building your game',
+  'Cancelling…',
   'Check your connection and try again.',
   'Choose a ZIP file up to 500 MB.',
   'Choose a response supported by your model. Timed captions require timestamps; text-only results can still be reviewed and copied.',
