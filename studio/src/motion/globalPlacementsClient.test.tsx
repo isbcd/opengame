@@ -187,4 +187,68 @@ describe('opengame globalPlacementsClient', () => {
     );
     expect(onLinkClick).toHaveBeenCalledTimes(1);
   });
+
+  it('preserves hosted /auth/upgrade-handoff target for OpenDesign CMS CTAs and strips handoff-only params on third-party URLs', () => {
+    const handoff =
+      'https://apps.open-design.ai/auth/upgrade-handoff?targetPath=%2Fzh%2Fpricing%2F&requireAuth=1&expectedAppUserId=usr_1&od_entry_id=ent_1';
+    const pricingOut = mergeAttributedPlacementHref('https://open-design.ai/pricing/', {
+      currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google&gclid=g_1',
+      fallbackAttributedUrl: handoff,
+      defaultQuery: { utm_medium: 'cms_fallback' },
+    });
+    const parsedPricing = new URL(pricingOut);
+    expect(parsedPricing.origin).toBe('https://apps.open-design.ai');
+    expect(parsedPricing.pathname).toBe('/auth/upgrade-handoff');
+    expect(parsedPricing.searchParams.get('targetPath')).toBe('/zh/pricing/');
+    expect(parsedPricing.searchParams.get('requireAuth')).toBe('1');
+    expect(parsedPricing.searchParams.get('expectedAppUserId')).toBe('usr_1');
+    expect(parsedPricing.searchParams.get('utm_source')).toBe('google');
+    expect(parsedPricing.searchParams.get('gclid')).toBe('g_1');
+    expect(parsedPricing.searchParams.get('utm_medium')).toBe('cms_fallback');
+
+    const externalOut = mergeAttributedPlacementHref('https://partner.example.com/landing', {
+      currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
+      fallbackAttributedUrl: handoff,
+    });
+    const parsedExternal = new URL(externalOut);
+    expect(parsedExternal.origin).toBe('https://partner.example.com');
+    expect(parsedExternal.searchParams.get('requireAuth')).toBeNull();
+    expect(parsedExternal.searchParams.get('expectedAppUserId')).toBeNull();
+    expect(parsedExternal.searchParams.get('targetPath')).toBeNull();
+    expect(parsedExternal.searchParams.get('od_entry_id')).toBe('ent_1');
+    expect(parsedExternal.searchParams.get('utm_source')).toBe('google');
+  });
+
+  it('captures Tracert element_click on Shadow DOM close buttons even when onClose is supplied', () => {
+    const onClose = vi.fn();
+    act(() => {
+      root.render(
+        <PlacementShadowHtml
+          html='<div><button type="button" data-placement-close="">Close</button></div>'
+          tracking={{ campaignId: 'year_end_2026', placementId: 'top_notice', spm: 'c12.d12' }}
+          onClose={onClose}
+        />,
+      );
+    });
+    const shadowHost = host.querySelector('[data-gp-shadow-host="true"]') as HTMLDivElement;
+    const closeBtn = shadowHost.shadowRoot!.querySelector('[data-placement-close]') as HTMLButtonElement;
+    act(() => {
+      closeBtn.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(captureTracertSpy).toHaveBeenCalledWith(
+      'element_click',
+      expect.objectContaining({
+        spm: 'c12.close',
+        spm_c: 'c12',
+        spm_d: 'close',
+        element: 'close',
+        source: 'shadow_dom',
+      }),
+      expect.objectContaining({
+        eventId: expect.any(String),
+        occurredAt: expect.any(Date),
+      }),
+    );
+  });
 });

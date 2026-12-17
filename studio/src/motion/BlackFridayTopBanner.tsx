@@ -56,10 +56,17 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const placements = useGlobalPlacements(locale);
   const cmsNotices = filterActivePlacementItems(placements?.topNotices?.items, 'opengame');
   const hasCmsNotices = Boolean(placements?.topNotices);
+  const cmsEmpty = hasCmsNotices && cmsNotices.length === 0;
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);
   const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;
   const rotationMs = Math.max(1000, placements?.topNotices?.rotationMs ?? 5000);
+
+  useEffect(() => {
+    if (cmsEmpty) {
+      onExpire?.();
+    }
+  }, [cmsEmpty, onExpire]);
 
   useEffect(() => {
     if (cmsNotices.length < 2 || rotationPaused) return;
@@ -72,9 +79,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   }, [cmsNotices.length, rotationMs, rotationPaused]);
 
   // Publish the banner's rendered height on its host container so first-screen layouts below it
-  // can subtract it instead of overflowing the viewport. Removed again when the banner unmounts.
+  // can subtract it instead of overflowing the viewport. Removed again when the banner unmounts or CMS hides it.
   useEffect(() => {
-    if (isUltra) return;
+    if (isUltra || cmsEmpty) return;
     const banner = bannerRef.current;
     const stage = banner?.parentElement;
     if (!banner || !stage) return;
@@ -86,7 +93,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       observer?.disconnect();
       stage.style.removeProperty(CAMPAIGN_BANNER_HEIGHT_VAR);
     };
-  }, [isUltra]);
+  }, [isUltra, cmsEmpty]);
 
   // The link's entry id is reported with the click and replaced afterwards under v1 so each click is its own Pricing entry.
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
@@ -217,8 +224,30 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       void openBillingAndRefreshOnFocus(event.currentTarget.href);
     }
   }
-  function close(event: MouseEvent) {
-    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', ...yearEnd, hook_id: 'bf_banner', interaction_method: method(event) });
+  function trackShadowLinkClick() {
+    const clickedEntryId = entryIdRef.current;
+    markCheckoutReturn(clickedEntryId);
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'campaign_banner',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedEntryId,
+    });
+    void trackMotion('ui_click', {
+      page_name: trackingPage,
+      area: 'campaign_banner',
+      element: 'claim_offer',
+      ...yearEnd,
+      hook_id: 'bf_banner',
+      entry_id: clickedEntryId,
+      destination: 'landing_pricing',
+      interaction_method: 'pointer',
+    });
+  }
+  function closeBanner(interactionMethod: 'keyboard' | 'pointer') {
+    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', ...yearEnd, hook_id: 'bf_banner', interaction_method: interactionMethod });
     trackV2ElementClicked({
       page: routeCtx.page,
       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
@@ -229,6 +258,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       entry_id: entryIdRef.current,
     });
     onClose();
+  }
+  function close(event: MouseEvent) {
+    closeBanner(method(event));
   }
 
   const copy = {
@@ -272,39 +304,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
           tracking={activeCmsNotice?.tracking}
           fallbackAttributedUrl={pricingHref}
           countdownText={countdownText}
-          onLinkClick={() => {
-            const clickedEntryId = entryIdRef.current;
-            markCheckoutReturn(clickedEntryId);
-            trackV2ElementClicked({
-              page: routeCtx.page,
-              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-              area: 'campaign_banner',
-              element: 'cta_primary',
-              hook_id: 'campaign_cta',
-              entry_id: clickedEntryId,
-            });
-            void trackMotion('ui_click', {
-              page_name: trackingPage,
-              area: 'campaign_banner',
-              element: 'claim_offer',
-              ...yearEnd,
-              hook_id: 'bf_banner',
-              entry_id: clickedEntryId,
-              destination: 'landing_pricing',
-              interaction_method: 'pointer',
-            });
-          }}
-          onClose={() => {
-            void trackMotion('ui_click', {
-              page_name: trackingPage,
-              area: 'campaign_banner',
-              element: 'close_banner',
-              ...yearEnd,
-              hook_id: 'bf_banner',
-              interaction_method: 'pointer',
-            });
-            onClose();
-          }}
+          onLinkClick={trackShadowLinkClick}
+          onClose={() => closeBanner('pointer')}
         />
       ) : (
         <div className={styles.content}>
@@ -328,18 +329,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
               fallbackAttributedUrl={pricingHref}
               countdownText={countdownText}
               extraCss=":host{display:inline-flex;align-items:center;max-width:100%;}"
-              onLinkClick={() => {
-                void trackMotion('ui_click', {
-                  page_name: trackingPage,
-                  area: 'campaign_banner',
-                  element: 'claim_offer',
-                  ...yearEnd,
-                  hook_id: 'bf_banner',
-                  entry_id: entryIdRef.current,
-                  destination: 'landing_pricing',
-                  interaction_method: 'pointer',
-                });
-              }}
+              onLinkClick={trackShadowLinkClick}
             />
           ) : (
             <p className={styles.offer}>

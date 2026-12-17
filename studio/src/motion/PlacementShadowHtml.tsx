@@ -159,21 +159,19 @@ export function PlacementShadowHtml({
       );
       if (closeSpm.fullSpm) btn.setAttribute('data-tracert-spm', closeSpm.fullSpm);
       const handleClose = (event: Event) => {
-        if (!onCloseRef.current) {
-          void captureTracertEvent(
-            'element_click',
-            {
-              spm: closeSpm.fullSpm || undefined,
-              spm_c: closeSpm.spmC || undefined,
-              spm_d: closeSpm.spmD || undefined,
-              campaign_id: currentTracking?.campaignId,
-              placement_id: currentTracking?.placementId,
-              element: 'close',
-              source: 'shadow_dom',
-            },
-            { eventId: createEventId(), occurredAt: new Date() },
-          );
-        }
+        void captureTracertEvent(
+          'element_click',
+          {
+            spm: closeSpm.fullSpm || undefined,
+            spm_c: closeSpm.spmC || undefined,
+            spm_d: closeSpm.spmD || undefined,
+            campaign_id: currentTracking?.campaignId,
+            placement_id: currentTracking?.placementId,
+            element: 'close',
+            source: 'shadow_dom',
+          },
+          { eventId: createEventId(), occurredAt: new Date() },
+        );
         onCloseRef.current?.(event as MouseEvent);
       };
       btn.addEventListener('click', handleClose);

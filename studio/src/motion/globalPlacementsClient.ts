@@ -420,7 +420,8 @@ export function useGlobalPlacements(locale: string): GlobalPlacementsContent | n
   useEffect(() => {
     let active = true;
     const cached = readCachedGlobalPlacements(locale, env, channel);
-    if (cached) setEnvelope(cached);
+    // Reset or replace immediately on locale/env/channel change so previous-locale content never leaks.
+    setEnvelope(cached);
     try {
       const metaEnv = (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env;
       if (metaEnv?.MODE === 'test' || metaEnv?.VITEST) return;
@@ -529,6 +530,14 @@ function parseOdAttrCookie(cookieHeader: string): Record<string, string> {
   }
 }
 
+const HANDOFF_ONLY_PARAMS = new Set([
+  'targetPath',
+  'requireAuth',
+  'expectedAppUserId',
+  'expectedExternalWorkspaceId',
+  'returnPage',
+]);
+
 export function mergeAttributedPlacementHref(
   rawHref: string,
   options: {
@@ -545,17 +554,37 @@ export function mergeAttributedPlacementHref(
 
   try {
     const base = new URL(currentUrl);
-    const target = new URL(trimmed, base.origin);
-    if (target.protocol !== 'https:' && target.protocol !== 'http:') return '#';
+    const cmsTarget = new URL(trimmed, base.origin);
+    if (cmsTarget.protocol !== 'https:' && cmsTarget.protocol !== 'http:') return '#';
 
-    // Preserve protocol handoff params (od_entry_id, od_origin, od_campaign_id, etc.) from Studio's campaignPricingUrl when targeting the same destination
+    let target = cmsTarget;
     if (options.fallbackAttributedUrl) {
       try {
         const refUrl = new URL(options.fallbackAttributedUrl, base.origin);
-        for (const [key, value] of refUrl.searchParams) {
-          if (AUTH_CONTROL_KEYS.has(key)) continue;
-          if (!target.searchParams.has(key)) {
+        const isHostedUpgradeHandoff =
+          refUrl.origin === base.origin && refUrl.pathname === '/auth/upgrade-handoff';
+        const isOpenDesignHost =
+          cmsTarget.origin === base.origin || /(^|\.)open-design\.ai$/i.test(cmsTarget.hostname);
+
+        if (isHostedUpgradeHandoff && isOpenDesignHost) {
+          // Preserve hosted cloud `/auth/upgrade-handoff` as the navigation target so account/workspace
+          // binding and guest sign-in handoff are never bypassed.
+          target = refUrl;
+          // If CMS overrides to a non-pricing OpenDesign path, forward it via targetPath.
+          if (!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?pricing\/?$/i.test(cmsTarget.pathname)) {
+            target.searchParams.set('targetPath', cmsTarget.pathname);
+          }
+          for (const [key, value] of cmsTarget.searchParams) {
+            if (AUTH_CONTROL_KEYS.has(key) || HANDOFF_ONLY_PARAMS.has(key)) continue;
             target.searchParams.set(key, value);
+          }
+        } else {
+          // Copy non-handoff attribution/protocol params (od_entry_id, od_origin, etc.) onto external targets.
+          for (const [key, value] of refUrl.searchParams) {
+            if (AUTH_CONTROL_KEYS.has(key) || HANDOFF_ONLY_PARAMS.has(key)) continue;
+            if (!target.searchParams.has(key)) {
+              target.searchParams.set(key, value);
+            }
           }
         }
       } catch {
