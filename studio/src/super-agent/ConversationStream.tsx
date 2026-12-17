@@ -1306,8 +1306,8 @@ export function ConversationStream({
     [starterStudio, locale, t],
   );
   const randomInspirations = useMemo(
-    () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale) : []),
-    [starterStudio, locale],
+    () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale, t) : []),
+    [starterStudio, locale, t],
   );
   const isHomeComposer = !chat && starterStudio === 'default';
   const placeholderPrompts = useMemo(
