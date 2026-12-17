@@ -13456,7 +13456,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 134
+      "count": 135
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 2
