@@ -277,7 +277,7 @@ import {
   PROCESS_TURN_HOLDER,
   type ActiveProjectAgentTurn,
 } from '../services/agent-turns.ts';
-import { createPgConversationStores } from '../services/agent-conversations.ts';
+import { createPgConversationStores, findMotionProjectChat } from '../services/agent-conversations.ts';
 import { createPgChatProjectStores } from '../services/agent-chat-projects.ts';
 import {
   createRedisSuperAgentCluster,
@@ -6065,6 +6065,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       catalog,
       exports: exportsService,
       resolveActiveAgentTurn,
+      findMotionProjectChat: (auth, projectId) => findMotionProjectChat(db, auth, projectId),
       authStore,
       cloudTracking,
       workUsableMilestones,

@@ -12,6 +12,7 @@ import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../..
 import { assetRequest } from '../motion/assetClient';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
 import {
@@ -365,6 +366,24 @@ function viewerChoiceKey(owner: string, chatId: string) {
   return `motion.super-agent.viewer-choice.${owner}.${chatId}`;
 }
 
+// Direct /agent/:chatId visits have no motionEntry. Recover the editor from the conversation itself.
+function hasCloudMotionProject(chat: SuperAgentChat, cloud: boolean) {
+  if (!cloud) return false;
+  const game = chat.artifacts.some(item => item.kind === 'game-project');
+  return chat.artifacts.some(item => item.kind === 'motion-project' && item.projectId
+    && (!game || chat.intent === 'video' || item.id === chat.activeArtifactId));
+}
+
+function withoutCatalogMessages(chat: SuperAgentChat) {
+  const catalogIds = new Set(chat.artifacts.filter(item => item.kind === 'model-catalog').map(item => item.id));
+  if (!catalogIds.size) return chat.messages;
+  return chat.messages.filter(message => {
+    if (message.role !== 'assistant' || message.text.trim() || message.artifactIds?.length !== 1) return true;
+    const [id] = message.artifactIds;
+    return message.id !== `presentation:${id}` || !catalogIds.has(id);
+  });
+}
+
 function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
   const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
   const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
@@ -396,6 +415,7 @@ const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
 export const preloadArtifactBrowserPane = ArtifactBrowserPane.preload;
 
 const MIN_CENTER_WIDTH = 300;
+const MIN_MOTION_CHAT_WIDTH = 320;
 const MIN_VIEWER_WIDTH = 320;
 const RESIZER_SIZE = 1;
 const COMPACT_THREE_PANE_WIDTH = 1180;
@@ -408,12 +428,15 @@ export function clampSuperAgentViewerWidth(
   desiredWidth: number,
   totalWidth: number,
   sidebarWidth: number,
+  motionSplit = false,
 ): number {
   const desired = Math.round(desiredWidth);
   if (totalWidth <= 0) {
     return Math.max(MIN_VIEWER_WIDTH, Math.min(960, desired));
   }
   const available = Math.max(0, Math.floor(totalWidth - sidebarWidth - RESIZER_SIZE));
+  // Motion's editor can take the full remainder even on a wide desktop.
+  if (motionSplit) return Math.max(MIN_VIEWER_WIDTH, Math.min(available - MIN_MOTION_CHAT_WIDTH, desired));
   if (available <= MIN_CENTER_WIDTH + MIN_VIEWER_WIDTH) {
     return Math.max(240, Math.floor(available * 0.55));
   }
@@ -612,6 +635,7 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
 export function SuperAgentWorkspace({
   active,
   chatId,
+  motionEntry,
   homeVisit,
   requestedMode = null,
   requestedModeExplicit = false,
@@ -643,6 +667,7 @@ export function SuperAgentWorkspace({
 }: {
   active: boolean;
   chatId: string | null;
+  motionEntry?: import('../motion/cloudMotionEntry').CloudMotionEntry;
   homeVisit?: number;
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
@@ -775,21 +800,22 @@ export function SuperAgentWorkspace({
       pendingMaterializedRef.current = { chatId: nextChatId, fromScopeKey: composerScopeRef.current.key };
     }
   };
+  const editorProjectId = motionEntry?.projectId;
   // Only landing pages own studio drafts. A conversation, even one with no messages yet,
   // must never be filed under the studio that happened to open it.
-  const studio: DraftStudio | null = !active || chatId ? null
+  const studio: DraftStudio | null = !active || chatId || editorProjectId ? null
     : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
     : requestedMode ? null : 'create';
   // Account refreshes and guest-to-signed-in hydration keep live and parked studio drafts.
   // Retire drafts only when leaving a verified account/workspace (sign-out or workspace switch).
   const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${getPrivateAccountLeaveEpoch()}`;
-  const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
+  const composerScopeRef = useRef({ chatId, editorProjectId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
   const prev = composerScopeRef.current;
   // A mode-picker switch or Clear mode within feature modes keeps the current editor.
   // Leaving Create or a vertical studio parks its draft and invalidates uploads.
   const modeSwitch = active && prev.active && prev.studio === null && (studio === null || studio === 'create');
   const reset = prev.homeVisit !== homeVisit || prev.blankResetSeq !== blankResetSeq || prev.draftOwner !== draftOwner;
-  const scopeChanged = reset || prev.chatId !== chatId || (!modeSwitch && prev.studio !== studio);
+  const scopeChanged = reset || prev.chatId !== chatId || prev.editorProjectId !== editorProjectId || (!modeSwitch && prev.studio !== studio);
   const pending = pendingMaterializedRef.current;
   const materializedInPlace = !reset && prev.chatId === null && chatId !== null
     && pending?.chatId === chatId && pending.fromScopeKey === prev.key;
@@ -798,8 +824,8 @@ export function SuperAgentWorkspace({
   // or a retry of the still-visible route would clear its draft before we can save it.
   useLayoutEffect(() => {
     if (scopeChanged) pendingMaterializedRef.current = null;
-    composerScopeRef.current = { chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: composerScopeKey };
-  }, [chatId, homeVisit, blankResetSeq, studio, active, draftOwner, composerScopeKey, scopeChanged]);
+    composerScopeRef.current = { chatId, editorProjectId, homeVisit, blankResetSeq, studio, active, draftOwner, key: composerScopeKey };
+  }, [chatId, editorProjectId, homeVisit, blankResetSeq, studio, active, draftOwner, composerScopeKey, scopeChanged]);
   const [loadingChat, setLoadingChat] = useState(() => Boolean(active && chatId && !initialCachedChat));
   const [loadFailed, setLoadFailed] = useState(false);
   const [chatRetry, setChatRetry] = useState(0);
@@ -988,9 +1014,15 @@ export function SuperAgentWorkspace({
     }
     return result;
   }, [activeChat?.artifacts, t]);
-  const presentedChat = useMemo(() => activeChat && chatArtifacts.artifacts !== activeChat.artifacts
-    ? { ...activeChat, artifacts: chatArtifacts.artifacts }
-    : activeChat, [activeChat, chatArtifacts]);
+  const presentedChat = useMemo(() => {
+    if (!activeChat) return activeChat;
+    const { artifacts } = chatArtifacts;
+    const catalogs = artifacts.filter(item => item.kind === 'model-catalog');
+    if (!catalogs.length) return artifacts === activeChat.artifacts ? activeChat : { ...activeChat, artifacts };
+
+    // Keep catalogs in the viewer, but omit their synthetic messages before the stream chooses its empty state.
+    return { ...activeChat, messages: withoutCatalogMessages(activeChat), artifacts: artifacts.filter(item => item.kind !== 'model-catalog') };
+  }, [activeChat, chatArtifacts]);
   // A publish run started from a standalone preview hands off to a new conversation created with the game in it. Once
   // that conversation really holds the game (not merely shows it as a preview), keep the run there so later Agent
   // handoffs reuse it instead of creating another conversation.
@@ -1002,12 +1034,23 @@ export function SuperAgentWorkspace({
       bindGamePublishChatIfUnbound(artifact.id, id);
     }
   }, [activeChat?.id, chatArtifacts.artifacts]);
+  // An editor URL targets a specific editable project even if a movie or another tab was last active.
+  const entryArtifact = useMemo<SuperAgentArtifact | undefined>(() => {
+    if (!motionEntry || cloudGuest) return;
+    const { projectId, title, sessionId } = motionEntry;
+    const existing = chatArtifacts.artifacts.find(item => item.kind === 'motion-project' && item.projectId === projectId);
+    return existing ?? {
+      id: `motion:${projectId}`, kind: 'motion-project', projectId, sessionId, title, createdAt: 0, updatedAt: 0,
+    };
+  }, [motionEntry, cloudGuest, chatArtifacts.artifacts]);
   const viewerArtifacts = useMemo(() => {
-    if (!previewArtifacts.length) return chatArtifacts.artifacts;
-    const existingIds = new Set(chatArtifacts.artifacts.map(item => item.id));
-    const extras = previewArtifacts.filter(item => !existingIds.has(item.id));
-    return extras.length ? [...chatArtifacts.artifacts, ...extras] : chatArtifacts.artifacts;
-  }, [chatArtifacts.artifacts, previewArtifacts]);
+    const items = chatArtifacts.artifacts;
+    if (!previewArtifacts.length && !entryArtifact) return items;
+    const existingIds = new Set(items.map(item => item.id));
+    const extras = previewArtifacts.filter(item => !existingIds.has(item.id) && item.id !== entryArtifact?.id);
+    if (entryArtifact && !existingIds.has(entryArtifact.id)) extras.push(entryArtifact);
+    return extras.length ? [...items, ...extras] : items;
+  }, [chatArtifacts.artifacts, previewArtifacts, entryArtifact]);
   const viewerArtifactsRef = useRef<SuperAgentArtifact[]>(viewerArtifacts);
   viewerArtifactsRef.current = viewerArtifacts;
   const [inlineLightbox, setInlineLightbox] = useState<{
@@ -1045,6 +1088,7 @@ export function SuperAgentWorkspace({
     if (!active || !activeChat || activeChat.id !== chatId) return;
     const explicitIds = presentedAssetIds(activeChat);
     const latest = activeChat.artifacts.find(artifact => artifact.id === activeChat.activeArtifactId);
+    if (latest?.kind === 'model-catalog' && (editorProjectId || hasCloudMotionProject(activeChat, cloud))) return;
     if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat)) return;
     const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
     const receipt = `${latest.id}:${latest.assetPresentationAt}`;
@@ -1056,7 +1100,7 @@ export function SuperAgentWorkspace({
     setOpenTabIds(current => current.includes(latest.id) ? current : [...current, latest.id]);
     setActiveTabId(latest.id);
     setViewerOpen(true);
-  }, [active, activeChat, chatId]);
+  }, [active, activeChat, chatId, editorProjectId, cloud]);
 
   const currentViewerArtifact = useMemo(
     () => (activeTabId !== NEW_VIEWER_TAB_ID ? viewerArtifacts.find(item => item.id === activeTabId) ?? null : null),
@@ -1082,17 +1126,35 @@ export function SuperAgentWorkspace({
     || currentViewerArtifact?.kind === 'asset-video'
     || currentViewerArtifact?.kind === 'asset-3d';
   const viewerChatId = activeChat?.id ?? null;
-  const [viewerLayout, setViewerLayout] = useState<{ chatId: string | null; stage: boolean } | null>(null);
-  const isStageViewerActive = viewerOpen && (
-    viewerLayout?.chatId === viewerChatId ? viewerLayout.stage : prefersStage
-  );
+  const prefersMotionSplit = cloud && currentViewerArtifact?.kind === 'motion-project' && Boolean(currentViewerArtifact.projectId);
+  const [viewerLayout, setViewerLayout] = useState<{ chatId: string | null; stage: boolean; motion: boolean } | null>(null);
+  const layout = viewerLayout?.chatId === viewerChatId ? viewerLayout : null;
+  const isStageViewerActive = viewerOpen && (layout?.stage ?? prefersStage);
+  const motionSplit = viewerOpen && (layout?.motion ?? prefersMotionSplit);
   useEffect(() => {
     if (!viewerOpen) {
       setViewerLayout(null);
     } else if (viewerLayout?.chatId !== viewerChatId) {
-      setViewerLayout({ chatId: viewerChatId, stage: prefersStage });
+      setViewerLayout({ chatId: viewerChatId, stage: prefersStage, motion: prefersMotionSplit });
     }
-  }, [viewerOpen, viewerChatId, viewerLayout, prefersStage]);
+  }, [viewerOpen, viewerChatId, viewerLayout, prefersStage, prefersMotionSplit]);
+
+  // Manual resizing belongs to the current split. Return space to Motion when
+  // the user closes either workspace sidebar or opens the split again.
+  const chrome = useOptionalWorkspaceChrome();
+  const railOpen = usesGlobalSidebar ? chrome?.appSidebarOpen : sidebarOpen;
+  const drawerOpen = chrome?.motionWorkspaceOpen;
+  const previousPanels = useRef({ railOpen, drawerOpen });
+  useLayoutEffect(() => {
+    const previous = previousPanels.current;
+    previousPanels.current = { railOpen, drawerOpen };
+    if (motionSplit && ((previous.railOpen && !railOpen) || (previous.drawerOpen && !drawerOpen))) {
+      setViewerWidth(null);
+    }
+  }, [railOpen, drawerOpen, motionSplit]);
+  useLayoutEffect(() => {
+    if (motionSplit) setViewerWidth(null);
+  }, [motionSplit, viewerChatId, viewerExpanded]);
 
   const sidebarAsDrawer = narrow || (
     viewerOpen
@@ -1433,7 +1495,10 @@ export function SuperAgentWorkspace({
       }
     }
 
-    const { artifacts, replaced } = presentChatArtifacts(next.artifacts);
+    const { artifacts: presented, replaced } = presentChatArtifacts(next.artifacts);
+    // Motion opens the catalog on request from the new-tab page, never from chat history.
+    const motionChat = Boolean(editorProjectId) || hasCloudMotionProject(next, cloud);
+    const artifacts = motionChat ? presented.filter(item => item.kind !== 'model-catalog') : presented;
     const activeId = next.activeArtifactId
       ? replaced.get(next.activeArtifactId) ?? next.activeArtifactId
       : undefined;
@@ -1478,12 +1543,17 @@ export function SuperAgentWorkspace({
       const localIds = switchedBetweenChats
         ? []
         : [...previewArtifactIdsRef.current].filter(id => !allIds.includes(id));
-      const mergedOpenIds = [...allIds, ...localIds];
-      setOpenTabIds(mergedOpenIds);
-      const initialActive = activeId && allIds.includes(activeId)
+      const savedArtifact = artifacts.find(item => item.id === activeId);
+      const targetId = editorProjectId
+        ? artifacts.find(item => item.kind === 'motion-project' && item.projectId === editorProjectId)?.id ?? `motion:${editorProjectId}`
+        : motionChat && (!savedArtifact || savedArtifact.kind === 'motion-project')
+          ? savedArtifact?.id ?? artifacts.findLast(item => item.kind === 'motion-project' && item.projectId)?.id
+          : undefined;
+      setOpenTabIds(targetId ? [targetId] : [...allIds, ...localIds]);
+      const initialActive = targetId ?? (activeId && allIds.includes(activeId)
         ? activeId
-        : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID;
-      setActiveTabId(current => (!switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
+        : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID);
+      setActiveTabId(current => (!targetId && !switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
       const initialArtifact = artifacts.find(item => item.id === initialActive);
       const key = viewerChoiceKey(superAgentCacheOwner(), next.id);
       let open = viewerChoices.current.get(key);
@@ -1493,7 +1563,8 @@ export function SuperAgentWorkspace({
           if (saved !== null) open = saved === 'true';
         } catch { /* Use the default when storage is unavailable. */ }
       }
-      const newMotion = next.messages.length === 0 && initialArtifact?.kind === 'motion-project' && initialArtifact.projectId;
+      const newMotion = initialArtifact?.kind === 'motion-project' && initialArtifact.projectId
+        && (next.messages.length === 0 || (motionChat && withoutCatalogMessages(next).length === 0));
       const openRunningGame = (next.state === 'running' || next.state === 'waiting')
         && initialArtifact?.kind === 'game-project'
         && (isCloudGameChat(next)
@@ -1565,7 +1636,7 @@ export function SuperAgentWorkspace({
       refreshResources();
     }
     prevBusyRef.current = busy;
-  }, [refreshResources, setConversations, upsertGlobalConversation]);
+  }, [refreshResources, setConversations, upsertGlobalConversation, editorProjectId, cloud]);
 
   const backgroundActiveChatId = !active && activeChat && (activeChat.state === 'running' || activeChat.state === 'waiting')
     ? activeChat.id
@@ -1605,6 +1676,15 @@ export function SuperAgentWorkspace({
       setViewerOpen(true);
       setViewerExpanded(pendingViewerRestore.current.expanded);
     }
+  });
+
+  const handleMissingEntryChat = useEffectEvent((targetId: string, error: unknown) => {
+    const status = (error as { status?: number })?.status;
+    if (motionEntry?.chatId !== targetId) return false;
+    setActiveChat(null);
+    if (status !== 404 && status !== 403) return false;
+    motionEntry.onMissingChat?.();
+    return Boolean(motionEntry.onMissingChat);
   });
 
   // Load selected chat & keep SSE alive while active or while a task is running in the background
@@ -1720,10 +1800,11 @@ export function SuperAgentWorkspace({
         .then(result => {
           if (result.conversation !== cached) acceptSnapshot(result.conversation, true);
         })
-        .catch(() => {
+        .catch(error => {
           if (isCurrent() && !receivedSnapshot) {
-            setLoadFailed(true);
             cancelPendingViewerRestore();
+            if (handleMissingEntryChat(targetId, error)) return;
+            setLoadFailed(true);
           }
         })
         .finally(() => {
@@ -1773,6 +1854,27 @@ export function SuperAgentWorkspace({
       unsubscribe();
     };
   }, [active, subscribedChatId, chatRetry, applyChatSnapshot, resetViewerState, cloudGuest, chatOwner, cancelPendingViewerRestore]);
+
+  // Apply once per explicit open, after the subscription initializes the chat's tabs.
+  // Subsequent snapshots must leave user-selected tabs and the collapsed state alone.
+  const openedEntry = useRef<typeof motionEntry>(undefined);
+  useEffect(() => {
+    if (!active || !motionEntry || !entryArtifact) {
+      if (openedEntry.current && !chatId && !activeChat) resetViewerState([]);
+      openedEntry.current = undefined;
+      return;
+    }
+    if (openedEntry.current === motionEntry || (!loadFailed && (activeChat?.id ?? null) !== chatId)) return;
+    openedEntry.current = motionEntry;
+    if (!chatId) resetViewerState([]);
+    setAttachments([]);
+    setOpenTabIds([entryArtifact.id]);
+    setActiveTabId(entryArtifact.id);
+    setViewerExpanded(false);
+    setViewerOpen(true);
+    setViewerLayout({ chatId, stage: true, motion: true });
+    setViewerWidth(null);
+  }, [active, motionEntry, entryArtifact, activeChat, chatId, loadFailed, resetViewerState]);
 
   useEffect(() => {
     if (viewerOpen || (activeChat?.artifacts.length ?? 0) > 0) {
@@ -2144,7 +2246,13 @@ export function SuperAgentWorkspace({
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-      const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
+      const submitted = meta?.overrideAttachments ?? attachmentsRef.current;
+      const targetProject = entryArtifact && (!activeChat || activeTabId === entryArtifact.id) ? entryArtifact : undefined;
+      const needsProject = targetProject && !activeChat?.artifacts.some(item => item.id === targetProject.id);
+      const projectAttachment = needsProject ? artifactToResourceAttachment(targetProject) : null;
+      const outgoingAttachments = projectAttachment && !submitted.some(item => resourceKey(item) === resourceKey(projectAttachment))
+        ? [projectAttachment, ...submitted].slice(0, 30)
+        : submitted;
       const turnPayload: SuperAgentTurnInput = {
         requestId,
         text,
@@ -2192,10 +2300,11 @@ export function SuperAgentWorkspace({
         if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
         return true;
       }
-      const targetIntent = modeChatIntent(meta?.mode);
+      const targetIntent = modeChatIntent(meta?.mode ?? (targetProject ? 'motion' : undefined));
+      const initialArtifact = needsProject ? targetProject : meta?.initialArtifact;
       const init = {
         ...(targetIntent ? { intent: targetIntent } : {}),
-        ...(meta?.initialArtifact ? { initialArtifact: meta.initialArtifact } : {}),
+        ...(initialArtifact ? { initialArtifact } : {}),
         ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
         ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
       };
@@ -4072,21 +4181,30 @@ export function SuperAgentWorkspace({
   const effectiveViewerWidth =
     viewerExpanded || narrow || viewerWidth === null
       ? null
-      : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth());
+      : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth(), motionSplit);
 
-  const maxViewerWidth = clampSuperAgentViewerWidth(10_000, containerWidth, getDockedSidebarWidth());
+  const maxViewerWidth = clampSuperAgentViewerWidth(10_000, containerWidth, getDockedSidebarWidth(), motionSplit);
+  const defaultViewerWidth = motionSplit ? maxViewerWidth : clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth());
+  const resizeViewer = useCallback((desiredWidth: number) => {
+    const width = clampSuperAgentViewerWidth(desiredWidth, rootRef.current?.clientWidth ?? 0, getDockedSidebarWidth(), motionSplit);
+    // Returning the chat to its minimum makes it stay there as the window grows.
+    setViewerWidth(motionSplit && width === maxViewerWidth ? null : width);
+  }, [getDockedSidebarWidth, maxViewerWidth, motionSplit]);
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
   const motionEditor = activeViewerArtifact?.kind === 'motion-project' && Boolean(activeViewerArtifact.projectId);
   const stackedViewer = stackedArtifactViewerHeight(containerHeight, viewerHeight, motionEditor);
+  const motionAutoWidth = motionSplit && !viewerExpanded && !narrow && viewerWidth === null;
   const viewerSizeStyle = narrow && !viewerExpanded && containerHeight > 0
     ? { flexBasis: stackedViewer.value }
     : effectiveViewerWidth === null
       ? undefined
-      : { width: effectiveViewerWidth, flexBasis: effectiveViewerWidth, flexGrow: 0, flexShrink: 1, maxWidth: '100%' };
+      // Motion already reserves the chat minimum. Shrinking the viewer again
+      // against the stage's 340px flex basis would push the divider off target.
+      : { width: effectiveViewerWidth, flexBasis: effectiveViewerWidth, flexGrow: 0, flexShrink: motionSplit ? 0 : 1, maxWidth: '100%' };
 
   const startResize = (clientX: number) => {
     const currentWidth = effectiveViewerWidth
-      ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth()));
+      ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || defaultViewerWidth);
     dragStartRef.current = { startX: clientX, startWidth: currentWidth };
   };
 
@@ -4094,10 +4212,8 @@ export function SuperAgentWorkspace({
     const onMove = (event: PointerEvent) => {
       const drag = dragStartRef.current;
       if (!drag) return;
-      const totalWidth = rootRef.current?.clientWidth ?? 0;
-      const dockedSidebar = getDockedSidebarWidth();
       const delta = drag.startX - event.clientX;
-      setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar));
+      resizeViewer(drag.startWidth + delta);
     };
     const onUp = () => {
       dragStartRef.current = null;
@@ -4110,7 +4226,7 @@ export function SuperAgentWorkspace({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [getDockedSidebarWidth]);
+  }, [resizeViewer]);
 
   const handlePrefetchChat = useCallback((id: string) => {
     prefetchSuperAgentChat(id);
@@ -4181,6 +4297,7 @@ export function SuperAgentWorkspace({
       data-viewer-open={viewerOpen || undefined}
       data-viewer-expanded={viewerExpanded || undefined}
       data-stage-viewer={isStageViewerActive || undefined}
+      data-cloud-motion-editor={viewerOpen && prefersMotionSplit && Boolean(chrome?.setMotionWorkspace) || undefined}
     >
       <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
 
@@ -4202,7 +4319,8 @@ export function SuperAgentWorkspace({
         </Dialog.Root>
       )}
 
-        <div className="om-sa-center-slot" style={viewerOpen && viewerExpanded ? { display: 'none' } : undefined}>
+        <div className="om-sa-center-slot" data-motion-auto-width={motionAutoWidth || undefined}
+          style={viewerOpen && viewerExpanded ? { display: 'none' } : undefined}>
           <ConversationStream
             catalogComposerRef={catalogComposerRef}
             active={active}
@@ -4214,6 +4332,7 @@ export function SuperAgentWorkspace({
             homeVisit={homeVisit}
             conversations={conversations}
             activeArtifacts={viewerArtifacts}
+            editorProject={entryArtifact}
             requestedMode={requestedMode}
             requestedModeExplicit={requestedModeExplicit}
             requestedDesignModule={requestedDesignModule}
@@ -4327,23 +4446,26 @@ export function SuperAgentWorkspace({
           aria-label={t('Resize Artifact Viewer')}
           aria-valuemin={MIN_VIEWER_WIDTH}
           aria-valuemax={maxViewerWidth}
-          aria-valuenow={effectiveViewerWidth ?? clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth())}
+          aria-valuenow={effectiveViewerWidth ?? defaultViewerWidth}
           className="om-sa-resizer"
+          onLostPointerCapture={() => { dragStartRef.current = null; }}
           onPointerDown={event => {
+            if (motionSplit) {
+              if (event.button !== 0 || !event.isPrimary) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
             event.preventDefault();
             startResize(event.clientX);
           }}
           onKeyDown={event => {
-            const totalWidth = rootRef.current?.clientWidth ?? containerWidth;
-            const dockedSidebar = getDockedSidebarWidth();
             const current = effectiveViewerWidth
-              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar));
+              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || defaultViewerWidth);
             if (event.key === 'ArrowLeft') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar));
+              resizeViewer(current + 24);
             } else if (event.key === 'ArrowRight') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar));
+              resizeViewer(current - 24);
             }
           }}
         />
@@ -4397,6 +4519,7 @@ export function SuperAgentWorkspace({
         <div
           id={viewerPaneId}
           className="om-sa-viewer-slot"
+          data-motion-auto-width={motionAutoWidth || undefined}
           style={viewerSizeStyle}
         >
           <Suspense fallback={<RouteSurfaceFallback compact />}>

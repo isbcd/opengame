@@ -29,6 +29,7 @@ export type WorkspaceSurfaceKey =
   | 'settings'
   | 'game';
 
+export type MotionWorkspaceTarget = { projectId: string; container: HTMLElement };
 export type WorkspaceChrome = {
   workspace: ReturnType<typeof useWorkspace>;
   switchingDisabled: boolean;
@@ -55,8 +56,11 @@ export type WorkspaceChrome = {
   skillsOpen: boolean;
   toggleSidebar: () => void;
   sidebarOpen: boolean;
+  appSidebarOpen?: boolean;
+  motionWorkspaceOpen?: boolean;
   navigationCollapsed: boolean;
   projectNavigation?: ReactNode;
+  setMotionWorkspace?: (target: MotionWorkspaceTarget | null) => void;
   settingsOpen?: boolean;
   setSidebarTriggerHost?: (element: HTMLSpanElement | null) => void;
   setSourceUpdateAnchor?: (element: HTMLElement | null) => void;
