@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { prismPublicOrigin } from '../../../shared/prism-publication';
 import {
   GLOBAL_PLACEMENTS_RESOURCE_ID,
   filterActivePlacementItems,
@@ -48,14 +49,14 @@ afterEach(() => {
 describe('opengame globalPlacementsClient', () => {
   it('resolves strict prod/dev delivery origins and locale URLs', () => {
     expect(resolvePrismDeliveryEnv('apps.open-design.ai')).toBe('prod');
-    expect(resolvePrismDeliveryEnv('studio-test.powerformer.net')).toBe('dev');
+    expect(resolvePrismDeliveryEnv('studio-test.open-design.ai')).toBe('dev');
     expect(resolvePrismDeliveryEnv('localhost')).toBe('dev');
     expect(normalizePlacementLocale('zh-CN')).toBe('zh');
     expect(resolveGlobalPlacementsLocaleUrl('prod', 'zh-CN')).toBe(
-      `https://r.open-design.ai/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/zh.json`,
+      `${prismPublicOrigin('prod')}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/zh.json`,
     );
     expect(resolveGlobalPlacementsLocaleUrl('dev', 'ja')).toBe(
-      `https://r.powerformer.net/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
+      `${prismPublicOrigin('dev')}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
     );
   });
 

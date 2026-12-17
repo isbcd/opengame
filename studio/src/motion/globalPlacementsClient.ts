@@ -8,6 +8,7 @@
  * - Allowlist HTML + inline CSS sanitizer for safe `open` Shadow DOM rendering.
  */
 import { useEffect, useState } from 'react';
+import { prismPublicOrigin } from '../../../shared/prism-publication';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 
 export const GLOBAL_PLACEMENTS_RESOURCE_ID = 'f76fe5c9-8406-4024-95ed-2f512d4d11e7';
@@ -228,6 +229,15 @@ const ALLOWED_ATTRS = new Set([
 const memCache = new Map<string, GlobalPlacementsEnvelope>();
 const inFlight = new Map<string, Promise<GlobalPlacementsEnvelope | null>>();
 
+const DEV_PRISM_HOST_SUFFIX = (() => {
+  try {
+    const parts = new URL(prismPublicOrigin('dev')).hostname.split('.');
+    return parts.length >= 2 ? `.${parts.slice(-2).join('.')}` : '';
+  } catch {
+    return '';
+  }
+})();
+
 export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
   try {
     const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
@@ -242,7 +252,7 @@ export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
     !host ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
-    host.endsWith('.powerformer.net') ||
+    (DEV_PRISM_HOST_SUFFIX && host.endsWith(DEV_PRISM_HOST_SUFFIX)) ||
     host.includes('staging') ||
     host.includes('-dev.') ||
     host.includes('-test.')
@@ -253,7 +263,7 @@ export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
 }
 
 export function resolvePrismDeliveryOrigin(env: PrismDeliveryEnv): string {
-  return env === 'prod' ? 'https://r.open-design.ai' : 'https://r.powerformer.net';
+  return prismPublicOrigin(env);
 }
 
 export function normalizePlacementLocale(locale?: string): string {
