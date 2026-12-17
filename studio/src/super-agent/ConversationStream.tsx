@@ -62,6 +62,8 @@ import {
   type ComposerSnapshot,
 } from './ComposerPromptEditor';
 import {
+  DEFAULT_RANDOM_INSPIRATION_IDS,
+  HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
   getStudioPromptStarters,
   getStudioRandomInspirations,
@@ -1508,13 +1510,21 @@ export function ConversationStream({
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
     if (!picked) return;
+    const pickedIndex = randomInspirations.indexOf(picked);
+    const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
+    const pickedOptionValue = starterStudio === 'default' && pickedIndex >= 0
+      ? DEFAULT_RANDOM_INSPIRATION_IDS[pickedIndex] ?? `${studioKey}_${pickedIndex + 1}`
+      : pickedIndex >= 0
+        ? `${studioKey}_${pickedIndex + 1}`
+        : studioKey;
     trackV2ElementClicked(
       {
-        page: routeCtx.page,
+        page: isHomeComposer ? 'home' : routeCtx.page,
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'prompt_starters',
         element: 'random_inspiration',
-        option_value: sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent'),
+        option_value: pickedOptionValue,
+        ...(pickedIndex >= 0 ? { position: pickedIndex + 1 } : {}),
       },
       { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
     );
@@ -4487,6 +4497,22 @@ export function ConversationStream({
                 text: examplePrompt,
                 hint: t('Press Tab to fill in'),
                 onAccept: () => {
+                  const placeholderIdx = starterPlaceholderIndex % placeholderPrompts.length;
+                  const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
+                  const optionValue = isHomeComposer
+                    ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
+                    : `${studioKey}_${placeholderIdx + 1}`;
+                  trackV2ElementClicked(
+                    {
+                      page: isHomeComposer ? 'home' : routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'composer',
+                      element: 'starter_prompt',
+                      option_value: optionValue,
+                      position: placeholderIdx + 1,
+                    },
+                    { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+                  );
                   setStarterHandDismissed(true);
                   setSelectedStarterId(null);
                   lastRandomPromptRef.current = examplePrompt;

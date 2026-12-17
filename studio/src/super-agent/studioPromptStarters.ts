@@ -575,6 +575,33 @@ const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
   'Create an interactive 3-slide product highlight demo',
 ];
 
+/** Controlled snake_case tracking IDs paired 1:1 with HOME_PLACEHOLDER_PROMPTS. */
+export const HOME_PLACEHOLDER_IDS: readonly string[] = [
+  'home_chat_capabilities',
+  'home_chat_top_games',
+  'home_chat_motion_examples',
+  'home_chat_viral_ideas',
+  'home_demo_star_catch',
+  'home_demo_tap_pop',
+  'home_demo_planet_loop',
+  'home_demo_bio_card',
+  'home_demo_product_slides',
+];
+
+/** Controlled snake_case tracking IDs paired 1:1 with RANDOM_INSPIRATIONS.default. */
+export const DEFAULT_RANDOM_INSPIRATION_IDS: readonly string[] = [
+  'chat_capabilities',
+  'chat_top_games',
+  'chat_motion_storyboard',
+  'chat_viral_ideas',
+  'chat_hook_breakdown',
+  'demo_star_catch',
+  'demo_brick_breaker',
+  'demo_product_reveal',
+  'demo_ai_hero',
+  'demo_pomodoro_timer',
+];
+
 function resolveStarterLocale(locale?: string): Locale {
   if (locale && isLocale(locale)) return locale;
   return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';

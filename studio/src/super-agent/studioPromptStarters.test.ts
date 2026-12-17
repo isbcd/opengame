@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { NON_ENGLISH_LOCALES } from '../i18n/manifest';
 import { bundledGames } from '../motion/game/gameCatalog';
 import {
+  DEFAULT_RANDOM_INSPIRATION_IDS,
+  HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
   getStudioPromptStarters,
   getStudioRandomInspirations,
@@ -29,6 +31,12 @@ describe('studioPromptStarters', () => {
     const prompts = getHomePlaceholderPrompts('zh-CN');
     expect(prompts[0]).toBe('你能帮我做什么？推荐一个 2 分钟上手的玩法');
     expect(prompts.at(-1)).toBe('做一个可交互的 3 页产品亮点演示 Demo');
+    expect(HOME_PLACEHOLDER_IDS).toHaveLength(9);
+    expect(new Set(HOME_PLACEHOLDER_IDS).size).toBe(9);
+    for (const id of HOME_PLACEHOLDER_IDS) expect(id).toMatch(/^[a-z0-9]+(_[a-z0-9]+)*$/);
+    expect(DEFAULT_RANDOM_INSPIRATION_IDS).toHaveLength(10);
+    expect(new Set(DEFAULT_RANDOM_INSPIRATION_IDS).size).toBe(10);
+    for (const id of DEFAULT_RANDOM_INSPIRATION_IDS) expect(id).toMatch(/^[a-z0-9]+(_[a-z0-9]+)*$/);
     for (const locale of ['zh-CN', 'en']) {
       const examples = getHomePlaceholderPrompts(locale);
       expect(examples).toHaveLength(9);
