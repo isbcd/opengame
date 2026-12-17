@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createServer } from 'node:http';
+import dns from 'node:dns/promises';
+import { once } from 'node:events';
+import http, { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { startAgentBridge } from '../gateway/agent-bridge.ts';
-import { executeRemoteServiceRun } from '../gateway/agent-service-adapter.ts';
+import { consumeSseFrames, executeRemoteServiceRun, probeRemoteAgentService, validateServiceEndpoint } from '../gateway/agent-service-adapter.ts';
 import { superAgentError } from '../tracking/tool-fields.ts';
 import {
   renderBridgeInstallPowerShellScript,
@@ -27,6 +29,7 @@ import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import { startServer } from '../server.ts';
 import { AGENT_RUNTIMES_API, AGENT_SERVICE_PROTOCOL } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import { fixture, pollUntil } from './fixtures.ts';
 
@@ -547,6 +550,7 @@ test('remote Agent turns fail if the service disconnects or returns a structured
     await assert.rejects(run, /stream disconnected before completion/);
     upstreamUnavailable = true;
     await assert.rejects(run, error => {
+      assert.doesNotMatch(String(error), /Upstream unavailable/);
       assert.equal(superAgentError(error), 'NETWORK_ERROR');
       return true;
     });
@@ -779,3 +783,111 @@ test('local bridge forwards Coding workingDir and validates it on the bridge mac
     await rm(workDir, { recursive: true, force: true });
   }
 }));
+
+function cloudMode(t: TestContext) {
+  const previous = runtimeEnv.raw('deploymentMode');
+  runtimeEnv.set('deploymentMode', 'cloud');
+  t.after(() => runtimeEnv.set('deploymentMode', previous));
+}
+
+test('cloud service endpoints reject non-public literals before connecting', t => {
+  cloudMode(t);
+  for (const host of [
+    '127.0.0.1', '10.1.1.1', '172.16.0.1', '192.168.0.1', '169.254.169.254',
+    '100.100.100.200', '0.0.0.0', '198.51.100.1', '203.0.113.1', '224.0.0.1',
+    '[::1]', '[::ffff:127.0.0.1]', '[fe80::1]', '[fd00:ec2::254]', '[2001:db8::1]',
+  ]) assert.throws(() => validateServiceEndpoint(`http://${host}`), /non-public/, host);
+  assert.equal(validateServiceEndpoint('https://example.org/'), 'https://example.org');
+});
+
+test('cloud service DNS resolution rejects local addresses before fetch', async t => {
+  cloudMode(t);
+  const transport = t.mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const probe = await probeRemoteAgentService({ endpoint: 'http://localhost', authType: 'none' });
+  assert.equal(transport.mock.callCount(), 0);
+  assert.match(probe.error ?? '', /non-public/);
+});
+
+test('cloud transport pins the validated address and stops on redirects', async t => {
+  cloudMode(t);
+  const lookup = t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  const request = t.mock.method(http, 'request', (url, options, onResponse) => {
+    assert.equal(url.hostname, 'service.example');
+    assert.equal(options.agent, false);
+    options.lookup(url.hostname, {}, (error, address, family) => {
+      assert.equal(error, null);
+      assert.equal(address, '93.184.216.34');
+      assert.equal(family, 4);
+    });
+    return {
+      on() {}, setTimeout() {},
+      end() { onResponse({ statusCode: 302, headers: { location: 'http://127.0.0.1/' }, destroy() {} }); },
+    };
+  });
+  const probe = await probeRemoteAgentService({ endpoint: 'http://service.example', authType: 'none' });
+  assert.match(probe.error ?? '', /redirect/);
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+for (const mode of ['redirect', 'size', 'json-error', 'text-error']) {
+  test(`desktop service probes reject ${mode} without returning response content`, async () => {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++;
+      if (req.url !== '/health') return res.end('{}');
+      if (mode === 'redirect') {
+        res.writeHead(302, { Location: '/private' });
+        return res.end();
+      }
+      if (mode === 'size') {
+        res.write('{"value":"');
+        return res.end('a'.repeat(2 * 1024 * 1024) + '"}');
+      }
+      res.writeHead(500);
+      res.end(mode === 'json-error' ? '{"error":"private detail"}' : 'private detail');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const { port } = server.address() as { port: number };
+      const probe = await probeRemoteAgentService({ endpoint: `http://127.0.0.1:${port}`, authType: 'none' });
+      assert.equal(probe.ok, false);
+      assert.equal(requests, 1);
+      assert.doesNotMatch(probe.error ?? '', /private detail/);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+}
+
+test('runtime mutations require management access through a proxy', () => fixture(async store => {
+  const running = await startServer(store, 0, { editor: false, editorToken: 'test-editor' });
+  try {
+    const origin = 'http://127.0.0.1:' + (running.server.address() as { port: number }).port;
+    const headers = { Origin: origin, Via: 'test', 'Content-Type': 'application/json' };
+    const base = origin + AGENT_RUNTIMES_API;
+    assert.equal((await fetch(base, { headers })).status, 200);
+    for (const [method, path] of [['POST', '/services'], ['POST', '/services/test'], ['PATCH', '/services/abc'],
+      ['DELETE', '/services/abc'], ['POST', '/services/abc/test'], ['PUT', '/default'], ['POST', '/bridge/tokens']]) {
+      assert.equal((await fetch(base + path, { method, headers, body: '{}' })).status, 403, path);
+    }
+    assert.equal((await fetch(base + '/default', {
+      method: 'PUT', headers: { ...headers, Authorization: 'Bearer test-editor' }, body: '{}',
+    })).status, 200);
+  } finally {
+    await running.close();
+  }
+}));
+
+test('service stream limits apply across complete frames and cancel the reader', async () => {
+  const frame = new TextEncoder().encode('data: {}\n\n');
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { controller.enqueue(frame); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(consumeSseFrames(stream, () => {}, frame.byteLength), /response limit/);
+  assert.equal(cancelled, true);
+});
