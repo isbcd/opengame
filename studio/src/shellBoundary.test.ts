@@ -308,6 +308,27 @@ describe("Studio entry shell dependency boundary", () => {
     ]) {
       expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
     }
+
+    const homeGallery = path.resolve(studioSrcDir, "super-agent/HomeTemplateGallery.tsx");
+    const galleryGraph = collectStaticImportGraph(homeGallery);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/model-hubs/curatedCases.ts",
+      nanoBananaCatalog,
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(galleryGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeTemplateGallery must not statically import ${heavyModule}`).toBe(false);
+    }
+  });
+
+  it("keeps open-design-ui-tabs Tailwind @source scoped to the exact tabs chunk", () => {
+    const studioCss = readFileSync(path.resolve(studioSrcDir, "styles/studio.css"), "utf8");
+    const sourceMatch = /@source\s+"(\.\.\/\.\.\/\.\.\/node_modules\/open-design-ui-tabs\/dist\/chunks\/[^"]+\.js)"/.exec(studioCss);
+    expect(sourceMatch, "studio.css must pin a specific open-design-ui-tabs chunk").not.toBeNull();
+    const resolvedChunk = path.resolve(studioSrcDir, "styles", sourceMatch![1]);
+    expect(existsSync(resolvedChunk), `Narrowed @source chunk missing: ${resolvedChunk}`).toBe(true);
+    const tabsEntry = readFileSync(path.resolve(studioSrcDir, "../../node_modules/open-design-ui-tabs/dist/tabs.js"), "utf8");
+    expect(tabsEntry).toContain(path.basename(resolvedChunk));
   });
 
   it("captures side-effect imports and resolves bundler .js -> .ts/.tsx specifiers", () => {
@@ -425,8 +446,11 @@ describe("workspace route registry", () => {
 
   it("resolves active routes, tracking pages, and arrival views consistently", () => {
     const defaultRoot = readWorkspacePage("");
-    expect(resolveActiveWorkspaceRoute(defaultRoot, { templatesPage: false, standaloneMcp: false }).id).toBe("explore");
-    expect(defaultRoot.superAgent).toBe(false);
+    expect(resolveActiveWorkspaceRoute(defaultRoot, { templatesPage: false, standaloneMcp: false }).id).toBe("agent");
+    expect(defaultRoot.superAgent).toBe(true);
+    expect(defaultRoot.superAgentMode).toBeUndefined();
+    expect(defaultRoot.explore).toBe(false);
+    expect(resolveRouteArrival(defaultRoot, false)).toBe("agent");
     expect(isWorkspacePageOpen(defaultRoot, false)).toBe(true);
     const retiredApi = readWorkspacePage("?page=api");
     expect(resolveActiveWorkspaceRoute(retiredApi, { templatesPage: false, standaloneMcp: false }).id).toBe("agent");
@@ -471,7 +495,8 @@ describe("workspace route registry", () => {
   });
 
   it("maps initial URLs to the exact lazy page chunk rendered by RouteViewport", () => {
-    expect(resolveInitialRoutePreloadKey("/", "")).toBe("explore");
+    expect(resolveInitialRoutePreloadKey("/", "")).toBe("agent");
+    expect(resolveInitialRoutePreloadKey("/", "?page=explore")).toBe("explore");
     expect(resolveInitialRoutePreloadKey("/agent", "?mode=game")).toBe("agent");
     expect(resolveInitialRoutePreloadKey("/", "?page=agent")).toBe("agent");
     expect(resolveInitialRoutePreloadKey("/", "?page=api")).toBe("agent");
@@ -495,6 +520,7 @@ describe("workspace route registry", () => {
   });
 
   it("maps initial URLs to minimal route-scoped i18n namespaces", () => {
+    expect(resolveInitialI18nNamespaces("/", "")).toEqual(resolveInitialI18nNamespaces("/agent", ""));
     expect(resolveInitialI18nNamespaces("/explore", "")).toEqual(["skills", "design"]);
     expect(resolveInitialI18nNamespaces("/design/projects", "")).toEqual(["design"]);
     expect(resolveInitialI18nNamespaces("/design/projects/proj-1", "")).toEqual(["design", "super-agent"]);

@@ -410,7 +410,7 @@ export function AgentModelPicker({
       align={compactTrigger ? 'end' : 'start'}
       initialFocus={false}
       aria-label={t('Agent & model')}
-      className="om-agent-settings-popover om-sa-model-popover"
+      className="om-sa-model-popover"
       trigger={
         <Button
           variant="plain"

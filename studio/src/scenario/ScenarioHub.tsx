@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { findScenario, scenarioDefinitions, type ScenarioCategory, type ScenarioId } from '../../../shared/scenarios';
@@ -33,7 +33,7 @@ import {
   AdsTemplateCollection,
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
-import { AdsTemplateRecreateDialog, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
+import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { curatedAdArtwork, curatedAdTemplates, type CuratedAdTemplate } from './curatedAdTemplates';
 import { curatedAdTemplatesExtra } from './curatedAdTemplatesExtra';
 import { curatedConversionTemplates } from './curatedConversionTemplates';
@@ -207,7 +207,18 @@ const GAME_CARD_COPY: Partial<
   },
 };
 
+export type AdsStudioDraft = {
+  brief: RefObject<{
+    heroUrl: string;
+    agentFollowUp: string;
+    verticalTrack: AdsVerticalTrack;
+    scene: StudioSceneId;
+  } | null>;
+  template: RefObject<AdsTemplateDraft | null>;
+};
+
 export type ScenarioHubProps = {
+  draft?: AdsStudioDraft;
   category: ScenarioCategory | null;
   active: boolean;
   onCategory(category: ScenarioCategory | null): void;
@@ -666,6 +677,7 @@ function RecentWorkflowDrafts({ active, onOpenScenario }: Pick<ScenarioHubProps,
 }
 
 export function ScenarioHub({
+  draft,
   category,
   active,
   onCategory,
@@ -734,7 +746,7 @@ export function ScenarioHub({
       if (params.get('scene') === 'game') return 'game';
     }
     if (category === 'campaign' || category === 'role') return 'commerce';
-    return 'game';
+    return draft?.brief.current?.verticalTrack ?? 'game';
   });
   const isPureGameTrack = verticalTrack === 'game';
   const isPureCommerceTrack = verticalTrack === 'commerce';
@@ -747,7 +759,7 @@ export function ScenarioHub({
     }
     if (category === 'campaign') return 'ecommerce';
     if (category === 'role') return 'social';
-    return 'game';
+    return draft?.brief.current?.scene ?? 'game';
   });
 
   const selectVerticalTrack = useCallback((next: AdsVerticalTrack) => {
@@ -782,8 +794,11 @@ export function ScenarioHub({
     window.addEventListener('openmotion:ads-track-change', onTrackEvent);
     return () => window.removeEventListener('openmotion:ads-track-change', onTrackEvent);
   }, [selectVerticalTrack]);
-  const [heroUrl, setHeroUrl] = useState('');
-  const [agentFollowUp, setAgentFollowUp] = useState('');
+  const [heroUrl, setHeroUrl] = useState(() => draft?.brief.current?.heroUrl ?? '');
+  const [agentFollowUp, setAgentFollowUp] = useState(() => draft?.brief.current?.agentFollowUp ?? '');
+  useLayoutEffect(() => {
+    if (draft) draft.brief.current = { heroUrl, agentFollowUp, verticalTrack, scene };
+  }, [draft, heroUrl, agentFollowUp, verticalTrack, scene]);
   const [agentVariantIdx, setAgentVariantIdx] = useState(0);
   const [kitsInView, setKitsInView] = useState(false);
   const [kitsHoveredId, setKitsHoveredId] = useState<ScenarioId | null>(null);
@@ -1286,8 +1301,8 @@ export function ScenarioHub({
   useEffect(() => {
     if (category === 'campaign') setScene('ecommerce');
     else if (category === 'role') setScene('social');
-    else if (category === null) setScene('all');
-  }, [category]);
+    else if (category === null && !draft) setScene('all');
+  }, [category, draft]);
 
   const effectiveKitScene: StudioSceneId = isPureGameTrack
     ? 'game'
@@ -2167,6 +2182,7 @@ export function ScenarioHub({
             </div>
 
             <AdsTemplateCollection
+              templateDraft={draft?.template}
               root={hubScrollRef}
               active={active && !activeSkillId}
               activeSkillId={activeSkillId}
@@ -2237,6 +2253,7 @@ export function ScenarioHub({
 
       {heroRecreateTarget && (
         <AdsTemplateRecreateDialog
+          draft={draft?.template}
           template={heroRecreateTarget}
           onClose={() => setHeroRecreateTarget(null)}
           onCreateSingle={handleHeroCreateSingle}

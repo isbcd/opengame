@@ -36,10 +36,7 @@ const mockChrome = {
   assetsOpen: false,
 } as unknown as WorkspaceChrome;
 
-function renderTopNav(
-  initialLocale: Locale = 'en',
-  overrides?: { onChooseStudio?: ReturnType<typeof vi.fn> },
-) {
+function renderTopNav(initialLocale: Locale = 'en') {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -64,7 +61,7 @@ function renderTopNav(
               onNewTask={vi.fn()}
               onSelectChat={vi.fn()}
               onOpenPage={vi.fn()}
-              onChooseStudio={overrides?.onChooseStudio ?? vi.fn()}
+              onChooseStudio={vi.fn()}
               onNavigate={vi.fn()}
               onOpenScenario={vi.fn()}
               onOpenScenarioHub={vi.fn()}
@@ -175,26 +172,10 @@ describe('HomeTopNav external product links', () => {
     expect(openExternalSpy).toHaveBeenCalledWith('https://happywan4.live/');
   });
 
-  it('shows OpenAds in the primary studios top bar when enabled and hides it when gated off', () => {
-    const onChooseStudio = vi.fn();
-    const el = renderTopNav('en', { onChooseStudio });
-    const adsBtn = el.querySelector<HTMLButtonElement>('.om-home-topnav-links button[data-studio="ads"]');
-    expect(adsBtn?.textContent?.trim()).toBe('OpenAds');
-
-    act(() => {
-      adsBtn!.click();
-    });
-    expect(onChooseStudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'ads', title: 'OpenAds' }));
-
-    act(() => {
-      root!.unmount();
-    });
-    root = null;
-    container!.remove();
-    container = null;
-
-    setCloudFeatureOverridesForTest({ openAds: false });
-    const gatedEl = renderTopNav('en');
-    expect(gatedEl.querySelector('.om-home-topnav-links button[data-studio="ads"]')).toBeNull();
+  it.each([true, false])('omits OpenAds from Explore navigation when openAds is %s', openAds => {
+    setCloudFeatureOverridesForTest({ openAds });
+    const nav = renderTopNav().querySelector('.om-home-topnav-links')!;
+    expect(nav.querySelector('[data-studio="motion"]')).not.toBeNull();
+    expect(nav.querySelector('[data-studio="ads"]')).toBeNull();
   });
 });

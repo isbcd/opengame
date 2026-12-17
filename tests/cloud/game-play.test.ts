@@ -1026,4 +1026,156 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.equal(html.headers.get('cdn-cache-control'), 'no-store');
     assert.equal(html.headers.get('cloudflare-cdn-cache-control'), 'no-store');
   });
+
+  it('browser-caches revision-pinned project subresources while keeping edge no-store and unpinned/entry no-store (OPEND-7591)', async () => {
+    const draftSource: GamePlayContentSource = {
+      kind: 'project',
+      async resolveEntry(gameId: string) {
+        if (gameId !== 'draft-game-a') return null;
+        return {
+          id: 'draft-game-a',
+          kind: 'project',
+          revision: 'rev-42',
+          workspaceId: USER_A.workspaceId,
+          ownerUserId: USER_A.userId,
+          title: 'Private Draft A',
+        };
+      },
+      async readFile(gameId: string, relPath: string, options?: { revision?: string }) {
+        if (gameId !== 'draft-game-a') return null;
+        const revision = options?.revision ?? 'rev-42';
+        if (relPath === 'index.html') {
+          return { path: relPath, data: Buffer.from('<!doctype html><html><body>ok</body></html>'), mime: 'text/html; charset=utf-8', etag: '"html-42"', revision };
+        }
+        if (relPath === 'app.js') {
+          return { path: relPath, data: Buffer.from('window.__game = 1;'), mime: 'text/javascript; charset=utf-8', etag: '"js-42"', revision };
+        }
+        if (relPath === 'icon.svg') {
+          return { path: relPath, data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), mime: 'image/svg+xml', etag: '"svg-42"', revision };
+        }
+        return null;
+      },
+    };
+    const play = new GamePlayService({
+      sources: [draftSource],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+    });
+    const app = mountPlayApp(play);
+
+    // 1. Tokenized isolated preview subresource is revision-pinned -> private immutable browser cache, edge no-store, ETag 304.
+    const previewRes = await app.request(`${APP_ORIGIN}/motion-api/games/draft-game-a/preview-url`, {
+      headers: { 'x-test-user': 'user-a' },
+    });
+    assert.equal(previewRes.status, 200);
+    const { url } = await previewRes.json() as { url: string };
+
+    const tokenJsRes = await app.request(new URL('./app.js', url).href);
+    assert.equal(tokenJsRes.status, 200);
+    assert.equal(tokenJsRes.headers.get('cache-control'), 'private, max-age=3600, immutable');
+    assert.equal(tokenJsRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(tokenJsRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+    const jsEtag = tokenJsRes.headers.get('etag');
+    assert.ok(jsEtag);
+    const tokenJs304 = await app.request(new URL('./app.js', url).href, {
+      headers: { 'if-none-match': jsEtag },
+    });
+    assert.equal(tokenJs304.status, 304);
+
+    // Entry HTML and executable SVG remain strictly no-store + edge no-store.
+    const tokenHtmlRes = await app.request(url);
+    assert.equal(tokenHtmlRes.status, 200);
+    assert.equal(tokenHtmlRes.headers.get('cache-control'), 'no-store, no-transform');
+    assert.equal(tokenHtmlRes.headers.get('cdn-cache-control'), 'no-store');
+
+    const tokenSvgRes = await app.request(new URL('./icon.svg', url).href);
+    assert.equal(tokenSvgRes.status, 200);
+    assert.equal(tokenSvgRes.headers.get('cache-control'), 'no-store');
+    assert.equal(tokenSvgRes.headers.get('cdn-cache-control'), 'no-store');
+
+    // 2. Path-revision-pinned non-isolated project subresource (`/.revision/<rev>/...`) gets private immutable browser cache
+    // with `Vary: Cookie, Authorization` (preventing cross-session cache reuse) + edge no-store.
+    const pathRevJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-42/app.js`,
+      { headers: { 'x-test-user': 'user-a' } },
+    );
+    assert.equal(pathRevJsRes.status, 200);
+    assert.equal(pathRevJsRes.headers.get('cache-control'), 'private, max-age=3600, immutable');
+    assert.equal(pathRevJsRes.headers.get('vary'), 'Cookie, Authorization');
+    assert.equal(pathRevJsRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(pathRevJsRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+
+    // 3. Mismatched path revision vs preview token revision is rejected with 400 (never cached under a wrong revision URL).
+    const tokenMatch = /\/~t\/([^/]+)\//.exec(url);
+    assert.ok(tokenMatch?.[1]);
+    const signedToken = decodeURIComponent(tokenMatch[1]);
+    const mismatchRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-999/app.js?gpt=${encodeURIComponent(signedToken)}`,
+    );
+    assert.equal(mismatchRes.status, 400);
+
+    // 4. Header-only preview token on an unversioned URL remains strictly no-store (URL does not pin revision).
+    const headerTokenJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js`,
+      { headers: { 'x-opengame-preview-token': signedToken } },
+    );
+    assert.equal(headerTokenJsRes.status, 200);
+    assert.equal(headerTokenJsRes.headers.get('cache-control'), 'no-store');
+    assert.equal(headerTokenJsRes.headers.get('cdn-cache-control'), 'no-store');
+
+    // 5. Unpinned mutable project subresource (even with untrusted ?rev= query) remains strictly no-store.
+    const unpinnedJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js?rev=rev-42`,
+      { headers: { 'x-test-user': 'user-a' } },
+    );
+    assert.equal(unpinnedJsRes.status, 200);
+    assert.equal(unpinnedJsRes.headers.get('cache-control'), 'no-store');
+    assert.equal(unpinnedJsRes.headers.get('cdn-cache-control'), 'no-store');
+  });
+
+  it('hot-caches and coalesces isolated-origin publication-pinned template assets (OPEND-7591)', async () => {
+    const pubId = '11111111-1111-4111-8111-111111111111';
+    let readCount = 0;
+    let releaseRead!: () => void;
+    const gate = new Promise<void>(resolve => { releaseRead = resolve; });
+    const templateSource = {
+      kind: 'template' as const,
+      async resolveEntry(gameId: string, opts?: { templatePublicationId?: string }) {
+        if (gameId !== 'dream-kitchen-chef' || opts?.templatePublicationId !== pubId) return null;
+        return { id: gameId, kind: 'template' as const, revision: pubId, templatePublicationId: pubId };
+      },
+      async readFile(_gameId: string, relPath: string) {
+        readCount += 1;
+        await gate;
+        if (relPath === 'engine.js') {
+          return { path: relPath, revision: pubId, data: Buffer.from('window.engine = 1;'), mime: 'text/javascript; charset=utf-8', etag: '"eng-v1"' };
+        }
+        return null;
+      },
+    };
+    const play = new GamePlayService({
+      sources: [templateSource],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+    });
+    const app = mountPlayApp(play);
+
+    const url = `${PREVIEW_ORIGIN}/motion-api/games/dream-kitchen-chef/play/.publication/${pubId}/engine.js`;
+    const p1 = app.request(url);
+    const p2 = app.request(url);
+    releaseRead();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(readCount, 1, 'concurrent isolated-origin pinned asset requests coalesce into one source read');
+    assert.equal(r1.headers.get('cache-control'), 'public, max-age=86400, s-maxage=604800, immutable');
+    assert.equal(r1.headers.get('cdn-cache-control'), null);
+
+    // Subsequent hit serves directly from the in-memory hot LRU without touching the source.
+    const r3 = await app.request(url);
+    assert.equal(r3.status, 200);
+    assert.equal(readCount, 1);
+  });
 });

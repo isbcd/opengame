@@ -40,6 +40,7 @@ export interface RenderJob {
   localBlobUrl?: string;
   workerActive?: boolean;
   requestNotFound?: boolean;
+  progressPaused?: boolean;
   status: "rendering" | "cancelling" | "unknown" | "complete" | "failed" | "cancelled";
   progress: number;
   stage?: string;
@@ -246,7 +247,15 @@ export function useRenderQueue(
         const settings = job.requestId && requestSettings.current.get(job.requestId);
         if (settings) sessionJobs.current.set(job.id, settings);
       }
-      setJobs(previous => mergeRenderJobs(previous, incoming));
+      setJobs(previous => {
+        // Archive polling may discover a result, but must not restart a paused progress subscription.
+        const paused = new Set(previous.filter(job => job.progressPaused).map(job => job.id));
+        if (!paused.size) return mergeRenderJobs(previous, incoming);
+        const refreshed = incoming
+          .filter(job => !silent || !paused.has(job.id) || !isPendingRender(job))
+          .map(job => paused.has(job.id) ? { ...job, progressPaused: false, requestNotFound: false } : job);
+        return mergeRenderJobs(previous, refreshed);
+      });
       if (!silent) {
         setLoadError(null);
         setActionError(null);

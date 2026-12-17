@@ -4,7 +4,7 @@ const sessionKey = 'openmotionHistorySession';
 const sourceKey = 'openmotionHistorySource';
 const settingsSourceKey = 'openmotionSettingsSource';
 
-export type WorkspaceSource = { href: string; index: number };
+export type WorkspaceSource = { href: string; index: number; sidebarSearch?: true };
 type WorkspaceNavigationContext = { page: WorkspaceSource | null; settings: WorkspaceSource | null; selectedAgentMode?: string | null };
 export type WorkspaceLocationState = {
   selectedAgentMode?: string | null;

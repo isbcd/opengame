@@ -171,6 +171,7 @@ import {
   parseCookies,
   PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
+import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
 import { intersectScopesWithRole } from '../auth/store.ts';
 import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { timingSafeStringEqual } from '../auth/store.ts';
@@ -6890,7 +6891,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const preconnectHints = [
         '<link rel="preconnect" href="https://r.open-design.ai" crossorigin>',
         ...(previewHostIsolationEnabled && previewOriginUrl
-          ? [`<link rel="preconnect" href="${previewOriginUrl.origin}" crossorigin>`]
+          ? [
+              // Non-CORS preconnect warms the navigation socket pool used by game/motion iframes;
+              // the crossorigin hint warms the anonymous CORS socket pool for module/asset fetches.
+              `<link rel="preconnect" href="${previewOriginUrl.origin}">`,
+              `<link rel="preconnect" href="${previewOriginUrl.origin}" crossorigin>`,
+            ]
           : []),
       ].join('');
       // Features this server turns on beyond the compiled cloud defaults (shared/cloud-features.ts).
@@ -6904,7 +6910,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
       const hasAuthHeader = c.req.header('authorization') !== undefined;
-      const rawSessionCookie = readBrowserSessionToken(parseCookies(c.req.header('cookie')));
+      const browserCookies = parseCookies(c.req.header('cookie'));
+      const rawSessionCookie = readBrowserSessionToken(browserCookies);
       const hasValidBrowserSession = rawSessionCookie
         ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
             authMode: config.AUTH_MODE,
@@ -6926,7 +6933,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
         routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname),
+        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
@@ -6937,7 +6944,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
+      const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {
+        ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
         Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
       };
