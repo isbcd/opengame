@@ -2362,6 +2362,30 @@ describe('OpenDesign media submission and terminal task failures (OPEND-6675)', 
   }
 });
 
+it('allows a covered live Lite model with an active non-expiring signup grant only', async () => {
+  const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+  const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');
+  const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+  const preview = buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!;
+  const lite = { ...preview, source: 'live' as const };
+  const providers = buildGatewayStatus([lite], {}, {
+    plan: 'free', mediaEntitlement: 'not-included',
+    signupGrantUsage: {
+      enabled: true, status: 'active', balanceUsd: '0.10', expiresAt: null, defaultImageModelId: 'trial',
+      models: [{ publicModelId: 'trial', modelId: lite.modelId, requestKind: 'image_generations' }],
+    },
+  }).providers;
+  const provider = providers[0]!;
+  assert.equal(provider.signupGrantState, 'active');
+  assert.equal(isModelRunnableOnProvider(lite, providers), true);
+  assert.equal(isModelRunnableOnProvider(preview, providers), false);
+  assert.equal(isModelRunnableOnProvider(lite, [{ ...provider, entitledModelIds: [] }]), false);
+  assert.equal(isModelRunnableOnProvider(lite, [{ ...provider, signupGrantState: 'exhausted' }]), false);
+  for (const signupGrantExpiresAt of ['2000-01-01T00:00:00Z', 'invalid', '']) {
+    assert.equal(isModelRunnableOnProvider(lite, [{ ...provider, signupGrantExpiresAt }]), false);
+  }
+});
+
 it('keeps Go Lite access, rejects its flagship, and permits live models during a billing outage without inventing Lite entitlement', async () => {
   const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
   const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');

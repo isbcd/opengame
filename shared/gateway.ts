@@ -152,7 +152,8 @@ export function isModelRunnableOnProvider(
       if (model.id !== `opendesign:${NB3_LITE_MODEL}` || !provider.entitledModelIds?.includes(model.id)) return false;
       return provider.plan === 'go' || (provider.plan === 'free'
         && provider.signupGrantState === 'active'
-        && Date.parse(provider.signupGrantExpiresAt ?? '') > Date.now());
+        // Active grants without a deadline omit this field. Reject malformed explicit dates.
+        && (provider.signupGrantExpiresAt === undefined || Date.parse(provider.signupGrantExpiresAt) > Date.now()));
     }
     if (provider.mediaEntitlement === 'unknown' || provider.signupGrantState === 'unknown') {
       return model.id === `opendesign:${NB3_FLAGSHIP_MODEL}` && Boolean(provider.entitledModelIds?.includes(model.id));
