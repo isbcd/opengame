@@ -32,6 +32,7 @@ import {
   isMetricsScrapeAuthorized,
   registerBullMqQueuesForMetrics,
   renderPrometheusMetrics,
+  recordBullMqJobWait,
   runWithBullMqJobDuration,
   type BullMqQueueCollectorTarget,
 } from '../observability/metrics.ts';
@@ -350,6 +351,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
 
   const runJobWithLens = <T>(queue: string, job: Job, fn: () => Promise<T>): Promise<T> => {
+    recordBullMqJobWait(queue, job);
     if (!lens) return fn();
     const { carrier } = extractTraceCarrier(job.data);
     return lens.withCarrier(carrier, fn, {
@@ -582,6 +584,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   const renderWorker = new Worker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
+      recordBullMqJobWait(QUEUE_NAMES.renderExport, job);
       const execute = () =>
         runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
           const name = job.name as RenderExportJobName;

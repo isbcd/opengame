@@ -28,6 +28,7 @@ import {
   normalizeHttpRouteLabel,
   normalizeMcpToolLabel,
   observePilotRequest,
+  recordBullMqJobWait,
   recordMcpToolCall,
   recordSuperAgentTurn,
   renderPrometheusMetrics,
@@ -624,6 +625,85 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     } finally {
       await handle.close();
     }
+  });
+
+  it('records a per-queue BullMQ job wait histogram from enqueue (+delay) to first worker claim', async () => {
+    const enqueuedAt = 1_700_000_000_000;
+    // Immediate job claimed 1.5s after enqueue.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaGenerate, {
+        timestamp: enqueuedAt,
+        delay: 0,
+        processedOn: enqueuedAt + 1_500,
+        attemptsStarted: 1,
+        attemptsMade: 0,
+      }),
+      1.5,
+    );
+    // Promoted delayed job: BullMQ zeroes job.delay, so opts.delay is subtracted (wait 4s, not 64s).
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.blobGc, {
+        timestamp: enqueuedAt,
+        delay: 0,
+        opts: { delay: 60_000 },
+        processedOn: enqueuedAt + 64_000,
+        attemptsStarted: 1,
+      }),
+      4,
+    );
+    // Saturated render queue: 8 minutes of waiting lands below the 450s+ buckets.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.renderExport, {
+        timestamp: enqueuedAt,
+        processedOn: enqueuedAt + 480_000,
+        attemptsStarted: 1,
+      }),
+      480,
+    );
+    // Producer clock ahead of the worker clamps to zero rather than going negative.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {
+        timestamp: enqueuedAt + 2_000,
+        processedOn: enqueuedAt,
+        attemptsStarted: 1,
+      }),
+      0,
+    );
+    // Retries, stalled re-claims and cooperative yields are excluded.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {
+        timestamp: enqueuedAt,
+        processedOn: enqueuedAt + 30_000,
+        attemptsStarted: 2,
+        attemptsMade: 1,
+      }),
+      null,
+    );
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, { timestamp: enqueuedAt, processedOn: enqueuedAt + 1, attemptsMade: 1 }),
+      null,
+    );
+    assert.equal(recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {}), null);
+    // Unknown queue names collapse to a bounded label; processedOn falls back to the supplied clock.
+    assert.equal(
+      recordBullMqJobWait('job-id-123', { timestamp: enqueuedAt, attemptsStarted: 1 }, enqueuedAt + 250),
+      0.25,
+    );
+
+    const text = await renderPrometheusMetrics();
+    assert.match(text, /# TYPE opengame_bullmq_job_wait_seconds histogram/);
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="1",queue="media-generate"} 0'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="2.5",queue="media-generate"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="5",queue="blob-gc"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="300",queue="render-export"} 0'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="600",queue="render-export"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_count{queue="media-ingest"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_count{queue="unknown"} 1'));
+    const labelSets = new Set(
+      [...text.matchAll(/^opengame_bullmq_job_wait_seconds_count\{([^}]*)\}/gm)].map((match) => match[1]),
+    );
+    for (const labels of labelSets) assert.match(labels, /^queue="[a-z-]+"$/);
+    assert.equal(labelSets.size, 5);
   });
 
   it('records PG, Redis, and S3 dependency operation counts and durations without double-counting', async () => {

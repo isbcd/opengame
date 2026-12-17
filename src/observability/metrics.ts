@@ -357,6 +357,25 @@ export const bullMqJobDurationSeconds = new Histogram({
   registers: [metricsRegistry],
 });
 
+/**
+ * Queue wait: time from a job becoming runnable (enqueue time plus any requested delay) until a
+ * worker claims it. Buckets span sub-second pickups on an idle queue through the 10-minute range a
+ * saturated `render-export` (concurrency 1, multi-minute renders) can reach; anything longer lands in
+ * `+Inf` and stays visible through `opengame_bullmq_oldest_waiting_seconds`. Label is `queue` only
+ * (4 known values + `unknown`), so each process exposes at most 5 x (17 buckets + sum + count) series.
+ */
+export const BULLMQ_JOB_WAIT_BUCKETS_SECONDS = [
+  0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 90, 120, 180, 300, 450, 600, 900,
+] as const;
+
+export const bullMqJobWaitSeconds = new Histogram({
+  name: 'opengame_bullmq_job_wait_seconds',
+  help: 'Seconds a BullMQ job waited between becoming runnable (enqueue + delay) and its first worker claim.',
+  labelNames: ['queue'] as const,
+  buckets: [...BULLMQ_JOB_WAIT_BUCKETS_SECONDS],
+  registers: [metricsRegistry],
+});
+
 export const dependencyOperationsTotal = new Counter({
   name: 'opengame_dependency_operations_total',
   help: 'Total storage and cache dependency operations (PG, Redis, S3).',
@@ -478,6 +497,47 @@ export function recordBullMqJobDuration(
     { queue: normalizeBullMqQueueLabel(queue), outcome },
     Math.max(0, durationSeconds),
   );
+}
+
+/** Fields BullMQ populates on a job handed to a processor (subset of `bullmq.Job`). */
+export interface BullMqClaimedJobTiming {
+  timestamp?: number;
+  delay?: number;
+  processedOn?: number;
+  attemptsStarted?: number;
+  attemptsMade?: number;
+  opts?: { delay?: number };
+}
+
+function positiveMs(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * Observes queue wait for the first claim of a job. Retries, stalled re-claims and cooperative
+ * `moveToDelayed` yields are skipped: their runnable time is not stored on the job, so including
+ * them would mix backoff or yield delays into queue wait. Returns the observed seconds, or `null`.
+ */
+export function recordBullMqJobWait(
+  queue: QueueName | string,
+  job: BullMqClaimedJobTiming,
+  nowMs: number = Date.now(),
+): number | null {
+  const enqueuedAt = job.timestamp;
+  if (typeof enqueuedAt !== 'number' || !Number.isFinite(enqueuedAt) || enqueuedAt <= 0) return null;
+  const started = typeof job.attemptsStarted === 'number' ? job.attemptsStarted : undefined;
+  if (started !== undefined ? started > 1 : (job.attemptsMade ?? 0) > 0) return null;
+  // BullMQ zeroes `job.delay` when it promotes a delayed job, so the requested delay (including
+  // job-scheduler offsets) is read from the persisted options.
+  const delayMs = Math.max(positiveMs(job.delay), positiveMs(job.opts?.delay));
+  const claimedAt =
+    typeof job.processedOn === 'number' && Number.isFinite(job.processedOn) && job.processedOn > 0
+      ? job.processedOn
+      : nowMs;
+  // Clamp producer/worker clock skew to zero instead of emitting negative waits.
+  const waitSeconds = Math.max(0, (claimedAt - enqueuedAt - delayMs) / 1000);
+  bullMqJobWaitSeconds.observe({ queue: normalizeBullMqQueueLabel(queue) }, waitSeconds);
+  return waitSeconds;
 }
 
 export interface BullMqWorkerEventsSource {
