@@ -1,8 +1,7 @@
-/** Only the configured cloud host may hand off to its same-domain Motion mount. */
+/** The cloud shell decides whether this document shares its origin with a Motion mount. */
 export function motionLaneEnabled(): boolean {
-  if (typeof document === 'undefined' || typeof location === 'undefined') return false;
-  const host = document.head.querySelector('meta[data-motion-lane]')?.getAttribute('data-motion-lane');
-  return Boolean(host && host === location.hostname);
+  return typeof document !== 'undefined' &&
+    !!document.head?.querySelector('meta[data-motion-lane="1"]');
 }
 
 function mounted(path: string): boolean {
