@@ -41,8 +41,7 @@
   },
   ".github/scripts/check-internal-sdk.mjs": {
     "od/no-process-env": {
-      "count": 3,
-      "_comment": "A1 only (#1167, following #1122). Game maintainers must remove the imported count exceptions and workflow block during A2 convergence into main and recompute the shared baseline."
+      "count": 3
     },
     "od/no-swallowed-catch": {
       "count": 1
