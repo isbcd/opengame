@@ -20,25 +20,38 @@ SHA-256 digests are served. Missing or invalid files return an uncached 404.
 
 ## Package rollback
 
-The [archive manifest](locale-archive/manifest.json) pins all asset digests from
-the supported rollback source, including lazy feature and community files.
-The compiler reuses identical current bytes and reads only missing digests from
-the archive. Missing or corrupt archive files fail the build. Both backend
-images copy the resulting `locale-assets` directory. The release manifest lists
-the union in `assets`, marks extra files with `rollbackOnly: true` and keeps
-`versions` and client imports on the current catalog. Leftover output files
-remain outside the allowlist.
+The [archive manifest](locale-archive/manifest.json) keeps one entry in
+`sources` for each signed package still in use or eligible for rollback.
+A backend-only upgrade must preserve the active package too. The compiler
+combines the current catalog with every pinned digest, including lazy feature
+and community files. It reuses current bytes and reads each remaining digest
+once from the archive. Missing, non-regular or corrupt required files fail the
+build. Both backend images copy the resulting `locale-assets` directory.
 
-Update the pin when the designated rollback package changes. Use its source
-commit and the sorted `sha256` values of its generated `assets` excluding
-`rollbackOnly` entries. Copy the public JSON bytes for each digest absent from
-the new build into `locale-archive/` without reformatting. Keep the pin in
-place across subsequent edits and archive any shared files that cease to be
-generated. Remove obsolete files only after the rollback window closes.
-Update the [route test](../../tests/cloud/game-locales.test.ts) from the
-independent rollback build, including the SHA-256 of the sorted digests joined
-by LF without a trailing newline. Run `node --test tests/cloud/game-locales.test.ts`
-and compare both builds' files with the served bytes before switching packages.
+The generated `assets` list contains each digest once. The existing
+`rollbackOnly: true` flag means the file comes exclusively from the archive,
+even if an active signed package needs it. Current files shared with a pin
+remain unmarked. Only the current catalog supplies `versions` and client
+imports. Leftover files outside the manifest remain inaccessible.
+
+1. Before activating a package or replacing its backend, ensure every active
+   and rollback version is pinned. Record the exact `version` and `source`
+   from its signed `release.json`. Build that source independently with
+   `node packages/game/src/locales/plugin.ts`. Pin the sorted SHA-256 values
+   from its generated `assets`, excluding entries marked `rollbackOnly` so
+   the package does not inherit earlier pins. Check the signed JavaScript's
+   core and community digests and follow every core file's `packs[].version`.
+2. Copy each missing file verbatim from the independent build or the public
+   locale endpoint into `locale-archive/<sha256>.json`. Verify the raw bytes
+   against the digest. Repeat this when a later edit stops generating a
+   previously shared file.
+3. Update the [route test](../../tests/cloud/game-locales.test.ts) with the
+   independent build's SHA-256 of the sorted digests joined by LF without a
+   trailing newline. Run `node --test tests/cloud/game-locales.test.ts` and
+   verify all pinned URLs against the built server before the switch.
+4. Remove a pin only after the package is inactive everywhere served by this
+   backend and its rollback window has closed. Delete only archive files no
+   remaining pin needs, then rerun the same checks.
 
 ## Development and community data
 

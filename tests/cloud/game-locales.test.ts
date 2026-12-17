@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { gameLocaleFiles, gameLocaleHttp, readGameLocale } from '../../gateway/game-locales.ts';
-import { buildGameLocales } from '../../packages/game/src/locales/plugin.ts';
+import { buildGameLocales, releaseLocaleFiles } from '../../packages/game/src/locales/plugin.ts';
 import { createGameExternalRoutes } from '../../src/routes/games/external.ts';
 
 function asset(text: string) {
@@ -79,22 +79,64 @@ test('distribution and locale reads exclude stale files and reject invalid or mi
   assert.equal(await readGameLocale(file, root), null);
 });
 
-test('the release serves every pinned rollback digest alongside the current catalog', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'game-rollback-'));
+test('the compiler requires valid bytes for missing digests from every pin', async t => {
+  const { directory, body, file } = await fixture(t);
+  const current = new Map([[file, body]]);
+  await rm(join(directory, file));
+  const archived = asset('{}');
+  const path = join(directory, archived.file);
+  const first = { version: 'a'.repeat(64), source: '1'.repeat(40), digests: [asset(body).sha256] };
+  const second = { version: 'b'.repeat(64), source: '2'.repeat(40), digests: [...first.digests, archived.sha256] };
+  const manifest = (sources: unknown[]) => writeFile(join(directory, 'manifest.json'), JSON.stringify({ sources }));
+  const release = () => releaseLocaleFiles(current, directory);
+  await manifest([first, second]);
+  assert.throws(release, { code: 'ENOENT' });
+  await writeFile(path, '[]');
+  assert.throws(release, /Invalid archived locale/);
+  await writeFile(path, '{}');
+  const files = release();
+  assert.equal(files.size, 2);
+  assert.equal(files.get(file), body);
+  assert.deepEqual(files.get(archived.file), Buffer.from('{}'));
+  await manifest([first, { ...second, digests: [] }]);
+  assert.throws(release, /Invalid Game locale source/);
+  await manifest([first, { ...second, digests: ['../invalid'] }]);
+  assert.throws(release, /Invalid pinned locale digest/);
+});
+
+test('the release serves every active and rollback package digest alongside the current catalog', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'game-pins-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, 'packages/game/locale-assets');
   buildGameLocales(directory);
   const archive = join(import.meta.dirname, '../../packages/game/locale-archive');
-  const { digests } = JSON.parse(await readFile(join(archive, 'manifest.json'), 'utf8'));
-  // Independent fingerprint of all sorted asset digests from 41f150701, including lazy and community packs.
-  assert.equal(createHash('sha256').update(digests.join('\n')).digest('hex'),
-    '3eb5ef92af6026cedcd98c786c5214ef7af56fd30a3e87d7d126ccb475ca9853');
+  const { sources } = JSON.parse(await readFile(join(archive, 'manifest.json'), 'utf8'));
+  // Fingerprints of the independent source builds, including lazy and community packs.
+  assert.deepEqual(sources.map((pin: { version: string; source: string; digests: string[] }) => ({
+    version: pin.version, source: pin.source, fingerprint: createHash('sha256').update(pin.digests.join('\n')).digest('hex'),
+  })), [
+    {
+      version: 'e5d60fae9a3239864f42d9c664278d3d16df4cd5dcb2783a51eb856862493317',
+      source: '41f1507016be83bac4d8ef8e336fc77a43e934f9',
+      fingerprint: '3eb5ef92af6026cedcd98c786c5214ef7af56fd30a3e87d7d126ccb475ca9853',
+    },
+    {
+      version: 'fcb1437fc01255d8a456cf82a862932e6ad7e29302dab065eca8af81b47b39a8',
+      source: '1ad67ef3a217678f57beb6a795aa33c48212cd1d',
+      fingerprint: '2d05f7eeaa271886d8225acff26b76d402f57e73b975920fe5f856766c6b9ca1',
+    },
+  ]);
   const { versions, assets } = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
   const router = createGameExternalRoutes(root);
   const get = (digest: string) => router.request('/locales/' + digest + '.json');
-  const released = new Set<string>(assets.map((entry: { sha256: string }) => entry.sha256));
-  for (const digest of digests) assert.ok(released.has(digest), digest);
-  for (const digest of released) {
+  const released = new Map<string, boolean | undefined>(
+    assets.map((entry: { sha256: string; rollbackOnly?: boolean }) => [entry.sha256, entry.rollbackOnly]),
+  );
+  assert.equal(released.size, assets.length);
+  for (const pin of sources) {
+    for (const digest of pin.digests) assert.ok(released.has(digest), digest);
+  }
+  for (const digest of released.keys()) {
     const response = await get(digest);
     assert.equal(response.status, 200, digest);
     assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
@@ -102,9 +144,16 @@ test('the release serves every pinned rollback digest alongside the current cata
   }
 
   const old = '547ec6bfa9e3e0d4a79bbc258dfb66a85fad524d99aa90950a6944c0fecaaba0';
-  assert.notEqual(versions['zh-CN'], old);
-  const bytes = await readFile(join(archive, old + '.json'));
-  assert.deepEqual(Buffer.from(await (await get(old)).arrayBuffer()), bytes);
+  const active = 'bd59c7e741238f1c6e3dd44dbc4ba61345ca2621c6b4b5dadd4734f7084e1667';
+  assert.ok(released.has(versions['zh-CN']));
+  assert.equal(released.get(versions['zh-CN']), undefined);
+  for (const digest of [old, active]) {
+    assert.notEqual(versions['zh-CN'], digest);
+    assert.equal(released.get(digest), true);
+    const bytes = await readFile(join(archive, digest + '.json'));
+    assert.deepEqual(Buffer.from(await (await get(digest)).arrayBuffer()), bytes);
+  }
+  const bytes = await readFile(join(directory, old + '.json'));
   bytes[0] ^= 1;
   await writeFile(join(directory, old + '.json'), bytes);
   for (const digest of [old, '0'.repeat(64)]) {
