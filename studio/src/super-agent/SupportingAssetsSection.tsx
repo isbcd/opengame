@@ -1586,6 +1586,21 @@ export function LiveMediaShelf({
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [measuredDims, setMeasuredDims] = useState<Record<string, { width: number; height: number }>>({});
 
+  const visibleJobs = useMemo(() => {
+    const activeOrCompletedKeys = new Set<string>();
+    const dedupeKey = (job: SuperAgentLiveMediaJob) => {
+      const raw = (job.targetFilename || job.path || job.title || '').trim().toLowerCase();
+      return raw ? `${job.modality}:${raw}` : '';
+    };
+    for (const job of jobs) {
+      if (job.state !== 'failed') {
+        const key = dedupeKey(job);
+        if (key) activeOrCompletedKeys.add(key);
+      }
+    }
+    return jobs.filter(job => !(job.state === 'failed' && job.superseded && activeOrCompletedKeys.has(dedupeKey(job))));
+  }, [jobs]);
+
   const {
     activeFilter,
     setActiveFilter,
@@ -1593,7 +1608,7 @@ export function LiveMediaShelf({
     showFilterBar,
     isFiltered,
     filteredItems: filteredJobs,
-  } = useSupportingMediaFilters(jobs, modalityOfLiveJob, t);
+  } = useSupportingMediaFilters(visibleJobs, modalityOfLiveJob, t);
 
   const orderedVisualJobs = useMemo(
     () => orderLiveJobsActiveFirst(filteredJobs.filter(job => job.modality !== 'audio')),

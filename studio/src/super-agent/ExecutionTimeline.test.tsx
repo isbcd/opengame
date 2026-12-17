@@ -2400,6 +2400,76 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(container.querySelectorAll('.om-sa-progress-note-row')).toHaveLength(2);
   });
 
+  it('hides superseded failed live media retries when a matching retry succeeded or is running', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-hide-superseded-retry',
+      title: 'Hide superseded retries',
+      intent: 'design',
+      engine: 'codex',
+      model: 'default',
+      permissionMode: 'auto',
+      state: 'running',
+      createdAt: now - 30_000,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [{ id: 'u1', role: 'user', text: 'Generate images', createdAt: now - 30_000 }],
+      turnActivity: {
+        phase: 'running',
+        startedAt: now - 30_000,
+        updatedAt: now,
+        liveMediaJobs: [
+          {
+            id: 'doll-02',
+            modality: 'image',
+            title: '圣诞娃娃 02',
+            state: 'failed',
+            stage: 'failed',
+            superseded: true,
+            startedAt: now - 25_000,
+            updatedAt: now - 24_000,
+            finishedAt: now - 24_000,
+          },
+          {
+            id: 'doll-02b',
+            modality: 'image',
+            title: '圣诞娃娃 02',
+            state: 'completed',
+            stage: 'completed',
+            previewUrl: '/motion-api/assets/doll-02/versions/v1/file',
+            startedAt: now - 20_000,
+            updatedAt: now - 10_000,
+            finishedAt: now - 10_000,
+          },
+        ],
+      },
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ExecutionTimeline
+            chat={chat}
+            busy
+            sending={false}
+            engineLabel="Codex"
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onApprove={vi.fn()}
+            onCopyText={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    const visualCards = Array.from(container.querySelectorAll('.om-sa-live-media-shelf .om-sa-visual-card'));
+    expect(visualCards).toHaveLength(1);
+    expect(visualCards[0]?.getAttribute('data-superseded')).toBeNull();
+    expect(visualCards[0]?.textContent).toContain('圣诞娃娃 02');
+  });
+
 
   it('uses structured healKey to isolate opendesign_verify(validate) failures from simulate successes', async () => {
     const now = Date.now();
