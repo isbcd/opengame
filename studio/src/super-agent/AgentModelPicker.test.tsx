@@ -122,6 +122,33 @@ it('shows a loading state in cloud mode instead of unavailable or antigravity wh
   expect(document.querySelector('.om-sa-model-loading')).toBeTruthy();
 });
 
+it('uses model artwork in the composer and the cloud list regardless of the routing provider', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  const families = [
+    ['anthropic/claude-sonnet-5', 'claude'],
+    ['zhipu/glm-5.4', 'glm'],
+    ['openai/hy4', 'hunyuan'],
+    ['openai/mimo-v2.6-pro', 'mimo'],
+    ['openai/muse-spark-1.2', 'muse'],
+    ['openai/step-5', 'stepfun'],
+    ['openai/gpt-5.3-codex', 'codex'],
+    ['deepseek/deepseek-v4.1-flash-1214', 'deepseek'],
+  ];
+  await mount({
+    compact: true,
+    mediaToolsExpected: false,
+    selection: { engine: 'pi', model: families[0][0], reasoning: 'default' },
+    models: families.map(([id]) => ({ id, label: id, source: 'alias' })),
+  });
+  expect(document.querySelector('.om-sa-model-trigger .om-provider-avatar')?.getAttribute('data-provider')).toBe('claude');
+  const rows = [...document.querySelectorAll('.om-sa-model-list [role=option]')];
+  for (const [id, brand] of families) {
+    const row = rows.find(option => option.textContent === id);
+    expect(row?.querySelector('.om-provider-avatar')?.getAttribute('data-provider')).toBe(brand);
+  }
+});
+
 it('pins bookmarked cloud models once, searches the full list, and removes empty group labels', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);

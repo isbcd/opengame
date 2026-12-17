@@ -4,7 +4,7 @@
   --motion-font-sans: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --motion-font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
   --motion-font-display: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --motion-creation-home-title-size: clamp(34px, 3.8cqi, 44px);
+  --motion-creation-home-title-size: clamp(32px, 3.5cqi, 40px);
   --motion-creation-home-accent: #81fc58;
   --motion-creation-home-accent-ink: #1c2b15;
   --motion-creation-home-border: linear-gradient(35deg, #a8cbb66b, #62776c44 50%, #8da89a55);

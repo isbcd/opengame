@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildLoginUrl } from './accountLogin';
+import { buildLoginUrl, isSignupGrantLanding } from './accountLogin';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 
 const environment = vi.hoisted(() => ({ desktop: false }));
@@ -57,4 +57,16 @@ it('does not change the separate desktop login flow', () => {
   optOutOfOdSilentSignIn();
   const login = new URL(buildLoginUrl('/', { deviceId: 'device' }), window.location.origin);
   expect(login.searchParams.has('prompt')).toBe(false);
+});
+
+it.each([
+  ['/agent', true],
+  ['/agent/?utm_source=launch', true],
+  ['/explore', true],
+  ['/agent/chat-id', false],
+  ['/agent?mode=motion', false],
+  ['/create/text-to-image', false],
+  ['/explore/community', false],
+] as const)('shows the signup offer only on landing pages (%s)', (path, expected) => {
+  expect(isSignupGrantLanding(new URL(path, 'https://studio.example.test'))).toBe(expected);
 });

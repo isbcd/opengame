@@ -66,7 +66,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -77,7 +77,7 @@ function render(
           key={overrides?.key ?? id}
           active
           chat={null}
-          requestedMode={overrides?.mode ?? 'game'}
+          requestedMode={overrides?.mode === undefined ? 'game' : overrides.mode}
           requestedDesignModule={null}
           loading={false}
           loadFailed={false}
@@ -144,6 +144,51 @@ it('lets a cloud guest press send to sign in, keeping the prompt for the return 
   );
   expect(onSend).not.toHaveBeenCalled();
   expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({ text: 'Make a game like Turbo Kart', example: false });
+});
+
+it('restores the racing example on Create after sign-in without opening Game Studio or sending', async () => {
+  render(undefined, undefined, { mode: null });
+  await flush();
+  const card = container!.querySelector<HTMLButtonElement>('.om-sa-home .om-sa-prompt-starter-card')!;
+  await act(async () => { card.click(); });
+  await flush();
+  const text = container!.querySelector('.om-sa-composer-editor')?.textContent;
+  expect(text).toContain('3D drift racer');
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+    modeId: null, gameTemplate: { id: 'apex-drift-3d' }, text,
+  });
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { mode: null });
+  await flush();
+  expect(container!.querySelector('.om-sa-home')).toBeTruthy();
+  expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toBe('Apex Drift 3D game');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(text);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Product launch film', 'default-featured-launch-film', 'Aesthetics'],
+  ['Interactive brand site', 'default-featured-ai-site', 'Velar'],
+])('restores %s on Create after sign-in without starting a task', async (label, starterId, name) => {
+  render(undefined, undefined, { mode: null });
+  await flush();
+  const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-home .om-sa-prompt-starter-card')]
+    .find(item => item.textContent?.includes(label))!;
+  await act(async () => { card.click(); });
+  await flush();
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+    modeId: null, projectStarterId: starterId, gameTemplate: null,
+  });
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { mode: null });
+  await flush();
+  expect(container!.querySelector('.om-sa-home .om-sa-template-chip')?.textContent).toBe(label);
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain(name);
+  expect(onSend).not.toHaveBeenCalled();
 });
 
 it('keeps the picked template and its replaceable example prompt across the sign-in', async () => {

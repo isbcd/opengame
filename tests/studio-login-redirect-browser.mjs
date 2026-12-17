@@ -92,21 +92,20 @@ async function assertDepartingLoading(cdp, phase) {
 async function assertLoading(cdp, selector, phase) {
   // CDP can inspect the new document while its external module graph waits.
   const deadline = Date.now() + 8_000;
-  let loading, markPixels = 0, labelPixels = 0;
+  let loading, markPixels = 0;
   while (Date.now() < deadline) {
     const response = await cdp.send('Runtime.evaluate', {
       expression: `(() => {
         const el = document.querySelector(${JSON.stringify(selector)});
         const mark = el?.querySelector('.motion-loading-mark');
-        const label = el?.querySelector('.motion-loading-label');
-        if (!el || !mark || !label) return null;
+        if (!el || !mark) return null;
         const box = node => {
           const rect = node.getBoundingClientRect();
           const style = getComputedStyle(node);
           return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
             visible: style.visibility === 'visible' && style.display !== 'none' && Number(style.opacity) > 0 };
         };
-        return { surface: box(el), mark: box(mark), label: box(label),
+        return { surface: box(el), mark: box(mark), text: el.innerText.trim(),
           background: getComputedStyle(el).backgroundColor };
       })()`,
       returnByValue: true,
@@ -114,22 +113,21 @@ async function assertLoading(cdp, selector, phase) {
     loading = response?.result?.value;
     if (loading && loading.surface.visible &&
         loading.mark.visible && loading.mark.width > 0 && loading.mark.height > 0 &&
-        loading.label.visible && loading.label.width > 0 && loading.label.height > 0 &&
         loading.background !== 'rgba(0, 0, 0, 0)') {
       const frame = await capture(cdp);
       const background = pixelAt(frame, loading.surface.x + 24, loading.surface.y + 24);
       markPixels = visiblePixels(frame, loading.mark, background);
-      labelPixels = visiblePixels(frame, loading.label, background);
-      // Allow the pixel scan to enter, but require actual mark and label ink
-      // in the compositor, not just a nonwhite background or invisible DOM.
-      if (markPixels >= 20 && labelPixels >= 20) break;
+      // Wait for the scan to paint enough of the wordmark to verify the same frame.
+      if (markPixels >= 300) {
+        assertNotBlankFrame(frame, phase);
+        break;
+      }
     }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert.ok(loading && loading.surface.width > 1300 && loading.surface.height > 700, phase + ': full loading surface');
-  assert.ok(markPixels >= 20, phase + ': loading mark has visible pixels');
-  assert.ok(labelPixels >= 20, phase + ': loading label has visible pixels');
-  await assertNotBlank(cdp, phase);
+  assert.ok(markPixels >= 300, phase + ': loading mark has visible pixels');
+  assert.equal(loading.text, '', phase + ': only the brand mark appears on return');
 }
 
 test('Home and Game Studio restore sign-in drafts and confirmed sign-out returns both tabs to the guest landing', { timeout: 120_000 }, async () => {

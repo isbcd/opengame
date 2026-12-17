@@ -6,7 +6,7 @@ import { validProperties } from '../../../tracking/core.ts';
 import { studioEvents } from '../../../tracking/events.ts';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
-import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
+import { AdsTemplateRecreateDialog, type AdsTemplateDraft } from './AdsTemplateRecreateDialog';
 import {
   reportAdsClick,
   reportAdsHubPageView,
@@ -164,6 +164,30 @@ it('reports Ads Studio hub/workbench page views, clicks and upload outcomes with
     'studio_asset_import_result',
     expect.objectContaining({ entry_point: 'template_reference', outcome: 'failure', requested_count: 1, added_count: 0, failed_count: 1 }),
   );
+});
+
+it('restores the same ad template form and reference until submitted', async () => {
+  vi.spyOn(tracking, 'trackMotion').mockResolvedValue('queued');
+  const uploadedReference = { reference: { assetId: 'product', versionId: 'v1' }, name: 'Bottle' };
+  const draft: { current: AdsTemplateDraft | null } = { current: {
+    templateId: SAMPLE_TEMPLATE.id, brand: 'Amber', priceTag: '10', sellingPoint: 'Fresh',
+    sizePack: 'single', selectedSpecId: 'product-square', uploadedReference,
+  } };
+  const create = vi.fn();
+  const open = async () => act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <AdsTemplateRecreateDialog draft={draft} template={SAMPLE_TEMPLATE} onClose={vi.fn()} onCreateSingle={create} />
+    </I18nProvider>,
+  ));
+  await open();
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-recreate-pack-btn')!.click());
+  await act(async () => root!.render(null));
+  await open();
+  expect(document.querySelector<HTMLInputElement>('.om-ads-recreate-input')?.value).toBe('Amber');
+  expect(document.querySelector('.om-ads-recreate-pack-btn')?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!.click());
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ uploadedReference, sizePack: 'multi-channel', sellingPoint: 'Fresh' }));
+  expect(draft.current).toBeNull();
 });
 
 it('deduplicates recreate modal surface_view across rerenders and tracks CTA clicks without leaking input values', async () => {

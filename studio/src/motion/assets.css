@@ -1707,9 +1707,6 @@
   margin-bottom: var(--motion-space-8);
 }
 
-.om-assets-page[data-create-video-layout] {
-  --create-video-card-fill: var(--design-card);
-}
 .om-assets-page[data-create-video-layout] :is(.om-creator-pane, .om-assets-main, .om-video-sidebar-composer) {
   background-color: var(--motion-bg);
 }
@@ -1733,19 +1730,12 @@
   }
   .om-assets-page[data-create-video-layout] .om-assets-main {
     background-image:
-      radial-gradient(ellipse 10% 24% at 101% 0%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
-        var(--domain-media-studio-corner-violet) 44%, transparent 91%),
-      radial-gradient(ellipse 12% 50% at 102% 8%,
-        var(--domain-media-studio-edge-violet) 6%,
-        var(--domain-media-studio-edge-violet-fade) 52%, transparent 96%),
+      var(--studio-corner-light),
       radial-gradient(ellipse 42% 41% at 35% 84%,
         var(--domain-media-studio-video-floor-blue),
         var(--domain-media-studio-video-floor-blue-fade) 54%, transparent),
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
-      linear-gradient(108deg, transparent 14%,
-        color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
-        var(--domain-media-studio-overhead-silver) 32%, transparent 43%);
+      var(--studio-overhead-light);
   }
   .om-assets-page[data-create-video-layout]:is([data-studio-tab="library"], [data-studio-tab="community"]) {
     --video-floor-intensity: .7;
@@ -3247,30 +3237,20 @@ video.om-step-output-art {
 @media (forced-colors: none) {
   .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) {
     --guide-canvas: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
-    --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
     --guide-blue: light-dark(var(--motion-creation-home-video-glow), color-mix(in srgb, var(--motion-attribution-link) 60%, var(--motion-game-hero-blue)));
-    --guide-corner-strength: 50%;
     --guide-reflection-strength: 40%;
   }
 
   [data-theme="paper"] .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) {
-    --guide-corner-strength: 24%;
     --guide-reflection-strength: 19%;
   }
 
   .om-assets-page[data-image-dock="true"] .om-assets-library {
     background-color: var(--guide-canvas);
     background-image:
-      radial-gradient(ellipse 10% 24% at 101% 0%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
-        var(--domain-media-studio-corner-violet) 44%, transparent 91%),
-      radial-gradient(ellipse 12% 50% at 102% 8%,
-        var(--domain-media-studio-edge-violet) 6%,
-        var(--domain-media-studio-edge-violet-fade) 52%, transparent 96%),
+      var(--studio-corner-light),
       linear-gradient(to bottom, transparent, var(--guide-canvas) 61%),
-      linear-gradient(108deg, transparent 14%,
-        color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
-        var(--domain-media-studio-overhead-silver) 32%, transparent 43%);
+      var(--studio-overhead-light);
   }
 
   .om-assets-page[data-image-dock="true"] .om-image-dock-shell::before {

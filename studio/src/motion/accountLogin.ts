@@ -60,6 +60,12 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   window.location.assign(loginUrl);
 }
 
+/** Create is the default workspace. Keep the offer off existing chats and editor modes. */
+export function isSignupGrantLanding({ pathname, search }: Pick<Location, 'pathname' | 'search'>) {
+  const path = pathname.replace(/\/$/, '');
+  return path === '/explore' || (path === '/agent' && !new URLSearchParams(search).has('mode'));
+}
+
 export function startSignupGrantLogin(
   hookId: 'header_signin' | 'studio_generate' | 'explore_grant_float_card',
   page: Fields<'ui_click'>['page_name'],

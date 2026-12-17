@@ -14,7 +14,7 @@ const dismissedUntilKey = 'opengame:signup-grant-card-dismissed-until';
 const delayMs = 2000;
 const dismissalMs = 7 * 24 * 60 * 60 * 1000;
 
-export function SidebarLoginBonusCard({ guest, oneTapSettled }: { guest: boolean; oneTapSettled: boolean }) {
+export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: boolean; oneTapSettled: boolean; page: Parameters<typeof reportEntitlementGateView>[0] }) {
   const { t } = useI18n();
   const offer = useSignupGrantOffer(guest);
   const [visible, setVisible] = useState(false);
@@ -22,8 +22,8 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled }: { guest: boolean
   const showCard = guest && visible && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
 
   useEffect(() => {
-    if (showCard) reportEntitlementGateView('explore', 'explore_grant_float_card', { entry_id: entryId });
-  }, [showCard, entryId]);
+    if (showCard) reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: entryId });
+  }, [showCard, entryId, page]);
 
   useEffect(() => {
     let dismissedUntil = 0;
@@ -50,7 +50,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled }: { guest: boolean
         icon={<RemixIcon name="close-line" size={16} />} />
       <div className={styles.body}><h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3></div>
       <Button variant="plain" type="button" className={styles.cta}
-        onClick={() => void startSignupGrantLogin('explore_grant_float_card', 'explore', entryId)}>
+        onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
         <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
       </Button>
     </section>
