@@ -1094,17 +1094,37 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.equal(tokenSvgRes.headers.get('cache-control'), 'no-store');
     assert.equal(tokenSvgRes.headers.get('cdn-cache-control'), 'no-store');
 
-    // 2. Path-revision-pinned non-isolated project subresource (`/.revision/<rev>/...`) also gets private immutable browser cache + edge no-store.
+    // 2. Path-revision-pinned non-isolated project subresource (`/.revision/<rev>/...`) gets private immutable browser cache
+    // with `Vary: Cookie, Authorization` (preventing cross-session cache reuse) + edge no-store.
     const pathRevJsRes = await app.request(
       `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-42/app.js`,
       { headers: { 'x-test-user': 'user-a' } },
     );
     assert.equal(pathRevJsRes.status, 200);
     assert.equal(pathRevJsRes.headers.get('cache-control'), 'private, max-age=3600, immutable');
+    assert.equal(pathRevJsRes.headers.get('vary'), 'Cookie, Authorization');
     assert.equal(pathRevJsRes.headers.get('cdn-cache-control'), 'no-store');
     assert.equal(pathRevJsRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
 
-    // 3. Unpinned mutable project subresource (even with untrusted ?rev= query) remains strictly no-store.
+    // 3. Mismatched path revision vs preview token revision is rejected with 400 (never cached under a wrong revision URL).
+    const tokenMatch = /\/~t\/([^/]+)\//.exec(url);
+    assert.ok(tokenMatch?.[1]);
+    const signedToken = decodeURIComponent(tokenMatch[1]);
+    const mismatchRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-999/app.js?gpt=${encodeURIComponent(signedToken)}`,
+    );
+    assert.equal(mismatchRes.status, 400);
+
+    // 4. Header-only preview token on an unversioned URL remains strictly no-store (URL does not pin revision).
+    const headerTokenJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js`,
+      { headers: { 'x-opengame-preview-token': signedToken } },
+    );
+    assert.equal(headerTokenJsRes.status, 200);
+    assert.equal(headerTokenJsRes.headers.get('cache-control'), 'no-store');
+    assert.equal(headerTokenJsRes.headers.get('cdn-cache-control'), 'no-store');
+
+    // 5. Unpinned mutable project subresource (even with untrusted ?rev= query) remains strictly no-store.
     const unpinnedJsRes = await app.request(
       `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js?rev=rev-42`,
       { headers: { 'x-test-user': 'user-a' } },

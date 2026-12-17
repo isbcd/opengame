@@ -641,6 +641,7 @@ export interface ServeGamePlayFileInput {
   readonly gameId: string;
   readonly templatePublicationId?: string;
   readonly pathRevisionPinned?: boolean;
+  readonly previewTokenInUrl?: boolean;
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
@@ -1167,15 +1168,22 @@ export class GamePlayService {
       isPinnedPublicTemplateAsset &&
       !executable;
     const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
-    // Revision-pinned non-HTML, non-executable private project subresources (`/~t/<token>/...` or
-    // `/.revision/<rev>/...`) are content-immutable for that revision. Allow browser-private caching
-    // while keeping EDGE_NO_STORE_HEADERS (`CDN-Cache-Control: no-store`, OPEND-6533) and keeping
-    // entry HTML, executable SVGs, and unpinned mutable project files strictly `no-store`.
+    // Revision-pinned non-HTML, non-executable private project subresources are content-immutable
+    // only when the URL itself pins that revision and agrees with any preview token:
+    // 1. URL-embedded preview token (`/~t/<token>/...` or `?gpt=<token>`), binding revision and auth
+    //    into the URL cache key; or
+    // 2. Session-authenticated `/.revision/<rev>/...` without a preview token, which emits
+    //    `Vary: Cookie, Authorization` to prevent cross-session cache reuse.
+    // Header-only preview tokens on unversioned URLs stay strictly `no-store`.
+    const hasMatchingUrlPreviewToken =
+      Boolean(input.previewToken?.rev && input.previewTokenInUrl) &&
+      (!input.pathRevisionPinned || input.query.rev === input.previewToken?.rev);
+    const isSessionPinnedProjectAsset = Boolean(input.pathRevisionPinned) && !input.previewToken;
     const isRevisionPinnedProjectAsset =
       !isEntry &&
       !executable &&
       resolved.entry.kind === 'project' &&
-      Boolean(input.previewToken?.rev || input.pathRevisionPinned);
+      (hasMatchingUrlPreviewToken || isSessionPinnedProjectAsset);
     const cacheControl = isCdnCacheablePinnedTemplateAsset
       ? 'public, max-age=86400, s-maxage=604800, immutable'
       : isPublicTemplateAsset && !executable
@@ -1192,6 +1200,7 @@ export class GamePlayService {
       // Private drafts, revocable shares, HTML entries, executable SVGs, and tokenized URLs must never
       // be cached at shared CDN edges. Public catalog template assets are safe to edge-cache.
       ...(isEdgeCacheableTemplateAsset ? {} : EDGE_NO_STORE_HEADERS),
+      ...(isRevisionPinnedProjectAsset && isSessionPinnedProjectAsset ? { Vary: 'Cookie, Authorization' } : {}),
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
