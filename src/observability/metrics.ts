@@ -15,6 +15,26 @@ export const METRICS_CONTENT_TYPE = metricsRegistry.contentType;
 collectDefaultMetrics({ register: metricsRegistry });
 
 // ---------------------------------------------------------------------------
+export const generationAttempts = new Counter({
+  name: 'opengame_generation_attempts_total',
+  help: 'Unique terminal generation attempts across Pilot and standalone media within the replay window.',
+  labelNames: ['outcome', 'failure_class'] as const,
+  registers: [metricsRegistry],
+});
+
+export const generationAttemptsLost = new Counter({
+  name: 'opengame_generation_attempts_lost_total',
+  help: 'Attempts first observed lost before a terminal outcome. Not a gauge of pending jobs.',
+  registers: [metricsRegistry],
+});
+
+export const generationAttemptGaps = new Counter({
+  name: 'opengame_generation_attempt_gaps_total',
+  help: 'Generation observations skipped due to missing identity or unavailable monitoring.',
+  labelNames: ['reason'] as const,
+  registers: [metricsRegistry],
+});
+
 // Bounded Label Dictionaries & Sanitizers
 // ---------------------------------------------------------------------------
 

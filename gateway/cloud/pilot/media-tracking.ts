@@ -751,6 +751,11 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
   }
 }
 
+// Forward malformed source identities separately from the legacy tracking payload.
+type PilotGenerationEvent = CloudBridgeGenerationFinishedEvent & {
+  generationGap?: 'missing_id' | 'invalid_attempt';
+};
+
 /**
  * Extracts zero or more strict OpenDesign Tracking v2 `generation_finished` payloads from a settled
  * Cloud Pilot built-in media tool result:
@@ -761,7 +766,7 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
  */
 export function extractPilotMediaGenerationEvents(
   input: PilotMediaGenerationInput,
-): CloudBridgeGenerationFinishedEvent[] {
+): PilotGenerationEvent[] {
   if (!PILOT_BUILTIN_MEDIA_TOOLS.has(input.tool)) return [];
   if (!input.callId || !input.callId.trim()) return [];
 
@@ -807,8 +812,8 @@ export function extractPilotMediaGenerationEvents(
     }
   }
 
-  const events: CloudBridgeGenerationFinishedEvent[] = [];
-  const seenKeys = new Set<string>();
+  const events: PilotGenerationEvent[] = [];
+  const seenKeys = new Map<string, number>();
   for (const job of jobRecords) {
     const terminalState = normalizeTerminalJobState(readString(job, 'state'));
     if (!terminalState) continue;
@@ -816,14 +821,18 @@ export function extractPilotMediaGenerationEvents(
       readString(job, 'id') ??
       readString(job, 'jobId') ??
       readString(job, 'requestId') ??
-      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined) ??
-      input.callId.trim();
-    const generationKey = `job:${rawJobId}`;
+      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined);
+    const generationKey = `job:${rawJobId ?? input.callId.trim()}`;
     // Only AMR knows whether recovery actually advanced the job. Reads and replays keep its number.
     const attemptNo = typeof job.attemptNo === 'number' && Number.isSafeInteger(job.attemptNo) && job.attemptNo > 0
       ? job.attemptNo : 1;
+    // Pilot toPublicJobSummary omits attemptNo on the initial job only.
+    const generationGap = !rawJobId ? 'missing_id'
+      : job.attemptNo !== undefined && attemptNo !== job.attemptNo ? 'invalid_attempt' : undefined;
     const attemptKey = `${generationKey}:${attemptNo}`;
-    if (seenKeys.has(attemptKey)) continue;
+    // A malformed row with a legacy fallback must not mask a valid first try in this batch.
+    const prior = seenKeys.get(attemptKey);
+    if (prior !== undefined && (!events[prior].generationGap || generationGap)) continue;
 
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
     const outcomeInfo =
@@ -849,8 +858,9 @@ export function extractPilotMediaGenerationEvents(
       durationMs: jobDurationMs,
     });
     if (event) {
-      seenKeys.add(attemptKey);
-      events.push(event);
+      const index = prior ?? events.length;
+      seenKeys.set(attemptKey, index);
+      events[index] = generationGap ? { ...event, generationGap } : event;
     }
   }
 

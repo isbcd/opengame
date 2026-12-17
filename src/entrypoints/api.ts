@@ -1840,6 +1840,7 @@ function createCloudMediaJobsPort(deps: {
             ...(chatId ? { chat_id: chatId } : {}),
             ...(turnId ? { turn_id: turnId } : {}),
           },
+          { generationGap: 'missing_id' }, // No persisted job exists for a pre-queue rejection.
         );
       } catch {
         // Best-effort tracking must never block the 429 response.
@@ -2204,6 +2205,7 @@ function createCloudMediaJobsPort(deps: {
                 ...(chatId ? { chat_id: chatId } : {}),
                 ...(turnId ? { turn_id: turnId } : {}),
               },
+              payload.attemptNo === attemptNo ? undefined : { generationGap: 'invalid_attempt' },
             );
           }
         }
@@ -4246,7 +4248,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...(event.chatId ? { chat_id: event.chatId } : {}),
           ...(event.turnId ? { turn_id: event.turnId } : {}),
         },
-        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
+        {
+          ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
+          ...('generationGap' in event && (event.generationGap === 'missing_id' || event.generationGap === 'invalid_attempt')
+            ? { generationGap: event.generationGap } : {}),
+        },
       );
     },
   };

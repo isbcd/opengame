@@ -9531,7 +9531,7 @@ export class SuperAgentConversations {
             });
             const emittedIds = (active.v2EmittedGenerationCallIds ??= new Set());
             for (const genEvent of genEvents) {
-              const attemptKey = `${genEvent.generationId}:${genEvent.attemptNo}`;
+              const attemptKey = `${genEvent.generationId}:${genEvent.attemptNo}:${genEvent.generationGap ?? ''}`;
               if (emittedIds.has(attemptKey)) continue;
               emittedIds.add(attemptKey);
               void Promise.resolve(mediaBridge.hooks.onGenerationFinished(mediaActor, genEvent)).catch(() => {});
