@@ -369,6 +369,7 @@ import {
   recordHttpRequest,
   renderPrometheusMetrics,
 } from '../observability/metrics.ts';
+import { startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
   workspaceCatalogChannel,
   HotTextCache,
@@ -7113,6 +7114,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     lifetimeMs: 30 * 60_000, drainMs: 120_000,
   });
   startTrailerCleanup(broker, shutdown);
+  // Bound the preview font download cache and publish scratch disk usage, so the pod's size-limited
+  // temporary directory cannot fill up and trigger a kubelet eviction.
+  const scratchDisk = startScratchDiskMonitor({ logger });
+  shutdown.register('scratch-disk-monitor', () => scratchDisk.stop());
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;

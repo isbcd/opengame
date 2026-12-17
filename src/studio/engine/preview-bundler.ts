@@ -599,7 +599,8 @@ export function createPreviewBuildBusyHtml(projectId: string, retryAfterSeconds:
 
 /**
  * Create a Redis-cached Google Fonts `fetchImpl` so `injectDeterministicFontFaces` runs with
- * `allowSystemFontCapture: false` and zero local filesystem cache writes.
+ * `allowSystemFontCapture: false`. The font library still caches downloaded woff2 files on local disk;
+ * the API bounds that cache in `src/observability/scratch-disk.ts`.
  */
 export function createCachedFontFetch(
   fontCssCache?: FontCssCachePort,
