@@ -12,6 +12,7 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
+import { trackingClientFieldsStrippedTotal } from './observability/metrics.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -369,6 +370,59 @@ export function resolveCloudTrackingAppCommit(
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .find((value) => value.length > 0);
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
+}
+
+const SERVER_OWNED_CLIENT_FIELDS = ['attribution_scope'] as const;
+const MAX_STRIPPED_FIELD_LOG_KEYS = 256;
+const strippedFieldLogKeys = new Set<string>();
+
+function clientVersionLabel(item: Record<string, unknown>): string {
+  const version = typeof item.app_version === 'string' ? item.app_version.trim().slice(0, 64) : '';
+  const commit = typeof item.app_commit === 'string' ? item.app_commit.trim().slice(0, 16) : '';
+  return `${version || 'unknown'}@${commit || 'unknown'}`;
+}
+
+function omitKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
+  const copy = { ...record };
+  delete copy[key];
+  return copy;
+}
+
+/**
+ * Removes server-owned fields from a browser packet (top level and nested `properties`) without
+ * dropping the event. Each stripped field increments a bounded Prometheus counter (labels: client
+ * event name and field), and the first occurrence per event, field and client version is logged
+ * once per process.
+ */
+export function stripServerOwnedClientFields(
+  rawItem: Record<string, unknown>,
+  eventName: string,
+): { item: Record<string, unknown>; nestedProps: Record<string, unknown> | null } {
+  let nestedProps =
+    rawItem.properties && typeof rawItem.properties === 'object' && !Array.isArray(rawItem.properties)
+      ? (rawItem.properties as Record<string, unknown>)
+      : null;
+  let item = rawItem;
+  for (const field of SERVER_OWNED_CLIENT_FIELDS) {
+    const inItem = Object.prototype.hasOwnProperty.call(item, field);
+    const inNested = nestedProps !== null && Object.prototype.hasOwnProperty.call(nestedProps, field);
+    if (!inItem && !inNested) continue;
+    if (inItem) item = omitKey(item, field);
+    if (inNested && nestedProps) {
+      nestedProps = omitKey(nestedProps, field);
+      item = { ...item, properties: nestedProps };
+    }
+    trackingClientFieldsStrippedTotal.inc({ event: eventName, field });
+    const version = clientVersionLabel(rawItem);
+    const logKey = `${eventName}|${field}|${version}`;
+    if (!strippedFieldLogKeys.has(logKey) && strippedFieldLogKeys.size < MAX_STRIPPED_FIELD_LOG_KEYS) {
+      strippedFieldLogKeys.add(logKey);
+      console.warn(
+        `[tracking-v2] stripped client-supplied ${field} from ${eventName} (client ${version}); event kept`,
+      );
+    }
+  }
+  return { item, nestedProps };
 }
 
 export function createCloudTracking(
@@ -801,14 +855,14 @@ export function createCloudTracking(
       let accepted = 0;
       for (const raw of rawItems.slice(0, MAX_BROWSER_BATCH_SIZE)) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-        const item = raw as Record<string, unknown>;
+        const rawItem = raw as Record<string, unknown>;
 
         // Support flat v2 envelope or `{ event_name, properties }` client packet shape
         const eventName =
-          typeof item.event_name === 'string'
-            ? item.event_name
-            : typeof item.event === 'string'
-              ? item.event
+          typeof rawItem.event_name === 'string'
+            ? rawItem.event_name
+            : typeof rawItem.event === 'string'
+              ? rawItem.event
               : '';
         if (!CLIENT_EVENT_SET.has(eventName)) {
           options.onDroppedEvent?.('non_v2_client_event', { eventName });
@@ -816,10 +870,9 @@ export function createCloudTracking(
         }
         const spec = V2_EVENT_SPECS[eventName as V2ClientEventName];
 
-        const nestedProps =
-          item.properties && typeof item.properties === 'object' && !Array.isArray(item.properties)
-            ? (item.properties as Record<string, unknown>)
-            : null;
+        // `attribution_scope` is server-owned: strip a client-supplied value (so the platform marker
+        // cannot be forged) but keep the event, and record which event and client version sent it.
+        const { item, nestedProps } = stripServerOwnedClientFields(rawItem, eventName);
 
         // Fail-closed privacy & identity anti-spoofing guard: reject any client event
         // claiming server-authoritative identity keys or forbidden/unknown private keys.

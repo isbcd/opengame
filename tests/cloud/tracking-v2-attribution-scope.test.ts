@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
+import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
 import {
   V2_COMMON_FIELD_SPECS,
   isV2AttributionGap,
@@ -173,26 +174,54 @@ describe('Tracking v2 attribution_scope contract', () => {
     assert.equal(isV2AttributionGap(events[0]!.properties), true);
   });
 
-  it('drops client packets that try to set the server-owned attribution_scope', () => {
-    const { handle } = capturingTracking();
-    assert.equal(
-      handle.acceptBrowserBatch(
-        {
-          device_id: randomUUID(),
-          events: [{
+  it('strips a client-supplied attribution_scope, keeps the event and counts it', async () => {
+    resetMetricsForTests();
+    const { handle, events } = capturingTracking();
+    const baseline = { device_id: randomUUID(), visit_id: randomUUID() };
+    const accepted = handle.acceptBrowserBatch(
+      {
+        device_id: baseline.device_id,
+        events: [
+          {
+            // Forged platform marker on a studio page: stripped, event kept, still a visible gap.
             event_name: 'element_clicked',
             event_id: randomUUID(),
             occurred_at: new Date().toISOString(),
-            visit_id: randomUUID(),
+            visit_id: baseline.visit_id,
+            app_version: '1.4.0',
+            app_commit: 'abcdef1',
             studio: 'none',
             work_type: 'none',
             attribution_scope: 'platform',
             properties: { page: 'studio', area: 'studio_toolbar', element: 'export' },
-          }],
-        },
-        { host: 'localhost', userAgent: 'Mozilla/5.0 Chrome/130.0.0.0' },
-      ),
-      0,
+          },
+          {
+            // Stale marker on a real platform page: stripped, then re-derived by the server.
+            event_name: 'page_viewed',
+            event_id: randomUUID(),
+            occurred_at: new Date().toISOString(),
+            visit_id: baseline.visit_id,
+            app_version: '1.4.0',
+            app_commit: 'abcdef1',
+            work_type: 'none',
+            properties: { page: 'settings', attribution_scope: 'platform' },
+          },
+        ],
+      },
+      { host: 'localhost', userAgent: 'Mozilla/5.0 Chrome/130.0.0.0' },
     );
+    assert.equal(accepted, 2);
+    await handle.shutdown({ timeoutMs: 2000 });
+
+    const byEvent = new Map(events.map(event => [event.event, event.properties]));
+    assert.equal(byEvent.get('element_clicked')?.attribution_scope, undefined);
+    assert.equal(isV2AttributionGap(byEvent.get('element_clicked')!), true);
+    assert.equal(byEvent.get('page_viewed')?.attribution_scope, 'platform');
+
+    const metric = await metricsRegistry.getSingleMetric('opengame_tracking_client_fields_stripped_total')!.get();
+    const count = (event: string) =>
+      metric.values.find(v => v.labels.event === event && v.labels.field === 'attribution_scope')?.value ?? 0;
+    assert.equal(count('element_clicked'), 1);
+    assert.equal(count('page_viewed'), 1);
   });
 });

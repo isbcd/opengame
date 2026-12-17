@@ -285,6 +285,17 @@ export const mcpToolCallDurationSeconds = new Histogram({
   registers: [metricsRegistry],
 });
 
+/**
+ * Browser tracking packets that carried a server-owned field (currently `attribution_scope`).
+ * The field is stripped and the event kept; `event` is bounded to the v2 client event names.
+ */
+export const trackingClientFieldsStrippedTotal = new Counter({
+  name: 'opengame_tracking_client_fields_stripped_total',
+  help: 'Browser tracking v2 events whose server-owned field was stripped before ingestion.',
+  labelNames: ['event', 'field'] as const,
+  registers: [metricsRegistry],
+});
+
 export interface BullMqQueueCollectorTarget {
   readonly name: string;
   getJobCounts(...types: string[]): Promise<Record<string, number>>;
