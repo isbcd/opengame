@@ -19,7 +19,7 @@ async function loadReferenceProjects() {
         kind: 'design-project', id: project.id, title: project.title, updatedAt: project.updatedAt,
         scenario: project.scenario, subtitle: project.scenario, previewUrl: project.previewBase ? project.previewBase + project.entry : designRoutes.raw(project.id, project.entry),
       }))),
-    motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true }).then(({ projects }) => projects
+    motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true }).then(({ projects }) => (Array.isArray(projects) ? projects : [])
       .filter(project => !project.trashedAt && project.titleKey !== 'OpenMotion Sample Video')
       .map((project): SuperAgentResourceAttachment => ({
         kind: 'motion-project', id: project.id, title: project.title, subtitle: 'Video',

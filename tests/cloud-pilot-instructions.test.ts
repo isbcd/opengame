@@ -249,4 +249,12 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /opendesign_capability_run\(dryRun=false\)/);
     assert.match(l2, /native user approval card/i);
   });
+
+  it('forbids abbreviating filenames and treating transient upstream errors as permanent unavailability', () => {
+    const l2 = buildCloudHostEnvironment();
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 31);
+    assert.match(l2, /exact full filename or relative path/i);
+    assert.match(l2, /server_busy.*provider_error/i);
+    assert.match(l2, /permanently unavailable/i);
+  });
 });

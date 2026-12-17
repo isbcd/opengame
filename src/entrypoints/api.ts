@@ -2,6 +2,8 @@ import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-
 import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
 import { pgTrailerJournal } from '../services/trailer-journal.ts';
 import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
+import { motionGuidePreviewPath, prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
+import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import {
   renderRoutePreloadHints,
@@ -507,6 +509,8 @@ export function buildStudioDocumentSecurityHeaders(
     'https://accounts.google.com/gsi/',
     challengeOrigin,
     preview,
+    // Direct navigation is the fallback when a published guide cannot be read over CORS.
+    prismGuideFiles,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
   ]);
@@ -4845,6 +4849,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       return rejectIsolated(`Method ${method} is blocked on the isolated preview origin.`);
+    }
+
+    if (pathname === motionGuidePreviewPath && method !== 'OPTIONS') {
+      return applyIsolatedPreviewHeaders(
+        motionGuidePreview(appOriginUrl.origin, c.req.query('file'), method === 'HEAD'),
+        appOriginUrl.origin, corsAllowedOriginSet, requestOrigin,
+      );
     }
 
     const isPublicPreviewAsset =

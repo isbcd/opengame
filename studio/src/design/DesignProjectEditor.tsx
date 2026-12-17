@@ -35,7 +35,7 @@ import {
   readTextareaCodeSelection,
   type DesignCodeSelection,
 } from './designSuperAgentBridge';
-import { buildBridgeSrcDoc, looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
+import { buildBridgeSrcDoc, withPreviewBase, looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import { useDesignProject } from './useDesignProject';
 import './design.css';
@@ -981,13 +981,13 @@ export function DesignProjectEditor({
   const previewFile = previewVersion
     ? previewVersion.entry ?? previewVersion.files.find(file => file.path === project?.entry)?.path
       ?? previewVersion.files.find(file => /\.html?$/i.test(file.path))?.path
-    : activeFile;
+    : effectiveFile;
   // A cloud preview address carries a token that rotates when the project reloads; a frame keeps the address it
   // opened with until it reloads for its own reasons (another file, the version viewed or a new revision of the
   // current one, or Reload), so a token refresh alone never restarts the page being viewed, and a frame that does
   // reload takes the newest token. Shortly before the frame's own token ends, it renews: the project reloads and the
   // frame takes the newest address, so the page's later asset and fetch requests keep working.
-  const frameIdentity = project ? `${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${activeFile}:${reloadNonce}:${frameRenewals}` : '';
+  const frameIdentity = project ? `${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${effectiveFile}:${reloadNonce}:${frameRenewals}` : '';
   const framePreview = useRef<{ identity: string; project: DesignProjectDetail | null }>({ identity: '', project: null });
   if (framePreview.current.identity !== frameIdentity) framePreview.current = { identity: frameIdentity, project };
   // When this editor received each project, and so its preview address, on the viewer's own clock.
@@ -1026,7 +1026,8 @@ export function DesignProjectEditor({
     // Each project reload (`project`) checks the time again: a timer can fall behind the wall clock while the computer
     // sleeps, and a page that wakes with an ended token renews at once.
   }, [frameProject, frameRenewals, project]);
-  const rawPreviewUrl = (embedded || previewVersion) && baseRawPreviewUrl
+  // Signed cloud documents resolve their own assets and receive the bridge from designPreviewBody.
+  const rawPreviewUrl = (embedded || previewVersion || previewProject?.previewBase) && baseRawPreviewUrl
     ? `${baseRawPreviewUrl}&omBridge=${encodeURIComponent(bridgeToken)}`
     : baseRawPreviewUrl;
 
@@ -1368,14 +1369,35 @@ export function DesignProjectEditor({
     return { comment, clip: scope?.clip, offset: previewScrollOffset(capturedScroll, previewScroll, scope?.offset) };
   });
 
-  const awaitingSrcDoc = !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && !fileContent;
-  const useSrcDoc = !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && Boolean(fileContent);
-  const baseHref = useMemo(() => {
-    if (!project) return '';
-    const relDir = activeFile.includes('/') ? activeFile.slice(0, activeFile.lastIndexOf('/') + 1) : '';
-    return new URL(designPreviewHref(previewProject ?? project, relDir), window.location.origin).href;
-  }, [project, previewProject, activeFile]);
-  const srcDocValue = useMemo(() => (useSrcDoc ? buildBridgeSrcDoc(fileContent, baseHref, bridgeToken, false) : undefined), [useSrcDoc, fileContent, baseHref, bridgeToken]);
+  // The remote host allows CORS reads but excludes the Vite parent from frame-ancestors.
+  // Read the complete signed HTML, including the server bridge and selected snapshot.
+  const devPreviewUrl = import.meta.env.DEV && previewProject?.previewBase && effectiveViewMode === 'preview'
+    && /\.html?$/i.test(previewFile || previewProject.entry) ? rawPreviewUrl : '';
+  const [devPreview, setDevPreview] = useState<{ identity: string; html: string | null }>();
+  useEffect(() => {
+    if (!devPreviewUrl) return;
+    const controller = new AbortController();
+    void fetch(devPreviewUrl, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Preview unavailable');
+        const html = withPreviewBase(await response.text(), new URL('.', devPreviewUrl).href);
+        if (!controller.signal.aborted) setDevPreview({ identity: frameIdentity, html });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDevPreview({ identity: frameIdentity, html: null });
+      });
+    return () => controller.abort();
+  }, [devPreviewUrl, frameIdentity]);
+  const localSrcDoc = !previewProject?.previewBase && !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion;
+  const srcDocValue = useMemo(() => {
+    if (devPreviewUrl) {
+      if (devPreview?.identity !== frameIdentity) return undefined;
+      return devPreview.html ?? escapeHtml(t('Preview unavailable'));
+    }
+    if (!localSrcDoc || !fileContent || !project) return undefined;
+    const baseHref = new URL('.', new URL(designPreviewHref(project, effectiveFile), window.location.origin)).href;
+    return buildBridgeSrcDoc(fileContent, baseHref, bridgeToken, false);
+  }, [devPreviewUrl, devPreview, frameIdentity, t, localSrcDoc, fileContent, project, effectiveFile, bridgeToken]);
 
   if (loading && !project) {
     return (
@@ -1864,7 +1886,7 @@ export function DesignProjectEditor({
               </Button>
             )}
             <Tooltip label={t('Open preview in new tab')}>
-              <IconButton aria-label={t('Open preview in new tab')} icon={<RemixIcon name="external-link-line" size={15} />} onClick={() => window.open(rawPreviewUrl, '_blank', 'noopener,noreferrer')} />
+              <IconButton aria-label={t('Open preview in new tab')} icon={<RemixIcon name="external-link-line" size={15} />} onClick={() => window.open(baseRawPreviewUrl, '_blank', 'noopener,noreferrer')} />
             </Tooltip>
           </div>
 
@@ -2224,8 +2246,8 @@ export function DesignProjectEditor({
                     sandbox={embedded && !project.previewBase
                       ? 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads'
                       : 'allow-scripts allow-forms allow-modals allow-popups allow-downloads'}
-                    src={useSrcDoc || awaitingSrcDoc ? undefined : rawPreviewUrl}
-                    srcDoc={useSrcDoc ? srcDocValue : undefined}
+                    src={devPreviewUrl || localSrcDoc ? undefined : rawPreviewUrl}
+                    srcDoc={srcDocValue}
                     onLoad={() => {
                       const win = iframeRef.current?.contentWindow;
                       if (!win) return;

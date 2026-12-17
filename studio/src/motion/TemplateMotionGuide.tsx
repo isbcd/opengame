@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShownStudioTheme } from '../utils/studioTheme';
-import { prepareMotionGuide, type GuideAppearance } from './templateMotionGuideDocument';
+import { motionGuidePreviewPath, prepareMotionGuide, prismGuideFiles, type GuideAppearance } from '../../../shared/template-motion-guide-document';
 import { classifyGuideOpenError, handleGuideAction, validGuideRpc } from '../template-guide/actions';
 import { useI18n } from '../i18n/I18n';
+import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import { isTemplateGuideEvent } from '../../../shared/template-guide';
 import { send } from './reporting';
 
@@ -12,6 +13,11 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
   const { locale } = useI18n();
   const latestTheme = useRef(theme);
   latestTheme.current = theme;
+  // Vite copies the cloud meta tag, but the remote host accepts only the cloud Studio parent.
+  const previewOrigin = import.meta.env.DEV ? undefined : isolatedPreviewOrigin();
+  const file = url.startsWith(prismGuideFiles) ? url.slice(prismGuideFiles.length) : '';
+  const previewSrc = previewOrigin && /^[a-f0-9]{64}$/.test(file)
+    ? new URL(motionGuidePreviewPath + '?file=' + file, previewOrigin).href : undefined;
   const [document, setDocument] = useState<{ url: string; src: string; html?: string }>({ url: '', src: 'about:blank' });
   function appearance(): GuideAppearance {
     const style = getComputedStyle(frame.current!);
@@ -26,9 +32,9 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
   }
   function syncAppearance() {
     // The iframe deliberately has an opaque origin, so targetOrigin must be '*'.
-    frame.current?.contentWindow?.postMessage({ type: 'openmotion:guide-appearance', appearance: appearance() }, '*');
+    frame.current?.contentWindow?.postMessage({ type: 'openmotion:guide-appearance', appearance: appearance(), locale, expanded }, '*');
   }
-  useEffect(() => { syncAppearance(); }, [theme]);
+  useEffect(() => { syncAppearance(); }, [theme, expanded, locale]);
   useEffect(() => {
     const path = new URL(url, location.href);
     const id = path.origin === location.origin && path.pathname.match(/^\/api\/template-source\/([a-z][a-z0-9-]+)\/preview\.html$/)?.[1];
@@ -62,13 +68,16 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
     if (!expanded || !onEscape) return;
     function receiveEscape(event: MessageEvent) {
       const guide = frame.current;
-      if (guide?.hasAttribute('srcdoc') && guide.ownerDocument.activeElement === guide &&
+      if (guide && (guide.hasAttribute('srcdoc') || guide.src === previewSrc) && guide.ownerDocument.activeElement === guide &&
           event.source === guide.contentWindow && event.origin === 'null' && event.data === 'openmotion:guide-escape') onEscape?.();
     }
     window.addEventListener('message', receiveEscape);
     return () => window.removeEventListener('message', receiveEscape);
-  }, [expanded, onEscape]);
+  }, [expanded, onEscape, previewSrc]);
   useEffect(() => {
+    // Prism guides are fetched and adapted inside the preview frame. Even a detached
+    // DOMParser document in Studio inherits its base-uri restriction.
+    if (previewSrc) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     async function load() {
@@ -96,8 +105,8 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, expanded]);
-  const current = document.url === url ? document : undefined;
-  return <iframe ref={frame} src={current?.html ? undefined : current?.src ?? 'about:blank'} srcDoc={current?.html} title={title} onLoad={syncAppearance}
+  }, [url, expanded, previewSrc]);
+  const current = !previewSrc && document.url === url ? document : undefined;
+  return <iframe ref={frame} src={previewSrc ?? (current?.html ? undefined : current?.src ?? 'about:blank')} srcDoc={current?.html} title={title} onLoad={syncAppearance}
     sandbox="allow-scripts" loading={expanded ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />;
 }

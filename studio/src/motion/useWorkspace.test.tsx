@@ -778,3 +778,82 @@ it('forwards details.currentTitle from a 409 VERSION_CONFLICT response and respe
     expectedTitle: 'Initial V1',
   });
 });
+
+it('recovers via cache-bypassing retry when GET /projects returns an empty 200 body', async () => {
+  let projectCalls = 0;
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, location.origin);
+    if (parsed.pathname.endsWith('/projects') && !init?.method) {
+      projectCalls++;
+      if (projectCalls === 1) {
+        return new Response('', { status: 200 });
+      }
+      expect(init?.cache).toBe('no-store');
+      return Response.json({ activeId: first, projects: [{ id: first, title: 'Recovered' }] });
+    }
+    return Response.json(status);
+  });
+
+  await mount(async () => {}, first);
+
+  expect(projectCalls).toBe(2);
+  expect(workspace.projects.map(project => project.id)).toEqual([first]);
+  expect(workspace.projects[0]?.title).toBe('Recovered');
+  expect(workspace.connectionError).toBe('');
+});
+
+it('does not crash useWorkspace when GET /projects repeatedly returns empty or incomplete 200 payloads', async () => {
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, location.origin);
+    if (parsed.pathname.endsWith('/projects') && !init?.method) {
+      return new Response('', { status: 200 });
+    }
+    return Response.json(status);
+  });
+
+  await mount(async () => {}, first);
+
+  expect(Array.isArray(workspace.projects)).toBe(true);
+  expect(workspace.projects).toEqual([]);
+  expect(workspace.connectionError).not.toBe('');
+
+  // Even a valid JSON 200 object missing `projects` must degrade to a connection error instead of throwing in render.
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, location.origin);
+    if (parsed.pathname.endsWith('/projects') && !init?.method) {
+      return Response.json({ ok: true });
+    }
+    return Response.json(status);
+  });
+
+  await act(async () => workspace.retryConnection());
+
+  expect(Array.isArray(workspace.projects)).toBe(true);
+  expect(workspace.projects).toEqual([]);
+  expect(workspace.connectionError).not.toBe('');
+});
+
+it('preserves existing projects when a rename PATCH response omits the catalog projects array', async () => {
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, location.origin);
+    if (parsed.pathname.endsWith('/projects') && !init?.method) {
+      return Response.json({ activeId: first, projects: [{ id: first, title: 'Initial' }] });
+    }
+    if (parsed.pathname.endsWith(`/projects/${first}`) && init?.method === 'PATCH') {
+      return Response.json({ ok: true });
+    }
+    return Response.json(status);
+  });
+
+  await mount(async () => {}, first);
+  expect(workspace.projects.map(project => project.id)).toEqual([first]);
+
+  let ok = false;
+  await act(async () => {
+    ok = await workspace.rename(first, 'Renamed');
+  });
+
+  expect(ok).toBe(true);
+  expect(Array.isArray(workspace.projects)).toBe(true);
+  expect(workspace.projects.map(project => project.id)).toEqual([first]);
+});
