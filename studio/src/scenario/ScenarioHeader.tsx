@@ -141,28 +141,15 @@ export function ScenarioHeader({
   };
 
   const resolvedLifecycle = lifecycleStatus ?? computedProgress.lifecycle;
-  const lifecycleBadgeLabel = (() => {
-    if (isZh) {
-      return {
-        draft: '草稿 · 未保存',
-        saved: '已保存',
-        queued: '排队中',
-        running: '生成中',
-        completed: '生成完成',
-        partial: '部分完成',
-        failed: '生成失败',
-      }[resolvedLifecycle];
-    }
-    return {
-      draft: 'Draft · Unsaved',
-      saved: 'Saved',
-      queued: 'Queued',
-      running: 'Generating',
-      completed: 'Completed',
-      partial: 'Partial',
-      failed: 'Failed',
-    }[resolvedLifecycle];
-  })();
+  const lifecycleBadgeLabel = t({
+    draft: 'Draft (Unsaved)',
+    saved: 'Saved',
+    queued: 'Queued',
+    running: 'Running',
+    completed: 'Completed',
+    partial: 'Partial failure / missing',
+    failed: 'Failed',
+  }[resolvedLifecycle]);
 
   const runBusy = busy.has('create-new-run') || busy.has('rename-run') || busy.has('archive-run');
 
@@ -378,7 +365,7 @@ export function ScenarioHeader({
           <span
             className="om-scenario-lifecycle-pill"
             data-lifecycle={resolvedLifecycle}
-            title={run ? `run_id: ${run.id} · rev ${run.revision}` : (isZh ? '尚未写入本地/后端存储' : 'Not yet persisted')}
+            title={run ? `run_id: ${run.id} · rev ${run.revision}` : t('Not yet persisted')}
           >
             <i className="om-scenario-lifecycle-dot" aria-hidden="true" />
             <span>{lifecycleBadgeLabel}</span>
@@ -397,7 +384,7 @@ export function ScenarioHeader({
             icon={<RemixIcon name="layout-grid-line" size={14} />}
             onClick={onViewOutputs}
           >
-            {isZh ? '查看产物' : 'View outputs'}
+            {t('View outputs')}
           </Button>
         )}
 
@@ -426,7 +413,7 @@ export function ScenarioHeader({
             icon={<RemixIcon name="download-2-line" size={15} />}
             onClick={onExportBundle}
           >
-            {exporting ? (isZh ? '打包中…' : 'Packing…') : t('Export all')}
+            {exporting ? t('Packing…') : t('Export all')}
           </Button>
         )}
 

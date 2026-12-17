@@ -17150,6 +17150,11 @@
   border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
 }
 
+.om-sa-scenario-kit-card:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 .om-sa-scenario-kit-head {
   display: flex;
   align-items: center;

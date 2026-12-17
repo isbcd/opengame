@@ -1163,7 +1163,7 @@
   "Updating Motion composition…": "Motion kompozisyonu güncelleniyor…",
   "Exporting video…": "Video dışa aktarılıyor…",
   "Working on your request…": "İsteğiniz işleniyor…",
-  "Supporting assets ({count})": "Destekleyici varlıklar ({count})",
+  "Supporting assets ({count})": "Destekleyici öğeler ({count})",
   "Playing in Viewer": "Görüntüleyicide oynanıyor",
   "Previewing in Viewer": "Görüntüleyicide açık",
   "Portrait 9:16": "Dikey 9:16",
@@ -1526,5 +1526,10 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30 saniyelik rahatlatıcı bir tuğla kırma demosu yap: tek neon bölüm, net vuruş sesleri ve kombo çarpanı — sonra güçlendirmeler eklemek için önce temel hissiyatı oturtalım.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6 saniyelik minimalist bir ürün tanıtım motion demosu yap: siyah-altın geçişli arka plan, yaylanan ortalanmış başlık girişi ve ışık geçişi — önce temposunu göreyim.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Tek ekranlık bir AI ürün hero web sayfası demosu yap: güçlü başlık, 3 özellik kartı ve açık/koyu tema anahtarı — önce tıklanabilir önizleme ver.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Minimalist bir web Pomodoro zamanlayıcı demosu yap: 25 dakikalık geri sayım, duraklat/sıfırla ve yumuşak zil sesi — geliştirebilmem için önce etkileşimli arayüz çalışsın."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Minimalist bir web Pomodoro zamanlayıcı demosu yap: 25 dakikalık geri sayım, duraklat/sıfırla ve yumuşak zil sesi — geliştirebilmem için önce etkileşimli arayüz çalışsın.",
+  "Ads Studio campaign kit": "Reklam Stüdyosu kampanya kiti",
+  "Campaign kit ready in Ads Studio": "Kampanya kiti hazır",
+  "Includes stills, landing page, promo shorts & social posts with 1-click ZIP export": "Görsel, detay sayfası, shorts ve sosyal gönderiler — tek tıkla ZIP dışa aktarım",
+  "View full kit": "Tüm seti gör",
+  "Individual editors & outputs ({count})": "Tekli düzenleyiciler ve çıktılar ({count})"
 }

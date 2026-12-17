@@ -22275,3 +22275,154 @@ div.om-studio-output:hover {
   font-size: 14px;
   font-weight: 600;
 }
+
+/* ==========================================================================
+   Multilingual & Korean Typography / Overflow Hardening (All 11 Locales)
+   ========================================================================== */
+
+.om-ads-shell:lang(ko),
+.om-ads-hub-shell:lang(ko),
+.om-ads-framer-hub:lang(ko),
+.om-ads-recreate-dialog:lang(ko),
+.om-ads-preview-modal:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.om-fr-hero-action-row {
+  flex-wrap: wrap;
+}
+
+.om-fr-hero-command-cta,
+.om-fr-hero-history-trigger {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.om-ads-flow-stepper {
+  min-width: 0;
+}
+
+.om-ads-flow-step {
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+.om-ads-flow-num {
+  flex-shrink: 0;
+}
+
+.om-ads-flow-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-ads-source-switch {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.om-ads-source-switch button {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.om-ads-flow-cta-bar {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.om-ads-flow-cta-row {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.om-ads-flow-primary-btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.om-ads-goal-card,
+.om-ads-delivery-card,
+.om-ads-flow-style-item,
+.om-ads-flow-style-copy {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.om-ads-run-loop-head {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.om-ads-run-loop-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.om-ads-delivery-tabs {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.om-ads-delivery-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.om-ads-video-chip,
+.om-ads-photo-chip,
+.om-ads-page-chip {
+  max-width: calc(100% - 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-ads-social-card-top .om-ads-page-chip {
+  max-width: 56%;
+}
+
+.om-ads-social-head {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.om-ads-video-card-foot,
+.om-ads-page-card-foot,
+.om-ads-photo-card-foot,
+.om-ads-audio-card-foot,
+.om-ads-social-card-foot {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.om-ads-video-card-foot > strong,
+.om-ads-page-card-foot > strong,
+.om-ads-photo-card-foot > strong,
+.om-ads-audio-card-foot > strong,
+.om-ads-social-card-foot > strong {
+  min-width: 0;
+  flex: 1 1 110px;
+}
+
+.om-ads-card-action-row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  gap: 6px;
+}
+
+.om-ads-all-bento .om-ads-card-action-row .om-ads-card-action-btn,
+.om-ads-all-bento .om-ads-card-action-row .om-ads-card-ghost-btn {
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+
+.om-ads-collection-tabs {
+  flex-wrap: wrap;
+}

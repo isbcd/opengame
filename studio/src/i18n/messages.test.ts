@@ -5,6 +5,7 @@ import mvpUi from './mvp-ui.json';
 import errorUi from './error-ui.json';
 import settingsUi from './settings-ui.json';
 import templateUi from './template-ui.json';
+import scenarioUi from './scenario-ui.json';
 import mcpUi from './mcp-ui';
 import studioNavigationUi from './studio-navigation-ui.json';
 import gameStudioUi from './game-studio-ui.json';
@@ -214,7 +215,7 @@ describe('editor language resources', () => {
 
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
   const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
-    const entries = [errorUi, templateUi, settingsUi].map(resource =>
+    const entries = [errorUi, templateUi, settingsUi, scenarioUi].map(resource =>
       resource[locale as keyof typeof resource]);
     const additions: Record<string, string> = Object.assign({}, ...entries, superAgentUi[`./super-agent-ui/${locale}.json`]);
     return { locale, additions };

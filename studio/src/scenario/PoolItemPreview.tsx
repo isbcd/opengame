@@ -242,8 +242,7 @@ export function PoolItemPreviewDialog({
   onOpen,
   onCopyReference,
 }: PoolItemPreviewDialogProps) {
-  const { t, locale } = useI18n();
-  const isZh = locale === 'zh-CN';
+  const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const [pageViewport, setPageViewport] = useState<'desktop' | 'mobile'>('desktop');
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -317,7 +316,7 @@ export function PoolItemPreviewDialog({
                 <div
                   className="om-scenario-page-preview-viewport"
                   role="group"
-                  aria-label={isZh ? '预览视图' : t('View mode')}
+                  aria-label={t('View mode')}
                 >
                   <Button
                     variant="ghost"
@@ -328,7 +327,7 @@ export function PoolItemPreviewDialog({
                     icon={<RemixIcon name="computer-line" size={14} />}
                     onClick={() => setPageViewport('desktop')}
                   >
-                    {isZh ? '桌面端' : t('Desktop')}
+                    {t('Desktop')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -339,7 +338,7 @@ export function PoolItemPreviewDialog({
                     icon={<RemixIcon name="smartphone-line" size={14} />}
                     onClick={() => setPageViewport('mobile')}
                   >
-                    {isZh ? '移动端' : t('Mobile')}
+                    {t('Mobile')}
                   </Button>
                 </div>
 
@@ -380,8 +379,8 @@ export function PoolItemPreviewDialog({
                   <IconButton
                     variant="ghost"
                     size="sm"
-                    aria-label={isZh ? '新标签页打开' : t('Open preview in new tab')}
-                    title={isZh ? '新标签页打开' : t('Open preview in new tab')}
+                    aria-label={t('Open preview in new tab')}
+                    title={t('Open preview in new tab')}
                     onClick={() => window.open(pageUrl, '_blank', 'noopener,noreferrer')}
                     icon={<RemixIcon name="external-link-line" size={15} />}
                   />
@@ -396,7 +395,7 @@ export function PoolItemPreviewDialog({
                         onClose();
                       }}
                     >
-                      {isZh ? '编辑排版' : t('Edit')}
+                      {t('Edit layout')}
                     </Button>
                   )}
                   <span className="om-scenario-page-preview-sep" aria-hidden="true" />

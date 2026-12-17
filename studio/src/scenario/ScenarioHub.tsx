@@ -151,7 +151,11 @@ export type ScenarioHubProps = {
   hasProject?: boolean;
 };
 
-function formatHubRunName(run: ScenarioRunSummary, isZh: boolean, formatDate: (value: number | Date, options?: Intl.DateTimeFormatOptions) => string): string {
+function formatHubRunName(
+  run: ScenarioRunSummary,
+  t: ReturnType<typeof useI18n>['t'],
+  formatDate: (value: number | Date, options?: Intl.DateTimeFormatOptions) => string,
+): string {
   if (run.productName?.trim()) return run.productName.trim();
   const cleaned = run.title
     .replace(/^((?:Draft|草稿|E-commerce Promo Kit|Black Friday|电商大促带货套件|电商卖货全案)\s*[·—-]\s*)/i, '')
@@ -162,17 +166,16 @@ function formatHubRunName(run: ScenarioRunSummary, isZh: boolean, formatDate: (v
     || /^\d{4}-\d{2}-\d{2}$/.test(cleaned);
   if (!isGeneric) return cleaned;
   const shortDate = formatDate(run.updatedAt, { month: 'numeric', day: 'numeric' });
-  return isZh
-    ? (shortDate ? `商品方案 · ${shortDate}` : '商品方案')
-    : (shortDate ? `Campaign kit · ${shortDate}` : 'Campaign kit');
+  return shortDate
+    ? t('Campaign kit · {date}', { date: shortDate })
+    : t('Campaign kit');
 }
 
 function HubCampaignMenu({
   active,
   onOpenScenario,
 }: Pick<ScenarioHubProps, 'active' | 'onOpenScenario'>) {
-  const { locale, formatDate } = useI18n();
-  const isZh = locale.toLowerCase().startsWith('zh');
+  const { t, formatDate } = useI18n();
   const [runs, setRuns] = useState<ScenarioRunSummary[]>(() => {
     const cached = peekCachedScenarioList({ offset: 0, limit: 12 });
     return (cached?.runs ?? []).filter(item => item.archivedAt === null);
@@ -207,7 +210,7 @@ function HubCampaignMenu({
     <Menu
       presentation="panel"
       className="om-ads-campaign-menu"
-      aria-label={isZh ? '历史商品方案' : 'Recent campaign kits'}
+      aria-label={t('Recent campaign kits')}
       onOpenChange={open => {
         if (open) refreshRuns();
       }}
@@ -219,7 +222,7 @@ function HubCampaignMenu({
           data-hub-campaign-switcher=""
         >
           <RemixIcon name="history-line" size={14} />
-          <span>{isZh ? '历史方案' : 'My kits'}</span>
+          <span>{t('My kits')}</span>
           <small>{sortedRuns.length}</small>
           <RemixIcon name="arrow-down-s-line" size={14} />
         </Button>
@@ -227,14 +230,14 @@ function HubCampaignMenu({
     >
       <MenuGroup>
         <MenuGroupLabel className="om-ads-campaign-menu-head">
-          <span>{isZh ? '已生成的商品方案' : 'Generated campaign kits'}</span>
+          <span>{t('Generated campaign kits')}</span>
         </MenuGroupLabel>
         {sortedRuns.map(item => {
           const isRunning = item.pendingJobs > 0;
           const shortDate = formatDate(item.updatedAt, { month: 'numeric', day: 'numeric' });
           const metaParts = [
-            isRunning ? (isZh ? '生成中' : 'Running') : (isZh ? '已生成' : 'Generated'),
-            item.poolCount > 0 ? (isZh ? `${item.poolCount} 项产物` : `${item.poolCount} assets`) : null,
+            isRunning ? t('Running') : t('Generated'),
+            item.poolCount > 0 ? t('{count} assets', { count: item.poolCount }) : null,
             shortDate || null,
           ].filter(Boolean);
           return (
@@ -246,7 +249,7 @@ function HubCampaignMenu({
               <span className="om-ads-campaign-item-row">
                 <span className="om-ads-campaign-item-dot" data-tone={isRunning ? 'running' : 'done'} aria-hidden="true" />
                 <span className="om-ads-campaign-item-copy">
-                  <strong className="om-ads-campaign-item-title">{formatHubRunName(item, isZh, formatDate)}</strong>
+                  <strong className="om-ads-campaign-item-title">{formatHubRunName(item, t, formatDate)}</strong>
                   <span className="om-ads-campaign-item-meta">{metaParts.join(' · ')}</span>
                 </span>
               </span>
@@ -261,7 +264,7 @@ function HubCampaignMenu({
       >
         <span className="om-ads-campaign-action-row">
           <RemixIcon name="add-line" size={14} />
-          <span>{isZh ? '新建商品方案' : 'New campaign kit'}</span>
+          <span>{t('New campaign kit')}</span>
         </span>
       </MenuItem>
     </Menu>
@@ -693,7 +696,7 @@ export function ScenarioHub({
     const raw = overrideBrief ?? heroUrl;
     if (overrideBrief === undefined && raw.trim().length === 0) {
       toast.showToast(
-        isZh ? '请先输入商品链接或卖点' : 'Please enter a product link or brief first',
+        t('Please enter a product link or brief first'),
         'error',
         'feedback',
       );
@@ -729,7 +732,7 @@ export function ScenarioHub({
   const handleAgentComposerSubmit = () => {
     if (agentFollowUp.trim().length === 0) {
       toast.showToast(
-        isZh ? '请先输入商品链接或卖点' : 'Please enter a product link or brief first',
+        t('Please enter a product link or brief first'),
         'error',
         'feedback',
       );
@@ -804,38 +807,11 @@ export function ScenarioHub({
           <div className="om-fr-container om-fr-hero-head om-fr-hero-head--unified">
             <div className="om-fr-hero-copy">
               <h1 className="om-fr-hero-title">
-                {isPureGameTrack ? (
-                  isZh ? (
-                    <>
-                      <span>探索、生成并发布</span>
-                      <span>你的整套游戏宣发物料</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Explore, generate, and launch</span>
-                      <span>full-stack game marketing</span>
-                    </>
-                  )
-                ) : isZh ? (
-                  <>
-                    <span>探索、生成并精修</span>
-                    <span>你的整套广告投放物料</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Explore, generate, and refine</span>
-                    <span>full-stack ad campaigns</span>
-                  </>
-                )}
+                <span>{t('Explore, generate, and refine')}</span>
+                <span>{t('full-stack ad campaigns')}</span>
               </h1>
               <p className="om-fr-hero-sub">
-                {isPureGameTrack
-                  ? isZh
-                    ? '直连游戏作品或粘贴 Steam / TapTap 链接，同步延展封面、实机截图、预告片与社媒素材'
-                    : 'Sync your game build or paste a store link — ship covers, screenshots, trailers & social kits'
-                  : isZh
-                    ? '1 份商品链接或实拍图，同步延展同系列主图、独立站详情页、带货短视频与社媒帖'
-                    : 'One product link or photo to cohesive hero shots, landing page, promo shorts & social posts'}
+                {t('One product link or photo to cohesive hero shots, landing page, promo shorts & social posts')}
               </p>
             </div>
 
@@ -847,16 +823,8 @@ export function ScenarioHub({
                   ref={heroInputRef}
                   type="text"
                   value={heroUrl}
-                  aria-label={isZh ? '输入商品链接或卖点' : 'Product URL or campaign brief'}
-                  placeholder={
-                    isPureGameTrack
-                      ? isZh
-                        ? '粘贴 Steam / TapTap 链接，或输入游戏名与核心玩法…'
-                        : 'Paste a Steam / TapTap URL, or describe your game…'
-                      : isZh
-                        ? '粘贴商品链接（Naver / Shopify / Amazon），或输入商品名与卖点…'
-                        : 'Paste a product URL (Naver / Shopify / Amazon), or describe your product…'
-                  }
+                  aria-label={t('Product URL or campaign brief')}
+                  placeholder={t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
                   onChange={event => setHeroUrl(event.target.value)}
                   onKeyDown={event => {
                     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -873,13 +841,7 @@ export function ScenarioHub({
                   icon={<RemixIcon name="sparkling-line" size={14} />}
                   onClick={() => handleHeroStart()}
                 >
-                  {isPureGameTrack
-                    ? isZh
-                      ? '开始生成全套'
-                      : 'Build launch kit'
-                    : isZh
-                      ? '开始生成全套'
-                      : 'Start campaign kit'}
+                  {t('Start campaign kit')}
                 </Button>
               </div>
               {workflowsEnabled && !cloudGuest && (
@@ -930,7 +892,7 @@ export function ScenarioHub({
                       <span className="om-fr-showcase-meta">
                         <span className="om-fr-showcase-brand">{template.brand}</span>
                         <span className="om-fr-showcase-cta">
-                          {isZh ? '查看风格' : 'View style'}
+                          {t('View style')}
                           <RemixIcon name="arrow-right-up-line" size={12} />
                         </span>
                       </span>
@@ -1160,8 +1122,8 @@ export function ScenarioHub({
                       ref={agentInputRef}
                       type="text"
                       value={agentFollowUp}
-                      aria-label={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入核心玩法' : 'Paste game URL or brief') : isZh ? '粘贴商品链接或输入卖点，生成全套物料' : 'Paste a product URL or brief to build your full kit'}
-                      placeholder={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入卖点，生成全套素材…' : 'Paste a game URL or brief to build your full kit…') : isZh ? '粘贴商品链接或输入卖点，生成全套物料…' : 'Paste a product URL or brief to build your full kit…'}
+                      aria-label={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入核心玩法' : 'Paste game URL or brief') : t('Paste a product URL or brief to build your full kit…')}
+                      placeholder={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入卖点，生成全套素材…' : 'Paste a game URL or brief to build your full kit…') : t('Paste a product URL or brief to build your full kit…')}
                       onChange={event => setAgentFollowUp(event.target.value)}
                       onKeyDown={event => {
                         if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -1199,30 +1161,10 @@ export function ScenarioHub({
             <div className="om-fr-section-head">
               <div>
                 <h2 id="om-ads-kits-heading" className="om-fr-section-title">
-                  {isPureGameTrack
-                    ? isZh
-                      ? '游戏团队用广告工作室批量打造什么'
-                      : 'What game teams launch with Ads Studio'
-                    : isPureCommerceTrack
-                      ? isZh
-                        ? '品牌与商家用广告工作室批量打造什么'
-                        : 'What commerce teams create with Ads Studio'
-                      : isZh
-                        ? '商家与游戏团队用广告工作室批量打造什么'
-                        : 'What teams create with Ads Studio'}
+                  {t('What commerce teams create with Ads Studio')}
                 </h2>
                 <p className="om-fr-section-sub">
-                  {isPureGameTrack
-                    ? isZh
-                      ? '从 OpenGame 可玩作品到上架买量，3 步一次交付商店全比例封面、实机截图、预告片与活动礼包'
-                      : 'From OpenGame builds to store launch — ship covers, gameplay shots, trailers & offers in 3 steps.'
-                    : isPureCommerceTrack
-                      ? isZh
-                        ? '按电商与品牌投放目标打包的旗舰全案，3 步引导一次交付可投放物料'
-                        : 'Guided campaign kits built to ship multi-format commercial ad assets in minutes.'
-                      : isZh
-                        ? '按商业投放与游戏宣发目标打包的旗舰全案，3 步引导一次交付可投放物料'
-                        : 'Guided campaign kits built to ship multi-format commercial & game launch assets in minutes.'}
+                  {t('Guided campaign kits built to ship multi-format commercial ad assets in minutes.')}
                 </p>
               </div>
               <Button
@@ -1236,7 +1178,7 @@ export function ScenarioHub({
                   launchScenarioOrCreate('gemini-4-neon');
                 }}
               >
-                <span>{isPureGameTrack ? (isZh ? '可玩交互广告' : 'Playable Ad Kit') : isZh ? '创意动效大片' : 'Motion Ad Kit'}</span>
+                <span>{t('Motion Ad Kit')}</span>
                 <RemixIcon name="arrow-right-line" size={14} />
               </Button>
             </div>
@@ -1275,7 +1217,7 @@ export function ScenarioHub({
                   ? (kitsHoveredId === scenario.id ? 0 : (kitSlideTick + cellIdx) % frames.length)
                   : 0;
                 const coverSrc = frames?.[frameIdx] ?? scenarioCover(scenario.id);
-                const cardTitle = isZh ? copy.zhTitle : copy.title;
+                const cardTitle = isZh ? copy.zhTitle : t(copy.title);
                 const parts = isZh ? copy.zhParts : copy.parts;
                 const launchKit = () => {
                   reportAdsClick('ads_kits', 'open_scene', { sceneId: scenario.id, position: cellIdx });
@@ -1346,13 +1288,7 @@ export function ScenarioHub({
             <div className="om-fr-section-head">
               <div>
                 <h2 id="om-ads-templates-heading" className="om-fr-section-title">
-                  {isPureGameTrack
-                    ? isZh
-                      ? '按游戏投放位挑模板，单张快试或扩全套'
-                      : 'Game templates by placement — try one or build the kit'
-                    : isZh
-                      ? '按营销阶段挑模板，单张快试或扩全套'
-                      : 'Ad templates by stage — try one or build the kit'}
+                  {t('Ad templates by stage — try one or build the kit')}
                 </h2>
                 <p className="om-fr-section-sub">
                   {isPureGameTrack
@@ -1381,13 +1317,7 @@ export function ScenarioHub({
           {/* CLOSING CTA — Framer-Style Centered Bottom Prompt */}
           <section className="om-fr-closing" aria-label={isZh ? '立即开始' : 'Get started'}>
             <h2 className="om-fr-closing-title">
-              {isPureGameTrack
-                ? isZh
-                  ? '下一款爆款游戏宣发，从这里开始'
-                  : 'Your next game launch starts here'
-                : isZh
-                  ? '下一套爆款商业物料，从这里开始'
-                  : 'Your next campaign starts here'}
+              {t('Your next campaign starts here')}
             </h2>
             <p className="om-fr-closing-sub">
               {isPureGameTrack
@@ -1427,7 +1357,7 @@ export function ScenarioHub({
                 className="om-fr-hero-command-cta"
                 onClick={() => handleHeroStart()}
               >
-                {isZh ? '立即开始生成' : 'Start generating'}
+                {t('Start generating')}
               </Button>
             </div>
           </section>

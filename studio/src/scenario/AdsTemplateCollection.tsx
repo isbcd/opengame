@@ -440,7 +440,7 @@ export function AdsTemplateCollection({
   onOpenScenario?: (id: ScenarioId) => void;
   onCreate?: (destination: StudioDestination, draft?: AssetDraft) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
   const [tab, setTab] = useState<AdsCollectionTabId>('all');
   const [query, setQuery] = useState('');
@@ -636,7 +636,7 @@ export function AdsTemplateCollection({
   return (
     <div className="om-ads-collection">
       <div className="om-ads-collection-bar">
-        <nav className="om-design-scene-tabs om-ads-collection-tabs" aria-label={isZh ? '广告模板分类' : 'Ad template categories'}>
+        <nav className="om-design-scene-tabs om-ads-collection-tabs" aria-label={t('Ad template categories')}>
           {COLLECTION_TABS.map(entry => {
             const isSelected = tab === entry.id;
             return (
@@ -653,7 +653,7 @@ export function AdsTemplateCollection({
                   reportAdsClick('ads_templates', 'category_select', { filter: entry.id });
                 }}
               >
-                {isZh ? entry.zhLabel : entry.enLabel}
+                {t(entry.enLabel)}
               </Button>
             );
           })}
@@ -662,7 +662,7 @@ export function AdsTemplateCollection({
         <div className="om-ads-collection-tools">
           <GallerySearchField
             className="om-ads-template-search"
-            label={isZh ? '搜索模板或尺寸…' : 'Search templates or ratio…'}
+            label={t('Search templates or ratio…')}
             value={query}
             onChange={setQuery}
           />
@@ -671,9 +671,9 @@ export function AdsTemplateCollection({
 
       {visibleItems.length === 0 ? (
         <div className="om-discovery-empty om-ads-collection-empty">
-          <span>{isZh ? '未找到匹配的模板，试试换个关键词。' : 'No matching templates.'}</span>
+          <span>{t('No matching templates.')}</span>
           <Button type="button" size="sm" variant="secondary" onClick={() => setQuery('')}>
-            {isZh ? '清空搜索' : 'Clear search'}
+            {t('Clear search')}
           </Button>
         </div>
       ) : (
@@ -698,7 +698,7 @@ export function AdsTemplateCollection({
                         item={item.curated}
                         format={format}
                         isZh={isZh}
-                        actionLabel={isZh ? '查看风格' : 'Preview style'}
+                        actionLabel={t('Preview style')}
                         onSelect={() => handleOpenCurated(item.curated, format, position)}
                       />
                     );
@@ -710,7 +710,7 @@ export function AdsTemplateCollection({
                       cinema={item.cinema}
                       format={format}
                       isZh={isZh}
-                      actionLabel={isZh ? '做同款' : 'Use shot'}
+                      actionLabel={t('Use shot')}
                       onSelect={() => handleOpenCinema(item.cinema, position)}
                     />
                   );
@@ -735,9 +735,7 @@ export function AdsTemplateCollection({
           >
             <span className="om-ads-expand-title">
               <span>
-                {isZh
-                  ? `展开更多模板（${hiddenCount}）`
-                  : `Show more templates (${hiddenCount})`}
+                {t('Show more templates ({count})', { count: hiddenCount })}
               </span>
               <RemixIcon name="arrow-down-s-line" size={18} />
             </span>

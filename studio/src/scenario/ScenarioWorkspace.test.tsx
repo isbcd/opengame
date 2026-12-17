@@ -1392,6 +1392,42 @@ describe('ScenarioWorkspace', () => {
     expect([...container.querySelectorAll('[data-scenario-card]')].map(card => card.getAttribute('data-scenario-card'))).toEqual(['black-friday', 'ai-influencer', 'design-full-chain']);
   });
 
+  it('localizes Ads Studio hub copy across Korean and European locales without Chinese or English fallbacks', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ runs: [], nextOffset: null }),
+    );
+    for (const { locale, heroMatch, ctaMatch, cardMatch } of [
+      { locale: 'ko' as const, heroMatch: '올인원 광고 마케팅 키트', ctaMatch: '전체 세트 생성', cardMatch: '이커머스 프로모션 키트' },
+      { locale: 'de' as const, heroMatch: 'komplette Werbekampagnen', ctaMatch: 'Kit starten', cardMatch: 'E-Commerce-Aktionskit' },
+    ]) {
+      await act(async () => {
+        root.render(
+          <I18nProvider key={locale} initialLocale={locale}>
+            <ScenarioHub
+              category={null}
+              active
+              onCategory={vi.fn()}
+              onOpenScenario={vi.fn()}
+              onExplore={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const heroTitle = container.querySelector('.om-fr-hero-title')?.textContent ?? '';
+      const submitText = container.querySelector('.om-fr-hero-command-cta')?.textContent ?? '';
+      const kitTitle = container.querySelector<HTMLElement>('[data-scenario-card="black-friday"] h3')?.textContent ?? '';
+      expect(heroTitle, locale).toContain(heroMatch);
+      expect(submitText, locale).toContain(ctaMatch);
+      expect(kitTitle, locale).toContain(cardMatch);
+      expect(heroTitle, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(submitText, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(document.documentElement.lang).toBe(locale);
+    }
+  });
+
   it('caps Draft Switcher to 5 recent runs per workflow and manages active/archived history via ScenarioRunHistoryDialog', async () => {
     const baseNow = Date.now();
     const run = makeRun({ title: 'Black Friday Draft 1' });

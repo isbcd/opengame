@@ -2985,7 +2985,7 @@ export function ExecutionTimeline({
                     <section
                       className="om-sa-scenario-kit-card"
                       data-scenario-handoff={linkedScenario.runId}
-                      aria-label={isZhLocale ? '整套广告物料交付' : 'Ads Studio campaign kit'}
+                      aria-label={t('Ads Studio campaign kit')}
                     >
                       <div className="om-sa-scenario-kit-head">
                         <div className="om-sa-scenario-handoff-lead">
@@ -2993,11 +2993,9 @@ export function ExecutionTimeline({
                             <RemixIcon name="ads-studio-line" size={16} />
                           </span>
                           <div className="om-sa-scenario-handoff-copy">
-                            <strong>{isZhLocale ? '整套广告物料已生成' : 'Campaign kit ready in Ads Studio'}</strong>
+                            <strong>{t('Campaign kit ready in Ads Studio')}</strong>
                             <span>
-                              {isZhLocale
-                                ? '包含主图、详情页、带货短视频与社媒帖，支持统一预览与一键导出 ZIP'
-                                : 'Includes stills, landing page, promo shorts & social posts with 1-click ZIP export'}
+                              {t('Includes stills, landing page, promo shorts & social posts with 1-click ZIP export')}
                             </span>
                           </div>
                         </div>
@@ -3008,7 +3006,7 @@ export function ExecutionTimeline({
                           className="om-sa-scenario-handoff-cta"
                           onClick={() => onOpenInAdsStudio(linkedScenario.scenarioId as ScenarioId, linkedScenario.runId)}
                         >
-                          <span>{isZhLocale ? '查看整套物料' : 'View full kit'}</span>
+                          <span>{t('View full kit')}</span>
                           <RemixIcon name="arrow-right-line" size={14} />
                         </Button>
                       </div>
@@ -3038,9 +3036,7 @@ export function ExecutionTimeline({
                             <span className="om-sa-scenario-kit-projects-toggle-left">
                               <RemixIcon name="stack-line" size={13} />
                               <span>
-                                {isZhLocale
-                                  ? `单项工程入口（${heroDeliverables.length}）`
-                                  : `Individual editors & outputs (${heroDeliverables.length})`}
+                                {t('Individual editors & outputs ({count})', { count: heroDeliverables.length })}
                               </span>
                             </span>
                             <RemixIcon

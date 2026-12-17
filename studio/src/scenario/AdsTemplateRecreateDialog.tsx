@@ -63,7 +63,7 @@ export function AdsTemplateRecreateDialog({
   onUpgradeToKit: (scenarioId: ScenarioId, payload: RecreateSinglePayload) => void;
   onOpenSkill?: (skillId: string) => void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
   const shownTemplateRef = useRef<string | null>(null);
 
@@ -110,14 +110,14 @@ export function AdsTemplateRecreateDialog({
             <header className="om-ads-recreate-head">
               <div className="om-ads-style-preview-head-copy">
                 <span className="om-ads-style-preview-eyebrow">
-                  {isZh ? '视觉风格参考' : 'Style reference'}
+                  {t('Style reference')}
                 </span>
                 <h2 className="om-ads-recreate-title">
                   {isZh ? template.titleZh : template.titleEn}
                 </h2>
               </div>
               <IconButton
-                aria-label={isZh ? '关闭' : 'Close'}
+                aria-label={t('Close')}
                 icon={<RemixIcon name="close-line" size={18} />}
                 onClick={onClose}
               />
@@ -126,7 +126,7 @@ export function AdsTemplateRecreateDialog({
             <div className="om-ads-style-preview-body">
               <div className="om-ads-style-preview-tags">
                 <span className="om-ads-tpl-format" data-wide={aspect === '16:9' || undefined}>
-                  {isZh ? ratioInfo.zh : ratioInfo.en}
+                  {t(ratioInfo.en)}
                 </span>
                 <span className="om-ads-style-preview-brand-tag">{template.brand}</span>
               </div>
@@ -145,13 +145,13 @@ export function AdsTemplateRecreateDialog({
 
               <div className="om-ads-style-preview-kit-box">
                 <span className="om-ads-style-preview-kit-label">
-                  {isZh ? '以此风格延展整套投放物料' : 'Full campaign kit in this style'}
+                  {t('Full campaign kit in this style')}
                 </span>
                 <div className="om-ads-style-preview-carriers">
                   {KIT_CARRIERS.map(item => (
                     <span key={item.en} className="om-ads-style-preview-carrier">
                       <RemixIcon name={item.icon} size={13} />
-                      <span>{isZh ? item.zh : item.en}</span>
+                      <span>{t(item.en)}</span>
                     </span>
                   ))}
                 </div>
@@ -173,11 +173,11 @@ export function AdsTemplateRecreateDialog({
                   onUpgradeToKit(targetScenarioId, styleOnlyPayload);
                 }}
               >
-                <span>{isZh ? '以此风格制作整套物料' : 'Start full kit with this style'}</span>
+                <span>{t('Start full kit with this style')}</span>
                 <RemixIcon name="arrow-right-line" size={15} />
               </Button>
               <p className="om-ads-style-preview-hint">
-                {isZh ? '仅带入此视觉风格参考，进入后粘贴你的商品链接或上传商品图即可' : 'Only carries this visual direction — paste your product link or photo next.'}
+                {t('Only carries this visual direction — paste your product link or photo next.')}
               </p>
             </div>
           </div>
