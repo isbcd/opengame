@@ -840,7 +840,7 @@
   },
   "gateway/agent-service-adapter.ts": {
     "od/no-swallowed-catch": {
-      "count": 3
+      "count": 2
     }
   },
   "gateway/agents.ts": {
@@ -4358,7 +4358,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 28
+      "count": 27
     }
   },
   "src/entrypoints/worker.ts": {
@@ -6800,9 +6800,6 @@
     }
   },
   "studio/src/motion/AgentConnectionDialog.tsx": {
-    "no-unused-vars": {
-      "count": 2
-    },
     "od/no-locale-branch": {
       "count": 1
     }
@@ -7866,9 +7863,6 @@
     }
   },
   "studio/src/motion/SettingsCenter.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 1
     },
@@ -9179,7 +9173,7 @@
   },
   "studio/src/motion/mcpCloudGuide.ts": {
     "od/no-product-token": {
-      "count": 57
+      "count": 56
     }
   },
   "studio/src/motion/mcpGallery.ts": {
@@ -11314,7 +11308,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 139
+      "count": 138
     },
     "od/no-locale-branch": {
       "count": 5
@@ -13150,7 +13144,7 @@
       "count": 1
     },
     "od/no-api-path-literal": {
-      "count": 354
+      "count": 353
     },
     "od/no-process-env": {
       "count": 13

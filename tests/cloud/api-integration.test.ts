@@ -3682,10 +3682,12 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
   it('wires /motion-api/models, /motion-api/account, /motion-api/integration, catalog & P2 501 routes', async () => {
     const { app } = createApiFixture({ config: { AUTH_MODE: 'dev' } });
 
-    // Models & account
-    const modelsRes = await app.request('/motion-api/models');
-    assert.equal(modelsRes.status, 200);
-    const modelsBody = (await modelsRes.json()) as { provider: string; mode: string; models: unknown[] };
+    const readModels = async (api: typeof app) => {
+      const response = await api.request('/motion-api/models');
+      assert.equal(response.status, 200);
+      return await response.json() as { provider: string; mode: string; models: Array<{ id: string }> };
+    };
+    const modelsBody = await readModels(app);
     assert.equal(modelsBody.provider, 'opendesign');
     assert.equal(modelsBody.mode, 'mock');
     assert.ok(modelsBody.models.length > 0);
@@ -3770,17 +3772,9 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
         authCache: cachedAuthCache,
       },
     });
-    const cachedModelsRes = await liveGwFixture.app.request('/motion-api/models');
-    assert.equal(cachedModelsRes.status, 200);
-    const cachedModelsBody = (await cachedModelsRes.json()) as {
-      mode: string;
-      models: Array<{ id: string }>;
-    };
+    const cachedModelsBody = await readModels(liveGwFixture.app);
     assert.equal(cachedModelsBody.mode, 'opendesign');
-    assert.deepEqual(
-      cachedModelsBody.models.map((m) => m.id),
-      ['opendesign:cached-image-1'],
-    );
+    assert.deepEqual(cachedModelsBody.models.map((m) => m.id), ['opendesign:cached-image-1']);
 
     const desktopGet = await app.request('/api/open-in-desktop');
     assert.equal(desktopGet.status, 200);

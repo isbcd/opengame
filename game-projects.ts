@@ -46,7 +46,11 @@ import { parse as parseModule } from './shared/vendor/acorn.mjs';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
-import { browserExecutable, browserAutomation, requireLinuxChromiumSandbox } from './browser.ts';
+import { GameError } from './shared/game-error.ts';
+import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';
+export { GameError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
+export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
+import { browserExecutable, browserAutomation } from './browser.ts';
 import type { Page, Browser, ElementHandle, HTTPRequest, KeyInput } from 'puppeteer-core';
 import { assetHttp } from './gateway/asset-http.ts';
 import { CommunityFeedQueryError, searchCommunityFeed, type CommunityFeedItem, type CommunityFeedQuery } from './shared/game-community-feed.ts';
@@ -131,7 +135,6 @@ import {
   VISUAL_CONTACT_SHEET_MAX_WIDTH,
   VISUAL_MAX_KEYFRAMES,
   type DecodedPngPixels,
-  type VisualReviewGuidance,
 } from './shared/visual-verification.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
 import { gameShelf, shelfProjectRequestId, type ShelfClient } from './gateway/cloud/shelf/client.ts';
@@ -168,88 +171,7 @@ const adStoreHosts = ['apps.apple.com', 'itunes.apple.com', 'play.google.com'];
 const xmlNamespaces = new Set(['http://www.w3.org/1999/xhtml','http://www.w3.org/2000/svg','http://www.w3.org/1999/xlink','http://www.w3.org/1998/Math/MathML','http://www.w3.org/XML/1998/namespace','http://www.w3.org/2000/xmlns/']);
 const textExtensions = /\.(html|htm|css|js|mjs|cjs|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.wasm': 'application/wasm', '.htm': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.cjs': 'text/javascript; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.avif': 'image/avif', '.ttf': 'font/ttf', '.otf': 'font/otf', '.m4a': 'audio/mp4', '.map': 'application/json', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' };
-export class GameError extends Error {
-  status: number;
-  code?: string;
-  applied?: boolean;
-  visualVerification?: 'degraded';
-  visualVerificationReason?: string;
-  visualReview?: VisualReviewGuidance;
-  constructor(message: string, status = 400, code?: string, applied?: boolean) {
-    super(message);
-    this.status = status;
-    if (code) this.code = code;
-    if (applied !== undefined) this.applied = applied;
-  }
-}
 
-export const GAME_BROWSER_BASE_ARGS = [
-  '--mute-audio',
-  '--use-gl=swiftshader',
-  '--use-angle=swiftshader',
-  '--enable-unsafe-swiftshader',
-  '--disable-background-timer-throttling',
-  '--disable-renderer-backgrounding',
-  '--disable-background-networking',
-  '--disable-component-update',
-  '--disable-sync',
-  '--no-first-run',
-  '--no-default-browser-check',
-] as const;
-
-export type GameViewport = { width: number; height: number; deviceScaleFactor: number };
-
-export const LANDSCAPE_GAME_VIEWPORT: Readonly<GameViewport> = Object.freeze({ width: 1280, height: 720, deviceScaleFactor: 1 });
-export const PORTRAIT_GAME_VIEWPORT: Readonly<GameViewport> = Object.freeze({ width: 720, height: 1280, deviceScaleFactor: 1 });
-
-/** Resolve headless browser/capture viewport for a game's orientation, honoring optional caller overrides. */
-export function gameViewportFor(
-  game?: Pick<GameCard, 'orientation'> | null,
-  override?: Partial<GameViewport>,
-): GameViewport {
-  const base = game?.orientation === 'portrait' ? PORTRAIT_GAME_VIEWPORT : LANDSCAPE_GAME_VIEWPORT;
-  if (!override) return { ...base };
-  const width = override.width ?? base.width;
-  const height = override.height ?? base.height;
-  const deviceScaleFactor = override.deviceScaleFactor ?? base.deviceScaleFactor;
-  if (!Number.isInteger(width) || width < 240 || width > 2560 || !Number.isInteger(height) || height < 240 || height > 2560) {
-    throw new GameError('Viewport width and height must be integers between 240 and 2560', 400, 'GAME_SCRIPT_INVALID', false);
-  }
-  if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor < 1 || deviceScaleFactor > 3) {
-    throw new GameError('Viewport deviceScaleFactor must be between 1 and 3', 400, 'GAME_SCRIPT_INVALID', false);
-  }
-  return { width, height, deviceScaleFactor };
-}
-
-export async function launchGameBrowser(
-  puppeteer: { launch: (options: Record<string, unknown>) => Promise<Browser> },
-  options: { executablePath: string; userDataDir: string; timeout?: number; defaultViewport?: GameViewport },
-  platform: NodeJS.Platform = process.platform,
-): Promise<Browser> {
-  const baseArgs = platform === 'linux'
-    ? [...GAME_BROWSER_BASE_ARGS, '--disable-dev-shm-usage']
-    : [...GAME_BROWSER_BASE_ARGS];
-  const launchOpts = {
-    executablePath: options.executablePath,
-    headless: true,
-    pipe: true,
-    userDataDir: options.userDataDir,
-    timeout: options.timeout ?? 20000,
-    defaultViewport: options.defaultViewport ? { ...options.defaultViewport } : { ...LANDSCAPE_GAME_VIEWPORT },
-    args: baseArgs,
-  };
-  try {
-    const browser = await puppeteer.launch(launchOpts);
-    if (platform === 'linux') await requireLinuxChromiumSandbox(browser);
-    return browser;
-  } catch (error) {
-    const rawMessage = error instanceof Error ? error.message : String(error);
-    const hint = platform === 'linux'
-      ? ' Chromium requires a working Linux sandbox. Run as a non-root user on a runtime that allows unprivileged user namespaces. For Docker Compose, check that deploy/chromium-seccomp.json is applied.'
-      : '';
-    throw new GameError(`Headless game browser failed to launch: ${rawMessage}${hint}`, 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
-  }
-}
 function idPart(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}$/.test(value)) throw new GameError('Invalid game or room id');
   return value;
@@ -1404,6 +1326,7 @@ export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait'
     await page.setRequestInterception(true);
     const source = 'data:image/svg+xml;base64,' + bytes.toString('base64');
     page.on('request', request => {
+      // fail-open: Chromium may close the request during teardown. Offline mode and CSP still block network access.
       void (request.url() === source ? request.continue() : request.abort()).catch(() => {});
     });
     await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>body{margin:0}img{display:block;width:100vw;height:100vh;object-fit:contain}</style><img src="${source}">`,

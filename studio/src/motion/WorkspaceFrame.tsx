@@ -1128,10 +1128,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       });
     } else if (action === 'report-issue') {
       void openExternalUrl(`${GITHUB_REPOSITORY}/issues/new/choose`);
-    } else if (action === 'join-community-feishu') {
-      void openExternalUrl(feishu.href);
-    } else if (action === 'join-community-discord') {
-      void openExternalUrl(discord.href);
+    } else if (action === 'join-community-feishu' || action === 'join-community-discord') {
+      void openExternalUrl(action === 'join-community-feishu' ? feishu.href : discord.href);
     } else if (action === 'reload-app') {
       window.location.reload();
     }

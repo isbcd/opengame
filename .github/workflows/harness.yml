@@ -73,4 +73,39 @@ jobs:
             git diff --exit-code "$main" HEAD -- "${paths[@]}"
             base=$sync
           fi
+          # A1 only (#1167, following #1122). Game maintainers remove this block and reconcile
+          # the imported oxlint-suppressions.json counts during A2 convergence into main.
+          if [[ "${{ github.event.pull_request.number }}" == 1167 ]]; then
+            pilot=cd670dbdc176fd0fbd455fea6924cfb73d816140
+            main=434ae6a45cbaf12243823c8e71fe5d9e04ecc033
+            merge=92bf9fe6b5040e98f1dc0e9a3f6f509c1f50fc94
+            sync=d0607ef2fbb2bf1d8277162de2fca68109104f7e
+            test "$GITHUB_BASE_REF" = pilot/mfe
+            test "$base" = "$pilot"
+            test "$(git show -s --format=%P "$merge")" = "$pilot $main"
+            test "$(git show -s --format=%P "$sync")" = "$pilot"
+            git merge-base --is-ancestor "$merge" HEAD^2
+            git merge-base --is-ancestor "$sync" HEAD^2
+            mapfile -t paths < <(git diff --no-renames --name-only "$pilot" "$sync" -- . ':!oxlint-suppressions.json')
+            test "${#paths[@]}" = 37
+            for tree in "$sync" "$merge" HEAD^2 HEAD; do
+              git diff --exit-code "$main" "$tree" -- "${paths[@]}"
+            done
+            node --input-type=module - "$pilot" "$sync" "${paths[@]}" <<'JS'
+          import { deepStrictEqual } from 'node:assert';
+          import { execFileSync } from 'node:child_process';
+          const [pilot, sync, ...paths] = process.argv.slice(2);
+          const counts = ref => JSON.parse(execFileSync('git', ['show', ref + ':oxlint-suppressions.json'], { encoding: 'utf8' }));
+          const original = counts(pilot);
+          const imported = counts(sync);
+          const current = counts('HEAD');
+          for (const path of paths) {
+            deepStrictEqual(current[path], imported[path], path);
+            delete original[path];
+            delete imported[path];
+          }
+          deepStrictEqual(original, imported);
+          JS
+            base=$sync
+          fi
           npm run verify -- --ci --base "$base"
