@@ -570,21 +570,58 @@ function GameHeroHighlight({ id }: { id: string }) {
   return clip ? <AssetHoverVideo src={clip} className="om-sa-game-highlight" /> : null;
 }
 
-function MoneyGameCoverGallery() {
+function MoneyGameCoverColumn({ column: [upper, lower], playing }: {
+  column: [MoneyGameCover, MoneyGameCover];
+  playing: boolean;
+}) {
   const { t } = useI18n();
+  const upperImage = useRef<HTMLImageElement>(null);
+  const lowerSlot = useRef<HTMLElement>(null);
+  const [showLower, setShowLower] = useState(() => typeof ResizeObserver === 'undefined');
+
+  useEffect(() => {
+    const image = upperImage.current;
+    const slot = lowerSlot.current;
+    if (!image || !slot || typeof ResizeObserver === 'undefined') return;
+    // The upper cover's natural aspect ratio can leave the second row at zero height.
+    // Wait for it to settle before measuring the space left in this column.
+    const observer = new ResizeObserver(([entry]) => {
+      setShowLower(entry.contentRect.width > 0 && entry.contentRect.height > 0);
+    });
+    const observe = () => observer.observe(slot);
+    if (image.complete) observe();
+    else {
+      image.addEventListener('load', observe);
+      image.addEventListener('error', observe);
+    }
+    return () => {
+      image.removeEventListener('load', observe);
+      image.removeEventListener('error', observe);
+      observer.disconnect();
+    };
+  }, []);
+
+  return (
+    <div className="om-sa-game-cover-column">
+      <figure className="om-sa-game-hero-cover" data-cover-id={upper.id}>
+        <img ref={upperImage} src={upper.src} alt="" decoding="async" />
+        {playing && <GameHeroHighlight id={upper.id} />}
+        {upper.genre && <figcaption>{t(upper.genre)}</figcaption>}
+      </figure>
+      <figure ref={lowerSlot} className="om-sa-game-hero-cover" data-cover-id={lower.id}>
+        {showLower && <img src={lower.src} alt="" decoding="async" />}
+        {showLower && playing && <GameHeroHighlight id={lower.id} />}
+      </figure>
+    </div>
+  );
+}
+
+function MoneyGameCoverGallery() {
   const { setStage, playback } = useGameHeroPlayback();
   return (
     <div className="om-sa-game-cover-grid" ref={setStage}>
       {MONEY_HERO_COLUMNS.map(column => (
-        <div className="om-sa-game-cover-column" key={column[0].id}>
-          {column.map(card => (
-            <figure key={card.id} className="om-sa-game-hero-cover" data-cover-id={card.id}>
-              <img src={card.src} alt="" decoding="async" />
-              {playback === 'play' && <GameHeroHighlight id={card.id} />}
-              {card.genre && <figcaption>{t(card.genre)}</figcaption>}
-            </figure>
-          ))}
-        </div>
+        <MoneyGameCoverColumn key={column[0].id} column={column} playing={playback === 'play'} />
       ))}
     </div>
   );

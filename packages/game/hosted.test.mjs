@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { checkArtwork } from "./fixtures/media.mjs";
 import { checkHosted } from "./check-hosted.mjs";
 import { sharedRange } from "./build/hosted.ts";
 import { npmEntry } from "./build/install-hosted.mjs";
@@ -63,6 +64,23 @@ test("hosted metadata must describe the entire static and lazy graph and its pee
   delete shared["react-dom/client"];
   metadata();
   await assert.rejects(checkHosted(dir), /shared imports/);
+});
+
+test("the hosted modules and stylesheet reference the shipped artwork lock", () => {
+  checkArtwork(dist);
+});
+
+test("hosted builds reject embedded media in lazy modules and styles", async t => {
+  const { dir, write } = fixture(t);
+  const payload = "A".repeat(4096);
+  for (const type of ["image/webp", "image/avif", "audio/mp4", "video/webm"]) {
+    write("lazy.js", `export const sample = "data:${type};base64,${payload}";`);
+    await assert.rejects(checkHosted(dir), /Inline Base64 media in .*lazy\.js/);
+  }
+  write("lazy.js", 'export const prefix = "data:image/png;base64,";');
+  await checkHosted(dir);
+  write("App.css", `[data-od-product="game"] .demo { background: url("data:image/png;base64,${payload}") }`);
+  await assert.rejects(checkHosted(dir), /Inline Base64 media in .*App\.css/);
 });
 
 test("unsupported public files cannot be shipped through the gateway", async t => {

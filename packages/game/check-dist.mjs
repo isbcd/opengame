@@ -10,6 +10,9 @@ import manifest from "./open-design.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 
 const stylesheet = /\.css$/i;
+// Vite library mode ignores assetsInlineLimit. Check emitted payloads in every
+// chunk, allowing runtime data URL prefixes and the URL-encoded SVG masks.
+const embeddedMedia = /data:(?:image|audio|video)\/[\w.+-]+(?:;[\w.-]+=[\w.-]+)*;base64,[\w+/]/i;
 const webStorage = /\b(?:localStorage|sessionStorage)\b/;
 const otherBrowserApis = /\b(?:indexedDB|serviceWorker|BroadcastChannel)\b|\bdocument\s*(?:(?:\?\.|\.)\s*cookie\b|(?:\?\.)?\[\s*["']cookie["']\s*\])/;
 const bundledReact = /react\.transitional\.element|Minified React error #|__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE|useNavigate\(\) may be used only in the context of a <Router>/;
@@ -253,6 +256,7 @@ export async function checkDist(directory, entryStyles = []) {
   const stylesheets = new Map();
   for (const file of files) {
     const source = readFileSync(file, "utf8");
+    assert.ok(!embeddedMedia.test(source), "Inline Base64 media in " + file + ". Use the Game media lock or remove the sample.");
     const message = file + " uses a raw browser storage or messaging API";
     assert.doesNotMatch(source, otherBrowserApis, message);
     assert.doesNotMatch(source, /__OM_SOURCE_PRODUCT__|__OM_IP_COUNTRY__|openmotion-preview-origin/,
