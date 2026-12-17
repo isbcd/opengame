@@ -27,8 +27,10 @@ vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, composerLayout, onR
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
+let guestSignupOffer: unknown;
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState }
+  : path === 'account/signup-grant-usage' ? guestSignupOffer : { conversations: [] } }));
 vi.mock('./game/gameCatalogRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
@@ -1050,6 +1052,27 @@ it('opens Image Studio on its full-width Generations gallery with a floating doc
   await act(async () => library.click());
   expect(container.querySelector('.om-canvas-deck')).toBeNull();
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
+});
+
+it('names the configured guest image model in the guide even when it is a preview', async () => {
+  records.clear();
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  guestSignupOffer = {
+    enabled: true, defaultImageModelId: 'signup-default',
+    models: [{ publicModelId: 'signup-default', modelId: 'gpt-image-2.6-sunburst', requestKind: 'image_generations' }],
+  };
+  setCachedCloudDisklessMode(true);
+  try {
+    const studio = { destination: mediaEditorDestination('text-to-image'), guestPreview: true,
+      catalog: { catalog: guestMediaCatalog, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
+    await act(async () => root.render(<AssetsPage active studio={studio} />));
+    await flush();
+    expect(container.querySelector('.om-canvas-ideas strong')?.textContent).toMatch(/sunburst/i);
+  } finally {
+    guestSignupOffer = undefined;
+    setCachedCloudDisklessMode(null);
+  }
 });
 
 it.each([true, false])('opens the default image tab based on existing records (has records: %s)', async hasRecords => {

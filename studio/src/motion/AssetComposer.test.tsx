@@ -4112,7 +4112,8 @@ it.each([
   ['0.005', 'active', true, true],
   ['0', 'exhausted', false, false],
   ['0', 'expired', false, false],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false) => {
+  ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -4122,7 +4123,7 @@ it.each([
     nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'high' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1536x1024' } },
   };
   const live = { ...base, generationOptions: generationOptions(base) };
-  const active = status === 'active';
+  const active = status === 'active' && !expiresAt;
   const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
   const draft: AssetDraft = { modality: 'image', prompt: 'Create a poster with the actual balance', references: withReference ? [reference('input')] : [] };
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -4130,7 +4131,7 @@ it.each([
   resetAccountSummaryCacheForTest();
   gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
     plan: 'free', balanceUsd, hasBalance: active,
-    signupGrantUsage: { ...hostedSignupOffer, status, balanceUsd, expiresAt: null },
+    signupGrantUsage: { ...hostedSignupOffer, status, balanceUsd, expiresAt },
   } });
   generate.mockResolvedValue({ job: { id: 'hosted-signup-job' } });
   try {

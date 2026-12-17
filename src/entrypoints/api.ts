@@ -1631,8 +1631,9 @@ function createCloudMediaJobsPort(deps: {
 
     // This flag can only restrict payment. AMR rechecks the actual policy
     // after queueing, even if the user's entitlement has since changed.
+    const editTarget = Boolean(input.target || (input.assetId && input.parentVersionId));
     let grantOnly = input.requireSignupGrant === true;
-    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || input.target || (Array.isArray(parameters.images) && parameters.images.length))) {
+    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || editTarget || (Array.isArray(parameters.images) && parameters.images.length))) {
       throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
     }
     const requestHash = createHash('sha256')
@@ -1733,7 +1734,7 @@ function createCloudMediaJobsPort(deps: {
     };
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
-    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !input.target) {
+    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
       const grant = billing?.signupGrantUsage;
       const rule = signupGrantImageModel(grant, modelId);

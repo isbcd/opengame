@@ -1,4 +1,4 @@
-import { SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
 import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
 import type { PublishApprovals } from '../../shared/publish-approval.ts';
@@ -1697,8 +1697,8 @@ export class McpToolDispatcher {
     if (!isMcp || job?.state !== 'completed' || job.modality !== 'image' || job.model?.provider !== 'opendesign') return result;
 
     const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
-    const grant = billing?.signupGrantUsage;
-    if (billing?.plan === 'free' && !billing.unavailable && grant?.status === 'active'
+    const grant = activeSignupGrant(billing?.signupGrantUsage);
+    if (billing?.plan === 'free' && !billing.unavailable && grant
       && Number(grant.balanceUsd) > 0 && Number(grant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD && signupGrantImageModel(grant, job.model.modelId)) {
       return { ...result, signupImageCredit: { message: 'Your free signup image credit is running low.', upgradeUrl: pricingUrl() } };
     }

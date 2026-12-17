@@ -1003,6 +1003,15 @@ describe('Cloud read ownership', () => {
     assert.ok(!ordinary.isError, JSON.stringify(ordinary));
     assert.equal((pgClient.rows('jobs')[2].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
     assert.equal(enqueue.mock.callCount(), 3);
+    const versionEdit = { requestId: 'version-edit', assetId, parentVersionId: versionId };
+    assert.equal((await generate({ ...versionEdit, requireSignupGrant: true })).isError, true);
+    assert.equal(enqueue.mock.callCount(), 3);
+    const nextVersion = await generate(versionEdit);
+    assert.ok(!nextVersion.isError, JSON.stringify(nextVersion));
+    const payload = pgClient.rows('jobs')[3].input_payload as Record<string, unknown>;
+    assert.equal(payload.requireSignupGrant, undefined);
+    assert.equal(payload.parentVersionId, versionId);
+    assert.equal(enqueue.mock.callCount(), 4);
   });
 
   it('isolates project reads across OpenGame workspaces', async (t) => {

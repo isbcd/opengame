@@ -2,9 +2,8 @@ import { markExternalCheckoutPending } from './entitlementModalBus';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { guestMediaCatalog, withGuestSignupGrantModels } from './guestMediaCatalog';
-import { activeSignupGrant, defaultSignupGrantImageModel, signupGrantImageModel, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
-import { useSignupGrantOffer } from './useSignupGrantOffer';
+import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+import { useCreationModels } from './useCreationModels';
 import { campaignPricingUrl } from './campaignAttribution';
 import { openExternalUrl } from '../utils/platformHost';
 import { Button } from 'open-design-ui/button';
@@ -60,7 +59,7 @@ import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../..
 import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
-import { attachableReferenceLimit, creationModels } from './creationModels';
+import { attachableReferenceLimit } from './creationModels';
 import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
@@ -101,12 +100,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const { account, refresh: refreshAccount } = useAccountSummary({ eager: cloudWeb });
   const hostedGuest = cloudWeb && (knownCloudGuest || studio?.guestPreview || account?.state === 'signed-out');
   const scene = studio?.destination.scene;
-  const grantScene = cloudWeb && scene?.id === 'text-to-image' && studio?.destination.studio.id === 'design'
-    && draft.modality === 'image' && !draft.target && draft.references.length === 0;
-  const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
-  const activeGrant = activeSignupGrant(grant);
-  const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
-  const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
@@ -184,15 +177,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const libraryCatalog = useMediaCatalog(active && !studio);
   const { catalog, failed, retry } = studio?.catalog ?? libraryCatalog;
-  const showPlusLocks = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
-    && account.plan?.toLowerCase() === 'plus';
-  const gateway = catalog && (guestGrantSignup || activeGrant || showPlusLocks) ? {
-    ...catalog,
-    models: guestGrantSignup ? withGuestSignupGrantModels(catalog.models, guestOffer) : [
-      ...catalog.models,
-      ...guestMediaCatalog.models.filter(model => model.modality === 'image' && !catalog.models.some(live => live.id === model.id)),
-    ],
-  } : catalog;
+  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup } = useCreationModels(
+    catalog, draft, studio?.destination, account, cloudWeb, hostedGuest,
+  );
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
   const activeCapability = activeCapabilityId ? findCapability(activeCapabilityId, runtimeCapabilities) : undefined;
   const capabilityControls = activeCapability?.input.controls ?? [];
@@ -217,9 +204,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const prevModelSwitchRef = useRef<{ sceneId?: string; refCount: number; modelId?: string; modelLabel?: string; modelLimit: number } | undefined>(undefined);
   const selectedTask = history.tasks.find(task => task.key === history.selectedKey);
   const switching = busy || agentSending || selectingTask;
-  const resolvedModels = creationModels(
-    gateway, draft.modality, modelId, studio?.destination, draft.references.length, draft.preferredModel, activeGrant, guestOffer,
-  );
   const { available, selected, choices, compatible, preferred, accountPrompt } = resolvedModels;
   const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
   const cloudFeatureUnavailable = featureMode && unifiedCloudOnly && !available.length;
@@ -259,7 +243,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : defaultSignupGrantImageModel(grant);
   const zeroOrdinaryBalance = account?.hasBalance === false
     || (account?.balance != null && account.balance.trim() !== '' && Number(account.balance) === 0);
-  const exhaustedGrant = Boolean((grant?.status === 'exhausted' || grant?.status === 'expired') && knownGrantModel
+  const imageGrantState = grant && signupUsageState(grant);
+  const exhaustedGrant = Boolean((imageGrantState === 'exhausted' || imageGrantState === 'expired') && knownGrantModel
     && account?.plan?.trim().toLowerCase() === 'free'
     && zeroOrdinaryBalance);
   const [grantWarningEntryId] = useState(tracking.newTrackingId);
