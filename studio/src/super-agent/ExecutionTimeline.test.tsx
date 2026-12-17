@@ -2468,6 +2468,25 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(visualCards).toHaveLength(1);
     expect(visualCards[0]?.getAttribute('data-superseded')).toBeNull();
     expect(visualCards[0]?.textContent).toContain('圣诞娃娃 02');
+
+    // Opening Lightbox on an image that fails to load shows recoverable error UI instead of broken <img> icon.
+    await act(async () => {
+      (visualCards[0]?.querySelector('.om-sa-visual-card-trigger') as HTMLButtonElement).click();
+    });
+    const lightboxImg = document.querySelector<HTMLImageElement>('.om-sa-lightbox-img');
+    expect(lightboxImg).not.toBeNull();
+    await act(async () => {
+      lightboxImg!.dispatchEvent(new Event('error'));
+    });
+    expect(document.querySelector('.om-sa-lightbox-img')).toBeNull();
+    const alert = document.querySelector('.om-sa-lightbox-stage [role="alert"]');
+    expect(alert?.textContent).toContain('Could not load image preview');
+    const retryBtn = alert?.querySelector<HTMLButtonElement>('button');
+    expect(retryBtn?.textContent).toContain('Retry');
+    await act(async () => {
+      retryBtn!.click();
+    });
+    expect(document.querySelector('.om-sa-lightbox-img')).not.toBeNull();
   });
 
 

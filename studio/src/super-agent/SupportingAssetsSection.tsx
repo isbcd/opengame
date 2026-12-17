@@ -371,6 +371,13 @@ function VisualAssetCard({
 }: VisualAssetCardProps) {
   const { t } = useI18n();
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setRetrySeq(0);
+  }, [artifact?.id, artifact?.url]);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
@@ -727,6 +734,13 @@ function AudioAssetRow({
 }: AudioAssetRowProps) {
   const { t } = useI18n();
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setRetrySeq(0);
+  }, [artifact?.id, artifact?.url]);
 
   const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   const audioKind = resolveArtifactAudioKind(artifact);
@@ -974,6 +988,13 @@ export function SupportingAssetLightbox({
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setRetrySeq(0);
+  }, [artifact?.id, artifact?.url]);
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
   const hasNav = siblings.length > 1 && currentIdx >= 0;
@@ -1180,12 +1201,30 @@ export function SupportingAssetLightbox({
                 autoPlay
                 playsInline
               />
+            ) : imgFailed || !artifact.url ? (
+              <div className="om-empty om-sa-viewer-empty" role="alert">
+                <RemixIcon name="error-warning-line" size={24} />
+                <p>{t('Could not load image preview')}</p>
+                {artifact.url && (
+                  <Button
+                    variant="ghost"
+                    className="om-button h-auto"
+                    onClick={() => {
+                      setImgFailed(false);
+                      setRetrySeq(seq => seq + 1);
+                    }}
+                  >
+                    {t('Retry')}
+                  </Button>
+                )}
+              </div>
             ) : (
               <img
-                key={artifact.id}
+                key={`${artifact.id}:${retrySeq}`}
                 className={`om-sa-lightbox-img${artifact.transparent ? ' motion-color-checkerboard' : ''}`}
                 src={artifact.url}
                 alt={artifact.title}
+                onError={() => setImgFailed(true)}
               />
             )}
           </div>
