@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
+import { INTERNAL_SDK_INSTALL_HINT, missingInternalSdks } from '../../gateway/cloud/internal-sdk.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
@@ -467,11 +468,33 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const gameShelfConfigured = Boolean(shelfAddress(env));
+  assertCloudInternalSdks({
+    cloud: config.APP_DEPLOYMENT_MODE === 'cloud',
+    required: isProductionCloud || gameShelfConfigured || Boolean(config.PILOT_URLS?.split(',').some(entry => entry.trim())),
+  });
+
   return Object.freeze({
     ...config,
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
-    gameShelfConfigured: Boolean(shelfAddress(env)),
+    gameShelfConfigured,
   });
+}
+
+/**
+ * The internal Pilot/Shelf SDKs are optional dependencies so public source installations work without the private
+ * registry. A cloud deployment that uses Pilot or Shelf, and every production cloud deployment, fails closed at
+ * startup when they are missing instead of failing on the first conversation or game file request.
+ */
+export function assertCloudInternalSdks(
+  { cloud, required }: { cloud: boolean; required: boolean },
+  resolve?: (specifier: string) => string,
+): void {
+  if (!cloud || !required) return;
+  const missing = missingInternalSdks(resolve);
+  if (missing.length) {
+    throw new Error(`INVALID_CONFIG: cloud mode requires ${missing.join(' and ')}. ${INTERNAL_SDK_INSTALL_HINT}`);
+  }
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */

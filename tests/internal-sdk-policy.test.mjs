@@ -26,19 +26,20 @@ function makeLockFixture({
 } = {}) {
   const packageJson = {
     name: 'opengame-fixture',
-    dependencies: {
+    optionalDependencies: {
       ...(pilotVersion !== null ? { '@powerformer-internal/pilot-sdk': pilotVersion } : {}),
       ...(shelfVersion !== null ? { '@powerformer-internal/shelf-sdk': shelfVersion } : {}),
     },
   };
   const packages = {
     '': {
-      dependencies: { ...packageJson.dependencies },
+      optionalDependencies: { ...packageJson.optionalDependencies },
     },
   };
   if (pilotVersion !== null) {
     packages['node_modules/@powerformer-internal/pilot-sdk'] = {
       version: pilotVersion,
+      optional: true,
       ...(pilotIntegrity !== null ? { integrity: pilotIntegrity } : {}),
       ...(pilotResolved !== undefined ? { resolved: pilotResolved } : {}),
     };
@@ -46,6 +47,7 @@ function makeLockFixture({
   if (shelfVersion !== null) {
     packages['node_modules/@powerformer-internal/shelf-sdk'] = {
       version: shelfVersion,
+      optional: true,
       ...(shelfIntegrity !== null ? { integrity: shelfIntegrity } : {}),
       ...(shelfResolved !== undefined ? { resolved: shelfResolved } : {}),
     };
@@ -143,7 +145,7 @@ test('enforces only on main targets and passes through on non-main branches and 
 
 test('rejects 3-point version mismatches and non-dependencies placement', () => {
   const mismatchRoot = makeLockFixture();
-  mismatchRoot.packageLockJson.packages[''].dependencies['@powerformer-internal/shelf-sdk'] = '0.1.1';
+  mismatchRoot.packageLockJson.packages[''].optionalDependencies['@powerformer-internal/shelf-sdk'] = '0.1.1';
   assert.equal(validateInternalSdks(mismatchRoot).ok, false);
 
   const mismatchEntry = makeLockFixture();
@@ -159,6 +161,34 @@ test('rejects 3-point version mismatches and non-dependencies placement', () => 
   const devResult = validateInternalSdks(devDep);
   assert.equal(devResult.ok, false);
   assert.match(devResult.errors[0], /devDependencies/);
+});
+
+test('requires optional placement so public installs skip the private SDKs', () => {
+  // The layout before the optional move: required dependencies make public npm ci fail with E403.
+  const required = makeLockFixture();
+  required.packageJson.dependencies = required.packageJson.optionalDependencies;
+  delete required.packageJson.optionalDependencies;
+  required.packageLockJson.packages[''].dependencies = required.packageLockJson.packages[''].optionalDependencies;
+  delete required.packageLockJson.packages[''].optionalDependencies;
+  const requiredResult = validateInternalSdks(required);
+  assert.equal(requiredResult.ok, false);
+  assert.match(requiredResult.errors.join('\n'), /must be declared in package\.json optionalDependencies, not dependencies/);
+  assert.match(requiredResult.errors.join('\n'), /package-lock\.json\[""\]\.optionalDependencies, not dependencies/);
+
+  const notMarkedOptional = makeLockFixture();
+  delete notMarkedOptional.packageLockJson.packages['node_modules/@powerformer-internal/pilot-sdk'].optional;
+  const markResult = validateInternalSdks(notMarkedOptional);
+  assert.equal(markResult.ok, false);
+  assert.match(markResult.errors.join('\n'), /pilot-sdk package-lock\.json entry must be marked optional/);
+});
+
+test('repository manifest keeps the private SDKs optional', async () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const result = validateInternalSdks({
+    packageJson: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
+    packageLockJson: JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8')),
+  });
+  assert.equal(result.ok, true, result.errors.join('\n'));
 });
 
 test('rejects missing or invalid sha512 integrity', () => {
@@ -238,6 +268,18 @@ test('enforces monotonic SemVer non-regression and supports [allow-sdk-downgrade
   });
   assert.equal(downgrade.ok, false);
   assert.match(downgrade.errors[0], /downgrade blocked/);
+
+  const optionalBaseDowngrade = validateInternalSdks({
+    ...makeLockFixture({ pilotVersion: '0.8.1' }),
+    basePackageJson: {
+      optionalDependencies: {
+        '@powerformer-internal/pilot-sdk': '0.8.2',
+        '@powerformer-internal/shelf-sdk': '0.1.0',
+      },
+    },
+  });
+  assert.equal(optionalBaseDowngrade.ok, false);
+  assert.match(optionalBaseDowngrade.errors[0], /downgrade blocked/);
 
   const allowedFlag = validateInternalSdks({
     ...makeLockFixture({ pilotVersion: '0.8.1' }),
