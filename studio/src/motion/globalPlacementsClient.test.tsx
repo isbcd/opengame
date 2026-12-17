@@ -1,0 +1,190 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  GLOBAL_PLACEMENTS_RESOURCE_ID,
+  filterActivePlacementItems,
+  loadGlobalPlacements,
+  mergeAttributedPlacementHref,
+  normalizePlacementLocale,
+  readCachedGlobalPlacements,
+  resetGlobalPlacementsCacheForTests,
+  resolveGlobalPlacementsLocaleUrl,
+  resolveOverrideContent,
+  resolvePlacementCta,
+  resolvePlacementSpm,
+  resolvePrismDeliveryEnv,
+  sanitizePlacementHtml,
+} from './globalPlacementsClient';
+import { PlacementShadowHtml } from './PlacementShadowHtml';
+
+const captureTracertSpy = vi.hoisted(() => vi.fn());
+vi.mock('./tracertClient', () => ({
+  captureTracertEvent: captureTracertSpy,
+}));
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  captureTracertSpy.mockClear();
+  resetGlobalPlacementsCacheForTests();
+  window.sessionStorage.clear();
+  window.history.replaceState({}, '', '/explore?utm_source=google&gclid=test_gclid');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('opengame globalPlacementsClient', () => {
+  it('resolves strict prod/dev delivery origins and locale URLs', () => {
+    expect(resolvePrismDeliveryEnv('apps.open-design.ai')).toBe('prod');
+    expect(resolvePrismDeliveryEnv('studio-test.powerformer.net')).toBe('dev');
+    expect(resolvePrismDeliveryEnv('localhost')).toBe('dev');
+    expect(normalizePlacementLocale('zh-CN')).toBe('zh');
+    expect(resolveGlobalPlacementsLocaleUrl('prod', 'zh-CN')).toBe(
+      `https://r.open-design.ai/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/zh.json`,
+    );
+    expect(resolveGlobalPlacementsLocaleUrl('dev', 'ja')).toBe(
+      `https://r.powerformer.net/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
+    );
+  });
+
+  it('deduplicates in-flight CSR loads and populates synchronous sessionStorage SWR cache', async () => {
+    const payload = {
+      generation: 2,
+      locale: 'zh',
+      content: {
+        topNotices: {
+          rotationMs: 5000,
+          items: [{ id: 'year-end-2026', enabled: true, tracking: { campaignId: 'year_end_2026', spm: 'c12.d12' } }],
+        },
+        modals: { items: [] },
+      },
+    };
+    const fetchMock = vi.fn(async () => Response.json(payload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [a, b] = await Promise.all([
+      loadGlobalPlacements('zh-CN', 'dev', 'default'),
+      loadGlobalPlacements('zh-CN', 'dev', 'default'),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a?.generation).toBe(2);
+    expect(b?.generation).toBe(2);
+    expect(readCachedGlobalPlacements('zh-CN', 'dev', 'default')?.generation).toBe(2);
+  });
+
+  it('filters apps, resolves CTA targets, overrideContent, and single-field SPM', () => {
+    const items = [
+      { id: 'shared', enabled: true },
+      { id: 'opengame_only', enabled: true, apps: ['opengame'] },
+      { id: 'amr_only', enabled: true, apps: ['amr'] },
+    ];
+    expect(filterActivePlacementItems(items, 'opengame').map((i) => i.id)).toEqual(['shared', 'opengame_only']);
+
+    const cta = resolvePlacementCta(
+      {
+        label: 'Default',
+        href: 'https://open-design.ai/pricing/',
+        targets: [{ app: 'opengame', href: 'https://open-design.ai/pricing/?from=og', label: 'Studio Offer', openInNewTab: true }],
+      },
+      'opengame',
+    );
+    expect(cta?.label).toBe('Studio Offer');
+    expect(cta?.openInNewTab).toBe(true);
+
+    expect(resolvePlacementSpm({ campaignId: 'c', spm: 'c12.d12' }, 'd99')).toEqual({
+      spmC: 'c12',
+      spmD: 'd99',
+      fullSpm: 'c12.d99',
+    });
+
+    const ov = resolveOverrideContent(
+      {
+        enabled: true,
+        html: '<div style="color:#fff">Promo</div>',
+        links: [{ key: 'go', href: 'https://open-design.ai/pricing/' }],
+      },
+      'opengame',
+    );
+    expect(ov?.links.go.href).toBe('https://open-design.ai/pricing/');
+  });
+
+  it('preserves inbound UTM/gclid over CMS defaultQuery and fixed href while retaining Studio handoff params', () => {
+    const href = mergeAttributedPlacementHref('https://open-design.ai/pricing/?utm_source=cms_override', {
+      currentUrl: 'https://apps.open-design.ai/explore?utm_source=google&gclid=g_123&ref=partner',
+      defaultQuery: { utm_source: 'studio_default', utm_medium: 'banner_fallback' },
+      fallbackAttributedUrl: 'https://open-design.ai/pricing/?od_origin=opengame&od_entry_id=opengame-uuid-1&auth_token=stripme',
+    });
+    const url = new URL(href);
+    expect(url.searchParams.get('utm_source')).toBe('google');
+    expect(url.searchParams.get('gclid')).toBe('g_123');
+    expect(url.searchParams.get('ref')).toBe('partner');
+    expect(url.searchParams.get('utm_medium')).toBe('banner_fallback');
+    expect(url.searchParams.get('od_origin')).toBe('opengame');
+    expect(url.searchParams.get('od_entry_id')).toBe('opengame-uuid-1');
+    expect(url.searchParams.get('auth_token')).toBeNull();
+  });
+
+  it('sanitizes XSS vectors and mounts open Shadow DOM with data-tracert-ignore and element_click capture', () => {
+    const clean = sanitizePlacementHtml(
+      '<div style="color:#fff"><script>evil()</script><a href="javascript:alert(1)" onclick="x()" data-placement-link="cta">Go</a></div>',
+    );
+    expect(clean).not.toMatch(/<script|onclick|javascript:/i);
+
+    const onLinkClick = vi.fn();
+    act(() => {
+      root.render(
+        <PlacementShadowHtml
+          html='<div style="display:flex"><a data-placement-link="primary" style="color:#fff">Claim</a><span data-placement-countdown=""></span></div>'
+          links={{ primary: { key: 'primary', href: 'https://open-design.ai/pricing/', spm: 'd18', element: 'promo_cta' } }}
+          tracking={{ campaignId: 'year_end_2026', placementId: 'top_notice', spm: 'c12.d12' }}
+          countdownText="11:59:59"
+          onLinkClick={onLinkClick}
+        />,
+      );
+    });
+
+    const shadowHost = host.querySelector('[data-gp-shadow-host="true"]') as HTMLDivElement;
+    expect(shadowHost).not.toBeNull();
+    expect(shadowHost.hasAttribute('data-tracert-ignore')).toBe(true);
+    expect(shadowHost.shadowRoot).not.toBeNull();
+
+    const anchor = shadowHost.shadowRoot!.querySelector('a[data-placement-link="primary"]') as HTMLAnchorElement;
+    expect(anchor.getAttribute('data-tracert-spm')).toBe('c12.d18');
+    expect(anchor.getAttribute('href')).toContain('utm_source=google');
+    expect(anchor.getAttribute('href')).toContain('gclid=test_gclid');
+    expect(shadowHost.shadowRoot!.querySelector('[data-placement-countdown]')?.textContent).toBe('11:59:59');
+
+    anchor.addEventListener('click', (e) => e.preventDefault());
+    act(() => {
+      anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(captureTracertSpy).toHaveBeenCalledWith(
+      'element_click',
+      expect.objectContaining({
+        spm_c: 'c12',
+        spm_d: 'd18',
+        spm_cd: 'c12.d18',
+        campaign_id: 'year_end_2026',
+        element: 'promo_cta',
+        source: 'shadow_dom',
+      }),
+      expect.objectContaining({
+        eventId: expect.any(String),
+        occurredAt: expect.any(Date),
+      }),
+    );
+    expect(onLinkClick).toHaveBeenCalledTimes(1);
+  });
+});
