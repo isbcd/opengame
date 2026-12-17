@@ -27,8 +27,8 @@ const ALL_STUDIOS: PromptStarterStudio[] = [
 describe('studioPromptStarters', () => {
   it('keeps the nine creation home examples separate from random inspiration', () => {
     const prompts = getHomePlaceholderPrompts('zh-CN');
-    expect(prompts[0]).toBe('做一个能用方向键接住星星的小游戏');
-    expect(prompts.at(-1)).toBe('按示例截图复刻书店首页');
+    expect(prompts[0]).toBe('你能帮我做什么？推荐一个 2 分钟上手的玩法');
+    expect(prompts.at(-1)).toBe('做一个可交互的 3 页产品亮点演示 Demo');
     for (const locale of ['zh-CN', 'en']) {
       const examples = getHomePlaceholderPrompts(locale);
       expect(examples).toHaveLength(9);
@@ -127,14 +127,20 @@ describe('studioPromptStarters', () => {
     expect(cards[3].prompt).toContain('立即购买');
   });
 
-  it('localizes the nine home placeholders and four Create starters across all supported non-English locales', () => {
+  it('localizes the nine home placeholders, ten Create inspirations, and four Create starters across all supported non-English locales', () => {
     const enPlaceholders = getHomePlaceholderPrompts('en');
+    const enInspirations = getStudioRandomInspirations('default', 'en');
     const enCards = getStudioPromptStarters('default', 'en');
     for (const locale of NON_ENGLISH_LOCALES) {
       const placeholders = getHomePlaceholderPrompts(locale);
       expect(placeholders).toHaveLength(9);
       for (let i = 0; i < enPlaceholders.length; i++) {
         expect(placeholders[i], `${locale} placeholder ${i}`).not.toBe(enPlaceholders[i]);
+      }
+      const inspirations = getStudioRandomInspirations('default', locale);
+      expect(inspirations).toHaveLength(10);
+      for (let i = 0; i < enInspirations.length; i++) {
+        expect(inspirations[i], `${locale} inspiration ${i}`).not.toBe(enInspirations[i]);
       }
       const cards = getStudioPromptStarters('default', locale);
       expect(cards).toHaveLength(4);
