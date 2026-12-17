@@ -25,14 +25,29 @@ function simulateBrowserEvent(target: EventTarget, event: Event) {
 }
 const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
 
-it('posts only to the game logout endpoint and publishes the shared signal after success', async () => {
+it('keeps regular logout independent of the shared pending state without the marker', async () => {
+  document.head.querySelector('meta[data-motion-lane]')?.remove();
+  const replace = vi.fn();
+  vi.stubGlobal('location', Object.assign(new URL('https://app.example/settings'), { replace }));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+  try {
+    const logout = signOutHostedAccount();
+    expect(storage.getItem('ogsd.logoutPending.v1')).toBeNull();
+    await logout;
+    expect(replace).toHaveBeenCalledWith('/');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['https://app.example', 'https://game-ogsd.example.test'])('guards drafts until logout succeeds on %s', async origin => {
   const replace = vi.fn();
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ ok: false }))
     .mockResolvedValueOnce(new Response('<html>Unavailable</html>'))
     .mockResolvedValueOnce(Response.json({ ok: true }));
-  vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/settings'), { replace }));
+  vi.stubGlobal('location', Object.assign(new URL('/settings', origin), { replace }));
   vi.stubGlobal('fetch', fetcher);
   resetOdSilentSignInAfterSignIn();
   const release = guardLaneDraft();

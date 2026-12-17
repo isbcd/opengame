@@ -7,6 +7,7 @@ import { describe, it, type TestContext } from 'node:test';
 import {
   InMemoryAuthCache,
   InMemoryAuthStore,
+  OidcService,
   SESSION_COOKIE_NAME,
   SILENT_SESSION_COOKIE_NAME,
   createBrowserSession,
@@ -389,6 +390,39 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     }
   });
 
+  for (const [host, flag, mounted, product = 'opengame'] of [
+    ['app.example.test', undefined, false],
+    ['app.example.test', 'false', false],
+    ['app.example.test', 'true', true],
+    ['opengame-ogsd.example.test', 'false', true],
+    ['opengame-ogsd.example.test', 'true', true],
+    ['sub.opengame-ogsd.example.test', undefined, false],
+    ['app.example.test', 'true', false, 'openmotion'],
+  ] as const) {
+    it(`keeps Studio and interactive auth aligned for ${product} on ${host} with the shell flag ${flag ?? 'unset'}`, async t => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'om-shell-'));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      await mkdir(path.join(dir, 'studio/build'), { recursive: true });
+      await writeFile(path.join(dir, 'studio/build/index.html'), '<html><head></head><body></body></html>');
+      t.mock.method(OidcService.prototype, 'discover', async () => ({
+        issuer: 'https://amr-api.example.test/oauth',
+        authorization_endpoint: 'https://amr-api.example.test/authorize',
+        token_endpoint: 'https://amr-api.example.test/token',
+      }));
+      const { app } = createOidcTestApi(dir, {
+        APP_PRODUCT: product, APP_PUBLIC_ORIGIN: `https://${host}`, APP_GAME_SHELL_ENABLED: flag,
+      });
+      const html = await (await app.request('/explore')).text();
+      const runtime = html.match(/<meta name="openmotion-runtime" [^>]*>/)?.[0];
+      assert.ok(runtime);
+      assert.equal(runtime.includes('data-motion-lane="1"'), mounted);
+      assert.equal(runtime.includes('data-game-shell="1"'), flag === 'true');
+      const login = await app.request('/auth/login');
+      assert.equal(login.status, mounted ? 200 : 302);
+      if (mounted) assert.match(await login.text(), /om:account-switch-pending/);
+    });
+  }
+
   it('serves and revalidates Studio SPA HTML by country and authentication state', { timeout: 10_000 }, async (t) => {
     const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'om-guest-html-'));
     t.after(() => rm(runtimeRoot, { recursive: true, force: true }));
@@ -412,11 +446,6 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     ]));
     const guestHtml = await guestRes.text();
     assert.ok(!guestHtml.includes('data-motion-lane'));
-    const lane = createOidcTestApi(runtimeRoot, {
-      APP_DATA_DIR: runtimeRoot, APP_PUBLIC_ORIGIN: 'https://opengame-ogsd.example.test',
-    });
-    const laneHtml = await (await lane.app.request('/explore')).text();
-    assert.ok(laneHtml.includes('data-motion-lane="opengame-ogsd.example.test"'));
     const guestTag = guestRes.headers.get('etag');
     assert.equal(guestTag, `"sha256:${createHash('sha256').update(guestHtml).digest('hex')}"`);
     assert.ok(guestHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));
