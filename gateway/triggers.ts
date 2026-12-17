@@ -13,7 +13,9 @@ import { withProcessLock } from '../shared/process-lock.ts';
 import {
   TRIGGER_TOKEN_PREFIX,
   TRIGGERS_API,
+  isTriggerRunErrorCode,
   type TriggerKind,
+  type TriggerRunErrorCode,
   type TriggerRunRecord,
   type TriggerSummary,
   type TriggerTarget,
@@ -35,6 +37,7 @@ type StoredTrigger = {
   nextRunAt?: number;
   lastRunAt?: number;
   lastRunState?: 'completed' | 'failed';
+  lastRunErrorCode?: TriggerRunErrorCode;
   runCount: number;
   secretHash?: string;
   tokenPrefix?: string;
@@ -70,11 +73,21 @@ function webhookHost(host: TriggerExecutionHost): TriggerExecutionHost {
         || (name === 'motion_media_use' && action === 'generate')
         || (name === 'motion_assets' && ['generate', 'trigger', 'batch'].includes(action))
         || paidMediaAction(tool, args)) {
-        throw new Error('Webhook runs cannot approve generation or start nested automation');
+        throw Object.assign(new Error('Webhook runs cannot approve generation or start nested automation'), {
+          triggerRunErrorCode: 'webhook_paid_generation' as const,
+        });
       }
       return host.callMcpTool(tool, args);
     },
   };
+}
+
+/** The readable reason recorded for a failed run; it only describes the refusal and never changes it. */
+function triggerRunErrorCode(error: unknown): TriggerRunErrorCode | undefined {
+  const tagged = (error as { triggerRunErrorCode?: unknown } | null)?.triggerRunErrorCode;
+  if (isTriggerRunErrorCode(tagged)) return tagged;
+  if ((error as { code?: unknown } | null)?.code === 'PAID_GENERATION_FORBIDDEN') return 'paid_generation_forbidden';
+  return undefined;
 }
 
 function sha256Hex(value: string): string {
@@ -99,6 +112,7 @@ function summarizeTrigger(trigger: StoredTrigger): TriggerSummary {
     ...(trigger.nextRunAt !== undefined ? { nextRunAt: trigger.nextRunAt } : {}),
     ...(trigger.lastRunAt !== undefined ? { lastRunAt: trigger.lastRunAt } : {}),
     ...(trigger.lastRunState !== undefined ? { lastRunState: trigger.lastRunState } : {}),
+    ...(trigger.lastRunState === 'failed' && trigger.lastRunErrorCode ? { lastRunErrorCode: trigger.lastRunErrorCode } : {}),
     runCount: trigger.runCount,
     ...(trigger.kind === 'webhook' ? { webhookPath: `${TRIGGERS_API}/${trigger.id}/fire` } : {}),
     ...(trigger.tokenPrefix ? { tokenPrefix: trigger.tokenPrefix } : {}),
@@ -441,6 +455,7 @@ export class TriggerService {
         if (stored) {
           stored.lastRunAt = run.finishedAt;
           stored.lastRunState = 'completed';
+          delete stored.lastRunErrorCode;
           stored.runCount += 1;
           if (stored.kind === 'schedule' && stored.intervalSeconds) {
             stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;
@@ -454,6 +469,8 @@ export class TriggerService {
       run.state = 'failed';
       run.finishedAt = Date.now();
       run.error = error instanceof Error ? error.message : String(error);
+      const errorCode = triggerRunErrorCode(error);
+      if (errorCode) run.errorCode = errorCode;
       await this.appendRun(run);
       await withProcessLock(this.lockPath, async () => {
         const currentReg = await this.readRegistry();
@@ -461,6 +478,8 @@ export class TriggerService {
         if (stored) {
           stored.lastRunAt = run.finishedAt;
           stored.lastRunState = 'failed';
+          if (errorCode) stored.lastRunErrorCode = errorCode;
+          else delete stored.lastRunErrorCode;
           stored.runCount += 1;
           if (stored.kind === 'schedule' && stored.intervalSeconds) {
             stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;

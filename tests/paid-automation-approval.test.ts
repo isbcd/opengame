@@ -301,12 +301,18 @@ test('Scheduled runs need the auto workspace policy because nobody approved them
         arguments: { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'Fixture illustration', requestId: 'fixture-schedule' },
       },
     });
+    const reasons = { forbid: 'paid_generation_forbidden', ask: 'paid_generation_needs_approval', auto: undefined } as const;
     for (const [policy, allowed] of [['forbid', false], ['ask', false], ['auto', true]] as const) {
       await manager.updatePreferences({ paidGenerationPolicy: policy });
       const before = submit.mock.callCount();
       const { run } = await triggers.fire(trigger.id, {}, host, 'schedule', { wait: true });
       assert.equal(run.state, allowed ? 'completed' : 'failed', `${policy}: ${run.error}`);
       assert.equal(submit.mock.callCount() - before, allowed ? 1 : 0);
+      // The recorded reason lets Studio explain the refusal; a later success clears it.
+      assert.equal(run.errorCode, reasons[policy], policy);
+      const { runs } = await triggers.runs(trigger.id, 1);
+      assert.equal(runs[0]?.errorCode, reasons[policy], policy);
+      assert.equal((await triggers.get(trigger.id)).lastRunErrorCode, reasons[policy], policy);
     }
   }
 }));
@@ -353,6 +359,10 @@ test('Webhook runs refuse paid sub-actions and pipelines even under the auto pol
         assert.equal((fired.output as { state?: string })?.state, 'failed', label);
       } else {
         assert.equal(fired.state, 'failed', label);
+        assert.equal(fired.errorCode, 'webhook_paid_generation', label);
+        const summary = await triggers.get(trigger.id);
+        assert.equal(summary.lastRunState, 'failed', label);
+        assert.equal(summary.lastRunErrorCode, 'webhook_paid_generation', label);
       }
       assert.equal(submissions, 0, label);
     }

@@ -59,7 +59,10 @@ export function createAutomationHost(options: {
       if (paidMediaAction(tool, args)) {
         const policy = await readWorkspacePaidGenerationPolicy((store.workspaceStore ?? store).directory);
         if (!allowsAutomationPaidGeneration(policy, paidRunApproved)) {
-          throw paidGenerationForbiddenError('Paid generation requires authorization for this automation run.');
+          throw Object.assign(paidGenerationForbiddenError('Paid generation requires authorization for this automation run.'), {
+            // Record why, so Studio can explain the refusal; the decision itself is unchanged.
+            triggerRunErrorCode: policy === 'forbid' ? 'paid_generation_forbidden' as const : 'paid_generation_needs_approval' as const,
+          });
         }
       }
       const callOptions = { automationPaidRunApproved: paidRunApproved };
