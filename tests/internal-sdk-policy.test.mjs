@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   GUARDED_PACKAGES,
   parseSemver,
@@ -486,4 +487,68 @@ test('ci.yml standalone job wires check-internal-sdk.mjs before ci-timing.mjs', 
   const timingIdx = standalone.indexOf('node .github/scripts/ci-timing.mjs --workflow-budget');
   assert(sdkIdx > 0 && timingIdx > sdkIdx, 'check-internal-sdk.mjs must run before ci-timing.mjs');
   assert.equal(GUARDED_PACKAGES.length, 2);
+});
+
+async function fakeInstallFixture(t, { installed }) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sdk-install-verify-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { packageLockJson } = makeLockFixture({ pilotVersion: '0.8.1' });
+  await writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(packageLockJson));
+  // A stand-in npm that "installs" the given SDKs, like npm skipping an unreachable optional package.
+  const bin = path.join(dir, 'bin');
+  await mkdir(bin);
+  const writes = Object.entries(installed).map(([name, version]) =>
+    `mkdir -p node_modules/@powerformer-internal/${name} && printf '{"version":"${version}"}' > node_modules/@powerformer-internal/${name}/package.json`);
+  await writeFile(path.join(bin, 'npm'), `#!/bin/sh\n${writes.join('\n')}\nexit 0\n`, { mode: 0o755 });
+  return { dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+}
+
+function runInstaller(command, args, options) {
+  try {
+    execFileSync(command, args, { ...options, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return { status: 0, stderr: '' };
+  } catch (error) {
+    return { status: error.status, stderr: String(error.stderr) };
+  }
+}
+
+const cloudInstaller = fileURLToPath(new URL('../scripts/cloud-npm-ci.sh', import.meta.url));
+const warpInstaller = fileURLToPath(new URL('../scripts/warp-npm-ci.mjs', import.meta.url));
+
+test('cloud and CI installers fail when npm skipped an optional internal SDK', { skip: process.platform === 'win32' }, async t => {
+  for (const [label, installed] of [
+    ['both missing', {}],
+    ['shelf missing', { 'pilot-sdk': '0.8.1' }],
+    ['wrong version', { 'pilot-sdk': '0.8.0', 'shelf-sdk': '0.1.0' }],
+  ]) {
+    const cloud = await fakeInstallFixture(t, { installed });
+    const cloudResult = runInstaller('sh', [cloudInstaller], {
+      cwd: cloud.dir,
+      env: { ...cloud.env, OPENGAME_NPM_REGISTRY: 'https://registry.example.invalid/' },
+    });
+    assert.equal(cloudResult.status, 1, `cloud-npm-ci.sh: ${label}`);
+    assert.match(cloudResult.stderr, /Internal SDK install incomplete/);
+
+    const warp = await fakeInstallFixture(t, { installed });
+    await mkdir(path.join(warp.dir, 'sdk'));
+    const warpResult = runInstaller(process.execPath, [warpInstaller], {
+      cwd: warp.dir,
+      env: { ...warp.env, WARP_NPM_BUILD_DIR: path.join(warp.dir, 'sdk') },
+    });
+    assert.equal(warpResult.status, 1, `warp-npm-ci.mjs: ${label}`);
+    assert.match(warpResult.stderr, /Internal SDK install incomplete/);
+  }
+
+  const complete = { 'pilot-sdk': '0.8.1', 'shelf-sdk': '0.1.0' };
+  const cloud = await fakeInstallFixture(t, { installed: complete });
+  assert.equal(runInstaller('sh', [cloudInstaller], {
+    cwd: cloud.dir,
+    env: { ...cloud.env, OPENGAME_NPM_REGISTRY: 'https://registry.example.invalid/' },
+  }).status, 0);
+  const warp = await fakeInstallFixture(t, { installed: complete });
+  await mkdir(path.join(warp.dir, 'sdk'));
+  assert.equal(runInstaller(process.execPath, [warpInstaller], {
+    cwd: warp.dir,
+    env: { ...warp.env, WARP_NPM_BUILD_DIR: path.join(warp.dir, 'sdk') },
+  }).status, 0);
 });
