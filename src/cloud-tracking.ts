@@ -39,6 +39,7 @@ import {
   normalizeStudio,
   normalizeWorkType,
   normalizeWorkspaceType,
+  resolveV2AttributionScope,
   sanitizeAppCommit,
   sanitizeSearchQuery,
   sanitizeV2CapabilityId,
@@ -662,6 +663,8 @@ export function createCloudTracking(
         ? normalizeWorkspaceType(actor.workspaceType)
         : 'none';
 
+    const serverStudio = normalizeStudio(actor.studio);
+    const serverWorkType = normalizeWorkType(actor.workType);
     const record = stripUndefined({
       // Meta
       event_id: meta?.eventId && V2_UUID_RE.test(meta.eventId) ? meta.eventId : eventId,
@@ -689,8 +692,16 @@ export function createCloudTracking(
       }),
       is_bot: false,
       // Context
-      studio: normalizeStudio(actor.studio),
-      work_type: normalizeWorkType(actor.workType),
+      studio: serverStudio,
+      work_type: serverWorkType,
+      attribution_scope: resolveV2AttributionScope({
+        event_name: eventName,
+        studio: serverStudio,
+        work_type: serverWorkType,
+        page: props.page,
+        scene: props.scene,
+        work_id: props.work_id,
+      }),
       // Client context — strictly null on server/offline events!
       device_id: deviceId,
       visit_id: null,
@@ -911,6 +922,19 @@ export function createCloudTracking(
           typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : '0000000';
         const clientAppCommit = rawClientAppCommit !== '0000000' ? rawClientAppCommit : appCommit;
 
+        const clientStudio = normalizeStudio(typeof item.studio === 'string' ? item.studio : undefined);
+        const clientWorkType = normalizeWorkType(typeof item.work_type === 'string' ? item.work_type : undefined);
+        // Derived on the server from the event's own page so every client version is covered and the
+        // browser envelope stays unchanged (an unknown envelope key would be dropped by older pods).
+        const clientAttributionScope = resolveV2AttributionScope({
+          event_name: eventName,
+          studio: clientStudio,
+          work_type: clientWorkType,
+          page: privateProps.page,
+          scene: privateProps.scene,
+          work_id: privateProps.work_id,
+        });
+
         const record = stripUndefined({
           event_id: eventId,
           event_name: eventName,
@@ -938,8 +962,9 @@ export function createCloudTracking(
             email: context.email ?? null,
           }),
           is_bot: uaInfo.isBot,
-          studio: normalizeStudio(typeof item.studio === 'string' ? item.studio : undefined),
-          work_type: normalizeWorkType(typeof item.work_type === 'string' ? item.work_type : undefined),
+          studio: clientStudio,
+          work_type: clientWorkType,
+          attribution_scope: clientAttributionScope,
           device_id: deviceId,
           visit_id: visitId,
           locale: rawLocale,
@@ -955,7 +980,7 @@ export function createCloudTracking(
 
         // Guarantee no unexpected common keys were overwritten by client payload
         for (const key of Object.keys(V2_COMMON_FIELD_SPECS)) {
-          if (key === 'test_run_id' || key === 'trace_id') continue;
+          if (key === 'test_run_id' || key === 'trace_id' || key === 'attribution_scope') continue;
           if (!(key in record)) {
             (record as unknown as Record<string, unknown>)[key] = null;
           }

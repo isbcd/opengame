@@ -902,7 +902,7 @@ function enqueueV2Event(
     app_commit: sanitizeAppCommit(runtimeConfigState?.appCommit),
     ...(testRunId ? { test_run_id: testRunId } : {}),
     ...(traceId ? { trace_id: traceId } : {}),
-    studio: normalizeStudio(options?.ctx?.studio),
+    studio: resolvePacketStudio(options?.ctx?.studio, properties.page),
     work_type: normalizeWorkType(options?.ctx?.workType),
     device_id: deviceId,
     visit_id: visitId,
@@ -918,6 +918,19 @@ function enqueueV2Event(
   queue.push(packet);
   if (!identityPending) scheduleFlush(isGuestHomeArrival(packet));
   return 'queued';
+}
+
+/**
+ * An event without its own studio inherits the active route's studio when it happens on that
+ * route (same page, or no page). Otherwise events inside a studio would read as `studio=none`
+ * and could not be attributed to a product.
+ */
+function resolvePacketStudio(explicit: V2ClientEventContext['studio'], page: unknown): V2Studio {
+  const studio = normalizeStudio(explicit);
+  if (studio !== 'none' || explicit) return studio;
+  if (!activePage || !activeStudio) return studio;
+  if (page !== undefined && page !== activePage) return studio;
+  return activeStudio;
 }
 
 function isGuestHomeArrival(packet: V2ClientPacket): boolean {
