@@ -41,7 +41,7 @@ import {
   resolveOverrideContent,
   resolvePlacementCta,
   resolvePlacementSpm,
-  useGlobalPlacements,
+  useGlobalPlacementsState,
 } from './globalPlacementsClient';
 import { PlacementShadowHtml } from './PlacementShadowHtml';
 
@@ -80,12 +80,15 @@ export function Magi2LaunchModal({
   const [playing, setPlaying] = useState(false);
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const [arm] = useState(() => resolveMagi2ModalArm());
-  const placements = useGlobalPlacements(locale);
+  const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
   const cmsModals = filterActivePlacementItems(placements?.modals?.items, 'opengame');
   const activeCmsModal = cmsModals[0] ?? null;
-  const cmsDisabledModal = Boolean(placements?.modals && cmsModals.length === 0);
+  const cmsBlocksModal =
+    cmsStatus === 'loading' ||
+    cmsStatus === 'error' ||
+    (cmsStatus === 'ready' && cmsModals.length === 0);
 
-  const externallySuppressed = suppressed || isUltra || cmsDisabledModal || (!forcePreview && !blackFridayActive());
+  const externallySuppressed = suppressed || isUltra || cmsBlocksModal || (!forcePreview && !blackFridayActive());
   const canOpen = !dismissed && !externallySuppressed;
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, MAGI2_MODAL_HOOK_ID);
 

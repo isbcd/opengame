@@ -420,33 +420,63 @@ export function loadGlobalPlacements(
   return promise;
 }
 
-export function useGlobalPlacements(locale: string): GlobalPlacementsContent | null {
+export type GlobalPlacementsLoadStatus = 'loading' | 'ready' | 'error' | 'test-fallback';
+
+function isVitestRuntime(): boolean {
+  try {
+    const metaEnv = (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env;
+    return Boolean(metaEnv?.MODE === 'test' || metaEnv?.VITEST);
+  } catch {
+    return false;
+  }
+}
+
+export function useGlobalPlacementsState(locale: string): {
+  content: GlobalPlacementsContent | null;
+  status: GlobalPlacementsLoadStatus;
+} {
   const env = resolvePrismDeliveryEnv();
   const channel = resolveGlobalPlacementsChannel();
-  const [envelope, setEnvelope] = useState<GlobalPlacementsEnvelope | null>(() =>
-    readCachedGlobalPlacements(locale, env, channel),
-  );
+  const [state, setState] = useState<{
+    envelope: GlobalPlacementsEnvelope | null;
+    status: GlobalPlacementsLoadStatus;
+  }>(() => {
+    const cached = readCachedGlobalPlacements(locale, env, channel);
+    if (cached) return { envelope: cached, status: 'ready' };
+    return { envelope: null, status: isVitestRuntime() ? 'test-fallback' : 'loading' };
+  });
 
   useEffect(() => {
     let active = true;
     const cached = readCachedGlobalPlacements(locale, env, channel);
     // Reset or replace immediately on locale/env/channel change so previous-locale content never leaks.
-    setEnvelope(cached);
-    try {
-      const metaEnv = (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env;
-      if (metaEnv?.MODE === 'test' || metaEnv?.VITEST) return;
-    } catch {
-      // ignore
+    if (cached) {
+      setState({ envelope: cached, status: 'ready' });
+    } else if (isVitestRuntime()) {
+      setState({ envelope: null, status: 'test-fallback' });
+      return;
+    } else {
+      setState({ envelope: null, status: 'loading' });
     }
+    if (isVitestRuntime()) return;
     void loadGlobalPlacements(locale, env, channel).then((fresh) => {
-      if (active && fresh) setEnvelope(fresh);
+      if (!active) return;
+      if (fresh) {
+        setState({ envelope: fresh, status: 'ready' });
+      } else if (!cached) {
+        setState({ envelope: null, status: 'error' });
+      }
     });
     return () => {
       active = false;
     };
   }, [locale, env, channel]);
 
-  return envelope?.content ?? null;
+  return { content: state.envelope?.content ?? null, status: state.status };
+}
+
+export function useGlobalPlacements(locale: string): GlobalPlacementsContent | null {
+  return useGlobalPlacementsState(locale).content;
 }
 
 export function filterActivePlacementItems<
