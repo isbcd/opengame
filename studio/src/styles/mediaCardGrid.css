@@ -21,6 +21,7 @@
 
 [data-cloud-asset-tools] {
   container: asset-tools / inline-size;
+  padding-inline: var(--motion-space-16);
 }
 
 [data-cloud-asset-tools] .om-asset-import {
@@ -49,14 +50,14 @@
 /* Balance the scroll gutter even when filtering removes the scrollbar. */
 .motion-sidebar-scroll[data-cloud-asset-list] {
   scrollbar-gutter: stable both-edges;
+  padding-inline: var(--motion-space-10);
 }
 
 @supports selector(::-webkit-scrollbar) {
-  /* Use Studio's 6px scrollbar and keep the grid aligned with the 8px toolbar inset. */
+  /* Use Studio's 6px scrollbar and keep the grid aligned with the 16px toolbar inset. */
   .motion-sidebar-scroll[data-cloud-asset-list] {
     scrollbar-width: auto;
     scrollbar-color: auto;
-    padding-inline: var(--motion-space-2);
   }
 }
 
