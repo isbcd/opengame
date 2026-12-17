@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
-import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
+import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
@@ -5249,16 +5249,7 @@ it('renders persistent live progress dock, ticking step timers, and Continue rec
 
 it('auto-enters Game mode when opened from Game Studio, plays games in Artifact Viewer without creating empty chats, and supports remix selection', async () => {
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
-  const resizeCover = new WeakMap<Element, (height: number) => void>();
-  vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
-    constructor(private notify: ResizeObserverCallback) { super(notify); }
-    observe(target: Element) {
-      if (!target.matches('.om-sa-game-cover-column > :last-child')) return super.observe(target);
-      resizeCover.set(target, height => this.notify([
-        { target, contentRect: new DOMRect(0, 0, 240, height) } as ResizeObserverEntry,
-      ], this));
-    }
-  });
+  const checkHero = watchGameHeroCovers();
   onTestFinished(() => vi.unstubAllGlobals());
   const jsonResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -5529,27 +5520,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await closeAllPreviewTabs();
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
 
-  // The landing hero returns after closing the trial. Happy DOM has no layout,
-  // so report the space left below each upper poster after it loads.
-  const uppers = container.querySelectorAll('.om-sa-game-cover-column > :first-child img');
-  expect(uppers).toHaveLength(4);
-  const slots = container.querySelectorAll('.om-sa-game-cover-column > :last-child');
-  await act(async () => {
-    for (const image of uppers) image.dispatchEvent(new Event('load'));
-    for (const slot of slots) resizeCover.get(slot)!(0);
-  });
-  expect(container.querySelectorAll('.om-sa-game-cover-grid img')).toHaveLength(4);
-  await act(async () => {
-    for (const slot of slots) resizeCover.get(slot)!(60);
-  });
-  expect(container.querySelectorAll('.om-sa-game-cover-grid img')).toHaveLength(8);
-  const covers = [...container.querySelectorAll<HTMLElement>('.om-sa-game-cover-grid [data-cover-id]')];
-  const sources = covers.map(cover => cover.querySelector('video')?.getAttribute('src'));
-  expect(sources).toEqual(covers.map(cover => gamePreviewUrl(`hero-${cover.dataset.coverId}`)));
-  expect(new Set(sources).size).toBe(8);
-  expect(container.querySelectorAll('.om-sa-game-cover-grid figcaption')).toHaveLength(4);
-  expect(container.querySelector('.om-sa-game-cover-column > :last-child figcaption')).toBeNull();
-
+  await checkHero(container);
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Build games. Turn play into pay.');
 
   // Random play from the primary navigation opens the right-hand viewer directly on a game from the feed pool without creating a chat,
