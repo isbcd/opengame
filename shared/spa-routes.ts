@@ -117,6 +117,53 @@ export function gameBookmarkRedirect(pathname: string, search: string, hash = ''
   return bookmark.path + (fields.length ? '?' + fields.join('&') : '') + hash;
 }
 
+// Match gameStudioPath in od-platform/registry/ogsd-game.ts. Other descendants
+// (including the video scenes) are served by the original Studio.
+function isMountedGamePath(pathname: string): boolean {
+  if (!pathname.startsWith(gameHome)) return false;
+  const suffix = pathname.slice(gameHome.length);
+  if (/^(?:\/explore)?\/?$/.test(suffix)) return true;
+  const segment = /^\/(?:editor|play)\/([^/]+)\/?$/.exec(suffix)?.[1];
+  // The gateway only allows escaped spaces and non-ASCII bytes in these IDs.
+  if (!segment || /%(?!20|[89a-f])/i.test(segment)) return false;
+  try {
+    // The mounted Game router also requires object IDs without outer whitespace.
+    const id = decodeURIComponent(segment);
+    return id.trim() === id && /^[\p{L}\p{M}\p{N}_~ -]+$/u.test(id);
+  } catch {
+    // fail-open: leave malformed URL escapes to the original Studio router.
+    return false;
+  }
+}
+
+type GameDestination = Pick<URL, 'pathname' | 'search' | 'hash'>;
+
+function canonicalGameTarget({ pathname, search, hash }: GameDestination): string | null {
+  if (isMountedGamePath(pathname)) return pathname + search + hash;
+  if (pathname !== '/' && !/^\/(?:studios\/game\/app|game)(?:\/|$)/.test(pathname)) return null;
+
+  // Validate legacy bookmarks before handing off their canonical destination.
+  const bookmark = gameBookmarkRedirect(pathname, search, hash);
+  if (!bookmark || pathname === '/') return bookmark;
+  const child = pathname.replace(/^\/(?:studios\/)?game(?:\/app(?=\/|$))?/, '');
+  if (!child || child === '/') return bookmark;
+  const target = gameHome + child;
+  return isMountedGamePath(target) ? target + search + hash : null;
+}
+
+export function mountedGameTarget(destination: GameDestination, relative: string | null = null) {
+  // Public bookmarks take precedence over paths relative to a custom or root mount.
+  let href = canonicalGameTarget(destination);
+  const { pathname, search, hash } = destination;
+  const pageLink = pathname === '/' && new URLSearchParams(search).has('page');
+  if (!href && relative !== null && !pageLink) {
+    href = canonicalGameTarget({ pathname: gameHome + relative, search, hash });
+  }
+  if (!href) return null;
+  const path = href.slice(gameHome.length);
+  return { href, route: path.startsWith('/') ? path : '/' + path };
+}
+
 function matchesPrefix(pathname: string, prefix: string): boolean {
   if (prefix === '/') return pathname === '/';
   return pathname === prefix || pathname.startsWith(prefix + '/');
