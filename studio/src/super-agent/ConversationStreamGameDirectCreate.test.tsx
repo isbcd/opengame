@@ -58,6 +58,7 @@ function renderStream(
   attachments: SuperAgentResourceAttachment[] = [],
   sidebarOpen = false,
   mode: 'game' | 'motion' | null = 'game',
+  conversations: Array<{ id: string; title: string; updatedAt: string }> = [],
 ): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
@@ -73,6 +74,7 @@ function renderStream(
         <ConversationStream
           active
           chat={null}
+          conversations={conversations as any}
           requestedMode={mode}
           isGameStudioRoute={mode === 'game'}
           loading={false}
@@ -335,4 +337,33 @@ it('places random inspiration after Motion cards and replaces the selected sugge
   expect(editor.textContent?.trim()).toBeTruthy();
   expect(row.querySelector('[data-active="true"]')).toBeNull();
   expect(harness.sends).toHaveLength(0);
+});
+
+it('shows the starter guide hand only once for first-time users and hides it for returning users', async () => {
+  window.localStorage.removeItem('om.starter-guide-hand.seen.v1');
+  renderStream([], false, 'game', []);
+  await flush();
+  expect(container!.querySelector('.om-sa-starter-guide-hand')).not.toBeNull();
+
+  // Clicking a starter card dismisses and persists seen state across remounts.
+  const firstCard = container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!;
+  await act(async () => firstCard.click());
+  expect(container!.querySelector('.om-sa-starter-guide-hand')).toBeNull();
+  expect(window.localStorage.getItem('om.starter-guide-hand.seen.v1')).toBe('1');
+
+  // Remounting in the same browser never shows the guide hand again.
+  act(() => { root!.unmount(); });
+  root = createRoot(container!);
+  renderStream([], false, 'game', []);
+  await flush();
+  expect(container!.querySelector('.om-sa-starter-guide-hand')).toBeNull();
+
+  // Even with cleared storage, returning users who already have conversations never see the guide hand.
+  window.localStorage.removeItem('om.starter-guide-hand.seen.v1');
+  act(() => { root!.unmount(); });
+  root = createRoot(container!);
+  renderStream([], false, 'game', [{ id: 'chat-existing', title: 'Prior chat', updatedAt: '2026-12-17T00:00:00Z' }]);
+  await flush();
+  expect(container!.querySelector('.om-sa-starter-guide-hand')).toBeNull();
+  expect(window.localStorage.getItem('om.starter-guide-hand.seen.v1')).toBe('1');
 });

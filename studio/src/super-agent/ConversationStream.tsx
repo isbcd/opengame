@@ -289,6 +289,26 @@ export function resolveCreationModeEntry(
   return { modeId: mode };
 }
 
+const STARTER_GUIDE_HAND_SEEN_KEY = 'om.starter-guide-hand.seen.v1';
+
+function hasSeenStarterGuideHand(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(STARTER_GUIDE_HAND_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markStarterGuideHandSeen(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STARTER_GUIDE_HAND_SEEN_KEY, '1');
+  } catch {
+    // Ignore storage errors (e.g. private browsing).
+  }
+}
+
 type HomeStarter = {
   label: string;
   modeId: 'game' | 'motion' | 'design';
@@ -1273,7 +1293,14 @@ export function ConversationStream({
     [starterStudio, locale],
   );
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(-1);
-  const [starterHandDismissed, setStarterHandDismissed] = useState(false);
+  const [starterHandDismissed, setStarterHandDismissed] = useState(
+    () => hasSeenStarterGuideHand() || conversations.length > 0,
+  );
+  const dismissStarterHand = useCallback(() => {
+    markStarterGuideHandSeen();
+    setStarterHandDismissed(true);
+  }, []);
+  const showStarterGuideHand = !starterHandDismissed && conversations.length === 0;
   const isHomeComposer = !chat && starterStudio === 'default';
   const homeStarter = useMemo(() => {
     const card = isHomeComposer && promptStarters.find(item => item.id === selectedStarterId);
@@ -1288,15 +1315,20 @@ export function ConversationStream({
     lastRandomPromptRef.current = null;
   }, [starterStudio, chat?.id, homeVisit]);
   useEffect(() => {
-    if (!active || !showPromptStarters || starterHandDismissed) return;
+    if (conversations.length > 0) {
+      dismissStarterHand();
+    }
+  }, [conversations.length, dismissStarterHand]);
+  useEffect(() => {
+    if (!active || !showPromptStarters || !showStarterGuideHand) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
-      setStarterHandDismissed(true);
+      dismissStarterHand();
       return;
     }
-    const timer = window.setTimeout(() => setStarterHandDismissed(true), 5200);
+    const timer = window.setTimeout(dismissStarterHand, 5200);
     return () => window.clearTimeout(timer);
-  }, [active, showPromptStarters, starterHandDismissed]);
+  }, [active, dismissStarterHand, showPromptStarters, showStarterGuideHand]);
   useEffect(() => {
     if (!active || !showPromptStarters || randomInspirations.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -4546,7 +4578,10 @@ export function ConversationStream({
                   title={starter.hint}
                   aria-pressed={isHomeComposer ? selectedStarterId === starter.id : undefined}
                   data-active={isStarterActive ? 'true' : undefined}
-                  onClick={() => applyStarterPrompt(starter, index + 1)}
+                  onClick={() => {
+                    dismissStarterHand();
+                    applyStarterPrompt(starter, index + 1);
+                  }}
                 >
                   <span className="om-sa-prompt-starter-title">{starter.label}</span>
                   <span
@@ -4566,7 +4601,7 @@ export function ConversationStream({
                     {isStarterActive && <span>{t('Run')}</span>}
                     <RemixIcon name="arrow-up-line" size={13} />
                   </span>
-                  {index === 0 && !starterHandDismissed && (
+                  {index === 0 && showStarterGuideHand && (
                     <span className="om-sa-starter-guide-hand" aria-hidden="true">
                       <img src={guideHandUrl} alt="" />
                     </span>
