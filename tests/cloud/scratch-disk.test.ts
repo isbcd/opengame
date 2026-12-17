@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -42,15 +42,15 @@ function fakeGoogleFonts(subsets: Readonly<Record<string, number>>, subsetBytes:
 }
 
 /** Embeds fonts the way the preview bundler does: tracked, through the tracking logger. */
-async function preview(families: readonly string[], fetchImpl: typeof fetch): Promise<void> {
+async function preview(families: readonly string[], fetchImpl: typeof fetch): Promise<string> {
   const css = families.map((family, i) => `.f${i}{font-family:'${family}'}`).join('');
   const body = families.map((_, i) => `<p class="f${i}">preview 中文 日本語</p>`).join('');
   const log = console.error;
   console.error = () => {}; // Silence the library's per-family stderr lines.
   try {
-    await trackFontCacheWrites(logger => injectDeterministicFontFaces(
+    return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(
       `<html><head><style>${css}</style></head><body>${body}</body></html>`,
-      { allowSystemFontCapture: false, failClosedFontFetch: false, fetchImpl, logger },
+      { allowSystemFontCapture: false, failClosedFontFetch: false, fetchImpl: wrapFetch(fetchImpl), logger },
     ));
   } finally {
     console.error = log;
@@ -181,6 +181,62 @@ describe('scratch disk guard', () => {
     // Removing the newest subsets first keeps the fixed-order prefix, so most of the batch still hits.
     assert.ok(counter.woff2 > 0 && counter.woff2 < 2025 / 2, `expected the prefix to hit, fetched ${counter.woff2}`);
     assert.ok((await measureDirUsage(dir)).bytes <= hardCap);
+  });
+
+  it('keeps /tmp below 64Mi during one production CJK embed when the cache cannot leave /tmp', async () => {
+    // Deployments without APP_DATA_DIR keep the cache on the 64Mi /tmp emptyDir.
+    const tmp = path.join(root, 'tmp');
+    const dir = path.join(tmp, '.cache', 'hyperframes', 'fonts');
+    process.env.HYPERFRAMES_FONT_CACHE_DIR = dir;
+    const fontCache = relocateFontCacheToDataDir(undefined, { HYPERFRAMES_FONT_CACHE_DIR: dir });
+    assert.equal(fontCache.maxBytes, FONT_CACHE_TMP_MAX_BYTES);
+    // A family left by an earlier preview, used once and long ago.
+    await mkdir(path.join(dir, 'stale-family'), { recursive: true });
+    await writeFile(path.join(dir, 'stale-family', 'a.woff2'), Buffer.alloc(8 * MiB, 1));
+    const longAgo = new Date(Date.now() - 3_600_000);
+    await utimes(path.join(dir, 'stale-family', 'a.woff2'), longAgo, longAgo);
+    monitor = startScratchDiskMonitor({ tmpDir: tmp, fontCacheDir: dir, fontCacheMaxBytes: fontCache.maxBytes, intervalMs: 3_600_000 });
+    await monitor.tick();
+
+    const fake = fakeGoogleFonts(PRODUCTION_BATCH, PRODUCTION_SUBSET_BYTES);
+    let peak = 0;
+    const sampling = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (fake.counter.woff2 % 25 === 0) peak = Math.max(peak, (await measureDirUsage(tmp)).bytes);
+      return fake.fetchImpl(input, init);
+    }) as typeof fetch;
+    const html = await preview(Object.keys(PRODUCTION_BATCH), sampling);
+    peak = Math.max(peak, (await measureDirUsage(tmp)).bytes);
+
+    assert.equal(fake.counter.woff2, 2025);
+    assert.ok(peak < 64 * MiB, `peak /tmp usage ${(peak / MiB).toFixed(1)} MiB reached the 64Mi limit during one embed`);
+    // Trimming during the download never broke the preview in progress: every subset was embedded.
+    const embedded = (html.match(/data:font\/woff2;base64,/g) ?? []).length;
+    assert.ok(embedded >= 2025, `only ${embedded} subsets were embedded`);
+    assert.equal(await exists(path.join(dir, 'noto-sans-sc')), true);
+    assert.equal(await exists(path.join(dir, 'stale-family')), false);
+    await settled(monitor);
+    assert.ok((await measureDirUsage(dir)).bytes <= monitor.fontCache.hardCapBytes);
+  });
+
+  it('never evicts a family that an in-flight preview is writing', async () => {
+    const dir = path.join(root, 'fonts');
+    for (const family of ['live-family', 'idle-family']) await mkdir(path.join(dir, family), { recursive: true });
+    await writeFile(path.join(dir, 'idle-family', 'a.woff2'), Buffer.alloc(256 * 1024, 1));
+    const longAgo = new Date(Date.now() - 3_600_000);
+    await utimes(path.join(dir, 'idle-family', 'a.woff2'), longAgo, longAgo);
+    await utimes(path.join(dir, 'idle-family'), longAgo, longAgo);
+    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 64 * 1024 });
+    let release!: () => void;
+    const pending = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
+    // Written after the preview started and beyond the hard cap on its own.
+    for (let i = 0; i < 4; i += 1) await writeFile(path.join(dir, 'live-family', `${i}.woff2`), Buffer.alloc(64 * 1024, i));
+    await guard.tick();
+    assert.equal(await exists(path.join(dir, 'idle-family')), false, 'the idle family goes first');
+    assert.equal(await exists(path.join(dir, 'live-family')), true, 'the in-flight family directory is kept');
+    // Above the hard cap, only its newest, already read subsets are trimmed.
+    assert.ok((await measureDirUsage(dir)).bytes <= guard.fontCache.hardCapBytes);
+    release();
+    await pending;
   });
 
   it('removes nothing below the hard cap while a preview is still embedding fonts', async () => {

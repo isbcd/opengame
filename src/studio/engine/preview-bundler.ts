@@ -659,7 +659,11 @@ async function applyDeterministicFonts(html: string, options: BundlePreviewOptio
     fetchImpl,
   };
   try {
-    return await trackFontCacheWrites(logger => injectDeterministicFontFaces(html, { ...embedOptions, logger }));
+    return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
+      ...embedOptions,
+      fetchImpl: wrapFetch(fetchImpl),
+      logger,
+    }));
   } catch {
     return html;
   }
