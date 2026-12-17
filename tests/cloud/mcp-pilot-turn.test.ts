@@ -1024,7 +1024,9 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
   it('rejects unsupported studios, actions and nested identity overrides before dispatch', async () => {
     const { app, token, bridgeCalls } = setup();
     const invalid: Array<[string, Record<string, unknown>]> = [
-      ['project_read', { action: 'get', studio: 'design' }],
+      ['project_read', { action: 'list', studio: 'design' }],
+      ['project_read', { action: 'versions', studio: 'design' }],
+      ['project_read', { action: 'get', studio: 'design', cursor: 'unused' }],
       ['project_read', { action: 'list' }],
       ['project_write', { action: 'update_meta', params: { id: 'another-game' } }],
       ['verify', { verifier: 'validate', params: { projectId: 'another-game' } }],
@@ -1413,6 +1415,35 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(viewerDesignSystem.result.structuredContent.error?.status, 403);
     assert.equal(viewer.applyDesignSystemCalls.length, 0);
     assert.equal(SAMPLE_VERSION_ID.length, 36);
+  });
+
+  it('advertises design get and returns only the mounted project identity and access', async () => {
+    const { app, token, dispatcher, claims, bridgeCalls } = setup();
+    const name = 'opendesign_project_read';
+    const listed = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
+    const { result } = await listed.json() as { result: { tools: Array<Record<string, any>> } };
+    const tool = result.tools.find(item => item.name === name)!;
+    assert.ok(tool.inputSchema.properties.studio.enum.includes('design'));
+    assert.match(tool.description, /Design: action=get only/);
+    assert.equal(tool.annotations.readOnlyHint, true);
+    const args = { studio: 'design', action: 'get', projectId: 'design-new' };
+    const read = await callTool(app, token, name, args, null);
+    assert.deepEqual(read.result.structuredContent, {
+      studio: 'design', projectId: 'design-new', access: 'rw',
+      mount: { path: '/workspace/projects/design-new/', writable: true },
+    });
+    const missing = await callTool(app, token, name, { studio: 'design', action: 'get' }, null);
+    assert.equal(missing.result.structuredContent.error?.status, 400);
+    const unmounted = await callTool(app, token, name, { ...args, projectId: 'unmounted-design' }, null);
+    assert.equal(unmounted.result.structuredContent.error?.status, 403);
+    assert.equal(unmounted.result.structuredContent.error?.details?.legacyCode, 'project_not_mounted');
+    const denied = await dispatcher.dispatch(name, args, { supportsMcpAppsUi: false, auth: {
+      workspaceId: claims.workspaceId, userId: claims.userId, role: 'editor', authMode: 'oidc', authMethod: 'pilot_turn',
+      scopes: ['mcp:tools'], pilotTurn: claims,
+    } });
+    assert.equal(denied.isError, true);
+    assert.match(JSON.stringify(denied.structuredContent), /projects:read/);
+    assert.equal(bridgeCalls.length, 0);
   });
 
   it('supports game project_read list/versions and cloud_web read-only publish status while blocking direct public link writes', async () => {

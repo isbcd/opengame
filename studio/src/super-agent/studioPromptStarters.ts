@@ -1,4 +1,12 @@
-import type { SuperAgentDesignModuleId } from '../../../shared/super-agent';
+import type { DesignScenarioId } from '../../../shared/design-project';
+import { isLocale, translate, type Locale, type Translate } from '../i18n/messages';
+import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
+import aestheticsPoster from './art/example-aesthetics.webp';
+import driftPoster from '../../../templates/games/apex-drift-3d/cover.webp';
+import brandSitePreview from './art/example-brand.webp';
+import velarCover from './starter-thumbs/velar.webp';
+import productDetailPreview from './art/example-detail.webp';
+import headphoneCover from './art/home-launch.webp';
 import type { MotionPresetOptions } from './ModeComposerControls';
 import gameRacingArt from '../motion/game/art/genre-home-racing.webp';
 import gameShooterArt from '../motion/game/art/genre-home-shooter.webp';
@@ -20,6 +28,17 @@ import saAudioArt from '../motion/scene-art/super-agent/audio.webp';
 import komonaSunsetArt from '../motion/scene-art/komona-sunset.webp';
 import sofaRelightArt from '../motion/scene-art/sofa-relight.webp';
 
+declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
+// Keep lookups literal so Rollup can drop the rest of the preview catalog.
+// Silent 512×288 rendition of Lovable's Aesthetics.
+const launchPreviewUrl = import.meta.env.DEV
+  ? '/preview-media/example-aesthetics.mp4'
+  : __STUDIO_PREVIEW_URLS__['example-aesthetics.mp4'];
+// Recorded from the Velar prototype so hovering never loads its five gallery videos.
+const velarPreviewUrl = import.meta.env.DEV
+  ? '/preview-media/example-velar.mp4'
+  : __STUDIO_PREVIEW_URLS__['example-velar.mp4'];
+
 export type PromptStarterStudio =
   | 'default'
   | 'game'
@@ -40,21 +59,17 @@ export interface StudioPromptStarter {
   motionOptions?: MotionPresetOptions;
   /** Optional built-in playable game template id attached for instant project remixing. */
   gameTemplateId?: string;
-  /** Optional built-in Motion Studio template id attached for instant project scaffolding. */
-  motionTemplateId?: string;
-  /** Optional built-in Design Studio template attached for instant project scaffolding. */
-  designTemplate?: { id: string; scenario: SuperAgentDesignModuleId };
+  projectTemplate?:
+    | { kind: 'motion-template'; id: string; title: string }
+    | { kind: 'design-template'; id: string; title: string; scenario: DesignScenarioId };
+  preview?: { poster?: string; video?: string; aspect: 'portrait' | 'landscape' | 'desktop' | 'mobile' };
 }
 
-interface LocalizedFeaturedCard {
-  id: string;
-  coverUrl: string;
-  motionOptions?: MotionPresetOptions;
-  gameTemplateId?: string;
-  motionTemplateId?: string;
-  designTemplate?: { id: string; scenario: SuperAgentDesignModuleId };
+interface LocalizedFeaturedCard extends Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> {
   en: { label: string; hint: string; prompt: string };
-  zh: { label: string; hint: string; prompt: string };
+  zh?: { label: string; hint: string; prompt: string };
+  /** Proper-noun hints (e.g. brand + work title) kept literal across locales. */
+  literalHint?: boolean;
 }
 
 interface LocalizedInspirationPool {
@@ -72,60 +87,45 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'default-featured-drift',
       coverUrl: apexDriftCover,
       gameTemplateId: 'apex-drift-3d',
+      preview: { poster: driftPoster, video: gamePreviewUrl('apex-drift-3d'), aspect: 'portrait' },
       en: {
-        label: 'Apex Drift 3D',
-        hint: '3D racer template · instant remix',
-        prompt: 'Remix this 3D drift racer template into a neon street track with one-hand steering, nitro boost pads, combo drift scoring, and instant mobile replay.',
-      },
-      zh: {
-        label: '极速漂移 3D',
-        hint: '3D 赛车模板 · 改赛道即玩',
-        prompt: '基于这个 3D 漂移赛车模板，改成霓虹街头赛道，加入单手转向、氮气加速带、连漂加分和即时重开，手机竖屏直接就能玩。',
+        label: 'Apex Drift 3D game',
+        hint: 'Dodge traffic and chain drifts',
+        prompt: 'Build a portrait 3D drift racer for mobile. Steer with one finger from a top-down view, dodge traffic and collect stars. Reward consecutive drifts with a score multiplier and show a one-tap restart when the run ends.',
       },
     },
     {
       id: 'default-featured-launch-film',
-      coverUrl: seedanceHeroArt,
-      motionTemplateId: 'motion-e6ac921a-f56f-4170-a2be-938cec5d028b',
+      projectTemplate: { kind: 'motion-template', id: 'motion-46f34492-8ba1-4ba5-ac6e-4b4a13c80373', title: 'Aesthetics' },
+      coverUrl: aestheticsPoster,
+      // Keep the 4.31s thumbnail out of the film's opening sequence.
+      preview: { video: launchPreviewUrl, aspect: 'landscape' },
+      literalHint: true,
       en: {
-        label: 'Launch film',
-        hint: 'Motion template · instant edit',
-        prompt: 'Customize this product launch motion template with bold kinetic typography, glowing emerald lighting, and a sleek 3D product reveal for my brand.',
-      },
-      zh: {
-        label: '新品大片',
-        hint: '动效工程模板 · 改文案即出片',
-        prompt: '基于这个新品发布动效模板，换成我的品牌标题与卖点，保留大字卡点转场、暗调霓虹光影和结尾品牌定格。',
+        label: 'Product launch film',
+        hint: 'Lovable · Aesthetics',
+        prompt: 'Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.',
       },
     },
     {
       id: 'default-featured-ai-site',
-      coverUrl: gptImageHeroArt,
-      designTemplate: { id: 'saas-landing', scenario: 'prototype' },
+      coverUrl: velarCover,
+      projectTemplate: { kind: 'design-template', id: 'velar-luxury-real-estate', title: 'Velar Luxury Real Estate', scenario: 'prototype' },
+      preview: { poster: brandSitePreview, video: velarPreviewUrl, aspect: 'desktop' },
       en: {
-        label: 'Brand site',
-        hint: 'Web template · instant edit',
-        prompt: 'Customize this SaaS landing page template for an AI creative studio with a bold hero showcase, interactive feature tabs, pricing cards, and FAQ.',
-      },
-      zh: {
-        label: '品牌官网',
-        hint: '网页工程模板 · 改内容即上线',
-        prompt: '基于这个品牌官网工程模板，改成一个高级极简的 AI 创意产品首页，替换首屏卖点、可切换功能演示、定价表和常见问题区。',
+        label: 'Interactive brand site',
+        hint: 'Velar · Luxury real estate',
+        prompt: 'Build an interactive brand site for Velar, a luxury real estate firm. Open with a red building against a pale blue sky and oversized black type. As visitors scroll, bring the building forward and reveal the brand story and animated figures. Expand property videos on hover and let visitors tap to explore them on mobile.',
       },
     },
     {
-      id: 'default-featured-space-shooter',
-      coverUrl: archeroBowCover,
-      gameTemplateId: 'archero-bow-legend',
+      id: 'default-featured-product-detail',
+      coverUrl: headphoneCover,
+      preview: { poster: productDetailPreview, aspect: 'mobile' },
       en: {
-        label: 'Archero Legend',
-        hint: 'Shooter template · instant remix',
-        prompt: 'Remix this roguelike shooter template into a cyber-neon arena with rapid-fire upgrades, shield pickups, crisp hitstop feedback, and 3 escalating boss fights.',
-      },
-      zh: {
-        label: '弓箭弹幕',
-        hint: '射击模板 · 改技能即玩',
-        prompt: '基于这个弓箭弹幕肉鸽模板，改成赛博霓虹竞技场，加入火力升级、护盾掉落、爽快顿帧打击感和 3 关递增 Boss 战。',
+        label: 'Product detail page',
+        hint: 'Browse photos, choose a color and buy',
+        prompt: 'Design a mobile product detail page for Aura Pro noise-cancelling headphones. Lead with a black and gold product gallery and a $249 sale price, down from $299. Highlight active noise cancellation and 60-hour battery life. Let shoppers swipe through photos, select a color, check specs and use a sticky Buy now button.',
       },
     },
   ],
@@ -561,10 +561,32 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   ],
 };
 
-/**
- * Independent 10-prompt random inspiration pool per studio (0% overlap with FEATURED_CARDS).
- * Powers both the "Random inspiration" button and the rotating empty-state placeholder.
- */
+// The creation home rotates short examples in order, independently of Random inspiration.
+// Localized across all supported locales in studio/src/i18n/super-agent-ui/*.json.
+const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
+  'Make a game where you catch stars with the arrow keys',
+  'Design an orange and blue poster for a beach music festival',
+  'Make a planet orbit the title once in a seamless loop',
+  'Cut a 15-second camping video from sunset to the campfire',
+  'Prototype a ticket booking flow with seat selection and order confirmation',
+  'Build a guesthouse website that shows room types and prices',
+  'Show how coffee beans go from harvest to roasting in 5 slides',
+  'Create a store sales dashboard with a month filter',
+  'Recreate the bookstore homepage from the reference screenshot',
+];
+
+function resolveStarterLocale(locale?: string): Locale {
+  if (locale && isLocale(locale)) return locale;
+  return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+export function getHomePlaceholderPrompts(locale: string, translateFn?: Translate): readonly string[] {
+  const resolved = resolveStarterLocale(locale);
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return HOME_PLACEHOLDER_PROMPTS.map(tr);
+}
+
+// Each studio also uses its random inspiration pool for placeholders outside the creation home.
 const RANDOM_INSPIRATIONS: Record<PromptStarterStudio, LocalizedInspirationPool> = {
   default: {
     zh: [
@@ -837,19 +859,25 @@ export function resolvePromptStarterStudio(
 export function getStudioPromptStarters(
   studio: PromptStarterStudio,
   locale?: string,
+  translateFn?: Translate,
 ): StudioPromptStarter[] {
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  return FEATURED_CARDS[studio].map(item => ({
-    id: item.id,
-    coverUrl: item.coverUrl,
-    ...(item.gameTemplateId ? { gameTemplateId: item.gameTemplateId } : {}),
-    ...(item.motionTemplateId ? { motionTemplateId: item.motionTemplateId } : {}),
-    ...(item.motionOptions ? { motionOptions: item.motionOptions } : {}),
-    ...(item.designTemplate ? { designTemplate: item.designTemplate } : {}),
-    label: isZh ? item.zh.label : item.en.label,
-    hint: isZh ? item.zh.hint : item.en.hint,
-    prompt: isZh ? item.zh.prompt : item.en.prompt,
-  }));
+  const resolved = resolveStarterLocale(locale);
+  const isZh = resolved.startsWith('zh');
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
+    if (studio === 'default') {
+      return {
+        ...card,
+        label: tr(en.label),
+        hint: literalHint ? en.hint : tr(en.hint),
+        prompt: tr(en.prompt),
+      };
+    }
+    return {
+      ...card,
+      ...(isZh && zh ? zh : en),
+    };
+  });
 }
 
 export function getStudioRandomInspirations(

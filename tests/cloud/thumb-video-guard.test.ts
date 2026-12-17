@@ -52,3 +52,11 @@ test('serveDesignCatalog guards velar-luxury-real-estate preview HTML only when 
   const fullHtml = fullRes.body?.toString('utf8') ?? '';
   assert.doesNotMatch(fullHtml, /data-om-thumb-guard/);
 });
+
+test('injectThumbPerfGuard shims sandboxed Web Storage and adds a DOMContentLoaded ready fallback when notifyReady is true', () => {
+  const guarded = injectThumbPerfGuard(Buffer.from('<!doctype html><html><head></head><body></body></html>', 'utf8'), true).toString('utf8');
+  assert.match(guarded, /tryShimStorage\('localStorage'\)/);
+  assert.match(guarded, /tryShimStorage\('sessionStorage'\)/);
+  assert.match(guarded, /DOMContentLoaded/);
+  assert.match(guarded, /om:thumb-ready/);
+});

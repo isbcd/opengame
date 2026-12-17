@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -43,7 +43,18 @@ export type RecreateSinglePayload = {
   uploadedReference?: { reference: AssetReference; name: string } | null;
 };
 
+export type AdsTemplateDraft = {
+  templateId: string;
+  brand: string;
+  sellingPoint: string;
+  priceTag: string;
+  selectedSpecId: string;
+  sizePack: NonNullable<RecreateSinglePayload['sizePack']>;
+  uploadedReference: NonNullable<RecreateSinglePayload['uploadedReference']> | null;
+};
+
 export function AdsTemplateRecreateDialog({
+  draft,
   template,
   initialAspect,
   onClose,
@@ -52,6 +63,7 @@ export function AdsTemplateRecreateDialog({
 }: {
   template: CuratedAdTemplate;
   initialAspect?: string;
+  draft?: RefObject<AdsTemplateDraft | null>;
   onClose: () => void;
   onCreateSingle: (payload: RecreateSinglePayload) => void;
   onUpgradeToKit?: (scenarioId: ScenarioId, payload: RecreateSinglePayload) => void;
@@ -62,18 +74,25 @@ export function AdsTemplateRecreateDialog({
   const isGameTemplate = template.id.startsWith('game-tpl-');
   const availableSpecs: readonly OutputSizeSpec[] = isGameTemplate ? GAME_SIZE_SPECS : COMMERCE_SIZE_SPECS;
 
-  const [brand, setBrand] = useState('');
-  const [sellingPoint, setSellingPoint] = useState('');
-  const [priceTag, setPriceTag] = useState('');
+  const [saved] = useState(() => draft?.current?.templateId === template.id ? draft.current : null);
+  const [brand, setBrand] = useState(saved?.brand ?? '');
+  const [sellingPoint, setSellingPoint] = useState(saved?.sellingPoint ?? '');
+  const [priceTag, setPriceTag] = useState(saved?.priceTag ?? '');
   const [selectedSpecId, setSelectedSpecId] = useState<string>(() =>
-    isGameTemplate
+    saved?.selectedSpecId ?? (isGameTemplate
       ? resolveInitialGameSpec(template, initialAspect).id
-      : resolveInitialCommerceSpec(template, initialAspect).id,
+      : resolveInitialCommerceSpec(template, initialAspect).id),
   );
-  const [sizePack, setSizePack] = useState<'single' | 'multi-store' | 'multi-channel'>('single');
-  const [uploadedPreview, setUploadedPreview] = useState<string | null>(null);
-  const [uploadedName, setUploadedName] = useState<string>('');
-  const [uploadedReference, setUploadedReference] = useState<{ reference: AssetReference; name: string } | null>(null);
+  const [sizePack, setSizePack] = useState<AdsTemplateDraft['sizePack']>(saved?.sizePack ?? 'single');
+  const [uploadedPreview, setUploadedPreview] = useState(() => {
+    const ref = saved?.uploadedReference?.reference;
+    return ref ? assetMediaUrl(ref.assetId, ref.versionId) : null;
+  });
+  const [uploadedName, setUploadedName] = useState(saved?.uploadedReference?.name ?? '');
+  const [uploadedReference, setUploadedReference] = useState(saved?.uploadedReference ?? null);
+  useLayoutEffect(() => {
+    if (draft) draft.current = { templateId: template.id, brand, sellingPoint, priceTag, selectedSpecId, sizePack, uploadedReference };
+  }, [draft, template.id, brand, sellingPoint, priceTag, selectedSpecId, sizePack, uploadedReference]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -537,6 +556,7 @@ export function AdsTemplateRecreateDialog({
                     modality: template.createModality === 'video' ? 'video' : 'image',
                     promptEdited: Boolean(brand.trim() || sellingPoint.trim() || priceTag.trim() || uploadedReference),
                   });
+                  if (draft) draft.current = null;
                   onCreateSingle(payload);
                 }}
               >
@@ -570,6 +590,7 @@ export function AdsTemplateRecreateDialog({
                       templateId: template.id,
                       sceneId: targetScenarioId,
                     });
+                    if (draft) draft.current = null;
                     onUpgradeToKit(targetScenarioId, payload);
                   }}
                 >
