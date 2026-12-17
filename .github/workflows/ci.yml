@@ -929,6 +929,7 @@ jobs:
         timeout-minutes: 5
         run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Fetch main base and PR commits for internal SDK check
+        shell: bash
         if: github.event.pull_request.draft != true && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         run: git fetch --no-tags --depth=50 origin +refs/heads/main:refs/remotes/origin/main +refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-head
       - name: Fetch push base commit for internal SDK non-regression check
