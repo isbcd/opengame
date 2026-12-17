@@ -332,7 +332,9 @@ test('fillScenarioTemplate handles missing fields gracefully and prompt builders
     stepPrompt: 'Refine Holiday Tote offer brief',
   });
   assert.ok(briefStepPrompt.includes('Step write-back instructions:'));
-  assert.ok(briefStepPrompt.includes('command: "update_brief" | "add_iteration"'));
+  assert.ok(briefStepPrompt.includes('command: "update_brief"'));
+  assert.ok(briefStepPrompt.includes('command="add_iteration"'));
+  assert.ok(briefStepPrompt.includes('outputs: [{ type: "brief", values:'));
   assert.ok(briefStepPrompt.includes('stepId: "brief"'));
 
   const videoStepPrompt = scenarioRunAgentPrompt(bf, runSummary, {

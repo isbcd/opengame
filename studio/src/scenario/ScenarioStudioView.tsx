@@ -1073,7 +1073,7 @@ export function ScenarioStudioView({
     queued: 'Queued',
     running: 'Running',
     succeeded: 'Succeeded',
-    partial: 'Review',
+    partial: 'Needs check',
     failed: 'Failed',
     cancelled: 'Cancelled',
     missing: 'Missing',
@@ -1264,7 +1264,7 @@ export function ScenarioStudioView({
           data-campaign-switcher=""
         >
           <RemixIcon name="history-line" size={13} />
-          <span>{t('Campaigns')}</span>
+          <span>{t('Campaign history')}</span>
           {quickCampaignRuns.length > 0 && <small>{quickCampaignRuns.length}</small>}
           <RemixIcon name="arrow-down-s-line" size={13} />
         </Button>
@@ -1288,7 +1288,7 @@ export function ScenarioStudioView({
               ? t('Running')
               : statusTone === 'done'
                 ? t('Generated')
-                : t('Setup');
+                : t('Ready to build');
             const shortDate = formatDate(summary.updatedAt, { month: 'numeric', day: 'numeric' });
             const metaParts = [
               statusText,
