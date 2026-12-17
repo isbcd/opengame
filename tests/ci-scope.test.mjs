@@ -141,6 +141,12 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
     'Report workflow timing and warn on PR budget overruns']) {
     assert(stepBody(gate, name).includes('github.event.pull_request.draft != true'));
   }
+  const sdkFetch = stepBody(gate, 'Fetch main base and PR commits for internal SDK check');
+  const condition = step => step.match(/^        if: (.+)$/m)?.[1];
+  const nonDraft = 'github.event.pull_request.draft != true';
+  assert.equal(condition(sdkFetch), `${nonDraft} && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'`);
+  assert.match(sdkFetch, /^        shell: bash$/m);
+  assert.equal(condition(stepBody(gate, 'Check internal SDK policy')), nonDraft);
 });
 
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {

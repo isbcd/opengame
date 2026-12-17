@@ -882,12 +882,14 @@ jobs:
           node-version: '26.11.1'
           package-manager-cache: false
       - name: Fetch main base and PR commits for internal SDK check
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        if: github.event.pull_request.draft != true && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         run: git fetch --no-tags --depth=50 origin +refs/heads/main:refs/remotes/origin/main +refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-head
       - name: Fetch push base commit for internal SDK non-regression check
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before != ''
         run: git fetch --no-tags --depth=1 origin "${{ github.event.before }}"
       - name: Check internal SDK policy
+        if: github.event.pull_request.draft != true
         env:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event_name == 'pull_request' && 'refs/remotes/origin/pr-head' || '' }}
