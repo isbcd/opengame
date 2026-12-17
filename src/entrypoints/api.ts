@@ -7116,9 +7116,11 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   startTrailerCleanup(broker, shutdown);
   // Keep preview font downloads off the pod's size-limited temporary directory when a data directory
   // exists, bound that cache, and publish scratch disk usage so /tmp cannot fill up and evict the pod.
+  const fontCache = relocateFontCacheToDataDir(config.APP_DATA_DIR);
   const scratchDisk = startScratchDiskMonitor({
     logger,
-    fontCacheDir: relocateFontCacheToDataDir(config.APP_DATA_DIR),
+    fontCacheDir: fontCache.dir,
+    fontCacheMaxBytes: fontCache.maxBytes,
   });
   shutdown.register('scratch-disk-monitor', () => scratchDisk.stop());
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'

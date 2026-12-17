@@ -1,7 +1,7 @@
-import { lstat, readdir, unlink } from 'node:fs/promises';
+import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fontCacheWritesInFlight, onFontCacheIdle } from '../infra/font-cache-activity.ts';
+import { fontCacheWritesInFlight, setFontCacheListener } from '../infra/font-cache-activity.ts';
 import type { Logger } from '../infra/logger.ts';
 import {
   scratchCacheEvictedBytesTotal,
@@ -15,32 +15,33 @@ import {
  *
  * Cloud pods mount the temporary directory (and `HOME`) on a size-limited emptyDir. Exceeding that
  * limit makes the kubelet evict the pod. Preview font embedding (`@hyperframes/core/fonts/embed`)
- * downloads every Google Fonts woff2 subset it needs into `$HOME/.cache/hyperframes/fonts` and never
- * removes them, so this cache grows with the variety of fonts and text that users preview.
+ * downloads every Google Fonts woff2 subset it needs into a disk cache and never removes them. One
+ * CJK preview can need about 2,000 subsets (about 70 MiB), fetched serially in a fixed order.
  *
- * The guard keeps that cache off the temporary directory when a larger pod data directory exists,
- * trims it to a byte budget (oldest files first) after every preview burst and on a timer, and
- * records directory usage in gauges. Scrapes only read the gauges.
+ * The guard moves that cache to the pod data volume when one exists and keeps it within a budget
+ * that holds at least one complete CJK preview. It evicts whole family directories, never part of
+ * one, so a sequential subset scan cannot evict its own prefix. Families used by the most recent
+ * previews are kept; families used by more than one preview are protected and evicted only after
+ * families used once. A hard cap above the budget bounds the disk even if one preview exceeds it;
+ * then the newest subsets go first so the next preview still hits the prefix it fetches first.
+ * The guard also records directory usage in gauges; scrapes only read the gauges.
  */
 
-/** Leaves headroom below the smallest configured `/tmp` emptyDir limit (64Mi) for other scratch files. */
-export const DEFAULT_FONT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+/** Budget on the pod data volume: holds one complete preview of two CJK families with room to spare. */
+export const FONT_CACHE_DATA_DIR_MAX_BYTES = 128 * 1024 * 1024;
+/** Budget when the cache stays on `/tmp`: half of the smallest configured `/tmp` emptyDir limit (64Mi). */
+export const FONT_CACHE_TMP_MAX_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_SCRATCH_SCAN_INTERVAL_MS = 60_000;
-/** While a preview is embedding fonts, files written this recently are kept so it can read them back. */
-export const DEFAULT_FONT_CACHE_MIN_AGE_MS = 60_000;
+const HARD_CAP_FACTOR = 1.5;
 const DEFAULT_MAX_SCAN_ENTRIES = 100_000;
+/** The font library's Google Fonts CSS lookup cache. It is small and needed by every preview. */
+const CSS_CACHE_ENTRY = '_css';
 
 export interface DirUsage {
   readonly bytes: number;
   readonly files: number;
   /** True when the scan stopped at the entry limit, so the totals are lower bounds. */
   readonly truncated: boolean;
-}
-
-interface FileEntry {
-  readonly file: string;
-  readonly bytes: number;
-  readonly mtimeMs: number;
 }
 
 /** Mirrors the cache root used by `@hyperframes/core` font embedding and compression. */
@@ -55,18 +56,20 @@ export function resolveHyperframesFontCacheDir(
 }
 
 /**
- * Points the font library at the pod data directory when one is configured, so a burst of font
- * downloads lands on that larger volume instead of the size-limited temporary directory.
- * An explicit `HYPERFRAMES_FONT_CACHE_DIR` or `HYPERFRAMES_CACHE_DIR` is kept. Returns the effective directory.
+ * Points the font library at the pod data directory when one is configured, so font downloads land
+ * on that larger volume instead of the size-limited temporary directory. An explicit
+ * `HYPERFRAMES_FONT_CACHE_DIR` or `HYPERFRAMES_CACHE_DIR` is kept. Returns the effective directory and
+ * the budget that fits its volume.
  */
 export function relocateFontCacheToDataDir(
   dataDir: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
-): string {
+): { dir: string; maxBytes: number } {
   if (dataDir && !env.HYPERFRAMES_FONT_CACHE_DIR && !env.HYPERFRAMES_CACHE_DIR) {
     env.HYPERFRAMES_FONT_CACHE_DIR = path.join(path.resolve(dataDir), '.cache', 'hyperframes-fonts');
+    return { dir: env.HYPERFRAMES_FONT_CACHE_DIR, maxBytes: FONT_CACHE_DATA_DIR_MAX_BYTES };
   }
-  return resolveHyperframesFontCacheDir(env);
+  return { dir: resolveHyperframesFontCacheDir(env), maxBytes: FONT_CACHE_TMP_MAX_BYTES };
 }
 
 function allocatedBytes(stats: { blocks?: number; size: number }): number {
@@ -76,13 +79,19 @@ function allocatedBytes(stats: { blocks?: number; size: number }): number {
     : stats.size;
 }
 
-async function walk(
-  root: string,
-  maxEntries: number,
-  onFile: (entry: FileEntry) => void,
-): Promise<{ entries: number; truncated: boolean; dirBytes: number }> {
+interface WalkResult extends DirUsage {
+  readonly newestMtimeMs: number;
+}
+
+/** Walks `root` without following symbolic links, including the blocks of `root` itself. */
+async function walk(root: string, maxEntries: number): Promise<WalkResult> {
+  const rootStats = await lstat(root).catch(() => null);
+  if (!rootStats) return { bytes: 0, files: 0, truncated: false, newestMtimeMs: 0 };
+  let bytes = allocatedBytes(rootStats);
+  let newestMtimeMs = rootStats.mtimeMs;
+  if (!rootStats.isDirectory()) return { bytes, files: 1, truncated: false, newestMtimeMs };
+  let files = 0;
   let entries = 0;
-  let dirBytes = 0;
   const stack: string[] = [root];
   while (stack.length > 0) {
     const dir = stack.pop()!;
@@ -90,94 +99,198 @@ async function walk(
     try {
       names = await readdir(dir);
     } catch {
-      continue; // Missing, removed concurrently, or unreadable.
+      continue; // Removed concurrently or unreadable.
     }
     for (const name of names) {
-      if (entries >= maxEntries) return { entries, truncated: true, dirBytes };
+      if (entries >= maxEntries) return { bytes, files, truncated: true, newestMtimeMs };
       entries += 1;
-      const file = path.join(dir, name);
-      let stats;
-      try {
-        stats = await lstat(file);
-      } catch {
-        continue;
-      }
-      if (stats.isDirectory()) {
-        dirBytes += allocatedBytes(stats);
-        stack.push(file);
-      } else {
-        onFile({ file, bytes: allocatedBytes(stats), mtimeMs: stats.mtimeMs });
-      }
+      const stats = await lstat(path.join(dir, name)).catch(() => null);
+      if (!stats) continue;
+      bytes += allocatedBytes(stats);
+      newestMtimeMs = Math.max(newestMtimeMs, stats.mtimeMs);
+      if (stats.isDirectory()) stack.push(path.join(dir, name));
+      else files += 1;
     }
   }
-  return { entries, truncated: false, dirBytes };
+  return { bytes, files, truncated: false, newestMtimeMs };
 }
 
-/** Sums allocated bytes and file count below `root` without following symbolic links. */
+async function collectFiles(
+  root: string,
+  maxEntries: number,
+  out: { file: string; bytes: number; mtimeMs: number }[],
+): Promise<void> {
+  const stack: string[] = [root];
+  let entries = 0;
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    const names = await readdir(dir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (entries++ >= maxEntries) return;
+      const file = path.join(dir, name);
+      const stats = await lstat(file).catch(() => null);
+      if (!stats) continue;
+      if (stats.isDirectory()) stack.push(file);
+      else out.push({ file, bytes: allocatedBytes(stats), mtimeMs: stats.mtimeMs });
+    }
+  }
+}
+
+/** Sums allocated bytes (files and directories) and the file count below `root`. */
 export async function measureDirUsage(
   root: string,
   options: { maxEntries?: number } = {},
 ): Promise<DirUsage> {
-  let bytes = 0;
-  let files = 0;
-  const result = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES, entry => {
-    bytes += entry.bytes;
-    files += 1;
-  });
-  return { bytes: bytes + result.dirBytes, files, truncated: result.truncated };
+  const { bytes, files, truncated } = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES);
+  return { bytes, files, truncated };
+}
+
+interface FamilyUse {
+  lastUsedMs: number;
+  uses: number;
+}
+
+interface CacheEntry {
+  readonly name: string;
+  readonly bytes: number;
+  readonly lastUsedMs: number;
+  readonly uses: number;
+}
+
+export interface FontCachePruneResult {
+  readonly evicted: readonly string[];
+  readonly removedBytes: number;
+  readonly remainingBytes: number;
 }
 
 /**
- * Removes the oldest files below `root` until their total is at most `maxBytes`.
- * Files modified within `minAgeMs` are never removed. Directories are left in place because the
- * font library checks for its directory before writing into it.
+ * Family-granular, scan-resistant budget for the font cache directory. Entries are the top-level
+ * family directories that the font library creates.
  */
-export async function pruneCacheDir(
-  root: string,
-  options: { maxBytes: number; minAgeMs?: number; nowMs?: number; maxEntries?: number },
-): Promise<{ removedFiles: number; removedBytes: number; remainingBytes: number }> {
-  const files: FileEntry[] = [];
-  let total = 0;
-  const { dirBytes } = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES, entry => {
-    files.push(entry);
-    total += entry.bytes;
-  });
-  // Directory blocks stay allocated, so they count against the budget like `measureDirUsage` does.
-  total += dirBytes;
-  if (total <= options.maxBytes) return { removedFiles: 0, removedBytes: 0, remainingBytes: total };
+export class FontCacheBudget {
+  private readonly uses = new Map<string, FamilyUse>();
+  private pending = new Set<string>();
+  private recent = new Set<string>();
+  readonly root: string;
+  readonly maxBytes: number;
+  private readonly now: () => number;
 
-  const minAgeMs = options.minAgeMs ?? DEFAULT_FONT_CACHE_MIN_AGE_MS;
-  // File times carry sub-millisecond precision, so a zero grace period must not compare against the clock.
-  const cutoff = minAgeMs > 0 ? (options.nowMs ?? Date.now()) - minAgeMs : Number.POSITIVE_INFINITY;
-  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
-  let removedFiles = 0;
-  let removedBytes = 0;
-  for (const entry of files) {
-    if (total <= options.maxBytes) break;
-    if (entry.mtimeMs > cutoff) break; // Sorted by age: every later file is newer.
-    try {
-      await unlink(entry.file);
-    } catch {
-      continue;
-    }
-    total -= entry.bytes;
-    removedFiles += 1;
-    removedBytes += entry.bytes;
+  constructor(root: string, maxBytes: number, now: () => number = Date.now) {
+    this.root = root;
+    this.maxBytes = maxBytes;
+    this.now = now;
   }
-  return { removedFiles, removedBytes, remainingBytes: total };
+
+  get hardCapBytes(): number {
+    return Math.floor(this.maxBytes * HARD_CAP_FACTOR);
+  }
+
+  /** Records the family directories served by one completed embedding call. */
+  recordUse(dirs: readonly string[]): void {
+    const at = this.now();
+    for (const dir of dirs) {
+      const name = path.relative(this.root, dir);
+      if (!name || name.startsWith('..') || path.isAbsolute(name) || name.includes(path.sep)) continue;
+      const entry = this.uses.get(name);
+      if (entry) {
+        entry.uses += 1;
+        entry.lastUsedMs = at;
+      } else {
+        this.uses.set(name, { uses: 1, lastUsedMs: at });
+      }
+      this.pending.add(name);
+    }
+  }
+
+  /** Marks the end of a burst: the families it used become the most recent batch, which is kept. */
+  endBatch(): void {
+    if (this.pending.size === 0) return;
+    this.recent = this.pending;
+    this.pending = new Set();
+  }
+
+  /**
+   * Evicts whole family directories until the cache fits its budget: families used once before
+   * families used repeatedly, least recently used first. The most recent batch, families used by
+   * a preview in progress and the CSS lookup cache are kept unless the cache exceeds the hard cap;
+   * above it, their newest files are removed first.
+   * With `busy` set, nothing is removed below the hard cap.
+   */
+  async prune(options: { busy?: boolean; maxEntries?: number } = {}): Promise<FontCachePruneResult> {
+    const maxEntries = options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES;
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch {
+      return { evicted: [], removedBytes: 0, remainingBytes: 0 };
+    }
+    const rootStats = await lstat(this.root).catch(() => null);
+    let total = rootStats ? allocatedBytes(rootStats) : 0;
+    const entries: CacheEntry[] = [];
+    for (const name of names) {
+      const usage = await walk(path.join(this.root, name), maxEntries);
+      const use = this.uses.get(name);
+      // A family cached before this process started counts as used once, when it was last written.
+      entries.push({ name, bytes: usage.bytes, lastUsedMs: use?.lastUsedMs ?? usage.newestMtimeMs, uses: use?.uses ?? 1 });
+      total += usage.bytes;
+    }
+    const present = new Set(names);
+    for (const name of this.uses.keys()) if (!present.has(name)) this.uses.delete(name);
+
+    const evicted: string[] = [];
+    let removedBytes = 0;
+    if (total <= this.maxBytes || (options.busy && total <= this.hardCapBytes)) {
+      return { evicted, removedBytes, remainingBytes: total };
+    }
+    const evictUntil = async (candidates: readonly CacheEntry[], limit: number) => {
+      for (const entry of candidates) {
+        if (total <= limit) return;
+        await rm(path.join(this.root, entry.name), { recursive: true, force: true });
+        this.uses.delete(entry.name);
+        total -= entry.bytes;
+        removedBytes += entry.bytes;
+        evicted.push(entry.name);
+      }
+    };
+    const kept = (name: string) => name === CSS_CACHE_ENTRY || this.recent.has(name) || this.pending.has(name);
+    const byAge = (a: CacheEntry, b: CacheEntry) => a.lastUsedMs - b.lastUsedMs;
+    const candidates = entries.filter(e => !kept(e.name));
+    const limit = options.busy ? this.hardCapBytes : this.maxBytes;
+    await evictUntil([
+      ...candidates.filter(e => e.uses < 2).sort(byAge),
+      ...candidates.filter(e => e.uses >= 2).sort(byAge),
+    ], limit);
+    if (total > this.hardCapBytes) {
+      // The kept batch alone exceeds the hard cap. Remove its newest files first: the library fetches
+      // subsets in a fixed order, so keeping the oldest prefix lets the next preview hit that prefix
+      // instead of losing every subset to a sequential scan.
+      const files: { file: string; bytes: number; mtimeMs: number }[] = [];
+      for (const entry of entries.filter(e => kept(e.name) && !evicted.includes(e.name))) {
+        await collectFiles(path.join(this.root, entry.name), maxEntries, files);
+      }
+      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const entry of files) {
+        if (total <= this.hardCapBytes) break;
+        if (!(await unlink(entry.file).then(() => true, () => false))) continue;
+        total -= entry.bytes;
+        removedBytes += entry.bytes;
+      }
+    }
+    return { evicted, removedBytes, remainingBytes: total };
+  }
 }
 
 export interface ScratchDiskMonitorOptions {
   readonly tmpDir?: string;
   readonly fontCacheDir?: string;
   readonly fontCacheMaxBytes?: number;
-  readonly fontCacheMinAgeMs?: number;
   readonly intervalMs?: number;
   readonly logger?: Pick<Logger, 'info' | 'warn'>;
   readonly now?: () => number;
 }
 
 export interface ScratchDiskMonitor {
+  readonly fontCache: FontCacheBudget;
   /** Runs one prune-and-measure pass; a call during a pass schedules one more pass after it. */
   tick(): Promise<void>;
   stop(): void;
@@ -191,30 +304,27 @@ function recordUsage(dir: 'tmp' | 'font_cache', usage: DirUsage, nowMs: number):
 
 export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}): ScratchDiskMonitor {
   const tmpDir = options.tmpDir ?? os.tmpdir();
-  const fontCacheDir = options.fontCacheDir ?? resolveHyperframesFontCacheDir();
-  const fontCacheMaxBytes = options.fontCacheMaxBytes ?? DEFAULT_FONT_CACHE_MAX_BYTES;
   const now = options.now ?? Date.now;
+  const fontCache = new FontCacheBudget(
+    options.fontCacheDir ?? resolveHyperframesFontCacheDir(),
+    options.fontCacheMaxBytes ?? FONT_CACHE_TMP_MAX_BYTES,
+    now,
+  );
   let active: Promise<void> | null = null;
   let rerun = false;
 
   const run = async () => {
     try {
-      // With no preview embedding fonts, nothing will read the cached files back, so any file may go.
-      const minAgeMs = fontCacheWritesInFlight() === 0 ? 0 : options.fontCacheMinAgeMs;
-      const pruned = await pruneCacheDir(fontCacheDir, {
-        maxBytes: fontCacheMaxBytes,
-        minAgeMs,
-        nowMs: now(),
-      });
+      const pruned = await fontCache.prune({ busy: fontCacheWritesInFlight() > 0 });
       if (pruned.removedBytes > 0) {
         scratchCacheEvictedBytesTotal.inc({ dir: 'font_cache' }, pruned.removedBytes);
         options.logger?.info('Trimmed font cache to its size budget', {
-          removedFiles: pruned.removedFiles,
+          evictedFamilies: pruned.evicted.length,
           removedBytes: pruned.removedBytes,
           remainingBytes: pruned.remainingBytes,
         });
       }
-      recordUsage('font_cache', await measureDirUsage(fontCacheDir), now());
+      recordUsage('font_cache', await measureDirUsage(fontCache.root), now());
       recordUsage('tmp', await measureDirUsage(tmpDir), now());
     } catch (error) {
       options.logger?.warn('Scratch disk scan failed', { error });
@@ -236,10 +346,7 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
     return active;
   };
 
-  return {
-    tick,
-    stop() {},
-  };
+  return { fontCache, tick, stop() {} };
 }
 
 /**
@@ -249,18 +356,23 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
 export function startScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}): ScratchDiskMonitor {
   const monitor = createScratchDiskMonitor(options);
   void monitor.tick();
-  const stopIdle = onFontCacheIdle(() => {
-    void monitor.tick();
+  const stopListening = setFontCacheListener({
+    used: dirs => monitor.fontCache.recordUse(dirs),
+    idle: () => {
+      monitor.fontCache.endBatch();
+      void monitor.tick();
+    },
   });
   const timer = setInterval(() => {
     void monitor.tick();
   }, options.intervalMs ?? DEFAULT_SCRATCH_SCAN_INTERVAL_MS);
   timer.unref?.();
   return {
+    fontCache: monitor.fontCache,
     tick: monitor.tick,
     stop() {
       clearInterval(timer);
-      stopIdle();
+      stopListening();
     },
   };
 }
