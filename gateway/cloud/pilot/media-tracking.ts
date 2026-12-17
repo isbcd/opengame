@@ -817,17 +817,18 @@ export function extractPilotMediaGenerationEvents(
   for (const job of jobRecords) {
     const terminalState = normalizeTerminalJobState(readString(job, 'state'));
     if (!terminalState) continue;
-    const rawJobId =
-      readString(job, 'id') ??
-      readString(job, 'jobId') ??
+    // Request and call IDs preserve legacy event identity but cannot identify an attempt.
+    const jobId = readString(job, 'id') ?? readString(job, 'jobId');
+    const legacyId =
+      jobId ??
       readString(job, 'requestId') ??
       (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined);
-    const generationKey = `job:${rawJobId ?? input.callId.trim()}`;
+    const generationKey = `job:${legacyId ?? input.callId.trim()}`;
     // Only AMR knows whether recovery actually advanced the job. Reads and replays keep its number.
     const attemptNo = typeof job.attemptNo === 'number' && Number.isSafeInteger(job.attemptNo) && job.attemptNo > 0
       ? job.attemptNo : 1;
     // Pilot toPublicJobSummary omits attemptNo on the initial job only.
-    const generationGap = !rawJobId ? 'missing_id'
+    const generationGap = !jobId ? 'missing_id'
       : job.attemptNo !== undefined && attemptNo !== job.attemptNo ? 'invalid_attempt' : undefined;
     const attemptKey = `${generationKey}:${attemptNo}`;
     // A malformed row with a legacy fallback must not mask a valid first try in this batch.
@@ -870,20 +871,17 @@ export function extractPilotMediaGenerationEvents(
       typeof input.output === 'string'
         ? input.output
         : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
-    const rawJobId =
-      readString(outputObj, 'jobId') ??
-      readString(outputObj, 'id') ??
-      readString(args, 'requestId') ??
-      input.callId.trim();
+    const jobId = readString(outputObj, 'jobId') ?? readString(outputObj, 'id');
+    const legacyId = jobId ?? readString(args, 'requestId') ?? input.callId.trim();
     const event = buildGenerationFinishedEvent(input, {
-      generationKey: `job:${rawJobId}`,
+      generationKey: `job:${legacyId}`,
       args,
       record: outputObj,
       outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText),
       rawErrorText,
       durationMs: input.durationMs,
     });
-    if (event) events.push(event);
+    if (event) events.push(jobId ? event : { ...event, generationGap: 'missing_id' });
   }
 
   return events;

@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { Redis } from 'ioredis';
+import { deterministicV2EventId } from '../../../tracking/v2/contract.ts';
 import { extractPilotMediaGenerationEvents } from './media-tracking.ts';
 import { createCloudTracking } from '../../../src/cloud-tracking.ts';
 import { generationAttempts, generationAttemptsLost, generationAttemptGaps } from '../../../src/observability/metrics.ts';
@@ -278,4 +279,69 @@ test('worker retains legacy fallback analytics but cannot synthesize a counted r
   assert.equal(await total(generationAttempts), before);
   assert.equal(await total(generationAttemptGaps, 'invalid_attempt') - gaps, 1);
   assert.equal(events.find(e => e.event === 'generation_finished').properties.attempt_no, 1);
+});
+
+test('Pilot request and call fallbacks keep legacy tracking without claiming real attempts',
+  { skip: !url }, async t => {
+    const events = [];
+    const { app, worker } = setup('failure', events, url);
+    t.after(() => Promise.all([app.cloudTracking.shutdown(), worker.cloudTracking.shutdown()]));
+    const before = await total(generationAttempts);
+    const gaps = await total(generationAttemptGaps, 'missing_id');
+    const requestId = randomUUID();
+    const failed = { state: 'failed', kind: 'image', errorCode: 'invalid_request' };
+    const emit = (chatId, callId, args, output, key, gap) => {
+      const batch = extractPilotMediaGenerationEvents({
+        tool: 'opendesign_capability_run', chatId, callId, args: { kind: 'image', ...args },
+        output, ok: false, durationMs: 10, boundProjects: [], activeArtifacts: [],
+      });
+      assert.equal(batch.length, 1);
+      assert.equal(batch[0].generationId, 'pilot:job:' + key);
+      assert.equal(batch[0].generationGap, gap);
+      app.cloudTrackingHooks.onGenerationFinished(actor, batch[0]);
+    };
+    const immediate = { errorCode: 'invalid_request' };
+    emit('chat-a', 'first', { requestId }, immediate, requestId, 'missing_id');
+    emit('chat-b', 'second', { requestId }, immediate, requestId, 'missing_id');
+    emit('chat-a', 'fallback', {}, immediate, 'fallback', 'missing_id');
+    emit('chat-a', 'retry', {}, immediate, 'retry', 'missing_id');
+    emit('chat-a', 'poll', {}, { job: { ...failed, requestId } }, requestId, 'missing_id');
+    emit('chat-a', 'repeat', { requestId }, { job: failed }, requestId, 'missing_id');
+    assert.equal(await total(generationAttemptGaps, 'missing_id') - gaps, 6);
+    assert.equal(await total(generationAttempts), before);
+
+    // A real job may collide with a legacy fallback, even after the event was sent.
+    emit('chat-a', 'real', {}, { ...immediate, jobId: requestId }, requestId);
+    emit('chat-a', 'again', {}, { job: { ...failed, id: requestId } }, requestId);
+    const other = randomUUID();
+    emit('chat-b', 'other', { requestId }, { ...immediate, id: other }, other);
+    await app.cloudTracking.shutdown();
+    assert.equal(await total(generationAttempts) - before, 2);
+    const sent = events.filter(e => e.event === 'generation_finished').map(e => e.properties);
+    assert.equal(sent.length, 4);
+    for (const key of [requestId, 'fallback', 'retry', other]) {
+      const id = 'pilot:job:' + key;
+      const event = sent.find(e => e.generation_id === id);
+      assert.equal(event.event_id, deterministicV2EventId('generation_finished', id, 1));
+      assert.equal(event.attempt_no, 1);
+      assert.equal(event.outcome, 'failure');
+      assert.equal(event.failure_code, 'invalid_input');
+      assert.equal(event.duration_ms, 10);
+      assert.ok(!('generationGap' in event || 'generation_gap' in event));
+    }
+  });
+
+test('Pilot poll with only requestId reports missing identity, including a colliding valid job', () => {
+  const job = { state: 'completed', kind: 'image', requestId: 'shared' };
+  const [fallback] = pilot(job, 'poll');
+  assert.equal(fallback.generationId, 'pilot:job:shared');
+  assert.equal(fallback.generationGap, 'missing_id');
+  const batch = extractPilotMediaGenerationEvents({
+    tool: 'opendesign_job_read', callId: 'next', chatId: 'chat',
+    output: { jobs: [job, { ...job, jobId: 'shared' }] },
+    ok: true, durationMs: 10, boundProjects: [], activeArtifacts: [],
+  });
+  assert.equal(batch.length, 1);
+  assert.equal(batch[0].generationId, fallback.generationId);
+  assert.equal(batch[0].generationGap, undefined);
 });
