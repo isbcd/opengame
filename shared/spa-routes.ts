@@ -81,7 +81,7 @@ function decodeSegment(segment: string): string {
   }
 }
 
-export const gameHome = '/studios/game';
+const gameHome = '/studios/game';
 
 // Preview, share and asset URLs belong to their services.
 function gameBookmark(pathname: string): { path: string; slug?: string } | null {
@@ -136,7 +136,9 @@ function isMountedGamePath(pathname: string): boolean {
   }
 }
 
-export function mountedGameTarget({ pathname, search, hash }: Pick<URL, 'pathname' | 'search' | 'hash'>): string | null {
+type GameDestination = Pick<URL, 'pathname' | 'search' | 'hash'>;
+
+function canonicalGameTarget({ pathname, search, hash }: GameDestination): string | null {
   if (isMountedGamePath(pathname)) return pathname + search + hash;
   if (pathname !== '/' && !/^\/(?:studios\/game\/app|game)(?:\/|$)/.test(pathname)) return null;
 
@@ -147,6 +149,19 @@ export function mountedGameTarget({ pathname, search, hash }: Pick<URL, 'pathnam
   if (!child || child === '/') return bookmark;
   const target = gameHome + child;
   return isMountedGamePath(target) ? target + search + hash : null;
+}
+
+export function mountedGameTarget(destination: GameDestination, relative: string | null = null) {
+  // Public bookmarks take precedence over paths relative to a custom or root mount.
+  let href = canonicalGameTarget(destination);
+  const { pathname, search, hash } = destination;
+  const pageLink = pathname === '/' && new URLSearchParams(search).has('page');
+  if (!href && relative !== null && !pageLink) {
+    href = canonicalGameTarget({ pathname: gameHome + relative, search, hash });
+  }
+  if (!href) return null;
+  const path = href.slice(gameHome.length);
+  return { href, route: path.startsWith('/') ? path : '/' + path };
 }
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

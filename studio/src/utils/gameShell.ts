@@ -8,5 +8,5 @@ export function gameShellEnabled(): boolean {
 type Destination = Pick<URL, 'pathname' | 'search' | 'hash'>;
 
 export function gameShellTarget(destination: Destination): string | null {
-  return gameShellEnabled() ? mountedGameTarget(destination) : null;
+  return gameShellEnabled() ? mountedGameTarget(destination)?.href ?? null : null;
 }

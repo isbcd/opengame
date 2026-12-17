@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
+import { productApiPrefix } from "@opendesignai/contracts";
 import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
@@ -162,7 +163,7 @@ test("a root mount leaves non-Game destinations to the shell and ignores API and
     assert.deepEqual(chrome.navigate.mock.calls.at(-1)?.arguments, [{ to: href }], href);
   }
   assert.equal(navigate.mock.callCount(), 0);
-  for (const href of ["/api/game/games", "/unrelated", "/play/demo.png", "/app/editor/a%2Fb"]) {
+  for (const href of [productApiPrefix("game") + "/games", "/unrelated", "/play/demo.png", "/app/editor/a%2Fb"]) {
     assert.equal(resolveWorkspaceLink(href, current), null, href);
   }
   for (const [href, expected] of [
