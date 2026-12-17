@@ -2,7 +2,7 @@
 import { installMotionLane } from './motionLaneTestUtils';
 import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { motionLaneTarget, newMotionTarget } from './motionLane';
+import { guardLaneDraft, motionLaneTarget, newMotionTarget } from './motionLane';
 
 const lane = 'https://game-ogsd.example.test';
 function resolve(path: string, current = '/explore?tab=a#start', origin = lane) {
@@ -13,14 +13,21 @@ function resolve(path: string, current = '/explore?tab=a#start', origin = lane) 
 beforeEach(installMotionLane);
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it.each(['https://app.example', lane + '.example', lane.replace('://', '://sub.'), lane + '.'])(
-  'leaves existing Motion navigation unchanged on %s', origin => {
+it.each(['https://app.example', lane, 'http://localhost:5173'])(
+  'leaves navigation and drafts alone without the server marker on %s', origin => {
+    document.head.querySelector('meta[data-motion-lane]')?.remove();
     for (const path of ['/motion', '/agent?mode=motion', '/?page=motion', '/motion/editor/a']) {
       expect(resolve(path, '/explore', origin)).toBeNull();
-      expect(newMotionTarget()).toBeNull();
     }
+    expect(newMotionTarget()).toBeNull();
+    expect(guardLaneDraft()).toBeUndefined();
   },
 );
+
+it.each(['https://app.example', lane])('uses the server marker for new Motion projects on %s', origin => {
+  expect(resolve('/motion', '/assets', origin)).toBe('/motion?returnTo=%2Fassets');
+  expect(newMotionTarget()).toBe('/motion?returnTo=%2Fassets');
+});
 
 it.each(['/agent?mode=motion', '/agent?mode=motion&chat=', '/agent?mode=motion&chat=%20', '/?page=motion', '/motion', '/?page=agent&mode=motion'])(
   'hands off %s with query, fragment and return address', path => {
@@ -51,8 +58,3 @@ it.each(['/assets\u007f', '//evil.example', 'https://evil.example', '/\\evil.exa
     expect(resolve(path, path)).toBe('/motion?returnTo=%2Fexplore');
   },
 );
-
-it('leaves a matching hostname alone when the cloud shell did not opt in', () => {
-  document.head.querySelector('meta[data-motion-lane]')?.remove();
-  expect(resolve('/motion')).toBeNull();
-});
