@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { scenarioDefinitions, type ScenarioCategory, type ScenarioId } from '../../../shared/scenarios';
@@ -23,8 +23,11 @@ import {
 import type { SkillParameters } from '../motion/skillCatalog';
 import { setAdsStudioSeed } from './adsStudioSeed';
 import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
-import { AdsTemplateCollection } from './AdsTemplateCollection';
-import { AdsTemplateRecreateDialog, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
+import {
+  AdsTemplateCollection,
+  type AdsVerticalTrack,
+} from './AdsTemplateCollection';
+import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { curatedAdArtwork, curatedAdTemplates, type CuratedAdTemplate } from './curatedAdTemplates';
 import { curatedAdTemplatesExtra } from './curatedAdTemplatesExtra';
 import { curatedConversionTemplates } from './curatedConversionTemplates';
@@ -124,7 +127,17 @@ const SHORT_CARD_COPY: Record<
   },
 };
 
+export type AdsStudioDraft = {
+  brief: RefObject<{
+    heroUrl: string;
+    agentFollowUp: string;
+    verticalTrack: AdsVerticalTrack;
+    scene: StudioSceneId;
+  } | null>;
+  template: RefObject<AdsTemplateDraft | null>;
+};
 export type ScenarioHubProps = {
+  draft?: AdsStudioDraft;
   category: ScenarioCategory | null;
   active: boolean;
   onCategory(category: ScenarioCategory | null): void;
@@ -256,6 +269,7 @@ function HubCampaignMenu({
 }
 
 export function ScenarioHub({
+  draft,
   category,
   active,
   onCategory,
@@ -320,15 +334,18 @@ export function ScenarioHub({
 
   const isPureGameTrack = false;
   const isPureCommerceTrack = true;
-  const verticalTrack = 'commerce' as const;
+  const verticalTrack: AdsVerticalTrack = 'commerce';
 
   const [scene, setScene] = useState<StudioSceneId>(() => {
     if (category === 'campaign') return 'ecommerce';
     if (category === 'role') return 'social';
-    return 'all';
+    return draft?.brief.current?.scene ?? 'all';
   });
-  const [heroUrl, setHeroUrl] = useState('');
-  const [agentFollowUp, setAgentFollowUp] = useState('');
+  const [heroUrl, setHeroUrl] = useState(() => draft?.brief.current?.heroUrl ?? '');
+  const [agentFollowUp, setAgentFollowUp] = useState(() => draft?.brief.current?.agentFollowUp ?? '');
+  useLayoutEffect(() => {
+    if (draft) draft.brief.current = { heroUrl, agentFollowUp, verticalTrack, scene };
+  }, [draft, heroUrl, agentFollowUp, verticalTrack, scene]);
   const [agentVariantIdx, setAgentVariantIdx] = useState(0);
   const [kitsInView, setKitsInView] = useState(false);
   const [kitsHoveredId, setKitsHoveredId] = useState<ScenarioId | null>(null);
@@ -656,8 +673,8 @@ export function ScenarioHub({
   useEffect(() => {
     if (category === 'campaign') setScene('ecommerce');
     else if (category === 'role') setScene('social');
-    else if (category === null) setScene('all');
-  }, [category]);
+    else if (category === null && !draft) setScene('all');
+  }, [category, draft]);
 
   const effectiveKitScene: StudioSceneId = scene;
   const visibleKitScenes = studioScenes;
@@ -1351,6 +1368,7 @@ export function ScenarioHub({
             </div>
 
             <AdsTemplateCollection
+              templateDraft={draft?.template}
               root={hubScrollRef}
               active={active && !activeSkillId}
               activeSkillId={activeSkillId}
@@ -1418,6 +1436,7 @@ export function ScenarioHub({
 
       {heroRecreateTarget && (
         <AdsTemplateRecreateDialog
+          draft={draft?.template}
           template={heroRecreateTarget}
           onClose={() => setHeroRecreateTarget(null)}
           onCreateSingle={handleHeroCreateSingle}

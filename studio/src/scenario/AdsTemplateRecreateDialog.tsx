@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -33,12 +33,23 @@ export type RecreateSinglePayload = {
   uploadedReference?: { reference: AssetReference; name: string } | null;
 };
 
+export type AdsTemplateDraft = {
+  templateId: string;
+  brand: string;
+  sellingPoint: string;
+  priceTag: string;
+  selectedSpecId: string;
+  sizePack: 'single' | 'multi-channel';
+  uploadedReference: { reference: AssetReference; name: string } | null;
+};
+
 /**
  * Lightweight visual style reference preview modal.
  * Avoids duplicating the studio's product brief form — clicking the single CTA
  * carries only this visual style direction into Step 1 (放商品) without overwriting product fields.
  */
 export function AdsTemplateRecreateDialog({
+  draft,
   template,
   initialAspect,
   onClose,
@@ -46,6 +57,7 @@ export function AdsTemplateRecreateDialog({
 }: {
   template: CuratedAdTemplate;
   initialAspect?: string;
+  draft?: RefObject<AdsTemplateDraft | null>;
   onClose: () => void;
   onCreateSingle?: (payload: RecreateSinglePayload) => void;
   onUpgradeToKit: (scenarioId: ScenarioId, payload: RecreateSinglePayload) => void;
@@ -157,6 +169,7 @@ export function AdsTemplateRecreateDialog({
                     templateId: template.id,
                     sceneId: targetScenarioId,
                   });
+                  if (draft) draft.current = null;
                   onUpgradeToKit(targetScenarioId, styleOnlyPayload);
                 }}
               >

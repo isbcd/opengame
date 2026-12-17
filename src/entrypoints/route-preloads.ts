@@ -1,4 +1,6 @@
-export type RoutePreloadKey = 'explore' | 'design' | 'game';
+import { workspacePageName } from '../../shared/workspace-page-name.ts';
+
+export type RoutePreloadKey = 'agent' | 'explore' | 'design' | 'game';
 
 export type RoutePreloadEntry = {
   images?: string[];
@@ -15,9 +17,14 @@ const SAFE_PRELOAD_ASSET_PATH = /^\/editor-assets\/[A-Za-z0-9._-]+$/;
  * Covers both canonical routes (`/explore`, `/design`, `/design/<scene>`) and
  * `/studios/*` aliases while excluding `/design/projects/*` editor documents.
  */
-export function routePreloadKeyForPath(pathname: string): RoutePreloadKey | null {
+export function routePreloadKeyForPath(pathname: string, query?: URLSearchParams): RoutePreloadKey | null {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  if (normalized === '/' || normalized === '/explore') return 'explore';
+  if (normalized === '/') {
+    const page = workspacePageName(query ?? new URLSearchParams(), '');
+    return page === 'agent' || page === 'explore' ? page : null;
+  }
+  if (normalized === '/agent') return 'agent';
+  if (normalized === '/explore') return 'explore';
   if (
     normalized === '/design'
     || (normalized.startsWith('/design/') && normalized !== '/design/projects' && !normalized.startsWith('/design/projects/'))
@@ -53,7 +60,7 @@ export function renderRoutePreloadHints(
   }
   for (const href of entry.styles ?? []) {
     if (safeAssetPath(href) && !existingHtml.includes(`href="${href}"`)) {
-      tags.push(`<link rel="preload" as="style" href="${href}">`);
+      tags.push(`<link rel="preload" as="style" crossorigin href="${href}">`);
     }
   }
   return tags.join('');

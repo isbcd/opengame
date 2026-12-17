@@ -131,7 +131,7 @@ function sidebarButton(label: string) {
 
 it('opens Super Agent creation modes and launches game creation from the navigation spotlight', async () => {
   const props = await renderNav();
-  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="New task · Features"]')!;
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Create · Features"]')!;
   await act(async () => trigger.click());
   const menu = document.querySelector('.om-creative-menu-agent')!;
   const cards = [...menu.querySelectorAll<HTMLButtonElement>('.om-scene-tile')];
@@ -257,7 +257,7 @@ it('localizes the sidebar studios and never lists OpenAds or Design Studio acros
 
 it('announces controlled flyout panels and moves/restores keyboard focus on open and Escape', async () => {
   await renderNav();
-  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="New task · Features"]')!;
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Create · Features"]')!;
   expect(trigger.getAttribute('aria-controls')).toBeNull();
   trigger.focus();
 

@@ -109,6 +109,8 @@
 [data-motion-studio] .om-provider-avatar[data-mark="true"] { background: transparent; border-color: transparent; color: var(--motion-muted); font-size: var(--motion-text-xs); }
 [data-motion-studio] .om-provider-avatar[data-monochrome="true"] img { opacity: 0.8; }
 [data-motion-studio]:not([data-theme="paper"]) .om-provider-avatar[data-monochrome="true"] img { filter: invert(1); }
+/* Lighten Kimi's black letter on dark surfaces while keeping its dot blue. */
+[data-motion-studio]:not([data-theme="paper"]) .om-provider-avatar[data-mark="true"][data-provider="kimi"] img { filter: invert(1) hue-rotate(180deg); }
 [data-motion-studio] .om-badge { display: inline-flex; gap: var(--motion-space-4); align-items: center; padding: var(--motion-space-2) var(--motion-space-8); color: var(--motion-muted); background: var(--motion-panel); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-full); font-size: var(--motion-text-xs); white-space: nowrap; }
 [data-motion-studio] .om-picker-trigger > .om-badge {
   background: var(--motion-editor-menu-bg);
@@ -151,6 +153,26 @@
 }
 [data-motion-studio] .om-badge[data-nav-badge="Hot"] { color: var(--motion-warning); background: var(--motion-warning-soft); }
 [data-motion-studio] .om-badge[data-nav-badge="Coming soon"] { color: var(--motion-muted); background: var(--motion-panel); }
+:is(.om-home-topnav-link, .om-app-sidebar-item)[data-badge]::after {
+  content: attr(data-badge);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: var(--motion-space-16);
+  padding: 0 var(--motion-space-5);
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, color-mix(in srgb, var(--motion-game-hero-red) 64%, var(--motion-warning)) 20%, transparent);
+  color: color-mix(in srgb, var(--motion-game-hero-red) 64%, var(--motion-warning));
+  font-size: 9.5px;
+  font-weight: var(--motion-weight-bold);
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+[data-theme='paper'] :is(.om-home-topnav-link, .om-app-sidebar-item)[data-badge]::after {
+  background: color-mix(in srgb, color-mix(in srgb, var(--motion-danger) 62%, var(--motion-warning)) 14%, transparent);
+  color: color-mix(in srgb, var(--motion-danger) 68%, var(--motion-warning));
+}
 [data-motion-studio] [data-coming-soon] .om-studio-heading-icon { color: var(--motion-muted); }
 [data-motion-studio] .om-nav-more-studios .om-nav-item[aria-current="page"]:not(:hover) { color: var(--motion-strong); background: transparent; }
 [data-motion-studio] .om-studio-coming-soon { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 360px; overflow: hidden; clip-path: inset(0 round var(--motion-radius-lg)); margin-block: 0 var(--motion-space-24); border-radius: var(--motion-radius-lg); background: var(--motion-inset); text-align: start; }

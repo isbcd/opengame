@@ -38,6 +38,8 @@ import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
+  mediaNavDestination,
+  primaryStudioBadge,
   sceneDestination,
   scenesForStudio,
   studioIconTone,
@@ -61,6 +63,7 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './workspacePageRouting';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
+import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
@@ -472,7 +475,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
           </div>
         ) : !conversations.length && !externalTasks.length ? (
           <p className="om-sa-chat-empty">
-            {t('Start a new conversation to create sites, games, films, or media.')}
+            {t('Your creative tasks will appear here.')}
           </p>
         ) : (
           recentEntries.map(entry => (entry.kind === 'chat' ? renderTaskRow(entry.chat) : renderExternalRow(entry.task)))
@@ -498,7 +501,7 @@ export type AppNavigationProps = {
   onNewTask: () => void;
   onOpenAgentStart?: (mode: SuperAgentRouteMode | null) => void;
   onSelectChat: (chatId: string) => void;
-  onOpenPage: (page: 'explore' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
+  onOpenPage: (page: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
   onNavigate: (destination: StudioDestination | null) => void;
   onNavigateSound?: (destination: StudioDestination, soundTab?: SoundTabId | null) => void;
   onChooseStudio: (studio: CreativeStudio, kind?: Modality) => void;
@@ -584,7 +587,7 @@ function getRememberedStudioContext() {
 
 /**
  * Resolves which primary vertical studio owns the current view or active task,
- * so both the persistent top bar highlight and the left rail's "New task" action
+ * so both the persistent top bar highlight and the left rail's "Create" action
  * stay anchored to the user's current studio context.
  */
 export function resolveActiveStudioContext({
@@ -688,6 +691,7 @@ function SidebarHoverIcon({ name, filled = false }: { name: string; filled?: boo
 }
 
 export function AppSidebar({
+  searchNavigation,
   currentPage,
   activeChatId,
   activeGameId = null,
@@ -727,6 +731,7 @@ export function AppSidebar({
   workspaceOnly = false,
   visible = true,
 }: AppNavigationProps & {
+  searchNavigation?: Partial<WorkspaceSearchProps>;
   onCollapse: () => void;
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
@@ -989,6 +994,10 @@ export function AppSidebar({
         onChooseStudio(studio, kind);
         return;
       }
+      if (workspaceOnly) {
+        onNavigate({ ...mediaNavDestination(kind, destination), workspaceRail: true });
+        return;
+      }
       const scenes = scenesForStudio(studio);
       const sameModality = destination?.studio.id === studio.id && destination.scene.modality === kind;
       const scene = sameModality ? destination.scene : scenes.find(item => item.modality === kind) ?? scenes[0];
@@ -1014,15 +1023,23 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'ads', 'motion', 'design'] as const)
-    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
+  const workspacePrimaryStudios = (['game', 'motion', 'design'] as const)
+    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
   const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive && !motionActive && specialty?.id !== 'game' && specialty?.id !== 'ads' && !scenarioActive;
-  const workspaceTitle = 'Super Agent';
+  const isExploreActive = currentPage === 'explore' && !settings && !assetsOpen;
+  const createLabel = t('Create', undefined, 'sidebar');
+  const createMenuLabel = `${createLabel} · ${t('Features')}`;
+  const createButtonContent = (
+    <>
+      <SidebarHoverIcon name="sparkling-square-line" />
+      <span className="om-app-sidebar-item-label">{createLabel}</span>
+    </>
+  );
   const openContextNewTask = () => {
-    // Left-rail "New task" always opens neutral general Super Agent so users are never trapped
+    // Left-rail "Create" always opens neutral general Super Agent so users are never trapped
     // inside a vertical studio (e.g. Game Studio) after opening a studio-intent conversation.
     onNewTask();
   };
@@ -1031,7 +1048,6 @@ export function AppSidebar({
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
-    if (studio.id === 'ads') return activeStudioContext === 'ads' || Boolean(scenarioActive);
     return isStudioActive(studio);
   };
 
@@ -1070,7 +1086,7 @@ export function AppSidebar({
     if (id === 'agent') {
       return (
         <SuperAgentNavMenu
-          title={t('New task')}
+          title={createLabel}
           onSelect={mode => {
             trackV2ElementClicked(
               {
@@ -1193,7 +1209,7 @@ export function AppSidebar({
   };
 
   const flyoutMeta: Record<SidebarFlyoutId, { label: string; className: string }> = {
-    agent: { label: `${t('New task')} · ${t('Features')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-agent' },
+    agent: { label: createMenuLabel, className: 'om-creative-menu om-creative-mega om-creative-menu-agent' },
     image: { label: `${t(mediaLabels.image)} · ${t('Scenes')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-image' },
     video: { label: `${t(mediaLabels.video)} · ${t('Scenes')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-video' },
     audio: { label: `${t(mediaLabels.audio)} · ${t('Scenes')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-audio' },
@@ -1265,6 +1281,7 @@ export function AppSidebar({
           </Tooltip>
           <div className="om-app-sidebar-head-actions">
             <WorkspaceSearchTrigger
+              sidebar={{ visible, onOpen: closeFlyoutNow, onAfterNavigate }}
               onSkill={onSkill}
               destination={destination}
               onLibrary={openAssets}
@@ -1285,6 +1302,7 @@ export function AppSidebar({
               onOpenScenario={id => onOpenScenario?.(id)}
               onOpenScenarioHub={onOpenScenarioHub}
               onNotify={onNotify}
+              {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
               <IconButton
@@ -1313,24 +1331,23 @@ export function AppSidebar({
         </div>
       ) : (
         <div className="om-app-sidebar-head om-app-sidebar-head-workspace" onPointerEnter={() => scheduleCloseFlyout(70)}>
-          <div className="om-app-sidebar-workspace-brand">
-            <Tooltip label={t('Explore')} side="bottom">
-              <IconButton
-                variant="plain"
-                type="button"
-                className="motion-icon-button om-app-sidebar-back-explore"
-                aria-label={t('Explore')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('explore'));
-                }}
-                icon={<RemixIcon name="arrow-left-s-line" size={18} />}
-              />
-            </Tooltip>
-            <span className="om-app-sidebar-drawer-title" lang="en">{workspaceTitle}</span>
-          </div>
+          <Tooltip label={t('Explore')} side="bottom">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-nav-item om-app-brand om-app-sidebar-back-explore"
+              aria-label={t('Explore')}
+              onClick={() => {
+                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                navigateAndClose(() => onOpenPage('explore'));
+              }}
+            >
+              <BrandLogo variant="editor" />
+            </Button>
+          </Tooltip>
           <div className="om-app-sidebar-head-actions">
             <WorkspaceSearchTrigger
+              sidebar={{ visible, onOpen: closeFlyoutNow, onAfterNavigate }}
               onSkill={onSkill}
               destination={destination}
               onLibrary={openAssets}
@@ -1351,6 +1368,7 @@ export function AppSidebar({
               onOpenScenario={id => onOpenScenario?.(id)}
               onOpenScenarioHub={onOpenScenarioHub}
               onNotify={onNotify}
+              {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
               <IconButton
@@ -1402,8 +1420,7 @@ export function AppSidebar({
               navigateAndClose(openContextNewTask);
             }}
           >
-            <SidebarHoverIcon name="add-circle-line" />
-            <span className="om-app-sidebar-item-label">{t('New task')}</span>
+            {createButtonContent}
           </Button>
         ) : (
           <div
@@ -1433,15 +1450,14 @@ export function AppSidebar({
                 navigateAndClose(onNewTask);
               }}
             >
-              <SidebarHoverIcon name="add-circle-line" />
-              <span className="om-app-sidebar-item-label">{t('New task')}</span>
+              {createButtonContent}
             </Button>
             {!inDrawer && (
               <Button
                 variant="plain"
                 type="button"
                 className="om-app-sidebar-split-trigger"
-                aria-label={`${t('New task')} · ${t('Features')}`}
+                aria-label={createMenuLabel}
                 aria-expanded={openFlyout === 'agent'}
                 aria-controls={openFlyout === 'agent' ? 'om-sidebar-flyout-agent' : undefined}
                 onClick={event => toggleFlyoutClick('agent', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
@@ -1462,32 +1478,28 @@ export function AppSidebar({
       >
         <nav className="om-app-sidebar-nav" aria-label={t('Creative studio')}>
           <div className="om-app-sidebar-section" onPointerEnter={() => scheduleCloseFlyout(70)}>
-            {!workspaceOnly && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-app-sidebar-item"
-                data-active={currentPage === 'explore' || undefined}
-                aria-current={currentPage === 'explore' ? 'page' : undefined}
-                onPointerEnter={() => {
-                  preloadWorkspacePage('explore');
-                  prefetchStudioTarget('explore');
-                }}
-                onFocus={() => {
-                  preloadWorkspacePage('explore');
-                  prefetchStudioTarget('explore');
-                }}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('explore'));
-                }}
-              >
-                <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="global-line" size={16} />
-                </span>
-                <span className="om-app-sidebar-item-label">{t('Explore')}</span>
-              </Button>
-            )}
+            <Button
+              variant="plain"
+              type="button"
+              className="om-app-sidebar-item"
+              data-active={isExploreActive || undefined}
+              aria-current={isExploreActive ? 'page' : undefined}
+              onPointerEnter={() => {
+                preloadWorkspacePage('explore');
+                prefetchStudioTarget('explore');
+              }}
+              onFocus={() => {
+                preloadWorkspacePage('explore');
+                prefetchStudioTarget('explore');
+              }}
+              onClick={() => {
+                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                navigateAndClose(() => onOpenPage(workspaceOnly ? 'inspiration' : 'explore'));
+              }}
+            >
+              <SidebarHoverIcon name="global-line" filled={isExploreActive} />
+              <span className="om-app-sidebar-item-label">{workspaceOnly ? t('Explore inspiration') : t('Explore')}</span>
+            </Button>
 
             <Button
               variant="plain"
@@ -1525,13 +1537,7 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Studios')}</h2>
               {workspacePrimaryStudios.map(studio => {
                 const active = isWorkspaceStudioActive(studio);
-                const preloadTarget = studio.id === 'ads'
-                  ? 'workflows'
-                  : studio.id === 'game'
-                    ? 'game'
-                    : studio.surface === 'techniques'
-                      ? 'skills'
-                      : studio.id;
+                const preloadTarget = studio.id === 'game' ? 'game' : studio.surface === 'techniques' ? 'skills' : studio.id;
                 return (
                   <Button
                     key={studio.id}
@@ -1539,6 +1545,7 @@ export function AppSidebar({
                     type="button"
                     className="om-app-sidebar-item"
                     data-studio={studio.id}
+                    data-badge={primaryStudioBadge(studio)}
                     data-active={active || undefined}
                     aria-current={active ? 'page' : undefined}
                     onPointerEnter={() => {
@@ -1553,6 +1560,44 @@ export function AppSidebar({
                   >
                     <SidebarHoverIcon name={WORKSPACE_STUDIO_ICONS[studio.id] ?? studio.icon} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(studio.title)}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+
+          {workspaceOnly && (
+            <div className="om-app-sidebar-section" role="group" aria-label={t('Asset generation')}>
+              <h2 className="om-app-sidebar-section-title">{t('Asset generation')}</h2>
+              {(['image', 'video'] as const).map(kind => {
+                const active = isModalityActive(kind);
+                const product = EXTERNAL_PRODUCT_LINKS.find(link => link.id === (kind === 'image' ? 'nano3' : 'happywan'));
+                return (
+                  <Button
+                    key={kind}
+                    variant="plain"
+                    type="button"
+                    className="om-app-sidebar-item"
+                    data-modality={kind}
+                    data-active={active || undefined}
+                    aria-current={active ? 'page' : undefined}
+                    onPointerEnter={() => {
+                      scheduleCloseFlyout(70);
+                      prefetchStudioTarget(kind);
+                    }}
+                    onFocus={() => prefetchStudioTarget(kind)}
+                    onClick={() => activateModality(kind)}
+                  >
+                    <SidebarHoverIcon name={modalityIcons[kind]} filled={active} />
+                    <span className="om-app-sidebar-item-label">{t(mediaLabels[kind])}</span>
+                    {product && (
+                      <span className="om-app-sidebar-model-slot" aria-hidden="true">
+                        <span className="om-badge om-app-sidebar-model">
+                          {product.id === 'nano3' ? <NanoBananaMark monochrome /> : <HappyWanMark monochrome />}
+                          {product.label}
+                        </span>
+                      </span>
+                    )}
                   </Button>
                 );
               })}
@@ -1867,7 +1912,12 @@ export function AppSidebar({
         data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
-        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} />
+        <SidebarUpgradeCard
+          trackingPage={trackingPage}
+          onCheckout={onPricingCheckout}
+          visible={visible}
+          isCreatePage={isNewTaskActive}
+        />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <div className="om-app-sidebar-foot-account">
@@ -1948,12 +1998,14 @@ export function AppCollapsedTopBar({
   variant?: 'bar' | 'overlay';
   overDarkHero?: boolean;
   onExpand: () => void;
-  pageTitle?: string;
+  /** Pass null to omit both the title and the fallback brand next to the toggle. */
+  pageTitle?: string | null;
 }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const agentTasks = useOptionalAgentTasks();
   const isOverlay = variant === 'overlay';
+  const showPageIdentity = !isOverlay && pageTitle !== null;
   const activeChatIntent = currentPage === 'agent' && activeChatId
     ? agentTasks?.conversations.find(item => item.id === activeChatId)?.intent ?? null
     : null;
@@ -2021,8 +2073,8 @@ export function AppCollapsedTopBar({
             {expandButton}
           </div>
         )}
-        {!isOverlay && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}
-        {!isOverlay && (effectiveTitle ? (
+        {showPageIdentity && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}
+        {showPageIdentity && (effectiveTitle ? (
           <span className="om-app-collapsed-title">{effectiveTitle}</span>
         ) : sidebarCollapsed ? (
           <Button

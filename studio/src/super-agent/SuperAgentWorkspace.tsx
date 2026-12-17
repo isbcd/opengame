@@ -1,9 +1,9 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
 import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
@@ -93,7 +93,7 @@ import {
 import { useReadTaskResults } from './useReadTaskResults';
 import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
-import { ConversationStream, type AgentSelection } from './ConversationStream';
+import { ConversationStream, type AgentSelection, type DraftStudio } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { resourceKey } from './ResourcePickerDialog';
 
@@ -630,6 +630,8 @@ export function SuperAgentWorkspace({
   motionEditorDisabled = false,
   onOpenGameStudio,
   onOpenScenario,
+  onOpenModelHub,
+  homeTemplates,
   onOpenAsset,
   onOpenBrandKit,
   onOpenAgentSettings,
@@ -660,6 +662,8 @@ export function SuperAgentWorkspace({
   motionEditorDisabled?: boolean;
   onOpenGameStudio?: (gameId?: string) => void;
   onOpenScenario?: (scenarioId: import('../../../shared/scenarios').ScenarioId, runId?: string) => void;
+  onOpenModelHub?: (id: string) => void;
+  homeTemplates?: ReactNode;
   /** Opens a community game on the game templates page (used by "play while you wait"). */
   onOpenAsset: (assetId: string, versionId?: string) => void;
   onOpenBrandKit: (kitId?: string) => void;
@@ -773,34 +777,31 @@ export function SuperAgentWorkspace({
       pendingMaterializedRef.current = { chatId: nextChatId, fromScopeKey: composerScopeRef.current.key };
     }
   };
-  const composerScopeRef = useRef<{ chatId: string | null; homeVisit: number | undefined; blankResetSeq: number; key: number }>({
-    chatId,
-    homeVisit,
-    blankResetSeq,
-    key: 0,
-  });
-  if (
-    composerScopeRef.current.chatId !== chatId
-    || composerScopeRef.current.homeVisit !== homeVisit
-    || composerScopeRef.current.blankResetSeq !== blankResetSeq
-  ) {
-    const prev = composerScopeRef.current;
-    const pending = pendingMaterializedRef.current;
-    const materializedInPlace = prev.chatId === null
-      && chatId !== null
-      && prev.homeVisit === homeVisit
-      && prev.blankResetSeq === blankResetSeq
-      && pending?.chatId === chatId
-      && pending.fromScopeKey === prev.key;
-    pendingMaterializedRef.current = null;
-    composerScopeRef.current = {
-      chatId,
-      homeVisit,
-      blankResetSeq,
-      key: materializedInPlace ? prev.key : prev.key + 1,
-    };
-  }
-  const composerScopeKey = composerScopeRef.current.key;
+  // Only landing pages own studio drafts. A conversation, even one with no messages yet,
+  // must never be filed under the studio that happened to open it.
+  const studio: DraftStudio | null = !active || chatId ? null
+    : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
+    : requestedMode ? null : 'create';
+  // Account refreshes and guest-to-signed-in hydration keep live and parked studio drafts.
+  // Retire drafts only when leaving a verified account/workspace (sign-out or workspace switch).
+  const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${getPrivateAccountLeaveEpoch()}`;
+  const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
+  const prev = composerScopeRef.current;
+  // A mode-picker switch or Clear mode within feature modes keeps the current editor.
+  // Leaving Create or a vertical studio parks its draft and invalidates uploads.
+  const modeSwitch = active && prev.active && prev.studio === null && (studio === null || studio === 'create');
+  const reset = prev.homeVisit !== homeVisit || prev.blankResetSeq !== blankResetSeq || prev.draftOwner !== draftOwner;
+  const scopeChanged = reset || prev.chatId !== chatId || (!modeSwitch && prev.studio !== studio);
+  const pending = pendingMaterializedRef.current;
+  const materializedInPlace = !reset && prev.chatId === null && chatId !== null
+    && pending?.chatId === chatId && pending.fromScopeKey === prev.key;
+  const composerScopeKey = scopeChanged && !materializedInPlace ? prev.key + 1 : prev.key;
+  // A lazy route can suspend and be abandoned. Publish the scope only after commit,
+  // or a retry of the still-visible route would clear its draft before we can save it.
+  useLayoutEffect(() => {
+    if (scopeChanged) pendingMaterializedRef.current = null;
+    composerScopeRef.current = { chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: composerScopeKey };
+  }, [chatId, homeVisit, blankResetSeq, studio, active, draftOwner, composerScopeKey, scopeChanged]);
   const [loadingChat, setLoadingChat] = useState(() => Boolean(active && chatId && !initialCachedChat));
   const [loadFailed, setLoadFailed] = useState(false);
   const [chatRetry, setChatRetry] = useState(0);
@@ -1281,13 +1282,16 @@ export function SuperAgentWorkspace({
     if (lastCloudModelRequestedRef.current) return;
     lastCloudModelRequestedRef.current = true;
     let active = true;
+    let settled = false;
     // A pick made while this loads wins over the stored value; an empty draft picks up a late value.
     void loadLastCloudModel().then(value => {
+      settled = true;
       if (!active) return;
       setLastCloudModel(current => (current === undefined || current === null ? value : current));
     });
     return () => {
       active = false;
+      if (!settled) lastCloudModelRequestedRef.current = false;
     };
   }, [pilotOnline, cloudGuest, cloudAccountEpoch]);
 
@@ -1305,7 +1309,7 @@ export function SuperAgentWorkspace({
     );
 
     const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !activeChat?.threadId && !userPickedEngineRef.current) {
+    if (current?.id === PILOT_RUNTIME_ID && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
       // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
       const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
       if (draftModel && selection.model !== draftModel) {
@@ -1332,7 +1336,6 @@ export function SuperAgentWorkspace({
     // Wait for the user's last pick so the picker does not show Pilot's default first (OPEND-6233).
     if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return;
     const firstEngine = engineFor(preferred) ?? selection.engine;
-    // The cloud preselects a concrete model: the user's last pick, else the one Pilot marks as default (OPEND-5964).
     const cloudDefault = preferred.id === PILOT_RUNTIME_ID
       ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
       : undefined;
@@ -4208,6 +4211,8 @@ export function SuperAgentWorkspace({
             chat={presentedChat}
             routedChatId={chatId}
             composerScopeKey={composerScopeKey}
+            draftStudio={studio}
+            draftOwner={draftOwner}
             homeVisit={homeVisit}
             conversations={conversations}
             activeArtifacts={viewerArtifacts}
@@ -4252,11 +4257,11 @@ export function SuperAgentWorkspace({
             permissionMode={permissionMode}
             followUpBehavior={followUpBehavior}
             onBack={onBack}
-            onChangeRequestedMode={(mode, designModule) => {
+            onChangeRequestedMode={onChangeRequestedMode && ((mode, designModule) => {
               setDraftSeed(null);
-              if (designModule !== undefined) onChangeRequestedMode?.(mode, designModule);
-              else onChangeRequestedMode?.(mode);
-            }}
+              if (designModule !== undefined) onChangeRequestedMode(mode, designModule);
+              else onChangeRequestedMode(mode);
+            })}
             onPlayGame={(game, leaderboardOrigin) => void handlePlayGame(game, leaderboardOrigin ? { leaderboardOrigin } : undefined)}
             onDeployGame={cloud ? undefined : game => void handleDeployGame(game)}
             onRemixGame={handleRemixGame}
@@ -4310,6 +4315,8 @@ export function SuperAgentWorkspace({
             onOpenRuntimeSettings={openRuntimes}
             onOpenModelSettings={onOpenModelSettings}
             onOpenGameStudio={onOpenGameStudio ? () => onOpenGameStudio() : undefined}
+            onOpenModelHub={onOpenModelHub}
+            homeTemplates={homeTemplates}
             onOpenMcp={onOpenMcp}
             onError={message => showToast(message)}
           />

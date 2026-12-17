@@ -66,8 +66,8 @@ ancestor or bind after insertion. An initialization-time lookup cannot bind a
 detail or cart action that does not exist yet. Reopening a view must retain a
 working handler without accumulating duplicate actions.
 
-Meet the quality floor below while authoring the source, then serve the mounted
-project over local HTTP and verify it in headless Chromium across target
+Meet the quality floor below while authoring the source, then use the Skill's
+browser review to verify it in headless Chromium across target
 viewports before delivery (checking layout/overflow, real interactive flows,
 console/page errors, broken images, and visual screenshots). Present the
 verified artifact to the user, and disclose any unrun checks or residual risks
@@ -410,4 +410,4 @@ For handheld prototypes, author self-contained mobile-first markup sized for `39
 2. Create a new design project (`scenario="prototype"`) only when starting fresh; pass attached template or design system IDs so the server writes starter files (`DESIGN.md` + `tokens.css`) directly into the mounted project. When applying or switching a catalog design system on an existing project, install `design-system:<id>` server-side directly onto that project (writing `DESIGN.md`, `tokens.css`, and linking `./tokens.css` without clobbering existing HTML) instead of copy-pasting raw CSS. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
 3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
 4. When revising from turn-attached preview annotations, apply scoped edits to the targeted elements or flows while preserving unrelated sections, design tokens, and state logic.
-5. Serve the mounted prototype over local HTTP and verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.
+5. During the Skill's browser review, verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.

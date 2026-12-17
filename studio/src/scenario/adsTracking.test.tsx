@@ -6,7 +6,7 @@ import { validProperties } from '../../../tracking/core.ts';
 import { studioEvents } from '../../../tracking/events.ts';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
-import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
+import { AdsTemplateRecreateDialog, type AdsTemplateDraft } from './AdsTemplateRecreateDialog';
 import {
   reportAdsClick,
   reportAdsHubPageView,
@@ -164,6 +164,27 @@ it('reports Ads Studio hub/workbench page views, clicks and upload outcomes with
     'studio_asset_import_result',
     expect.objectContaining({ entry_point: 'template_reference', outcome: 'failure', requested_count: 1, added_count: 0, failed_count: 1 }),
   );
+});
+
+it('clears any stale template draft when launching the studio with a visual style reference', async () => {
+  vi.spyOn(tracking, 'trackMotion').mockResolvedValue('queued');
+  const uploadedReference = { reference: { assetId: 'product', versionId: 'v1' }, name: 'Bottle' };
+  const draft: { current: AdsTemplateDraft | null } = { current: {
+    templateId: SAMPLE_TEMPLATE.id, brand: 'Amber', priceTag: '10', sellingPoint: 'Fresh',
+    sizePack: 'single', selectedSpecId: 'product-square', uploadedReference,
+  } };
+  const upgrade = vi.fn();
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <AdsTemplateRecreateDialog draft={draft} template={SAMPLE_TEMPLATE} onClose={vi.fn()} onUpgradeToKit={upgrade} />
+    </I18nProvider>,
+  ));
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!.click());
+  expect(upgrade).toHaveBeenCalledWith(
+    SAMPLE_TEMPLATE.scenarioId ?? 'black-friday',
+    expect.objectContaining({ template: SAMPLE_TEMPLATE, brand: '', sellingPoint: '' }),
+  );
+  expect(draft.current).toBeNull();
 });
 
 it('deduplicates recreate modal surface_view across rerenders and tracks CTA clicks without leaking input values', async () => {
