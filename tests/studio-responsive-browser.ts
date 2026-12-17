@@ -113,6 +113,33 @@ test('Explore is home and project navigation stays in the workspace', { timeout:
   });
 });
 
+test('Game trials keep the Templates tab visible beside the random game action', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1280, height: 800 });
+      await page.evaluateOnNewDocument(() => localStorage.setItem('motion.studio.locale', 'en'));
+      await page.goto(new URL('/studios/game?game=ball-match', (await running.info()).previewUrl).href);
+      await page.waitForSelector('.om-gf-rail', { visible: true });
+      await page.waitForSelector('.om-sa-game-bar-surprise', { visible: true });
+      const bounds = await page.$eval('.om-sa-game-showcase-nav', async nav => {
+        await document.fonts.ready;
+        const tabs = nav.querySelector('[role="tablist"]')!;
+        const templates = Array.from(tabs.querySelectorAll('[role="tab"]')).find(tab => tab.textContent === 'Templates')!;
+        const label = templates.getBoundingClientRect();
+        const list = tabs.getBoundingClientRect();
+        return { left: label.left, right: label.right, start: list.left, end: list.right };
+      });
+      assert.ok(bounds.left >= bounds.start && bounds.right <= bounds.end, JSON.stringify(bounds));
+    } finally {
+      await browser.close();
+      await running.close();
+    }
+  });
+});
+
 test('Narrow workflows keep rounded card corners and scroll the full form', { timeout: 60_000 }, async () => {
   await fixture(async store => {
     const running = await startServer(store, 0, { editor: true });

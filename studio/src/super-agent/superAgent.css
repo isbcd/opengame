@@ -7039,6 +7039,7 @@
 
 .om-sa-game-showcase-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-16);
 }
