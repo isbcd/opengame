@@ -2804,6 +2804,7 @@ export function SuperAgentWorkspace({
     && playingGameId === requestedGameId && localPreviewArtifactIds.has(activeTabId)
     ? playedGamesRef.current.get(playingGameId) : undefined;
 
+  const [gameLibraryCount, setGameLibraryCount] = useState<number>();
   const gameFeed = useGameFeedController({
     enabled: active && viewerStudioMode === 'game',
     currentGameId: playingGameId,
@@ -4261,6 +4262,7 @@ export function SuperAgentWorkspace({
             onSendGamePrompt={handleSendGamePrompt}
             latestRemixedGame={latestRemixedGame}
             onSurpriseMe={handleSurpriseMe}
+            onGameLibraryCount={setGameLibraryCount}
             onPreloadGameFeed={() => { ArtifactBrowserPane.preload?.(); void gameFeed.preparePool(); }}
             onRetryLoad={() => setChatRetry(value => value + 1)}
             onOpenSidebar={() => setSidebarOpen(true)}
@@ -4452,6 +4454,7 @@ export function SuperAgentWorkspace({
                 nextGames: gameFeed.nextGames,
                 previousGame: gameFeed.previousGame,
                 canGoPrevious: gameFeed.canGoPrevious,
+                libraryCount: gameLibraryCount,
                 totalPoolCount: gameFeed.totalPoolCount,
                 transitionDirection: gameFeed.transitionDirection,
                 cycledNotice: gameFeed.cycledNotice,

@@ -1268,6 +1268,7 @@ export function ModeResourceShowcase({
   onDeployGame,
   latestRemixedGame = null,
   onSurpriseMe,
+  onGameLibraryCount,
   onPreloadGameFeed,
   composer,
   designInspiration,
@@ -1296,6 +1297,7 @@ export function ModeResourceShowcase({
   /** Most recently remixed game created outside or inside the showcase so "My games" stays fresh. */
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void | Promise<void>;
+  onGameLibraryCount?: (count: number | undefined) => void;
   onPreloadGameFeed?: () => void;
   composer: ReactNode;
   designInspiration?: ReactNode;
@@ -1424,6 +1426,11 @@ export function ModeResourceShowcase({
     () => gameCatalog.filter(isMarketGame),
     [gameCatalog],
   );
+  // Random trials include external games that aren't in the template library.
+  const libraryCount = pagedGames ? galleryCounts.all : publishedGameTemplates.length;
+  useEffect(() => {
+    if (active && mode.id === 'game') onGameLibraryCount?.(libraryCount);
+  }, [active, mode.id, onGameLibraryCount, libraryCount]);
   const gameTheme: GameHeroTheme = modeOptions?.gamePlayableAd === false ? 'epic' : 'money';
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1562,7 +1569,7 @@ export function ModeResourceShowcase({
         const topEarningCount = pagedGames ? galleryCounts['top-earning'] : publishedGameTemplates.filter(isTopEarningGame).length;
         const portraitCount = pagedGames ? galleryCounts.portrait : publishedGameTemplates.filter(g => g.orientation === 'portrait').length;
         return [
-          { id: 'all', label: 'All games', count: pagedGames ? galleryCounts.all : publishedGameTemplates.length },
+          { id: 'all', label: 'All games', count: libraryCount },
           ...(!gameDiscoveryAvailable ? [{ id: 'community', label: 'Community' }] : []),
           ...(topEarningCount > 0 ? [{ id: 'top-earning', label: 'Top earning', count: topEarningCount }] : []),
           ...((pagedGames ? galleryCounts.mine : myGames.length) > 0 ? [{ id: 'mine', label: 'My games', count: pagedGames ? galleryCounts.mine : myGames.length }] : []),
@@ -1601,7 +1608,7 @@ export function ModeResourceShowcase({
         ];
       }
     }
-  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
+  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
   const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
   const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
