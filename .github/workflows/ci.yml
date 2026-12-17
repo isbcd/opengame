@@ -364,11 +364,11 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
-      - name: Install locked dependencies
+      # These local workspace suites need no cloud SDKs, so install like a public source checkout
+      # (the private registry rejects GitHub runners; npm skips the optional SDKs).
+      - name: Install locked dependencies without private SDKs
         shell: bash
-        env:
-          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
-        run: sh scripts/cloud-npm-ci.sh
+        run: npm ci --no-audit --no-fund
       - name: Check ownership recovery, read verification and immutable snapshots
         run: node --experimental-strip-types --test tests/process-lock.test.ts tests/version-reads.test.ts tests/capture-retry.test.ts tests/hyperframes-startup.test.ts tests/command-lifecycle.test.ts tests/windows-install-recovery.test.ts
 
