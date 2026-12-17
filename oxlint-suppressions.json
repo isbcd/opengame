@@ -39,6 +39,15 @@
       "count": 3
     }
   },
+  ".github/scripts/check-internal-sdk.mjs": {
+    "od/no-process-env": {
+      "count": 3,
+      "_comment": "A1 only (#1167, following #1122). Game maintainers must remove the imported count exceptions and workflow block during A2 convergence into main and recompute the shared baseline."
+    },
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   ".github/scripts/ci-scope.mjs": {
     "od/no-process-env": {
       "count": 6
@@ -1496,6 +1505,9 @@
   },
   "gateway/triggers.ts": {
     "od/no-product-token": {
+      "count": 2
+    },
+    "od/no-swallowed-catch": {
       "count": 1
     }
   },
@@ -3065,12 +3077,15 @@
       "count": 11
     },
     "od/no-product-token": {
-      "count": 10
+      "count": 8
     },
     "od/no-swallowed-catch": {
       "count": 29
     },
     "unicorn/no-useless-fallback-in-spread": {
+      "count": 1
+    },
+    "unicorn/prefer-string-starts-ends-with": {
       "count": 1
     }
   },
@@ -4793,6 +4808,11 @@
       "count": 1
     }
   },
+  "src/services/scenario-stores.ts": {
+    "od/no-swallowed-catch": {
+      "count": 2
+    }
+  },
   "src/services/shelf-asset-store.ts": {
     "od/no-product-token": {
       "count": 1
@@ -4812,6 +4832,11 @@
   "src/services/tracking-dimensions.ts": {
     "od/no-process-env": {
       "count": 1
+    }
+  },
+  "src/services/trailer-dispatch.ts": {
+    "od/no-swallowed-catch": {
+      "count": 2
     }
   },
   "src/services/turn-cold-archive.ts": {
@@ -5108,6 +5133,11 @@
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
+    }
+  },
+  "src/workers/scoped-trailer.ts": {
+    "od/no-swallowed-catch": {
+      "count": 2
     }
   },
   "src/workers/worker.ts": {
@@ -5940,7 +5970,7 @@
   },
   "studio/src/components/ui/VideoFrameThumbnail.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 40
+      "count": 44
     },
     "od/no-window-bus": {
       "count": 1
@@ -6755,7 +6785,7 @@
   },
   "studio/src/motion/AgentAutomationCard.tsx": {
     "od/no-product-token": {
-      "count": 3
+      "count": 7
     },
     "od/no-raw-fetch": {
       "count": 7
@@ -7081,6 +7111,9 @@
     }
   },
   "studio/src/motion/CommunityLink.tsx": {
+    "od/no-cjk-literal": {
+      "count": 1
+    },
     "od/no-product-token": {
       "count": 1
     }
@@ -7118,6 +7151,11 @@
     },
     "od/no-raw-fetch": {
       "count": 1
+    }
+  },
+  "studio/src/motion/EmbeddedAuthForm.tsx": {
+    "od/no-locale-branch": {
+      "count": 10
     }
   },
   "studio/src/motion/EmbeddedLoginModal.test.tsx": {
@@ -7447,7 +7485,7 @@
       "count": 8
     },
     "od/no-locale-branch": {
-      "count": 18
+      "count": 19
     },
     "od/no-raw-fetch": {
       "count": 1
@@ -7668,6 +7706,9 @@
     "od/no-api-path-literal": {
       "count": 2
     },
+    "od/no-locale-branch": {
+      "count": 1
+    },
     "od/no-product-literal": {
       "count": 1
     },
@@ -7865,6 +7906,14 @@
       "count": 2
     }
   },
+  "studio/src/motion/SignInShowcase.tsx": {
+    "od/no-locale-branch": {
+      "count": 1
+    },
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   "studio/src/motion/SkillMedia.tsx": {
     "od/no-swallowed-catch": {
       "count": 1
@@ -7889,7 +7938,7 @@
       "count": 2
     },
     "react-hooks/exhaustive-deps": {
-      "count": 5
+      "count": 6
     }
   },
   "studio/src/motion/SoundComposer.tsx": {
@@ -9327,6 +9376,11 @@
   "studio/src/motion/settingsMeta.ts": {
     "od/no-product-token": {
       "count": 1
+    }
+  },
+  "studio/src/motion/signInShowcaseImages.ts": {
+    "od/no-product-token": {
+      "count": 2
     }
   },
   "studio/src/motion/skillCatalog.ts": {
@@ -12760,7 +12814,7 @@
   },
   "tests/agent-runtimes.test.ts": {
     "od/no-raw-fetch": {
-      "count": 29
+      "count": 32
     }
   },
   "tests/amr-media-contract.cases.ts": {
@@ -12984,6 +13038,9 @@
   },
   "tests/cloud-game-trailer.test.ts": {
     "od/no-api-path-literal": {
+      "count": 5
+    },
+    "od/no-process-env": {
       "count": 4
     },
     "unicorn/no-useless-spread": {
@@ -13258,7 +13315,7 @@
   },
   "tests/cloud/game-trailer-store.test.ts": {
     "od/no-process-env": {
-      "count": 4
+      "count": 8
     },
     "od/no-swallowed-catch": {
       "count": 1
@@ -13377,6 +13434,20 @@
       "count": 1
     }
   },
+  "tests/cloud/scenario-workflows.test.ts": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
+    "od/no-process-env": {
+      "count": 2
+    },
+    "od/no-swallowed-catch": {
+      "count": 3
+    },
+    "unicorn/no-useless-spread": {
+      "count": 1
+    }
+  },
   "tests/cloud/shelf-asset-store.test.ts": {
     "od/no-error-message-match": {
       "count": 1
@@ -13453,6 +13524,9 @@
       "count": 6
     },
     "od/no-error-message-match": {
+      "count": 1
+    },
+    "od/no-process-env": {
       "count": 1
     },
     "unicorn/no-thenable": {
@@ -14033,6 +14107,11 @@
     },
     "od/no-swallowed-catch": {
       "count": 1
+    }
+  },
+  "tests/internal-sdk-policy.test.mjs": {
+    "od/no-process-env": {
+      "count": 3
     }
   },
   "tests/kernel-v2-game-parity.test.ts": {
@@ -14868,7 +14947,7 @@
       "count": 3
     },
     "od/no-product-token": {
-      "count": 1
+      "count": 2
     },
     "od/no-raw-storage": {
       "count": 1
@@ -15125,7 +15204,7 @@
   },
   "tests/triggers.test.ts": {
     "od/no-raw-fetch": {
-      "count": 7
+      "count": 9
     }
   },
   "tests/turn-metrics.ts": {
