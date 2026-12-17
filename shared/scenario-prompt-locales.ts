@@ -9,13 +9,15 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Create a fluid motion sequence.",
       "page-images": "Create a hero image for a product page.",
       "promo-video": "Create a promotional video for a product launch.",
-      "product-images": "Create a commercial product photo with bold promotional campaign lighting.",
-      "sales-film": "Create a 30-second promotional sales video.",
+      "product-images": "Create a product photo using supplied facts and selected visual direction.",
+      "sales-film": "Create a product video clip using the supplied facts and selected style.",
       "persona": "Create a consistent portrait of the creator in natural studio lighting.",
       "voice": "Record a voiceover for the episode.",
       "talking-video": "Create a talking-head video with natural gestures and framing."
     },
-    "terms": {}
+    "terms": {
+      "Core idea": "Core idea"
+    }
   },
   "zh-CN": {
     "actions": {
@@ -26,8 +28,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "制作一段流畅的动态影片。",
       "page-images": "为产品页面制作一张主视觉图。",
       "promo-video": "为产品上线制作一段宣传视频。",
-      "product-images": "拍摄一张商业产品图，采用醒目的大促活动灯光。",
-      "sales-film": "制作一段 30 秒的大促带货视频。",
+      "product-images": "使用已提供的商品事实和所选视觉方向制作商品图。",
+      "sales-film": "使用已提供的商品事实和所选风格制作视频片段。",
       "persona": "在自然棚拍光线下生成形象一致的创作者肖像。",
       "voice": "为本期内容录制旁白。",
       "talking-video": "制作一段人物口播视频，使用自然的手势和取景。"
@@ -65,7 +67,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 秒",
       "16:9 Landscape": "16:9 横屏",
       "9:16 Vertical": "9:16 竖屏",
-      "1:1 Square": "1:1 方形"
+      "1:1 Square": "1:1 方形",
+      "Core idea": "核心创意"
     }
   },
   "ja": {
@@ -77,8 +80,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "滑らかに動く映像シーケンスを作成してください。",
       "page-images": "商品ページのメイン画像を作成してください。",
       "promo-video": "新商品の発売に向けたプロモーション動画を作成してください。",
-      "product-images": "セールキャンペーンらしい大胆な照明で、広告用の商品写真を作成してください。",
-      "sales-film": "セール向けに30秒の販促動画を作成してください。",
+      "product-images": "提供された商品情報と選択した表現で商品写真を作成します。",
+      "sales-film": "提供された商品情報と選択したスタイルで動画クリップを作成します。",
       "persona": "自然なスタジオ照明で、クリエイターの外見が一貫したポートレートを作成してください。",
       "voice": "このエピソードのナレーションを収録してください。",
       "talking-video": "自然な身ぶりとフレーミングで、人物が語りかける動画を作成してください。"
@@ -116,7 +119,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60秒",
       "16:9 Landscape": "16:9 横長",
       "9:16 Vertical": "9:16 縦長",
-      "1:1 Square": "1:1 正方形"
+      "1:1 Square": "1:1 正方形",
+      "Core idea": "コアアイデア"
     }
   },
   "ko": {
@@ -128,8 +132,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "움직임이 부드러운 영상 시퀀스를 제작하세요.",
       "page-images": "제품 페이지의 대표 이미지를 만드세요.",
       "promo-video": "제품 출시 홍보 영상을 제작하세요.",
-      "product-images": "강렬한 프로모션 캠페인 조명을 사용해 상업용 제품 사진을 만드세요.",
-      "sales-film": "30초 분량의 프로모션 판촉 영상을 제작하세요.",
+      "product-images": "제공된 상품 정보와 선택한 시각적 방향으로 상품 이미지를 만듭니다.",
+      "sales-film": "제공된 상품 정보와 선택한 스타일로 동영상 클립을 만듭니다.",
       "persona": "자연스러운 스튜디오 조명에서 제작자의 외형을 일관되게 유지한 인물 사진을 만드세요.",
       "voice": "이번 에피소드의 내레이션을 녹음하세요.",
       "talking-video": "자연스러운 몸짓과 구도로 인물이 직접 이야기하는 영상을 제작하세요."
@@ -167,7 +171,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60초",
       "16:9 Landscape": "16:9 가로",
       "9:16 Vertical": "9:16 세로",
-      "1:1 Square": "1:1 정사각형"
+      "1:1 Square": "1:1 정사각형",
+      "Core idea": "핵심 아이디어"
     }
   },
   "de": {
@@ -179,8 +184,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Erstelle eine Filmsequenz mit flüssigen Bewegungen.",
       "page-images": "Erstelle ein Aufmacherbild für die Produktseite.",
       "promo-video": "Erstelle ein Werbevideo zur Produkteinführung.",
-      "product-images": "Erstelle ein kommerzielles Produktfoto mit markanter Beleuchtung für die Aktionskampagne.",
-      "sales-film": "Erstelle ein 30-sekündiges Werbevideo für die Verkaufsaktion.",
+      "product-images": "Erstelle ein Produktfoto mit den angegebenen Fakten und der gewählten Bildsprache.",
+      "sales-film": "Erstelle einen Produktvideoclip mit den angegebenen Fakten und dem gewählten Stil.",
       "persona": "Erstelle ein Porträt mit konsistentem Erscheinungsbild und natürlichem Studiolicht.",
       "voice": "Nimm einen Sprechertext für die Folge auf.",
       "talking-video": "Erstelle ein Video mit einer sprechenden Person, natürlichen Gesten und natürlichem Bildausschnitt."
@@ -218,7 +223,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 Sek.",
       "16:9 Landscape": "16:9 Querformat",
       "9:16 Vertical": "9:16 Hochformat",
-      "1:1 Square": "1:1 Quadrat"
+      "1:1 Square": "1:1 Quadrat",
+      "Core idea": "Kernidee"
     }
   },
   "fr": {
@@ -230,8 +236,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Créez une séquence aux mouvements fluides.",
       "page-images": "Créez le visuel principal de la page produit.",
       "promo-video": "Créez une vidéo promotionnelle pour le lancement du produit.",
-      "product-images": "Créez une photo publicitaire du produit avec un éclairage marqué pour la campagne promotionnelle.",
-      "sales-film": "Créez une vidéo promotionnelle de 30 secondes pour votre offre.",
+      "product-images": "Créez une photo produit avec les informations fournies et la direction visuelle choisie.",
+      "sales-film": "Créez un clip produit à partir des informations fournies et du style choisi.",
       "persona": "Créez un portrait fidèle du créateur sous un éclairage de studio naturel.",
       "voice": "Enregistrez la voix off de cet épisode.",
       "talking-video": "Créez une vidéo face caméra avec des gestes et un cadrage naturels."
@@ -269,7 +275,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 s",
       "16:9 Landscape": "16:9 Paysage",
       "9:16 Vertical": "9:16 Vertical",
-      "1:1 Square": "1:1 Carré"
+      "1:1 Square": "1:1 Carré",
+      "Core idea": "Idée principale"
     }
   },
   "ru": {
@@ -281,8 +288,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Создайте видеоряд с плавным движением.",
       "page-images": "Создайте главное изображение для страницы товара.",
       "promo-video": "Создайте рекламный ролик к запуску продукта.",
-      "product-images": "Создайте рекламное фото товара с выразительным освещением для промокампании.",
-      "sales-film": "Создайте 30-секундный рекламный ролик для распродажи.",
+      "product-images": "Создайте фото товара с предоставленными данными и выбранным визуальным стилем.",
+      "sales-film": "Создайте видеоклип о товаре на основе предоставленных данных и выбранного стиля.",
       "persona": "Создайте портрет автора с неизменной внешностью при естественном студийном освещении.",
       "voice": "Запишите закадровый голос для выпуска.",
       "talking-video": "Создайте видео с выступлением перед камерой, естественными жестами и естественным кадрированием."
@@ -320,7 +327,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 с",
       "16:9 Landscape": "16:9 Горизонтальный",
       "9:16 Vertical": "9:16 Вертикальный",
-      "1:1 Square": "1:1 Квадратный"
+      "1:1 Square": "1:1 Квадратный",
+      "Core idea": "Основная идея"
     }
   },
   "es": {
@@ -332,8 +340,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Crea una secuencia con movimientos fluidos.",
       "page-images": "Crea la imagen principal de la página del producto.",
       "promo-video": "Crea un vídeo promocional para el lanzamiento del producto.",
-      "product-images": "Crea una fotografía publicitaria del producto con iluminación llamativa para la campaña promocional.",
-      "sales-film": "Crea un vídeo promocional de 30 segundos para tu oferta.",
+      "product-images": "Crea una foto del producto con los datos proporcionados y la dirección visual elegida.",
+      "sales-film": "Crea un clip del producto con los datos proporcionados y el estilo elegido.",
       "persona": "Crea un retrato que mantenga la apariencia del creador con iluminación natural de estudio.",
       "voice": "Graba la voz en off del episodio.",
       "talking-video": "Crea un vídeo de una persona hablando a cámara con gestos y encuadre naturales."
@@ -371,7 +379,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 s",
       "16:9 Landscape": "16:9 Horizontal",
       "9:16 Vertical": "9:16 Vertical",
-      "1:1 Square": "1:1 Cuadrado"
+      "1:1 Square": "1:1 Cuadrado",
+      "Core idea": "Idea principal"
     }
   },
   "pt-BR": {
@@ -383,8 +392,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Crie uma sequência com movimentos fluidos.",
       "page-images": "Crie a imagem principal da página do produto.",
       "promo-video": "Crie um vídeo promocional para o lançamento do produto.",
-      "product-images": "Crie uma foto comercial do produto com iluminação marcante para a campanha promocional.",
-      "sales-film": "Crie um vídeo promocional de 30 segundos para a oferta.",
+      "product-images": "Crie uma foto do produto com os dados fornecidos e a direção visual escolhida.",
+      "sales-film": "Crie um clipe do produto com os dados fornecidos e o estilo selecionado.",
       "persona": "Crie um retrato que mantenha a aparência do criador, com iluminação natural de estúdio.",
       "voice": "Grave a narração deste episódio.",
       "talking-video": "Crie um vídeo de uma pessoa falando para a câmera, com gestos e enquadramento naturais."
@@ -422,7 +431,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 s",
       "16:9 Landscape": "16:9 Paisagem",
       "9:16 Vertical": "9:16 Vertical",
-      "1:1 Square": "1:1 Quadrado"
+      "1:1 Square": "1:1 Quadrado",
+      "Core idea": "Ideia principal"
     }
   },
   "it": {
@@ -434,8 +444,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Crea una sequenza con movimenti fluidi.",
       "page-images": "Crea l’immagine principale della pagina del prodotto.",
       "promo-video": "Crea un video promozionale per il lancio del prodotto.",
-      "product-images": "Crea una foto pubblicitaria del prodotto con un’illuminazione d’impatto per la campagna promozionale.",
-      "sales-film": "Crea un video promozionale di 30 secondi per l’offerta.",
+      "product-images": "Crea una foto del prodotto con i dati forniti e lo stile visivo selezionato.",
+      "sales-film": "Crea una clip del prodotto con i dati forniti e lo stile selezionato.",
       "persona": "Crea un ritratto che mantenga riconoscibile il creator, con luce naturale da studio.",
       "voice": "Registra la voce fuori campo per questo episodio.",
       "talking-video": "Crea un video di una persona che parla in camera con gesti e inquadratura naturali."
@@ -473,7 +483,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 s",
       "16:9 Landscape": "16:9 Orizzontale",
       "9:16 Vertical": "9:16 Verticale",
-      "1:1 Square": "1:1 Quadrato"
+      "1:1 Square": "1:1 Quadrato",
+      "Core idea": "Idea principale"
     }
   },
   "tr": {
@@ -485,8 +496,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "film": "Akıcı hareketler içeren bir sekans oluştur.",
       "page-images": "Ürün sayfası için bir ana görsel oluştur.",
       "promo-video": "Ürün lansmanı için bir tanıtım videosu oluştur.",
-      "product-images": "Promosyon kampanyası için çarpıcı ışıklandırmayla ticari bir ürün fotoğrafı oluştur.",
-      "sales-film": "Kampanya için 30 saniyelik bir satış videosu oluştur.",
+      "product-images": "Sağlanan ürün bilgileri ve seçilen görsel yönle bir ürün fotoğrafı oluşturun.",
+      "sales-film": "Sağlanan ürün bilgileri ve seçilen stille bir ürün video klibi oluşturun.",
       "persona": "İçerik üreticisinin görünümünü koruyan, doğal stüdyo ışığıyla çekilmiş bir portre oluştur.",
       "voice": "Bölüm için seslendirme kaydet.",
       "talking-video": "Doğal jestler ve kadrajla kameraya konuşan bir kişinin videosunu oluştur."
@@ -524,7 +535,8 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "60s": "60 sn",
       "16:9 Landscape": "16:9 Yatay",
       "9:16 Vertical": "9:16 Dikey",
-      "1:1 Square": "1:1 Kare"
+      "1:1 Square": "1:1 Kare",
+      "Core idea": "Ana fikir"
     }
   }
 };

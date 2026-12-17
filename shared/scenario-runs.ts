@@ -116,18 +116,26 @@ export type ScenarioRunSummary = Pick<
   ScenarioRun,
   'id' | 'scenarioId' | 'title' | 'createdAt' | 'updatedAt' | 'archivedAt' | 'revision' | 'activeStepId'
 > & {
+  productName?: string;
   poolCount: number;
   doneSteps: number;
   pendingJobs: number;
 };
 
 export type ScenarioBundleReceipt = {
+  partial?: boolean;
+  issues?: import('./scenario-delivery.ts').ScenarioDeliveryIssue[];
+  runId?: string;
   bundleId: string;
   filename: string;
   bytes: number;
   sha256: string;
   archivePath: string;
   downloadUrl: string;
+  signedDownloadUrl?: string;
+  downloadExpiresAt?: number;
+  includedCount?: number;
+  missingCount?: number;
   entries: number;
 };
 
@@ -299,7 +307,7 @@ export const scenarioToolArguments = {
   })),
 };
 
-export const scenarioToolDescription = ' action=scenario takes a scenario command to orchestrate end-to-end scenario workflows (catalog, list, get, create, update_run, update_brief, update_step, add_pool, update_pool, remove_pool, add_iteration, generate, sync, cancel, promote, create_page, embed_image, link_design, create_motion, link_motion, export). Runs store pinned workspace Assets, Design Studio and Motion project references rather than copying bytes; pass stable requestId and expectedRevision on mutations, poll generate jobs with sync without resubmitting paid work, call add_pool with recordIteration=true (and stepId on items) to save Agent-refined assets into both Assets and step version history atomically, and call export (optionally passing poolItemIds or stepIds) to build a downloadable ZIP package of selected assets or all deliverables.';
+export const scenarioToolDescription = ' action=scenario takes a scenario command to orchestrate end-to-end scenario workflows (catalog, list, get, create, update_run, update_brief, update_step, add_pool, update_pool, remove_pool, add_iteration, generate, sync, cancel, promote, create_page, embed_image, link_design, create_motion, link_motion, export). Runs store pinned workspace Assets, Design Studio and Motion project references rather than copying bytes; pass stable requestId and expectedRevision on mutations, poll generate jobs with sync without resubmitting paid work, call update_brief with brief={...} or add_iteration with stepId and iteration={source:"agent", outputs:[{type:"brief", values}|{type:"script", text}|{type:"social", posts}]} (never top-level scenario.text), call add_pool with recordIteration=true (and stepId on items) to save Agent-refined assets into both Assets and step version history atomically, and call export (optionally passing poolItemIds or stepIds) to build a downloadable ZIP package of selected assets or all deliverables.';
 
 export function parseScenarioError(message: string): { code: string; message: string } {
   const match = /^([A-Z][A-Z0-9_]{1,63}):\s*([\s\S]*)$/.exec(message.trim());

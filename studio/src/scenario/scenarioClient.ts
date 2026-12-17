@@ -284,6 +284,179 @@ export const scenarioClient = {
 export const bundleDownloadUrl = (bundleId: string) =>
   `/motion-api/scenarios/bundles/${encodeURIComponent(bundleId)}/file`;
 
+export type SignedBundleDownloadLink = {
+  bundleId: string;
+  runId: string;
+  filename: string;
+  bytes: number;
+  signedDownloadUrl: string;
+  expiresAt: number;
+  ttlSeconds: number;
+  delivery: 'signed-local' | 'signed-cloud' | 'presigned-storage';
+};
+
+export async function requestBundleDownloadLink(bundleId: string, runId?: string): Promise<SignedBundleDownloadLink> {
+  const response = await fetch(`/motion-api/scenarios/bundles/${encodeURIComponent(bundleId)}/download-link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(runId ? { runId } : {}),
+  });
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok || !payload || typeof payload.signedDownloadUrl !== 'string') {
+    const code = typeof payload?.error === 'string' ? payload.error : `HTTP_${response.status}`;
+    throw new ScenarioApiError(code, code, undefined, response.status);
+  }
+  return payload as unknown as SignedBundleDownloadLink;
+}
+
+export type ScenarioHealthInfo = {
+  ok: boolean;
+  persistence: 'local-filesystem' | 'cloud-postgres' | 'unavailable';
+  supabaseConfigured: boolean;
+  remoteStorageConfigured: boolean;
+  error?: string;
+};
+
+export async function fetchScenarioHealth(): Promise<ScenarioHealthInfo> {
+  try {
+    const response = await fetch('/motion-api/scenarios/health', { method: 'GET' });
+    if (!response.ok) {
+      return {
+        ok: false,
+        persistence: 'unavailable',
+        supabaseConfigured: false,
+        remoteStorageConfigured: false,
+        error: `HTTP ${response.status}`,
+      };
+    }
+    const payload = (await response.json().catch(() => null)) as Partial<ScenarioHealthInfo> | null;
+    if (!payload || payload.ok !== true) {
+      return {
+        ok: false,
+        persistence: 'unavailable',
+        supabaseConfigured: false,
+        remoteStorageConfigured: false,
+        error: 'INVALID_HEALTH_PAYLOAD',
+      };
+    }
+    return {
+      ok: true,
+      persistence: payload.persistence ?? 'local-filesystem',
+      supabaseConfigured: Boolean(payload.supabaseConfigured),
+      remoteStorageConfigured: Boolean(payload.remoteStorageConfigured),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      persistence: 'unavailable',
+      supabaseConfigured: false,
+      remoteStorageConfigured: false,
+      error: err instanceof Error ? err.message : 'BACKEND_UNREACHABLE',
+    };
+  }
+}
+
+export type ExtractedProductResult = {
+  status: 'extracted' | 'partial' | 'blocked';
+  url: string;
+  finalUrl: string;
+  domain: string;
+  productName?: string;
+  brand?: string;
+  description?: string;
+  salePrice?: string;
+  originalPrice?: string;
+  currency?: string;
+  images: string[];
+  reviews: string[];
+  sourceKind: 'json-ld' | 'naver-state' | 'opengraph' | 'none';
+  reason?: string;
+};
+
+export async function extractProductUrl(url: string): Promise<ExtractedProductResult | null> {
+  try {
+    const response = await fetch('/motion-api/scenarios/extract-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as Partial<ExtractedProductResult>;
+    if (!payload || !payload.status || !Array.isArray(payload.images)) return null;
+    return payload as ExtractedProductResult;
+  } catch {
+    return null;
+  }
+}
+
+export async function importProductUrlImage(
+  imageUrl: string,
+  name?: string,
+): Promise<{ reference: { assetId: string; versionId: string }; name: string; mediaUrl: string }> {
+  const response = await fetch('/motion-api/scenarios/import-url-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageUrl, ...(name ? { name } : {}) }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload?.reference?.assetId || !payload?.reference?.versionId) {
+    throw new Error(typeof payload?.error === 'string' ? payload.error : 'IMAGE_IMPORT_FAILED');
+  }
+  return payload as { reference: { assetId: string; versionId: string }; name: string; mediaUrl: string };
+}
+
+/** Parses Store Insight JSON or pasted product copy / reviews into brief fields without fabricating facts. */
+export function parsePastedStoreData(raw: string): Record<string, string> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      const patch: Record<string, string> = {};
+      const str = (keys: string[]) => {
+        for (const k of keys) {
+          const v = obj[k];
+          if (typeof v === 'string' && v.trim()) return v.trim();
+          if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+        }
+        return undefined;
+      };
+      const name = str(['productName', 'name', 'title', '상품명', '商品名']);
+      const desc = str(['description', 'summary', 'sellingPoints', 'idea', 'highlights', '卖点', '특징']);
+      const sale = str(['salePrice', 'price', 'discountedPrice', '할인가', '판매가', '活动价']);
+      const orig = str(['originalPrice', 'listPrice', '정가', '原价']);
+      const url = str(['url', 'productUrl', 'pageUrl', 'link']);
+      const rawReviews = obj.reviews ?? obj.buyerReviews ?? obj.reviewPainPoints;
+      if (name) patch.productName = name.slice(0, 120);
+      if (desc) patch.idea = desc.slice(0, 1200);
+      if (sale) patch.salePrice = sale.slice(0, 40);
+      if (orig) patch.originalPrice = orig.slice(0, 40);
+      if (url && /^https?:\/\//i.test(url)) patch.pageUrl = url.slice(0, 2000);
+      if (Array.isArray(rawReviews)) {
+        const joined = rawReviews.map(r => (typeof r === 'string' ? r : typeof (r as Record<string, unknown>)?.text === 'string' ? String((r as Record<string, unknown>).text) : '')).filter(Boolean).join('\n');
+        if (joined) patch.buyerReviews = joined.slice(0, 1500);
+      } else if (typeof rawReviews === 'string' && rawReviews.trim()) {
+        patch.buyerReviews = rawReviews.trim().slice(0, 1500);
+      }
+      if (Object.keys(patch).length > 0) return patch;
+    } catch {
+      // Fall through to plain-text parsing
+    }
+  }
+  const lines = trimmed.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return {};
+  const patch: Record<string, string> = {};
+  const priceMatch = trimmed.match(/(?:₩|¥|\$|KRW\s*|USD\s*)[\d,]+(?:\.\d{1,2})?|[\d,]{3,}\s*원/);
+  if (priceMatch) patch.salePrice = priceMatch[0].trim();
+  if (lines[0].length <= 120) {
+    patch.productName = lines[0];
+    if (lines.length > 1) patch.idea = lines.slice(1).join(' · ').slice(0, 1200);
+  } else {
+    patch.idea = trimmed.slice(0, 1200);
+  }
+  return patch;
+}
+
 export function downloadText(filename: string, text: string, mime = 'text/plain;charset=utf-8'): void {
   const blob = new Blob([text], { type: mime });
   const url = URL.createObjectURL(blob);

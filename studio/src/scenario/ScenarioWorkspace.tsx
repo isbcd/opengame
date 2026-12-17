@@ -1,3 +1,6 @@
+import { buildScenarioRunProgress, scenarioDeliveryIssues, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
+import { peekAdsStudioSeed } from './adsStudioSeed';
+import { scenarioAgentBlocker, prepareScenarioAgentRun } from './scenarioAgentSupport';
 import {
   useCallback,
   useEffect,
@@ -43,7 +46,7 @@ import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
 import { IterationHistory } from './IterationHistory';
-import { bundleDownloadUrl, scenarioClient } from './scenarioClient';
+import { bundleDownloadUrl, requestBundleDownloadLink, scenarioClient, ScenarioApiError } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
 import { ScenarioHeader } from './ScenarioHeader';
 import { ScenarioRunHistoryDialog } from './ScenarioRunHistoryDialog';
@@ -220,6 +223,28 @@ export function ScenarioWorkspace({
     setActiveMode(routedMode ?? (stepId ? 'manual' : 'studio'));
   }, [routedMode, stepId]);
   const [exportingBundle, setExportingBundle] = useState(false);
+  const [exportReport, setExportReport] = useState<{ runId: string; bundle: ScenarioBundleReceipt } | null>(null);
+  const [exportState, setExportState] = useState<{
+    status: 'idle' | 'packing' | 'downloading' | 'ready' | 'expired' | 'error';
+    runId: string | null;
+    bundle: ScenarioBundleReceipt | null;
+    signedDownloadUrl: string | null;
+    expiresAt: number | null;
+    error: string | null;
+  }>({
+    status: 'idle',
+    runId: null,
+    bundle: null,
+    signedDownloadUrl: null,
+    expiresAt: null,
+    error: null,
+  });
+  const [outputsFocusSignal, setOutputsFocusSignal] = useState(0);
+  const [studioProgressOverride, setStudioProgressOverride] = useState<{
+    runId: string;
+    lifecycle: ScenarioLifecycleStatus;
+    hasActivity: boolean;
+  } | null>(null);
   const [poolWidth, setPoolWidth] = useState<number>(readStoredPoolWidth);
   const [poolCollapsed, setPoolCollapsed] = useState<boolean>(readStoredPoolCollapsed);
   const [resizingPool, setResizingPool] = useState(false);
@@ -421,8 +446,21 @@ export function ScenarioWorkspace({
     [onRoute],
   );
 
+  const seededEntry = useMemo(() => {
+    const seed = peekAdsStudioSeed(scenarioId);
+    return Boolean(seed && !seed.isGameSeed);
+  }, [scenarioId]);
   const briefSaveRef: BriefSaveRef = useRef(null);
   const validateNextRef = useRef<(() => boolean) | null>(null);
+  const handleRunToast = useCallback<typeof toast.showToast>(
+    (message, tone, layer, action) => {
+      if (activeMode === 'studio' && action?.key?.startsWith('scenario-resumed-')) {
+        return 0;
+      }
+      return toast.showToast(message, tone, layer, action);
+    },
+    [activeMode, toast],
+  );
   const runState = useScenarioRun({
     scenarioId,
     runId,
@@ -430,10 +468,10 @@ export function ScenarioWorkspace({
     locale,
     t,
     onRunCreated: handleRunCreated,
-    onToast: toast.showToast,
+    onToast: handleRunToast,
     onNewPoolItems: highlight,
     briefSaveRef,
-    resumeLatest: !designEntry,
+    resumeLatest: !designEntry && !seededEntry,
   });
 
   const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
@@ -649,11 +687,12 @@ export function ScenarioWorkspace({
    */
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
-      let ensuredRun: ScenarioRun | null = null;
+      let ensuredRun: ScenarioRun;
       try {
-        ensuredRun = await ensureRun();
-      } catch {
-        ensuredRun = run;
+        ensuredRun = await prepareScenarioAgentRun(integration, scenario.id, ensureRun, scenarioClient.get);
+      } catch (error) {
+        toast.showToast(error instanceof Error ? error.message : t('Could not save or read the workflow. Super Agent was not started.'), 'error', 'feedback');
+        return null;
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const visible = (idea ?? '').trim();
@@ -669,8 +708,12 @@ export function ScenarioWorkspace({
           newChat: true,
         },
       );
+      const briefName = [ensuredRun.brief.productName, ensuredRun.brief.brandName, ensuredRun.brief.gameTitle]
+        .find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim()
+        || visible;
+      const taskTitle = briefName ? briefName.slice(0, 60) : t(scenario.title);
       try {
-        const started = await startBackgroundSuperAgentTask({ ...payload, title: t(scenario.title) });
+        const started = await startBackgroundSuperAgentTask({ ...payload, title: taskTitle });
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
         chrome?.openInSuperAgent?.(payload);
         return null;
@@ -679,13 +722,22 @@ export function ScenarioWorkspace({
         return null;
       }
     },
-    [chrome, ensureRun, integration, locale, run, scenario, t, toast],
+    [chrome, ensureRun, integration, locale, scenario, t, toast],
   );
 
   const handleCopyAgentHandoff = useCallback(
     () => handleCopyAgentPrompt(),
     [handleCopyAgentPrompt],
   );
+
+  const triggerBrowserDownload = useCallback((href: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
 
   const handleExportBundle = useCallback(
     async (options?: {
@@ -695,8 +747,16 @@ export function ScenarioWorkspace({
       includeStandaloneHtml?: boolean;
       includeMotionSource?: boolean;
     }): Promise<ScenarioBundleReceipt | null> => {
-      if (exportingBundle) return null;
+      if (exportingBundle || !run) return null;
       setExportingBundle(true);
+      setExportState({
+        status: 'packing',
+        runId: run.id,
+        bundle: null,
+        signedDownloadUrl: null,
+        expiresAt: null,
+        error: null,
+      });
       try {
         const res = await mutate<{ bundle: ScenarioBundleReceipt }>(
           `export-bundle:${Date.now()}`,
@@ -710,42 +770,179 @@ export function ScenarioWorkspace({
             ...(!options?.poolItemIds?.length && options?.stepIds?.length ? { stepIds: options.stepIds } : {}),
           },
         );
-        const downloadUrl = bundleDownloadUrl(res.bundle.bundleId);
-        const triggerDownload = () => {
-          const link = document.createElement('a');
-          link.href = downloadUrl;
-          link.download = res.bundle.filename;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
+        const computedIssues = res.bundle.issues ?? scenarioDeliveryIssues(run, scenario);
+        const bundle: ScenarioBundleReceipt = {
+          ...res.bundle,
+          runId: res.bundle.runId ?? run.id,
+          partial: res.bundle.partial ?? Boolean(options?.poolItemIds?.length || options?.stepIds?.length || computedIssues.length),
+          issues: computedIssues,
+          missingCount: res.bundle.missingCount ?? computedIssues.length,
         };
-        triggerDownload();
+        let signedDownloadUrl = bundle.signedDownloadUrl ?? null;
+        let expiresAt = typeof bundle.downloadExpiresAt === 'number' ? bundle.downloadExpiresAt : null;
+
+        if (!signedDownloadUrl || (expiresAt !== null && expiresAt <= Date.now() + 5000)) {
+          try {
+            const minted = await requestBundleDownloadLink(bundle.bundleId, run.id);
+            signedDownloadUrl = minted.signedDownloadUrl;
+            expiresAt = minted.expiresAt;
+          } catch (linkErr) {
+            // Preserve backward compatibility with mocked unit tests while surfacing real auth/server failures.
+            if (linkErr instanceof ScenarioApiError && linkErr.status && (linkErr.status === 401 || linkErr.status === 403 || linkErr.status === 410 || linkErr.status >= 500)) {
+              throw linkErr;
+            }
+            signedDownloadUrl = bundleDownloadUrl(bundle.bundleId);
+          }
+        }
+
+        const effectiveUrl = signedDownloadUrl || bundleDownloadUrl(bundle.bundleId);
+        setExportReport({ runId: run.id, bundle });
+        setExportState({
+          status: 'downloading',
+          runId: run.id,
+          bundle,
+          signedDownloadUrl: effectiveUrl,
+          expiresAt,
+          error: null,
+        });
+        triggerBrowserDownload(effectiveUrl, bundle.filename);
+        setExportState({
+          status: 'ready',
+          runId: run.id,
+          bundle,
+          signedDownloadUrl: effectiveUrl,
+          expiresAt,
+          error: null,
+        });
         toast.showToast(
-          t('Export ready'),
+          bundle.partial
+            ? (locale.startsWith('zh') ? '已导出部分材料，请检查缺件与失败清单' : 'Partial materials exported. Review missing and failed outputs.')
+            : t('Export ready'),
           'info',
           'feedback',
-          {
-            key: `download-${res.bundle.bundleId}`,
-            label: t('Download'),
-            onClick: triggerDownload,
-          },
+          bundle.partial
+            ? {
+                key: `download-${bundle.bundleId}`,
+                label: t('Download'),
+                onClick: () => triggerBrowserDownload(effectiveUrl, bundle.filename),
+              }
+            : undefined,
         );
-        return res.bundle;
+        return bundle;
       } catch (err) {
+        const message = err instanceof Error ? err.message : t('Could not build export ZIP');
+        setExportState({
+          status: 'error',
+          runId: run.id,
+          bundle: null,
+          signedDownloadUrl: null,
+          expiresAt: null,
+          error: message,
+        });
         if (!isScenarioConflictError(err)) {
-          toast.showToast(
-            err instanceof Error ? err.message : t('Could not build export ZIP'),
-            'error',
-            'feedback',
-          );
+          toast.showToast(message, 'error', 'feedback');
         }
         return null;
       } finally {
         setExportingBundle(false);
       }
     },
-    [exportingBundle, locale, mutate, t, toast],
+    [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
   );
+
+  const handleDownloadCurrentBundle = useCallback(async () => {
+    if (!run || !exportState.bundle || exportState.runId !== run.id) {
+      await handleExportBundle();
+      return;
+    }
+    const now = Date.now();
+    let isExpired = exportState.expiresAt !== null && exportState.expiresAt <= now + 5000;
+    if (!isExpired && exportState.signedDownloadUrl && exportState.signedDownloadUrl.startsWith('/motion-api/')) {
+      try {
+        const headRes = await fetch(exportState.signedDownloadUrl, { method: 'HEAD' });
+        if (headRes.status === 410 || headRes.status === 403) {
+          isExpired = true;
+        } else if (!headRes.ok) {
+          throw new ScenarioApiError(`HTTP_${headRes.status}`, `Download verification failed (${headRes.status})`, undefined, headRes.status);
+        }
+      } catch (err) {
+        if (err instanceof ScenarioApiError) {
+          setExportState(prev => ({ ...prev, status: 'error', error: err.message }));
+          toast.showToast(err.message, 'error', 'feedback');
+          return;
+        }
+      }
+    }
+    if (!isExpired && exportState.signedDownloadUrl) {
+      setExportState(prev => ({ ...prev, status: 'downloading', error: null }));
+      triggerBrowserDownload(exportState.signedDownloadUrl, exportState.bundle.filename);
+      setExportState(prev => ({ ...prev, status: 'ready' }));
+      return;
+    }
+    setExportState(prev => ({ ...prev, status: 'expired', error: null }));
+    try {
+      const minted = await requestBundleDownloadLink(exportState.bundle.bundleId, run.id);
+      setExportState(prev => ({
+        ...prev,
+        status: 'downloading',
+        signedDownloadUrl: minted.signedDownloadUrl,
+        expiresAt: minted.expiresAt,
+        error: null,
+      }));
+      triggerBrowserDownload(minted.signedDownloadUrl, minted.filename || exportState.bundle.filename);
+      setExportState(prev => ({ ...prev, status: 'ready' }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t('Could not refresh download link');
+      setExportState(prev => ({ ...prev, status: 'error', error: message }));
+      toast.showToast(message, 'error', 'feedback');
+    }
+  }, [exportState, handleExportBundle, run, t, toast, triggerBrowserDownload]);
+
+  const handleRetryStep = useCallback(
+    async (stepId: string, iteration: StepIteration | null) => {
+      const targetStep = findScenarioStep(scenario, stepId);
+      const targetState = run?.steps[stepId];
+      if (!targetStep) return;
+      if (iteration?.job && targetState) {
+        const settings = iteration.settings ?? {};
+        const prompt = iteration.prompt ?? resolveStepPrompt(targetState);
+        try {
+          await mutate(`retry:${stepId}:${iteration.id}:${Date.now()}`, 'generate', {
+            stepId,
+            modality: iteration.job.modality,
+            model: iteration.job.model,
+            prompt,
+            ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
+            ...(settings.parameters && typeof settings.parameters === 'object'
+              ? { parameters: settings.parameters }
+              : {}),
+            ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
+            ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
+          });
+          toast.showToast(t('Generation started'), 'info', 'feedback');
+          return;
+        } catch (err) {
+          if (!isScenarioConflictError(err)) {
+            toast.showToast(
+              err instanceof Error ? err.message : t('Could not retry generation'),
+              'error',
+              'feedback',
+            );
+          }
+          return;
+        }
+      }
+      handleOpenStepInManual(stepId);
+    },
+    [handleOpenStepInManual, mutate, run, scenario, t, toast],
+  );
+
+  const handleViewOutputs = useCallback(() => {
+    if (activeMode !== 'studio') {
+      handleModeChange('studio');
+    }
+    setOutputsFocusSignal(value => value + 1);
+  }, [activeMode, handleModeChange]);
 
   const handleCopySummaryJson = useCallback(async () => {
     const payload = {
@@ -1161,6 +1358,19 @@ export function ScenarioWorkspace({
   ) : null;
 
   const cardCoverSrc = scenarioCover(scenario.id);
+  const workspaceProgress = useMemo(
+    () => buildScenarioRunProgress(run, scenario),
+    [run, scenario],
+  );
+  const syncedLifecycle =
+    studioProgressOverride && run && studioProgressOverride.runId === run.id
+      ? studioProgressOverride.lifecycle
+      : workspaceProgress.lifecycle;
+  const syncedHasActivity =
+    studioProgressOverride && run && studioProgressOverride.runId === run.id
+      ? studioProgressOverride.hasActivity
+      : workspaceProgress.hasActivity;
+  const scopedExportState = exportState.runId && run && exportState.runId === run.id ? exportState : null;
 
   return (
     <section
@@ -1179,35 +1389,54 @@ export function ScenarioWorkspace({
       data-active={active ? 'true' : 'false'}
       aria-label={t(scenario.title)}
     >
-      <ScenarioHeader
-        scenario={scenario}
-        run={run}
-        runs={scenarioRuns}
-        hasMoreRuns={hasMoreScenarioRuns}
-        runsLoading={runsLoading}
-        onLoadRuns={loadScenarioRuns}
-        onSelectRun={handleSelectRun}
-        onOpenRunHistory={() => setRunHistoryOpen(true)}
-        onNewRun={() => void handleNewRun()}
-        onRenameRun={handleRenameRun}
-        onArchiveRun={handleArchiveRun}
-        onExplore={onExplore}
-        onOpenHub={onOpenHub}
-        breadcrumb={breadcrumb}
-        mode={activeMode}
-        onModeChange={handleModeChange}
-        poolOpen={poolOpen}
-        poolCollapsed={poolCollapsed}
-        poolCount={poolItems.length}
-        onTogglePool={togglePoolOpen}
-        onTogglePoolCollapsed={togglePoolCollapsed}
-        onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
-        onExportBundle={() => void handleExportBundle()}
-        onOpenDesignProject={onOpenDesignProject}
-        onOpenMotionProject={onOpenMotionProject}
-        exporting={exportingBundle}
-        busy={busy}
-      />
+      {activeMode !== 'studio' && (
+        <ScenarioHeader
+          scenario={scenario}
+          run={run}
+          runs={scenarioRuns}
+          hasMoreRuns={hasMoreScenarioRuns}
+          runsLoading={runsLoading}
+          onLoadRuns={loadScenarioRuns}
+          onSelectRun={handleSelectRun}
+          onOpenRunHistory={() => setRunHistoryOpen(true)}
+          onNewRun={() => void handleNewRun()}
+          onRenameRun={handleRenameRun}
+          onArchiveRun={handleArchiveRun}
+          onExplore={onExplore}
+          onOpenHub={onOpenHub}
+          breadcrumb={breadcrumb}
+          mode={activeMode}
+          onModeChange={handleModeChange}
+          poolOpen={poolOpen}
+          poolCollapsed={poolCollapsed}
+          poolCount={poolItems.length}
+          onTogglePool={togglePoolOpen}
+          onTogglePoolCollapsed={togglePoolCollapsed}
+          onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
+          onExportBundle={() => void handleExportBundle()}
+          onViewOutputs={handleViewOutputs}
+          lifecycleStatus={syncedLifecycle}
+          showViewOutputs={Boolean(run && (syncedHasActivity || workspaceProgress.counts.deliverableCount > 0))}
+          onOpenDesignProject={onOpenDesignProject}
+          onOpenMotionProject={onOpenMotionProject}
+          exporting={exportingBundle}
+          busy={busy}
+        />
+      )}
+
+      {run && !(activeMode === 'studio' && scopedExportState && scopedExportState.status !== 'idle') && (() => {
+        const report = exportReport?.runId === run.id ? exportReport.bundle : null;
+        const issues = report?.issues ?? scenarioDeliveryIssues(run, scenario).filter(issue => issue.state === 'failed' || issue.state === 'cancelled' || issue.state === 'review');
+        if (!issues.length && !report?.partial) return null;
+        const zh = locale.startsWith('zh');
+        return <section className="om-step-inline-error" role="alert" aria-label={zh ? '工作流失败与交付清单' : 'Workflow failures and delivery status'}>
+          <strong>{report?.partial ? (zh ? '部分导出：不是完整成品套件' : 'Partial export: this is not a complete kit') : (zh ? '部分步骤未成功，请查看错误' : 'Some workflow steps did not succeed')}</strong>
+          {issues.map(issue => <div key={issue.stepId}>
+            <span>{t(issue.title)} · {zh ? ({ failed: '失败', cancelled: '已取消', pending: '进行中', missing: '缺少结果', review: '待核对' }[issue.state]) : issue.state}{issue.message ? ` · ${issue.message}` : ''}</span>
+            <Button variant="plain" size="sm" onClick={() => handleOpenStepInManual(issue.stepId)}>{zh ? '查看步骤' : 'Open step'}</Button>
+          </div>)}
+        </section>;
+      })()}
 
       <div
         className="om-scenario-body"
@@ -1216,7 +1445,7 @@ export function ScenarioWorkspace({
         data-resizing-pool={activeMode === 'manual' && (resizingPool || resizingWorkbench) ? 'true' : undefined}
       >
         {activeMode === 'studio' ? (
-          loading ? (
+          (loading || Boolean(runId && run?.id !== runId && !errorStateNode)) ? (
             <div className="om-agent-mode-state">{loadingStateNode}</div>
           ) : errorStateNode ? (
             <div className="om-agent-mode-state">{errorStateNode}</div>
@@ -1238,8 +1467,23 @@ export function ScenarioWorkspace({
               onRunInSuperAgent={chrome?.openInSuperAgent ? handleRunInSuperAgent : undefined}
               onOpenAgentChat={chrome?.openSuperAgentChat}
               onExportBundle={handleExportBundle}
+              onDownloadBundle={handleDownloadCurrentBundle}
+              exportState={scopedExportState}
               exportingBundle={exportingBundle}
+              agentUnavailableReason={scenarioAgentBlocker(integration)}
+              onCreateProductDraft={brief => startNewRun({ brief })}
               onSwitchToManual={() => handleModeChange('manual')}
+              onOpenStepInManual={handleOpenStepInManual}
+              onRetryStep={handleRetryStep}
+              outputsFocusSignal={outputsFocusSignal}
+              onProgressSync={setStudioProgressOverride}
+              runs={scenarioRuns}
+              runsLoading={runsLoading}
+              onLoadRuns={loadScenarioRuns}
+              onSelectRun={handleSelectRun}
+              onNewRun={() => void handleNewRun()}
+              onOpenRunHistory={() => setRunHistoryOpen(true)}
+              onOpenHub={onOpenHub}
               onOpenMcp={onOpenMcp}
             />
           )

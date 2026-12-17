@@ -351,8 +351,20 @@
 .om-asset-workspace-header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .om-asset-workspace-actions { margin-inline-start: auto; flex: none; display: flex; align-items: center; gap: var(--motion-space-8); }
 .om-asset-workspace-header > button { flex: none; }
-.om-asset-workspace-body { display: flex; min-height: 0; flex: 1; }
-.om-asset-filmstrip { padding: var(--motion-space-12); overflow-y: auto; overflow-x: hidden; }
+.om-asset-workspace-body { display: flex; min-height: 0; flex: 1; background: var(--motion-bg); }
+.om-asset-filmstrip {
+  padding: var(--motion-space-12);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--motion-strong) 18%, transparent) transparent;
+}
+.om-asset-filmstrip::-webkit-scrollbar { width: 5px; }
+.om-asset-filmstrip::-webkit-scrollbar-track { background: transparent; }
+.om-asset-filmstrip::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--motion-strong) 16%, transparent);
+  border-radius: 999px;
+}
 .om-asset-filmstrip .om-asset-grid { grid-template-columns: minmax(0, 1fr); gap: var(--motion-space-8); }
 .om-asset-filmstrip .om-asset-filters { margin-bottom: var(--motion-space-12); }
 .om-asset-filmstrip .om-asset-search { min-width: 0; }
@@ -361,17 +373,43 @@
 .om-asset-filmstrip .om-asset-tile-caption { padding: var(--motion-space-8) var(--motion-space-4); }
 /* Preserve a useful preview width while the side panes contract to their
    112px navigation and 280px inspector floors, then let the preview shrink. */
-.om-asset-viewer { flex: 1; min-width: clamp(280px, calc(100% - 112px - 280px), 400px); min-height: 0; display: flex; flex-direction: column; padding: var(--motion-space-20); }
-.om-asset-viewer-stage { display: flex; flex: 1; min-height: 0; min-width: 0; align-items: center; }
+[data-motion-studio] .om-asset-viewer,
+.om-asset-viewer {
+  flex: 1;
+  min-width: clamp(280px, calc(100% - 112px - 280px), 400px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--motion-space-20);
+  background: color-mix(in srgb, var(--motion-strong) 2%, var(--motion-bg));
+}
+.om-asset-viewer-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  padding: var(--motion-space-16);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--motion-scrim-solid) 68%, var(--motion-bg));
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 7%, transparent);
+}
 .om-asset-viewer-stage > .om-asset-preview { aspect-ratio: auto; height: 100%; max-height: 100%; }
-.om-asset-viewer-stage .om-asset-preview > img { position: absolute; inset: 0; }
+.om-asset-viewer-stage .om-asset-preview > img { position: absolute; inset: 0; border-radius: 10px; }
 /* Keep native video controls attached to the fitted picture, not the stage. */
-.om-asset-viewer-stage .om-asset-preview > video { width: auto; height: auto; max-width: 100%; max-height: 100%; }
+.om-asset-viewer-stage .om-asset-preview > video { width: auto; height: auto; max-width: 100%; max-height: 100%; border-radius: 10px; }
 .om-asset-audio-player { display: flex; flex-direction: column; align-items: center; gap: var(--motion-space-16); width: min(100%, 640px); padding: var(--motion-space-16); }
 .om-asset-preview .om-asset-audio-player .motion-audio-preview-waveform { height: 160px; }
 .om-asset-preview .om-asset-audio-player audio { width: 100%; }
-.om-asset-viewer-caption { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--motion-space-12); padding-top: var(--motion-space-16); }
-.om-asset-inspector-pane { container: asset-creator / inline-size; display: flex; flex-direction: column; }
+.om-asset-viewer-caption { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--motion-space-12); padding-top: var(--motion-space-14); }
+.om-asset-inspector-pane {
+  container: asset-creator / inline-size;
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: var(--motion-bg);
+}
 .om-asset-inspector { display: flex; flex-direction: column; gap: var(--motion-space-16); padding: var(--motion-space-16); overflow-y: auto; min-height: 0; }
 .om-asset-inspector-title { display: flex; justify-content: space-between; align-items: center; gap: var(--motion-space-8); }
 .om-asset-name { min-width: 0; height: var(--motion-control); min-height: var(--motion-control); flex-shrink: 0; margin-bottom: calc(-1 * var(--motion-space-8)); }

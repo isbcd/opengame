@@ -8,6 +8,7 @@ export interface DesignDeployPopoverProps {
   onNotify: (message: string, variant?: 'info' | 'error') => void;
   onCopyUrl: (url: string) => void | Promise<void>;
   onOpenAccount?: () => void;
+  triggerClassName?: string;
 }
 
 /**
@@ -22,6 +23,7 @@ export function DesignDeployPopover({
   onNotify,
   onCopyUrl,
   onOpenAccount,
+  triggerClassName,
 }: DesignDeployPopoverProps) {
   return (
     <WebPublishPopover
@@ -30,6 +32,7 @@ export function DesignDeployPopover({
       filePath={filePath}
       title={title}
       revisionKey={revisionKey}
+      triggerClassName={triggerClassName}
       onNotify={onNotify}
       onCopyUrl={onCopyUrl}
       onOpenAccount={onOpenAccount}

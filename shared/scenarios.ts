@@ -151,6 +151,9 @@ const commonBriefFields: readonly ScenarioBriefField[] = [
   { id: 'audience', label: 'Audience', kind: 'text', placeholder: 'Who is this for?', maxLength: 200 },
   { id: 'tone', label: 'Copy tone', kind: 'select', options: toneOptions },
   { id: 'language', label: 'Copy language', kind: 'select', options: languageOptions },
+  { id: 'pageUrl', label: 'Product or source URL', kind: 'url', placeholder: 'https://example.com/product', maxLength: 2000 },
+  { id: 'brandTone', label: 'Creative palette direction', kind: 'text', maxLength: 120 },
+  { id: 'productSource', label: 'Product source status', kind: 'select', options: [{ id: 'link-only', label: 'Link saved; not parsed' }, { id: 'sample', label: 'Built-in sample' }, { id: 'manual', label: 'Manually supplied' }] },
   { id: 'brandName', label: 'Brand name', kind: 'text', placeholder: 'Optional brand or studio name', maxLength: 120 },
 ];
 
@@ -464,7 +467,6 @@ export const scenarioDefinitions = [
       { id: 'valueProps', label: 'Key value props', kind: 'list', placeholder: 'Add up to 5 concrete benefits', maxLength: 240 },
       { id: 'cta', label: 'Primary call to action', kind: 'text', placeholder: 'Start free trial', maxLength: 80 },
       { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Warm daylight photography, crisp editorial grid', maxLength: 300 },
-      { id: 'pageUrl', label: 'Destination URL', kind: 'url', placeholder: 'https://example.com', maxLength: 500 },
     ],
     steps: [
       {
@@ -619,13 +621,17 @@ export const scenarioDefinitions = [
     id: 'black-friday',
     category: 'campaign',
     title: 'E-commerce Promo Kit',
-    subtitle: 'Product photos, conversion sale page, 30s promo video, and social posts',
-    description: 'Produce studio product shots, embed them into a conversion sale page, build a 30-second promo film, and draft countdown posts.',
+    subtitle: 'Product images, detail pages, model-length clips and social drafts from confirmed facts',
+    description: 'Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.',
     badge: 'Hot',
     icon: 'flashlight-line',
     links: ['design-studio', 'motion-studio', 'template-library', 'skills'],
     briefFields: [
       ...commonBriefFields,
+      { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
+      { id: 'buyerReviews', label: 'Buyer review evidence', kind: 'textarea', maxLength: 4000 },
+      { id: 'reviewSourceUrl', label: 'Review source URL', kind: 'url', maxLength: 2000 },
+      { id: 'commerceGoal', label: 'Commerce deliverable', kind: 'select', options: [{ id: 'usage-shorts', label: 'Usage demonstration Shorts' }, { id: 'review-shorts', label: 'Buyer review Shorts' }, { id: 'carousel', label: 'Product explainer carousel' }] },
       { id: 'productName', label: 'Product name', kind: 'text', required: true, placeholder: 'Holiday Weekender Tote', maxLength: 120 },
       { id: 'productDescription', label: 'Product details', kind: 'textarea', placeholder: 'Materials, standout features and why shoppers buy it', maxLength: 1200 },
       { id: 'originalPrice', label: 'Original price', kind: 'price', placeholder: '$129', maxLength: 40 },
@@ -681,7 +687,7 @@ export const scenarioDefinitions = [
           },
         ],
         scenes: ['text-to-image', 'image-edit', 'remove-background', 'relight'],
-        promptTemplate: 'Commercial product photo of {productName}: {productDescription}, bold campaign lighting',
+        promptTemplate: 'Commercial product photo of {productName}: {productDescription}, {idea}',
       },
       {
         id: 'detail-page',
@@ -712,8 +718,8 @@ export const scenarioDefinitions = [
       {
         id: 'sales-film',
         type: 'video',
-        title: '30s sales film',
-        hint: 'Create a 30-second product promo video or pick a promo style.',
+        title: 'Product video',
+        hint: 'Generate a model-length product clip or assemble a longer video in Motion.',
         icon: 'clapperboard-line',
         accepts: ['image', 'audio'],
         produces: ['video', 'motion'],
@@ -740,7 +746,7 @@ export const scenarioDefinitions = [
           },
         ],
         scenes: ['image-to-video', 'video-multi-shot'],
-        promptTemplate: '30s sales promo film for {productName}: {salePrice}, code {promoCode}, {saleWindow}',
+        promptTemplate: 'Product video for {productName}: {productDescription}, {idea}',
         motion: {
           templateSource: 'black-friday',
           skills: ['openmotion-sale-countdown', 'openmotion-sale-promo', 'openmotion-sale-carousel'],
@@ -751,7 +757,7 @@ export const scenarioDefinitions = [
         id: 'social',
         type: 'social-pack',
         title: 'Social posts',
-        hint: 'Draft sale announcements with pricing, promo codes and countdown dates for every channel.',
+        hint: 'Create local social drafts using supplied facts only. Review copy, links and offers before publishing.',
         icon: 'chat-1-line',
         accepts: ['image', 'video', 'page'],
         produces: ['text'],
@@ -1001,7 +1007,7 @@ export const scenarioRecipeTools = [
   'openmotion_open_preview',
 ] as const;
 
-export type ScenarioPromptIntegration = { previewUrl?: string; dataDirectory?: string };
+export type ScenarioPromptIntegration = { previewUrl?: string; dataDirectory?: string; localScenarioAgent?: { version: number } };
 
 export type ScenarioRunSummaryForPrompt = {
   id: string;
@@ -1114,7 +1120,7 @@ function stepWriteBackLines(
     );
   } else if (focusStep.type === 'brief') {
     lines.push(
-      `- Save brief fields or scripts via openmotion_assets_use(action="scenario", scenario={ command: "update_brief" | "add_iteration", runId: "${run.id}", expectedRevision: ${run.revision}, stepId: "${focusStep.id}", requestId: "<stable-id>" }), plus command="add_pool" (recordIteration=true) for any accompanying visuals, audio, or video.`,
+      `- Save brief fields via openmotion_assets_use(action="scenario", scenario={ command: "update_brief", runId: "${run.id}", expectedRevision: ${run.revision}, requestId: "<stable-id>", brief: { ... } }) or record a brief/script iteration via command="add_iteration" with stepId: "${focusStep.id}" and iteration: { source: "agent", outputs: [{ type: "brief", values: { ... } }] } (or { type: "script", text: "..." }; never pass a top-level text field on scenario), plus command="add_pool" (recordIteration=true) for any accompanying visuals, audio, or video.`,
     );
   } else if (focusStep.type === 'social-pack') {
     lines.push(
@@ -1239,6 +1245,7 @@ export function scenarioConcisePrompt(
   const workspace = options?.integration?.dataDirectory?.trim() || '';
   const studioUrl = options?.integration?.previewUrl?.trim() || '';
   const linkedSummary = collectLinkedProjectSummary(scenario, run);
+  const localAdapter = options?.integration?.localScenarioAgent?.version === 1;
 
   const paramParts: string[] = [];
   if (run) {
@@ -1285,10 +1292,23 @@ export function scenarioConcisePrompt(
     ...pipelineLines,
     '',
     '[Instructions]',
+    run?.brief.commerceGoal
+      ? (() => {
+          const goal = String(run.brief.commerceGoal);
+          const goalDirective =
+            goal === 'usage-shorts'
+              ? 'Goal: Usage demonstration Shorts (9:16 vertical). Produce hero product stills in product-images, and a 9:16 unboxing/usage/feature showcase video (or Motion editable timeline project) in sales-film with a 0-3s hook, real usage beats, and CTA end card.'
+              : goal === 'review-shorts'
+                ? 'Goal: Buyer review Shorts (9:16 vertical). Ground every testimonial line strictly in user-supplied buyerReviews (cite reviewSourceUrl when provided; never fabricate reviews). Produce supporting product stills and a 9:16 review-driven video or Motion editable timeline project.'
+                : 'Goal: Product explainer carousel (3:4 or 4:5 multi-slide structured carousel). Produce a cohesive 4-6 slide visual explainer set in product-images (Slide 1 Hook & Hero, Slides 2-4 Key Benefits/Specs/Proof, Final Offer CTA) and an optional editable multi-slide HTML showcase in detail-page.';
+          return `Commerce goal (${goal}): ${goalDirective} Use only verified extracted or user-supplied facts, reviews and media; do not invent product parameters, prices, keyword rankings or buyer testimonials. Store Insight private ranking API is not connected; report any missing inputs as blockers.`;
+        })()
+      : null,
+    '0. Verify that workflow scenario read/write tools are available before generating. If the tools are missing or any read/write fails, stop and report the blocker. Do not claim delivery or completion without reading back the saved outputs from this exact run.',
     firstInstruction,
-    '2. Load the workflow\'s Skills before authoring: call openmotion_get_skill(skillId) for every library:* Skill and resources/read for every resource:* guide.',
-    `3. Execute steps end to end with OpenMotion MCP tools (${scenarioRecipeTools.join(', ')}).`,
-    '4. Write every output back to this run\'s Assets (command="generate" + command="sync", command="add_pool" with recordIteration=true, command="link_design", command="link_motion", command="add_iteration", optional command="export") using current expectedRevision and a stable requestId.',
+    localAdapter ? '2. Load required Skills and workflow guides with opendesign_catalog before authoring. Use only tools actually advertised for this task.' : '2. Load the workflow\'s Skills before authoring: call openmotion_get_skill(skillId) for every library:* Skill and resources/read for every resource:* guide.',
+    localAdapter ? '3. This task has a bound-run local adapter, not the full legacy media API. Use opendesign_discover and, only when authorized, opendesign_capability_run + opendesign_job_read for media. Never call scenario command=generate or resubmit failed jobs as a fallback.' : `3. Execute steps end to end with OpenMotion MCP tools (${scenarioRecipeTools.join(', ')}).`,
+    localAdapter ? '4. Save pinned asset versions with openmotion_assets_use(action="scenario", scenario={command:"add_pool", runId, stepId, recordIteration:true, items, expectedRevision, requestId}); use link_design/link_motion for projects, update_brief with brief={...} for brief fields, and add_iteration with stepId + iteration={source:"agent", outputs:[{type:"brief", values}|{type:"script", text}|{type:"social", posts}]} (never top-level scenario.text). Re-read this exact run and inspect outputs before claiming delivery. Missing outputs stay incomplete.' : '4. Write every output back to this run\'s Assets (command="generate" + command="sync", command="add_pool" with recordIteration=true, command="link_design", command="link_motion", command="update_brief" with brief={...}, command="add_iteration" with stepId + iteration={source:"agent", outputs:[{type:"brief", values}|{type:"script", text}|{type:"social", posts}]}, optional command="export") using current expectedRevision and a stable requestId.',
   ];
   return lines.filter((line): line is string => line !== null).join('\n');
 }

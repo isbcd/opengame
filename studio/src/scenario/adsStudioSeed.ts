@@ -21,6 +21,7 @@ export type AdsStudioSeed = {
   salePrice?: string;
   originalPrice?: string;
   promoCode?: string;
+  commerceGoal?: string;
   aspect?: string;
   sizePack?: string;
   isGameSeed?: boolean;
@@ -32,6 +33,8 @@ export type AdsStudioSeed = {
   sourceTemplatePoster?: string;
   customProductPreview?: string | null;
   uploadedReference?: UploadedSeedReference | null;
+  uploadedReferences?: UploadedSeedReference[];
+  preferredSourceMode?: 'upload' | 'url';
   createdAt: number;
 };
 

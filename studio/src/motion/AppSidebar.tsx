@@ -146,7 +146,7 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
 const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
-  ads: 'movie-ai-line',
+  ads: 'ads-studio-line',
   motion: 'film-ai-line',
   design: 'pencil-ruler-2-line',
 };

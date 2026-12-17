@@ -210,10 +210,16 @@ function summarizeRun(run: ScenarioRun): ScenarioRunSummary {
       }
     }
   }
+  const rawBriefProduct =
+    (typeof run.brief?.productName === 'string' && run.brief.productName.trim())
+    || (typeof run.brief?.brandName === 'string' && run.brief.brandName.trim())
+    || (typeof run.brief?.gameTitle === 'string' && run.brief.gameTitle.trim())
+    || '';
   return {
     id: run.id,
     scenarioId: run.scenarioId,
     title: run.title,
+    ...(rawBriefProduct ? { productName: rawBriefProduct } : {}),
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     archivedAt: run.archivedAt,
@@ -1162,13 +1168,21 @@ export class ScenarioRuns {
         }
 
         const outputs = input.iteration.outputs ?? [];
+        let briefPatch: Record<string, string | string[]> | null = null;
         for (const out of outputs) {
           if (out.type === 'pool' && !poolIds.has(out.poolItemId)) {
             throw new ScenarioError('POOL_ITEM_NOT_FOUND', `Output pool item ${out.poolItemId} not found`);
           }
           if (out.type === 'brief') {
-            validateBriefPatch(scenario, out.values);
+            const validated = validateBriefPatch(scenario, out.values);
+            briefPatch = briefPatch ? { ...briefPatch, ...validated } : validated;
           }
+        }
+
+        if (briefPatch) {
+          const previousBrief = run.brief;
+          run.brief = { ...previousBrief, ...briefPatch };
+          this.seedPrompts(run, scenario, previousBrief);
         }
 
         const created = this.pushIteration(step, {
@@ -1193,7 +1207,9 @@ export class ScenarioRuns {
         }
 
         step.activeIterationId = created.id;
-        if (step.status === 'todo') {
+        if (stepDef.type === 'brief' && briefPatch && (step.status === 'todo' || step.status === 'in-progress')) {
+          step.status = 'done';
+        } else if (step.status === 'todo') {
           step.status = 'in-progress';
         }
         return { run, iteration: created };

@@ -692,6 +692,7 @@ export function RouteViewport({
             onOpenMcp={() => openMcp(undefined, undefined, true)}
             // "Play while you wait" opens a community game on the game templates page.
             onOpenGameStudio={gameStudioEnabled ? openGameStudioDetail : undefined}
+            onOpenScenario={workflowsEnabled ? (id, runId) => openScenario(id, runId, true) : undefined}
           />
         </RouteSurface>
       </KeepAliveSlot>

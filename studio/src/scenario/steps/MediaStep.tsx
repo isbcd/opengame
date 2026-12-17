@@ -2,9 +2,10 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit, type Model } from '../../../../shared/gateway';
-import { generationOptions, type GenerationOption } from '../../../../shared/generation-options';
+import { generationOptions, usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
-import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
+import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
+import { appendScenarioCreativeContext, resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
 import { MenuItem, Select, Tab, TabPanel, Tabs, TabsList } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
@@ -225,16 +226,15 @@ export function MediaStep(props: StepProps) {
     : 1;
 
   // Minimal parameters
-  const hasEditingInput = modality === 'image' && hasInputImage;
+  const hasEditingInput = hasInputImage;
+  const inputRatioLocked = Boolean(selectedModel && usesInputImageRatio(selectedModel, hasInputImage));
   const musicDuration = useMemo(() => workflowMusicDurationField(selectedModel), [selectedModel]);
   const paramFields = useMemo<GenerationOption[]>(
-    () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput),
-    [musicDuration, selectedModel, hasEditingInput],
+    () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput).filter(field => !inputRatioLocked || (field.presentation !== 'ratio' && field.key !== 'ratio' && field.key !== 'aspect_ratio')),
+    [musicDuration, selectedModel, hasEditingInput, inputRatioLocked],
   );
   const briefDuration = run?.brief.durationSeconds;
-  const briefAspect = scenario.id === 'motion-full-chain' && step.id === 'storyboard'
-    ? run?.brief.aspect || scenario.briefFields.find(field => field.id === 'aspect')?.options?.[0]?.id
-    : undefined;
+  const briefAspect = run?.brief.aspect || (scenario.id === 'motion-full-chain' && step.id === 'storyboard' ? scenario.briefFields.find(field => field.id === 'aspect')?.options?.[0]?.id : undefined);
   const [paramOverrides, setParamOverrides] = useState<Record<string, unknown>>({});
 
   useEffect(() => {
@@ -257,8 +257,14 @@ export function MediaStep(props: StepProps) {
       const value = Math.round(seconds) * unit;
       defaults[field.key] = Math.min(field.max, Math.max(field.min, value));
     }
+    const requestedSeconds = Number(briefDuration);
+    if (modality === 'video' && Number.isFinite(requestedSeconds) && requestedSeconds > 0) {
+      for (const field of paramFields.filter(field => durationKeys.has(field.key))) {
+        if (field.choices?.some(choice => choice.value === requestedSeconds) || (field.kind === 'number' && requestedSeconds >= (field.min ?? 0) && requestedSeconds <= (field.max ?? Infinity))) defaults[field.key] = requestedSeconds;
+      }
+    }
     return { ...defaults, ...paramOverrides };
-  }, [briefAspect, briefDuration, musicDuration, paramFields, paramOverrides]);
+  }, [briefAspect, briefDuration, musicDuration, paramFields, paramOverrides, modality]);
 
   // Generation / upload / workspace picker state
   const [providerUnavailable, setProviderUnavailable] = useState(false);
@@ -296,7 +302,7 @@ export function MediaStep(props: StepProps) {
 
   const handleGenerate = async (override?: { prompt?: string; model?: string; parameters?: Record<string, unknown>; inputs?: string[]; scene?: string; mode?: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech' }) => {
     const targetModel = override?.model ?? selectedModel?.id;
-    const targetPrompt = (override?.prompt ?? prompt).trim();
+    const targetPrompt = appendScenarioCreativeContext((override?.prompt ?? prompt).trim(), scenario, run?.brief ?? {}, locale);
     if (!targetModel || !targetPrompt) return;
 
     const targetRefs = override?.inputs ?? referenceIds;
@@ -312,6 +318,9 @@ export function MediaStep(props: StepProps) {
 
     setGenerating(true);
     try {
+      const model = availableModels.find(model => model.id === targetModel);
+      if (!model) throw new Error('Selected model is not available.');
+      const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
         stepId: step.id,
         modality,
@@ -319,7 +328,7 @@ export function MediaStep(props: StepProps) {
         ...(targetMode ? { mode: targetMode } : {}),
         prompt: targetPrompt,
         ...(modality !== 'image' ? { locale } : {}),
-        ...(Object.keys(chosenParams).length ? { parameters: chosenParams } : {}),
+        ...(Object.keys(validatedParams).length ? { parameters: validatedParams } : {}),
         ...(targetRefs.length ? { referencePoolItemIds: targetRefs } : {}),
         ...(targetScene ? { scene: targetScene } : {}),
       });
@@ -700,6 +709,8 @@ export function MediaStep(props: StepProps) {
           />
         </div>
 
+        {modality === 'video' && <p className="om-step-muted" role="status">{locale.startsWith('zh') ? '此处生成单个模型片段，时长以当前参数为准；长视频需在 Motion 中组装，不承诺一次生成 30 秒。' : 'This step generates one model-length clip. Assemble longer videos in Motion; a single request does not promise 30 seconds.'}</p>}
+        {inputRatioLocked && <p className="om-step-muted" role="status" data-input-ratio="adaptive">{locale.startsWith('zh') ? '图生视频比例跟随首帧；制作竖屏请先准备 9:16 首帧。此模型不接受独立固定比例。' : 'Video follows the first-frame ratio. Prepare a 9:16 first frame for vertical video; this model does not accept an independent fixed ratio.'}</p>}
         {catalogFailed ? (
           <div className="om-step-inline-error">
             <span>{t('Could not load available models.')}</span>

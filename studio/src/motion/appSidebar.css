@@ -43,12 +43,41 @@
   border-right: 1px solid var(--motion-border-subtle);
   background: var(--design-shell);
   contain: layout style;
+  transition:
+    flex-basis 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-right-color 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width, flex-basis;
 }
 
 .om-app-sidebar-slot[data-collapsed='true'] {
   flex-basis: 0;
   width: 0;
   border-right-color: transparent;
+}
+
+.om-app-sidebar-slot > .om-app-sidebar {
+  transform: translateX(0);
+  opacity: 1;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-app-sidebar-slot[data-collapsed='true'] > .om-app-sidebar {
+  transform: translateX(-16px);
+  opacity: 0;
+}
+
+@keyframes om-app-sidebar-drawer-in {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
 }
 
 .om-app-sidebar-drawer {
@@ -62,6 +91,7 @@
   background: var(--design-shell);
   border-right: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
+  animation: om-app-sidebar-drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .om-app-sidebar {
@@ -638,6 +668,17 @@
   overflow: hidden;
 }
 
+@keyframes om-app-collapsed-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Manus-style borderless persistent top header blending with the page surface */
 .om-app-collapsed-bar {
   position: relative;
@@ -652,6 +693,18 @@
   padding: 0 var(--motion-space-14);
   border-bottom: 0;
   background: transparent;
+  animation: om-app-collapsed-bar-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-app-sidebar-slot,
+  .om-app-sidebar-slot > .om-app-sidebar {
+    transition: none;
+  }
+  .om-app-sidebar-drawer,
+  .om-app-collapsed-bar {
+    animation: none;
+  }
 }
 
 .om-app-collapsed-bar[data-variant='overlay'] {

@@ -348,6 +348,8 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 
 export type SuperAgentResourceAttachment = {
   id: string;
+  /** Saved workflow run; id still identifies the workflow definition. */
+  runId?: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -377,9 +379,9 @@ export type SuperAgentResourceAttachment = {
 };
 
 export function resourceAttachmentKey(
-  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId'>,
+  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId' | 'runId'>,
 ): string {
-  return `${item.kind}:${item.id}:${item.versionId ?? ''}`;
+  return `${item.kind}:${item.id}:${item.versionId ?? (item.kind === 'workflow' ? item.runId : undefined) ?? ''}`;
 }
 
 export function formatAttachmentBytes(bytes?: number): string {

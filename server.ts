@@ -1,4 +1,5 @@
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
+import { localScenarioAgentCapability } from './shared/scenario-agent.ts';
 import { GameError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
@@ -1854,6 +1855,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           templateEnvironment: templateCatalogFor(store.directory).environment as 'dev' | 'prod',
           kernelMode,
           mcpProfile: isV2 ? 'opendesign' : 'phase1',
+          ...(deploymentMode() !== 'cloud' ? { localScenarioAgent: localScenarioAgentCapability } : {}),
           name: isV2 ? 'OpenDesign' : 'OpenMotion', version: VERSION, previewUrl: address.origin, dataDirectory: store.directory,
           transport: { type: 'stdio', command: process.execPath, args: ['--experimental-strip-types', path.join(pluginRoot, 'mcp.ts')], cwd: pluginRoot,
             env: {

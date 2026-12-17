@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { draftSocialPosts, scenarioStarterPage } from '../shared/scenario-content.ts';
+import { findScenario } from '../shared/scenarios.ts';
+import { scenarioStepPrompt, appendScenarioCreativeContext } from '../shared/scenario-prompts.ts';
+import { prepareScenarioMediaParameters } from '../shared/scenario-media-parameters.ts';
+import type { Model } from '../shared/gateway.ts';
+import { scenarioDeliveryIssues } from '../shared/scenario-delivery.ts';
+import { ScenarioRuns } from '../gateway/scenario-runs.ts';
+import { fixture } from './fixtures.ts';
+import { buildScenarioBundle } from '../gateway/scenario-bundle.ts';
+import type { ScenarioHost } from '../gateway/scenario-runs.ts';
+import { readProjectZip } from '../shared/project-zip.ts';
+import { readFile } from 'node:fs/promises';
+
+test('starter and social copy never infer prices, promotions, brands or localhost publishing links', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const brief = { productName: 'Verified name', idea: 'User-supplied benefit', tone: 'premium', pageUrl: 'http://localhost:5173/preview' };
+    const html = scenarioStarterPage('sale', brief, locale)[0].content;
+    assert.match(html, /Verified name/);
+    assert.match(html, /User-supplied benefit/);
+    assert.doesNotMatch(html, /\$79|\$129|BF2026|OpenMotion Studio|创意工作室|Nov 27|限时|LIMITED OFFER|localhost/);
+    const posts = draftSocialPosts(findScenario('black-friday')!, brief, ['linkedin', 'xiaohongshu'], { locale });
+    for (const post of posts) {
+      assert.doesNotMatch(JSON.stringify(post), /localhost|HolidayDeals|PromoDeals|LimitedOffer|限时特惠|年度必买|优惠攻略/);
+      assert.equal(post.link, undefined);
+    }
+  }
+  const withFacts = scenarioStarterPage('sale', { productName: 'Item', salePrice: '₩123', promoCode: 'MYCODE', brandName: 'My brand' })[0].content;
+  assert.match(withFacts, /₩123/); assert.match(withFacts, /MYCODE/); assert.match(withFacts, /My brand/);
+});
+
+test('all commerce media and page instructions carry the selected style and current benefit', () => {
+  const scenario = findScenario('black-friday')!;
+  const brief = { productName: 'Item', idea: 'A unique manual benefit', tone: 'premium', aspect: '9:16' };
+  for (const id of ['product-images', 'sales-film']) {
+    const prompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'en');
+    assert.match(prompt, /A unique manual benefit/); assert.match(prompt, /Quiet luxury/); assert.match(prompt, /9:16/);
+    assert.doesNotMatch(prompt, /30.second|30s|\$79|BF2026/);
+    assert.equal(appendScenarioCreativeContext(prompt, scenario, brief, 'en'), prompt);
+  }
+});
+
+test('first-frame model parameters omit conflicting fixed ratios while text-to-video keeps supported choices', () => {
+  const model: Model = { id: 'account:wan-2.7', provider: 'account', modelId: 'wan-2.7', label: 'Wan', modality: 'video', mode: 'image-to-video', source: 'builtin', supportsImageReference: true, nativeOptions: { ratios: ['16:9','9:16'], durations: [5, 10] } };
+  const params = prepareScenarioMediaParameters(model, { ratio: '9:16', duration: 5 }, true);
+  assert.equal(params.ratio, undefined);
+  assert.equal(params.duration, 5);
+  assert.equal(prepareScenarioMediaParameters(model, { ratio: '9:16', duration: 5 }, false).ratio, '9:16');
+  assert.throws(() => prepareScenarioMediaParameters(model, { duration: 30 }, true));
+});
+
+test('partial exports describe failures and missing outputs in the receipt, manifest and archive', () => fixture(async store => {
+  const runs = new ScenarioRuns(store.directory, store);
+  const { run } = await runs.create({ scenarioId: 'black-friday', requestId: 'partial-export-facts', brief: { productName: 'Item' } });
+  run.steps['product-images'].iterations = [{ id: 'failed-image', number: 1, source: 'generated', createdAt: 0, inputs: [], outputs: [], job: { jobId: 'failed-job', state: 'failed', model: 'test', modality: 'image', error: 'Insufficient balance' } }];
+  run.steps['product-images'].activeIterationId = 'failed-image';
+  run.steps['detail-page'].status = 'done';
+  const issues = scenarioDeliveryIssues(run, findScenario('black-friday')!);
+  assert.ok(issues.some(issue => issue.state === 'failed' && issue.message === 'Insufficient balance'));
+  assert.ok(issues.some(issue => issue.stepId === 'detail-page' && issue.state === 'missing'));
+  const bundle = await buildScenarioBundle(store.directory, { origin: () => 'http://localhost' } as ScenarioHost, run, findScenario('black-friday')!, { requestId: 'partial-export-zip' });
+  assert.equal(bundle.partial, true); assert.deepEqual(bundle.issues, issues);
+  const entries = readProjectZip(await readFile(bundle.archivePath));
+  const status = [...entries].find(([name]) => name.endsWith('/DELIVERY-STATUS.md'))![1].toString();
+  assert.match(status, /Insufficient balance/); assert.match(status, /missing/);
+  const manifest = JSON.parse([...entries].find(([name]) => name.endsWith('/manifest.json'))![1].toString());
+  assert.equal(manifest.delivery.partial, true);
+  assert.deepEqual(manifest.delivery.issues, issues);
+}));

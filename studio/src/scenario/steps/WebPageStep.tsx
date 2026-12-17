@@ -1,3 +1,4 @@
+import { appendScenarioCreativeContext } from '../../../../shared/scenario-prompts';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -78,9 +79,9 @@ function buildDefaultPagePrompt(
     const codePart = promoCode ? `${isZh ? '优惠码' : 'code'} ${promoCode}` : '';
     const parts = [pricePart, codePart, saleWindow].filter(Boolean).join(isZh ? '，' : ', ');
     if (isZh) {
-      return `${product ? `为「${product}」` : ''}生成大促商品详情页${parts ? `（${parts}）` : ''}。${idea ? `突出${idea}，` : ''}包含首屏促销头图、核心卖点、商品图画廊与${cta || '立即抢购'}按钮。`;
+      return `${product ? `为「${product}」` : ''}生成商品详情页${parts ? `（${parts}）` : ''}。${idea ? `突出${idea}，` : ''}仅使用已提供的事实；未提供价格、促销、品牌或评价时不编造。包含商品展示与${cta || '查看商品'}入口。`;
     }
-    return `Sale promo detail page${product ? ` for ${product}` : ''}${parts ? ` — ${parts}` : ''}. ${idea ? `Highlight ${idea}. ` : ''}Include a bold offer hero, product gallery, key highlights, and "${cta || 'Shop now'}" CTA.`;
+    return `Product detail page${product ? ` for ${product}` : ''}${parts ? ` — ${parts}` : ''}. ${idea ? `Highlight ${idea}. ` : ''}Use supplied facts only. Do not invent prices, promotions, brands or reviews. Include a product gallery and "${cta || 'View product'}" CTA.`;
   }
 
   if (recipe === 'link-in-bio') {
@@ -160,8 +161,8 @@ export function WebPageStep({
   const [creatingMode, setCreatingMode] = useState<string | null>(null);
 
   const defaultPagePrompt = useMemo(
-    () => buildDefaultPagePrompt(pageConfig?.recipe, run?.brief, locale),
-    [pageConfig?.recipe, run?.brief, locale],
+    () => appendScenarioCreativeContext(buildDefaultPagePrompt(pageConfig?.recipe, run?.brief, locale), scenario, run?.brief ?? {}, locale),
+    [pageConfig?.recipe, run?.brief, locale, scenario],
   );
   const savedDraftPrompt = typeof state.draft.prompt === 'string' && state.draft.prompt.trim()
     ? state.draft.prompt
@@ -607,7 +608,7 @@ export function WebPageStep({
               </span>
               <div>
                 <h3 className="om-step-section-title">{t('Describe your page')}</h3>
-                <p className="om-step-muted">{t('Pre-filled from your brief. Tweak what you want and create the page in one click.')}</p>
+                <p className="om-step-muted">{scenario.id === 'black-friday' ? (isZh ? '当前按钮只用手填资料创建固定本地版式，不执行 AI 设计或应用描述中的风格。描述可复制给具备相应能力的 Agent；未填写的价格、促销与品牌保持为空。' : 'This action creates a fixed local layout from manual facts. It does not run AI design or apply the prompt style. Copy the instructions to a capable Agent if needed; missing prices, offers and branding remain empty.') : t('Pre-filled from your brief. Tweak what you want and create the page in one click.')}</p>
               </div>
             </div>
           </div>
@@ -689,7 +690,7 @@ export function WebPageStep({
               disabled={creatingMode !== null}
               onClick={() => void handleCreateStarter()}
             >
-              {t('Create page')}
+              {scenario.id === 'black-friday' ? (isZh ? '创建本地起始页（非 AI）' : 'Create local starter (no AI)') : t('Create page')}
             </Button>
           </div>
         </section>
@@ -844,6 +845,7 @@ export function WebPageStep({
 
   return (
     <div className="om-step-body" data-step-body="web-page">
+      {scenario.id === 'black-friday' && <p className="om-step-muted" role="note">{locale.startsWith('zh') ? '页面仅使用手动填写的商品资料，不代表已解析或核实。旧页面版本保留；发布前请核对价格、促销、品牌与商品链接。' : 'Pages use manually supplied product details, which have not been parsed or verified. Existing versions are retained; review prices, offers, branding and product links before publishing.'}</p>}
       <div className="om-step-toolbar">
         <div className="om-step-toolbar-group">
           <div className="om-step-segmented" role="group" aria-label={t('Preview viewport')}>

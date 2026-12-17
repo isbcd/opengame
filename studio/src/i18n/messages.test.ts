@@ -95,7 +95,7 @@ describe('editor language resources', () => {
       for (const label of [...creativeStudios.map(studio => studio.title), 'More Studio']) {
         const translated = translate(locale, label);
         expect(translated.trim(), `${locale}: ${label}`).not.toBe('');
-        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "宣发工作室" in zh-CN.
+        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "广告工作室" in zh-CN.
         if (label !== 'OpenAds' || locale === 'zh-CN') {
           expect(translated, `${locale}: ${label}`).not.toBe(label);
         }

@@ -289,6 +289,7 @@ import { createPgGameStores } from '../services/game-stores.ts';
 import { createPgDesignRecords } from '../services/design-stores.ts';
 import type { DesignRecordsByOwner } from '../contracts/design-store.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
+import { SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC, signScenarioBundleDownload, verifyScenarioBundleDownload } from '../../gateway/scenario-bundle-auth.ts';
 import type { ScenarioRecordStore, ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
 import { DESIGN_PREVIEW_PATH_RE, designPreviewBase, signDesignPreviewToken, verifyDesignPreviewToken } from '../auth/design-preview-token.ts';
 import { createPgGameTrailerStores } from '../services/game-trailer-store.ts';
@@ -6548,6 +6549,59 @@ export function createApiApp(deps: CreateApiAppDeps): {
     designStudioEnabled && CLOUD_DESIGN_ROUTE_RE.test(c.req.path) ? guardedCloudBridge(c) : sendDeferredP2('design_studio')(c)
   ));
   const SCENARIO_BUNDLE_UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  app.post('/motion-api/scenarios/bundles/:bundleId/download-link', authMiddleware, async (c) => {
+    const auth = getAuthContext(c);
+    if (!hasScope(auth, 'assets:read') || !hasScope(auth, 'projects:read')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: 'Missing required scopes: assets:read, projects:read' }, 403);
+    }
+    const bundleId = c.req.param('bundleId') ?? '';
+    if (!SCENARIO_BUNDLE_UUID_RE.test(bundleId)) {
+      return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    const ownerStore = scenarioStores.forOwner({ workspaceId: auth.workspaceId, userId: auth.userId });
+    const meta = await ownerStore.bundles.readBundleMetadata(bundleId);
+    if (!meta || !(await ownerStore.bundles.hasBundle(bundleId))) {
+      return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const requestedRunId = typeof body?.runId === 'string' ? body.runId.trim() : '';
+    if (requestedRunId && requestedRunId !== meta.runId) {
+      return c.json({ error: 'RUN_BUNDLE_MISMATCH' }, 403, { 'Cache-Control': 'no-store' });
+    }
+    const name = meta.filename || 'OpenMotion-workflow.zip';
+    const ownerScope = `${auth.workspaceId}:${auth.userId}`;
+    const expiresAt = Date.now() + SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC * 1000;
+    try {
+      const presignedUrl = await storage.presignGet(meta.storageKey, {
+        expiresInSec: SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC,
+        responseContentDisposition: buildContentDisposition('attachment', name),
+        responseContentType: 'application/zip',
+        cacheWindowSec: 0,
+      });
+      return c.json({
+        bundleId: meta.bundleId,
+        runId: meta.runId,
+        filename: name,
+        bytes: meta.sizeBytes,
+        signedDownloadUrl: presignedUrl,
+        expiresAt,
+        ttlSeconds: SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC,
+        delivery: 'presigned-storage',
+      }, 200, { 'Cache-Control': 'private, no-store' });
+    } catch {
+      const signed = signScenarioBundleDownload({ bundleId: meta.bundleId, runId: meta.runId, ownerScope });
+      return c.json({
+        bundleId: meta.bundleId,
+        runId: meta.runId,
+        filename: name,
+        bytes: meta.sizeBytes,
+        signedDownloadUrl: signed.signedDownloadUrl,
+        expiresAt: signed.expiresAt,
+        ttlSeconds: signed.ttlSeconds,
+        delivery: 'signed-cloud',
+      }, 200, { 'Cache-Control': 'private, no-store' });
+    }
+  });
   app.on(['GET', 'HEAD'], '/motion-api/scenarios/bundles/:bundleId/file', authMiddleware, async (c) => {
     const auth = getAuthContext(c);
     if (!hasScope(auth, 'assets:read') || !hasScope(auth, 'projects:read')) {
@@ -6558,6 +6612,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
     }
     const ownerStore = scenarioStores.forOwner({ workspaceId: auth.workspaceId, userId: auth.userId });
+    const reqUrl = new URL(c.req.url);
+    const expiresParam = reqUrl.searchParams.get('expires');
+    const sigParam = reqUrl.searchParams.get('sig');
+    if (expiresParam !== null || sigParam !== null) {
+      const meta = await ownerStore.bundles.readBundleMetadata(bundleId);
+      if (!meta) {
+        return c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+      }
+      const verified = verifyScenarioBundleDownload({
+        bundleId,
+        runId: meta.runId,
+        ownerScope: `${auth.workspaceId}:${auth.userId}`,
+        expiresParam,
+        sigParam,
+      });
+      if ('code' in verified) {
+        return c.json({ error: verified.code }, verified.status, { 'Cache-Control': 'no-store' });
+      }
+    }
     if (c.req.method === 'HEAD') {
       const meta = await ownerStore.bundles.readBundleMetadata(bundleId);
       if (!meta || !(await ownerStore.bundles.hasBundle(bundleId))) {
