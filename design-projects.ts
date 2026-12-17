@@ -1738,7 +1738,7 @@ export class DesignProjects {
   filePreviewUrl(projectId: string, relPath: string): string {
     const encoded = relPath.split('/').map(encodeURIComponent).join('/');
     const base = this.previewBase?.(projectId);
-    return base ? `${base}${encoded}` : designRoutes.raw(projectId, relPath);
+    return base ? `${base}${encoded}` : designRoutes.raw(projectId, encoded);
   }
 
   /**

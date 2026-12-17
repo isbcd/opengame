@@ -3852,6 +3852,14 @@ export class SuperAgentConversations {
         if (previewUrl) artifact.previewUrl = previewUrl;
       }
     }
+    for (const artifact of chat.artifacts) {
+      if (!artifact.id.startsWith('pilot-asset:design:')
+        || !artifact.projectId
+        || typeof artifact.filePath !== 'string' || !artifact.filePath.trim()) continue;
+      const previewUrl = designProjectsFor(this.store.directory).filePreviewUrl(artifact.projectId, artifact.filePath);
+      artifact.url = previewUrl;
+      if (artifact.previewUrl !== undefined) artifact.previewUrl = previewUrl;
+    }
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
     const display = this.prepareLiveDisplaySnapshot(chat, isLive);
     if (display !== chat) {
@@ -7390,6 +7398,7 @@ export class SuperAgentConversations {
           }
           artifactsChanged = true;
           if (gameId) (active.touchedGameIds ??= new Set()).add(gameId);
+          if (inDesign && update.designId) (active.touchedDesignIds ??= new Set()).add(update.designId);
         }
       }
 
