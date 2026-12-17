@@ -21,7 +21,7 @@ import {
   type PatScope,
 } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
-import { pilotTurnToolsByName } from './pilot-game-kernel.ts';
+import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
@@ -903,7 +903,7 @@ export async function handlePilotAssetWrite(
   );
 }
 
-export async function handlePilotGameProjectReadExtra(
+export async function handlePilotProjectReadExtra(
   ctx: McpDispatchContext,
   ports: McpDomainPorts,
   rawArgs: Args,
@@ -911,9 +911,25 @@ export async function handlePilotGameProjectReadExtra(
   mapGameError: (error: unknown) => unknown,
 ): Promise<{ result: Args; workId?: string }> {
   const def = pilotTurnToolsByName.get('opendesign_project_read')!;
-  const input = normalizeGameKernelArgs('opendesign_project_read', rawArgs) as Args;
-  validateInput(def.inputSchema, input);
+  const design = rawArgs.studio === 'design';
+  const input = design ? rawArgs : normalizeGameKernelArgs('opendesign_project_read', rawArgs) as Args;
+  validateInput(design ? pilotDesignReadSchema : def.inputSchema, input);
   requireScopes(ctx.auth, ['projects:read']);
+
+  if (design) {
+    const id = String(input.projectId).trim();
+    if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
+    const getDesign = ports.pilotGames?.getDesign;
+    if (!getDesign) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+    }
+    try {
+      const { studio, projectId, access, mount } = await getDesign(claims, id);
+      return { result: { studio, projectId, access, mount }, workId: id };
+    } catch (error) {
+      throw mapGameError(error);
+    }
+  }
 
   const action = String(input.action);
   if (action === 'list') {

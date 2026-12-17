@@ -6926,7 +6926,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
         routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname),
+        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;

@@ -262,7 +262,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 32);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 39);
     assert.ok(Buffer.byteLength(full, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
 
     // Cloud Motion projects are cloud-managed (not mounted under /workspace/projects/<projectId>/) and import _outputs media via opendesign_asset_write
