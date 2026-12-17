@@ -1174,6 +1174,27 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         assert.equal(asyncConcurrencyBusy.canRequeue, true, `remote terminal ${concurrencyCode} must queue`);
         assert.equal(asyncConcurrencyBusy.kind, 'remote_terminal_busy');
         assert.equal(asyncConcurrencyBusy.queueReason, 'concurrency_limit');
+
+        // Also handles structured `code` / `errorCode` / nested `cause.upstreamCode` shapes symmetrically with cloud worker.
+        const codeFieldConcurrency = classifyBusy(
+          Object.assign(new Error(`Code field ${concurrencyCode}`), {
+            status: 429,
+            code: concurrencyCode,
+          }),
+          {},
+        );
+        assert.equal(codeFieldConcurrency.canRequeue, true, `code=${concurrencyCode} must queue`);
+        assert.equal(codeFieldConcurrency.queueReason, 'concurrency_limit');
+
+        const nestedCauseConcurrency = classifyBusy(
+          Object.assign(new Error(`Nested cause ${concurrencyCode}`), {
+            status: 429,
+            cause: { upstreamCode: concurrencyCode },
+          }),
+          {},
+        );
+        assert.equal(nestedCauseConcurrency.canRequeue, true, `cause.upstreamCode=${concurrencyCode} must queue`);
+        assert.equal(nestedCauseConcurrency.queueReason, 'concurrency_limit');
       }
 
       for (const nonQueueableCode of [

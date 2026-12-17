@@ -6,21 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
 import {
   ConcurrencyQueueUpgradeBar,
+  hasPotentialConcurrencyQueue,
   isPlanConcurrencyUpgradeable,
   resolveConcurrencyQueueBannerState,
   resolvePlanConcurrencySlotCap,
   type ConcurrencyQueueJobLike,
 } from './ConcurrencyQueueUpgradeBar';
 import { MonetizationGateModal } from './MonetizationGateModal';
-import { closeMonetizationGate } from './monetizationGateBus';
-
-const mocks = vi.hoisted(() => ({
-  account: { state: 'signed-in', plan: 'free', billingUnavailable: false } as Record<string, unknown>,
-}));
-
-vi.mock('../AccountSettings', () => ({
-  useAccountSummary: () => ({ account: mocks.account, refresh: vi.fn(async () => mocks.account) }),
-}));
+import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetizationGateBus';
 
 vi.mock('../entitlementModalBus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../entitlementModalBus')>();
@@ -46,14 +39,33 @@ function makeNineVideoBatch(queueReason: 'concurrency_limit' | 'server_busy' = '
   return list;
 }
 
-describe('ConcurrencyQueueUpgradeBar', () => {
+const flushMicrotasks = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('ConcurrencyQueueUpgradeBar (unmocked useAccountSummary)', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let accountResponse: Record<string, unknown>;
+  let accountFetchCount: number;
+  let pendingAccountPromise: Promise<Response> | null;
 
   beforeEach(() => {
     vi.clearAllMocks();
     closeMonetizationGate();
-    mocks.account = { state: 'signed-in', plan: 'free', billingUnavailable: false };
+    accountResponse = { state: 'signed-in', plan: 'free', billingUnavailable: false };
+    accountFetchCount = 0;
+    pendingAccountPromise = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('settings/account')) {
+          accountFetchCount += 1;
+          if (pendingAccountPromise) return pendingAccountPromise;
+          return Response.json(accountResponse);
+        }
+        return Response.json({});
+      }),
+    );
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -65,9 +77,10 @@ describe('ConcurrencyQueueUpgradeBar', () => {
       root.unmount();
     });
     host.remove();
+    vi.unstubAllGlobals();
   });
 
-  it('computes plan slot caps and suppresses banner on top plans or pure server_busy outages', () => {
+  it('enforces fail-closed plan eligibility and avoids false slot saturation when plan is unknown or BYOK', () => {
     expect(resolvePlanConcurrencySlotCap('free')).toBe(3);
     expect(resolvePlanConcurrencySlotCap('go')).toBe(10);
     expect(resolvePlanConcurrencySlotCap('plus')).toBe(20);
@@ -75,12 +88,50 @@ describe('ConcurrencyQueueUpgradeBar', () => {
     expect(resolvePlanConcurrencySlotCap('max')).toBe(30);
     expect(resolvePlanConcurrencySlotCap('ultra')).toBe(100);
 
-    expect(isPlanConcurrencyUpgradeable('free')).toBe(true);
-    expect(isPlanConcurrencyUpgradeable('go')).toBe(true);
-    expect(isPlanConcurrencyUpgradeable('plus')).toBe(true);
-    expect(isPlanConcurrencyUpgradeable('pro')).toBe(false);
-    expect(isPlanConcurrencyUpgradeable('max')).toBe(false);
-    expect(isPlanConcurrencyUpgradeable('team_pro')).toBe(false);
+    for (const upgradeable of ['free', 'team_basic', 'go', 'team_go', 'plus', 'team_plus']) {
+      expect(isPlanConcurrencyUpgradeable(upgradeable)).toBe(true);
+    }
+    for (const nonUpgradeable of [
+      null,
+      undefined,
+      '',
+      'unknown',
+      'cloud',
+      'team',
+      'pro',
+      'max',
+      'ultra',
+      'enterprise',
+      'team_pro',
+      'team_max',
+      'team_ultra',
+      'team_enterprise',
+    ]) {
+      expect(isPlanConcurrencyUpgradeable(nonUpgradeable)).toBe(false);
+    }
+
+    // Without reportedLimit or explicit concurrency_limit, an unknown plan must never default to Free (3) and falsely trigger slotSaturated.
+    const threeRunningOneNormalQueued: ConcurrencyQueueJobLike[] = [
+      { state: 'running' },
+      { state: 'running' },
+      { state: 'running' },
+      { state: 'queued' },
+    ];
+    expect(resolveConcurrencyQueueBannerState(threeRunningOneNormalQueued, null)).toBeNull();
+    expect(resolveConcurrencyQueueBannerState(threeRunningOneNormalQueued, 'unknown')).toBeNull();
+    expect(resolveConcurrencyQueueBannerState(threeRunningOneNormalQueued, 'free')).toEqual({
+      activeCount: 3,
+      queuedCount: 1,
+      limitCount: 3,
+      canUpgrade: true,
+    });
+
+    // Non-OpenDesign BYOK GenerationJob (`model.provider: 'fal'`) is excluded.
+    expect(
+      hasPotentialConcurrencyQueue([
+        { state: 'queued', queueReason: 'concurrency_limit', model: { provider: 'fal' } },
+      ]),
+    ).toBe(false);
 
     const nineVideos = makeNineVideoBatch('concurrency_limit');
     expect(resolveConcurrencyQueueBannerState(nineVideos, 'free')).toEqual({
@@ -90,21 +141,100 @@ describe('ConcurrencyQueueUpgradeBar', () => {
       canUpgrade: true,
     });
     expect(resolveConcurrencyQueueBannerState(nineVideos, 'pro')?.canUpgrade).toBe(false);
+    expect(resolveConcurrencyQueueBannerState(nineVideos, null)?.canUpgrade).toBe(false);
     expect(resolveConcurrencyQueueBannerState(makeNineVideoBatch('server_busy'), 'free')).toBeNull();
   });
 
-  it('renders non-blocking upgrade acceleration bar for 9-video batch on Free/Go/Plus and opens the concurrency upgrade dialog on click', async () => {
+  it('does not fetch account summary when idle, single-job queued without concurrency limit, or pure server_busy', async () => {
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="zh-CN">
           <div>
-            <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('concurrency_limit')} studioId="video" />
+            <ConcurrencyQueueUpgradeBar jobs={[]} />
+            <ConcurrencyQueueUpgradeBar jobs={[{ state: 'queued', model: { provider: 'account' } }]} />
+            <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('server_busy')} />
+          </div>
+        </I18nProvider>,
+      );
+      await flushMicrotasks();
+    });
+
+    expect(accountFetchCount).toBe(0);
+    expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+  });
+
+  it('hydrates account summary on demand and fails closed for Pro/Max/Ultra/Enterprise, unhydrated, signed-out, billingUnavailable, and unknown plans', async () => {
+    // 1. Pre-hydration (in-flight account fetch) must stay fail-closed with zero flash.
+    let resolvePending!: (res: Response) => void;
+    pendingAccountPromise = new Promise<Response>(resolve => {
+      resolvePending = resolve;
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('concurrency_limit')} />
+        </I18nProvider>,
+      );
+      await flushMicrotasks();
+    });
+
+    expect(accountFetchCount).toBe(1);
+    expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+
+    // 2. Resolving as signed-in `pro` keeps the upgrade bar hidden (regression test for QA P0 repro).
+    await act(async () => {
+      resolvePending(Response.json({ state: 'signed-in', plan: 'pro', billingUnavailable: false }));
+      await flushMicrotasks();
+    });
+    pendingAccountPromise = null;
+    expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+
+    // 3. Top plans, signed-out, billingUnavailable, and unknown/cloud plans all fail closed on fresh mount.
+    for (const candidate of [
+      { state: 'signed-in', plan: 'max', billingUnavailable: false },
+      { state: 'signed-in', plan: 'ultra', billingUnavailable: false },
+      { state: 'signed-in', plan: 'enterprise', billingUnavailable: false },
+      { state: 'signed-in', plan: 'team_pro', billingUnavailable: false },
+      { state: 'signed-out' },
+      { state: 'signed-in', plan: 'free', billingUnavailable: true },
+      { state: 'signed-in', plan: 'unknown', billingUnavailable: false },
+      { state: 'signed-in', plan: 'cloud', billingUnavailable: false },
+      { state: 'signed-in', billingUnavailable: false },
+    ]) {
+      accountResponse = candidate;
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('concurrency_limit')} />
+          </I18nProvider>,
+        );
+        await flushMicrotasks();
+      });
+      expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+    }
+  });
+
+  it('hydrates account summary on demand for Free/Go/Plus, renders the non-blocking upgrade bar, and forwards studioId to the dialog', async () => {
+    accountResponse = { state: 'signed-in', plan: 'free', billingUnavailable: false };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <div>
+            <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('concurrency_limit')} studioId="motion" />
             <MonetizationGateModal />
           </div>
         </I18nProvider>,
       );
+      await flushMicrotasks();
     });
 
+    expect(accountFetchCount).toBeGreaterThanOrEqual(1);
     const bar = host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]');
     expect(bar).not.toBeNull();
     expect(bar!.textContent).toContain('当前套餐 4 个运行中，5 个排队等待中');
@@ -114,34 +244,12 @@ describe('ConcurrencyQueueUpgradeBar', () => {
     expect(cta).not.toBeNull();
     await act(async () => {
       cta!.click();
+      await flushMicrotasks();
     });
 
+    expect(getMonetizationGateSnapshot()?.studioId).toBe('motion');
     const dialog = document.querySelector('[data-testid="concurrency-gate-dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog!.textContent).toContain('4/4');
-  });
-
-  it('hides the upgrade bar on top concurrency plans (Pro / Max / Ultra) and pure upstream server_busy retries', async () => {
-    for (const topPlan of ['pro', 'max', 'ultra', 'team_max']) {
-      mocks.account = { state: 'signed-in', plan: topPlan, billingUnavailable: false };
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="zh-CN">
-            <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('concurrency_limit')} />
-          </I18nProvider>,
-        );
-      });
-      expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
-    }
-
-    mocks.account = { state: 'signed-in', plan: 'free', billingUnavailable: false };
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="zh-CN">
-          <ConcurrencyQueueUpgradeBar jobs={makeNineVideoBatch('server_busy')} />
-        </I18nProvider>,
-      );
-    });
-    expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
   });
 });

@@ -888,12 +888,24 @@ describe('SoundStudioWorkspace', () => {
     expect(genRow.textContent).toContain('ElevenLabs V3');
     expect(host.querySelectorAll('.om-sound-day-group').length).toBeGreaterThanOrEqual(1);
 
-    // Busy-requeued job shows reassuring status badge while keeping Cancel active.
+    // Busy-requeued job shows reassuring status badge while keeping Cancel active, and concurrency-queued job shows slot-wait copy.
     const queuedBusyJob: GenerationJob = { ...runningJob, state: 'queued', phase: 'queued_busy', updatedAt: now + 500 };
     await updateState({ jobs: [queuedBusyJob] });
     const busyRow = host.querySelector('.om-sound-generating-row')!;
     expect(busyRow.querySelector('[role="status"]')?.textContent).toBe('Service busy · retrying automatically…');
     expect([...busyRow.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent === 'Cancel')).toBe(true);
+
+    const prevFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'pro', billingUnavailable: false })));
+    try {
+      const queuedConcurrencyJob: GenerationJob = { ...queuedBusyJob, queueReason: 'concurrency_limit', updatedAt: now + 600 };
+      await updateState({ jobs: [queuedConcurrencyJob] });
+      const concurrencyRow = host.querySelector('.om-sound-generating-row')!;
+      expect(concurrencyRow.querySelector('[role="status"]')?.textContent).toBe('Queued · waiting for slot…');
+      expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
 
     // Restore running job and verify Cancel action calls onCancelJob.
     await updateState({ jobs: [runningJob] });

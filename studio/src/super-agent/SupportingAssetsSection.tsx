@@ -1572,6 +1572,7 @@ function resolveArtifactForLiveJob(
 export type LiveMediaShelfProps = {
   jobs: readonly SuperAgentLiveMediaJob[];
   artifacts: readonly SuperAgentArtifact[];
+  studioId?: string;
   onOpenArtifactId: (artifactId: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
@@ -1586,6 +1587,7 @@ export type LiveMediaShelfProps = {
 export function LiveMediaShelf({
   jobs,
   artifacts,
+  studioId,
   onOpenArtifactId,
   onNotify,
   onOpenInAssets,
@@ -1689,7 +1691,7 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
-      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" />
+      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" studioId={studioId} />
 
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />

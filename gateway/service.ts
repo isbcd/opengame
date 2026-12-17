@@ -613,8 +613,27 @@ export class ModelGateway {
       return { isBusy: false, canRequeue: false };
     }
     const status = extractHttpStatus(error);
-    const rawUpstream = error && typeof error === 'object' ? (error as { upstreamCode?: unknown }).upstreamCode : undefined;
-    const rawUpstreamCode = (typeof rawUpstream === 'string' ? boundedUpstreamCode(rawUpstream.trim()) : undefined)?.toLowerCase();
+    const extractStructuredUpstreamCode = (candidate: unknown): string | undefined => {
+      if (!candidate || typeof candidate !== 'object') return undefined;
+      const record = candidate as { upstreamCode?: unknown; errorCode?: unknown; code?: unknown };
+      if (typeof record.upstreamCode === 'string' && record.upstreamCode.trim()) {
+        return boundedUpstreamCode(record.upstreamCode.trim())?.toLowerCase();
+      }
+      if (typeof record.errorCode === 'string' && record.errorCode.trim()) {
+        return boundedUpstreamCode(record.errorCode.trim())?.toLowerCase();
+      }
+      if (
+        typeof record.code === 'string'
+        && record.code.trim()
+        && !/^(?:E[A-Z0-9_]+|ERR_[A-Z0-9_]+|UND_ERR_[A-Z0-9_]+)$/.test(record.code.trim())
+      ) {
+        return boundedUpstreamCode(record.code.trim())?.toLowerCase();
+      }
+      return undefined;
+    };
+    const rawUpstreamCode =
+      extractStructuredUpstreamCode(error)
+      ?? (error && typeof error === 'object' ? extractStructuredUpstreamCode((error as { cause?: unknown }).cause) : undefined);
     const retryable = error && typeof error === 'object' ? (error as { retryable?: unknown }).retryable === true : false;
     const rawRetryAfter = error && typeof error === 'object' ? (error as { retryAfterMs?: unknown }).retryAfterMs : undefined;
     const retryAfterMs = typeof rawRetryAfter === 'number' && Number.isFinite(rawRetryAfter) && rawRetryAfter > 0

@@ -15,6 +15,7 @@ export interface ConcurrencyQueueJobLike {
   readonly queueReason?: 'concurrency_limit' | 'server_busy';
   readonly concurrencyLimit?: number;
   readonly provider?: string | null;
+  readonly model?: { readonly provider?: string | null } | string | null;
 }
 
 export interface ConcurrencyQueueBannerState {
@@ -23,6 +24,15 @@ export interface ConcurrencyQueueBannerState {
   readonly limitCount: number;
   readonly canUpgrade: boolean;
 }
+
+const UPGRADEABLE_CONCURRENCY_PLANS = new Set<string>([
+  'free',
+  'team_basic',
+  'go',
+  'team_go',
+  'plus',
+  'team_plus',
+]);
 
 const TOP_CONCURRENCY_PLANS = new Set<string>([
   'pro',
@@ -35,12 +45,83 @@ const TOP_CONCURRENCY_PLANS = new Set<string>([
   'team_enterprise',
 ]);
 
+const MIN_PLAN_CONCURRENCY_SLOTS = resolvePlanConcurrencySlotCap('free');
+
 export { resolvePlanConcurrencySlotCap };
 
+function normalizePlanTier(plan: string | null | undefined): string {
+  return (plan ?? '').trim().toLowerCase();
+}
+
+function isKnownConcurrencyPlan(plan: string | null | undefined): boolean {
+  const normalized = normalizePlanTier(plan);
+  return UPGRADEABLE_CONCURRENCY_PLANS.has(normalized) || TOP_CONCURRENCY_PLANS.has(normalized);
+}
+
+/**
+ * Fail-closed plan check: returns `true` ONLY when the account is confirmed on an
+ * upgradeable OpenDesign tier (`free`, `go`, `plus`, and their team equivalents).
+ * Missing, unhydrated, `unknown`, `cloud`, `team`, or top-tier plans return `false`.
+ */
 export function isPlanConcurrencyUpgradeable(plan: string | null | undefined): boolean {
-  const normalized = (plan ?? '').trim().toLowerCase();
-  if (!normalized) return true;
-  return !TOP_CONCURRENCY_PLANS.has(normalized);
+  const normalized = normalizePlanTier(plan);
+  if (!normalized) return false;
+  return UPGRADEABLE_CONCURRENCY_PLANS.has(normalized);
+}
+
+function extractQueueJobProvider(job: ConcurrencyQueueJobLike): string | null | undefined {
+  if (job.provider) return job.provider;
+  if (typeof job.model === 'string') {
+    const colonIdx = job.model.indexOf(':');
+    return colonIdx > 0 ? job.model.slice(0, colonIdx) : undefined;
+  }
+  return job.model?.provider;
+}
+
+function isOpenDesignQueueJob(job: ConcurrencyQueueJobLike): boolean {
+  const provider = extractQueueJobProvider(job);
+  return (
+    !provider
+    || provider === 'account'
+    || provider === 'opendesign'
+    || provider === 'opendesign_gateway'
+    || provider === 'amr_media'
+  );
+}
+
+function isExplicitConcurrencyQueuedJob(job: ConcurrencyQueueJobLike): boolean {
+  return (
+    job.queueReason === 'concurrency_limit'
+    || job.stage === 'queued_concurrency'
+    || job.phase === 'queued_concurrency'
+  );
+}
+
+function findReportedConcurrencyLimit(jobs: readonly ConcurrencyQueueJobLike[]): number | undefined {
+  const raw = jobs.find(
+    job => typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1,
+  )?.concurrencyLimit;
+  return raw !== undefined ? Math.floor(raw) : undefined;
+}
+
+/**
+ * Necessary-condition precheck before triggering on-demand account summary hydration:
+ * avoids network fetches when idle or when a single ordinary job is queued without
+ * concurrency-limit signals or saturated slots.
+ */
+export function hasPotentialConcurrencyQueue(jobs: readonly ConcurrencyQueueJobLike[]): boolean {
+  const openDesignJobs = jobs.filter(isOpenDesignQueueJob);
+  const queuedJobs = openDesignJobs.filter(job => job.state === 'queued');
+  if (queuedJobs.length === 0) return false;
+
+  const explicitConcurrencyQueued = queuedJobs.some(isExplicitConcurrencyQueuedJob);
+  const allExplicitServerBusy = queuedJobs.every(job => job.queueReason === 'server_busy');
+  if (allExplicitServerBusy && !explicitConcurrencyQueued) return false;
+  if (explicitConcurrencyQueued) return true;
+
+  const runningCount = openDesignJobs.filter(job => job.state === 'running').length;
+  const minLimit = findReportedConcurrencyLimit(openDesignJobs) ?? MIN_PLAN_CONCURRENCY_SLOTS;
+  return runningCount >= minLimit;
 }
 
 /**
@@ -52,30 +133,27 @@ export function resolveConcurrencyQueueBannerState(
   jobs: readonly ConcurrencyQueueJobLike[],
   plan: string | null | undefined,
 ): ConcurrencyQueueBannerState | null {
-  const openDesignJobs = jobs.filter(
-    job => !job.provider || job.provider === 'account' || job.provider === 'opendesign' || job.provider === 'opendesign_gateway' || job.provider === 'amr_media',
-  );
+  const openDesignJobs = jobs.filter(isOpenDesignQueueJob);
   const queuedJobs = openDesignJobs.filter(job => job.state === 'queued');
   if (queuedJobs.length === 0) return null;
 
   const runningJobs = openDesignJobs.filter(job => job.state === 'running');
-  const explicitConcurrencyQueued = queuedJobs.some(
-    job => job.queueReason === 'concurrency_limit' || job.stage === 'queued_concurrency' || job.phase === 'queued_concurrency',
-  );
+  const explicitConcurrencyQueued = queuedJobs.some(isExplicitConcurrencyQueuedJob);
   const allExplicitServerBusy = queuedJobs.every(job => job.queueReason === 'server_busy');
   if (allExplicitServerBusy && !explicitConcurrencyQueued) {
     return null;
   }
 
-  const reportedLimit = openDesignJobs.find(
-    job => typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1,
-  )?.concurrencyLimit;
-  const limitCount = reportedLimit ? Math.floor(reportedLimit) : resolvePlanConcurrencySlotCap(plan);
-  const slotSaturated = runningJobs.length >= limitCount;
+  const reportedLimit = findReportedConcurrencyLimit(openDesignJobs);
+  const knownPlan = isKnownConcurrencyPlan(plan);
+  const inferredLimit = reportedLimit ?? (knownPlan ? resolvePlanConcurrencySlotCap(plan) : undefined);
+  const slotSaturated = inferredLimit !== undefined && runningJobs.length >= inferredLimit;
 
   if (!explicitConcurrencyQueued && !slotSaturated) {
     return null;
   }
+
+  const limitCount = inferredLimit ?? Math.max(1, runningJobs.length || MIN_PLAN_CONCURRENCY_SLOTS);
 
   return {
     activeCount: runningJobs.length,
@@ -100,10 +178,18 @@ export function ConcurrencyQueueUpgradeBar({
   planOverride,
 }: ConcurrencyQueueUpgradeBarProps) {
   const { t } = useI18n();
-  const { account } = useAccountSummary({ eager: false });
+  const shouldHydrateAccount = useMemo(
+    () => planOverride === undefined && hasPotentialConcurrencyQueue(jobs),
+    [jobs, planOverride],
+  );
+  const { account } = useAccountSummary({
+    enabled: planOverride === undefined,
+    eager: shouldHydrateAccount,
+  });
   const effectivePlan = useMemo(() => {
     if (planOverride !== undefined) return planOverride;
-    return readAccountPlan(account) ?? 'free';
+    if (account?.state !== 'signed-in' || account.billingUnavailable) return null;
+    return readAccountPlan(account) ?? null;
   }, [account, planOverride]);
 
   const banner = useMemo(
