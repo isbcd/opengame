@@ -262,17 +262,8 @@
   padding: var(--motion-space-8) var(--motion-space-14);
   border: 1px solid transparent;
   border-radius: var(--motion-radius-lg);
-  background:
-    linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--motion-brand) 10%, transparent) 0%,
-      color-mix(in srgb, var(--motion-brand) 22%, transparent) 55%,
-      color-mix(in srgb, var(--motion-brand) 42%, transparent) 100%
-    ) border-box;
-  box-shadow:
-    inset 0 -1px 18px color-mix(in srgb, var(--motion-brand) 20%, transparent),
-    inset 0 0 6px color-mix(in srgb, var(--motion-brand) 14%, transparent);
+  background: var(--motion-campaign-notice-background);
+  box-shadow: var(--motion-campaign-notice-box-shadow);
   color: var(--motion-text);
   font-size: var(--motion-text-sm);
   line-height: 1.35;
@@ -282,21 +273,12 @@
     background var(--motion-duration-fast) var(--motion-ease-out);
 }
 :root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade:hover {
-  background:
-    linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--motion-brand) 16%, transparent) 0%,
-      color-mix(in srgb, var(--motion-brand) 34%, transparent) 55%,
-      color-mix(in srgb, var(--motion-brand) 58%, transparent) 100%
-    ) border-box;
-  box-shadow:
-    inset 0 -1px 22px color-mix(in srgb, var(--motion-brand) 28%, transparent),
-    inset 0 0 8px color-mix(in srgb, var(--motion-brand) 20%, transparent);
+  background: var(--motion-campaign-notice-hover-background);
+  box-shadow: var(--motion-campaign-notice-hover-box-shadow);
   color: var(--motion-strong);
 }
 :root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade:focus-visible {
-  outline: 1.5px solid color-mix(in srgb, var(--motion-brand) 78%, transparent);
+  outline: var(--motion-campaign-focus-ring);
   outline-offset: 2px;
 }
 .om-trial-low-lead {
@@ -307,7 +289,7 @@
 }
 .om-trial-low-icon {
   flex: none;
-  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
+  color: var(--motion-campaign-accent);
 }
 .om-trial-low-copy {
   color: var(--motion-strong);
@@ -320,7 +302,7 @@
   gap: var(--motion-space-4);
   flex: none;
   margin-inline-start: auto;
-  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
+  color: var(--motion-campaign-accent);
   font-weight: var(--motion-weight-semibold);
   white-space: nowrap;
 }

@@ -19,7 +19,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupUsageState } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -105,6 +105,7 @@ import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
 import type { Model } from '../../shared/gateway.ts';
 import {
   assertOpenDesignMediaRequestParameters,
+  generationOptions,
   resolveGenerationParameters,
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
@@ -1631,7 +1632,7 @@ function createCloudMediaJobsPort(deps: {
     // This flag can only restrict payment. AMR rechecks the actual policy
     // after queueing, even if the user's entitlement has since changed.
     let grantOnly = input.requireSignupGrant === true;
-    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || input.target)) {
+    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || input.target || (Array.isArray(parameters.images) && parameters.images.length))) {
       throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
     }
     const requestHash = createHash('sha256')
@@ -1673,22 +1674,6 @@ function createCloudMediaJobsPort(deps: {
       return { job: serializeJob(existing), replayed: true };
     }
 
-    // Only caller-supplied restrictions belong in the request hash. Freeze
-    // automatic funding on the new job, after replaying any accepted request.
-    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !input.target) {
-      const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
-      const grant = billing?.signupGrantUsage;
-      if (grant && signupGrantImageModel(grant, modelId)) {
-        const state = signupUsageState(grant);
-        if (state === 'active') grantOnly = true;
-        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
-          && (state === 'exhausted' || state === 'expired')) {
-          throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
-          });
-        }
-      }
-    }
     let cachedCatalogModels: Model[] | null = null;
     const loadCatalogModels = async (propagateError = false): Promise<Model[]> => {
       if (cachedCatalogModels !== null) return cachedCatalogModels;
@@ -1746,6 +1731,35 @@ function createCloudMediaJobsPort(deps: {
       mode,
       source: 'live',
     };
+    // Only caller-supplied restrictions belong in the request hash. Freeze
+    // automatic funding on the new job, after replaying any accepted request.
+    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !input.target) {
+      const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+      const grant = billing?.signupGrantUsage;
+      const rule = signupGrantImageModel(grant, modelId);
+      if (grant && rule) {
+        const state = signupUsageState(grant);
+        if (state === 'active') {
+          const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
+          const resolution = options?.fields.find(field => field.key === 'resolution');
+          const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
+          if (eligible) {
+            grantOnly = true;
+            parameters = eligible;
+          } else if (grantOnly) {
+            throw new CloudError('FORBIDDEN', 'These settings are not covered by signup credit.', {
+              status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+            });
+          }
+        }
+        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+          && (state === 'exhausted' || state === 'expired')) {
+          throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
+            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+          });
+        }
+      }
+    }
     const hasInputRefs = resolvedRefs.length > 0;
     if (modality === 'image' && hasInputRefs) {
       const refCap =

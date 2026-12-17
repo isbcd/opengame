@@ -950,7 +950,9 @@ describe('Cloud read ownership', () => {
         plan: 'free', mediaEntitlement: 'not-included', hasBalance: !exhausted,
         signupGrantUsage: {
           enabled: true, defaultImageModelId: 'mock-image-1',
-          models: [{ publicModelId: 'mock-image-1', requestKind: 'image_generations' }],
+          models: [{ publicModelId: 'mock-image-1', requestKind: 'image_generations',
+            parameters: { size: { defaultValue: '1K', allowedValues: ['1K'] } },
+          }],
           status: exhausted ? 'exhausted' : 'active', balanceUsd: exhausted ? '0' : '0.02', expiresAt: null,
         },
       };
@@ -993,6 +995,14 @@ describe('Cloud read ownership', () => {
     const edit = await generate({ requestId: 'ordinary-edit', references: [{ assetId, versionId }] });
     assert.ok(!edit.isError, JSON.stringify(edit));
     assert.equal((pgClient.rows('jobs')[1].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
+    const larger = { requestId: 'ordinary-2k', parameters: { aspect_ratio: '16:9', resolution: '2K' } };
+    const restricted = await generate({ ...larger, requireSignupGrant: true });
+    assert.equal(restricted.isError, true);
+    assert.equal(enqueue.mock.callCount(), 2);
+    const ordinary = await generate(larger);
+    assert.ok(!ordinary.isError, JSON.stringify(ordinary));
+    assert.equal((pgClient.rows('jobs')[2].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
+    assert.equal(enqueue.mock.callCount(), 3);
   });
 
   it('isolates project reads across OpenGame workspaces', async (t) => {

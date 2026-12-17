@@ -128,3 +128,26 @@ export function signupUsageState(usage: SignupGrantUsage): SignupGrantState {
   if (usage.status === 'active' && usage.expiresAt && Date.parse(usage.expiresAt) <= Date.now()) return 'expired';
   return usage.status;
 }
+
+// Match the billing service's quality and size limits before pinning a job.
+// Never replace a caller's explicit choice with a cheaper setting.
+export function signupImageParameters(
+  rule: SignupGrantModel,
+  input: Record<string, unknown>,
+  useResolution: boolean,
+): Record<string, unknown> | undefined {
+  if (Array.isArray(input.images) && input.images.length) return;
+  const { quality, size } = rule.parameters ?? {};
+  const output = record(input.output);
+  const selectedSize = output?.resolution ?? input.resolution ?? input.size;
+  if (quality && input.quality !== undefined
+    && (typeof input.quality !== 'string' || !quality.allowedValues.includes(input.quality))) return;
+  if (size && selectedSize !== undefined
+    && (typeof selectedSize !== 'string' || !size.allowedValues.some(value => value.toLowerCase() === selectedSize.toLowerCase()))) return;
+  const result = { ...input };
+  if (quality) result.quality ??= quality.defaultValue;
+  if (size && selectedSize === undefined && input.output === undefined) {
+    result[useResolution || input.aspect_ratio !== undefined ? 'resolution' : 'size'] = size.defaultValue;
+  }
+  return result;
+}

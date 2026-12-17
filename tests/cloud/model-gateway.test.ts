@@ -2407,3 +2407,20 @@ it('prefers AMR display_name over raw model slug when mapping Cloud media catalo
   assert.equal(byId.get('custom-tts-v1'), 'Fallback Label');
   assert.equal(byId.get('custom-raw-v1'), 'custom-raw-v1');
 });
+
+it('checks explicit image settings before applying signup defaults', async () => {
+  const { signupImageParameters } = await import('../../shared/signup-grant.ts');
+  const rule = {
+    requestKind: 'image_generations' as const, publicModelId: 'image',
+    parameters: {
+      quality: { defaultValue: 'medium', allowedValues: ['low', 'medium'] },
+      size: { defaultValue: '1K', allowedValues: ['1K'] },
+    },
+  };
+  assert.deepEqual(signupImageParameters(rule, {}, false), { quality: 'medium', size: '1K' });
+  assert.deepEqual(signupImageParameters(rule, { quality: 'low' }, true), { quality: 'low', resolution: '1K' });
+  assert.deepEqual(signupImageParameters(rule, { output: { resolution: '1k' } }, true), { output: { resolution: '1k' }, quality: 'medium' });
+  for (const input of [{ quality: 'high' }, { size: '2K' }, { output: { resolution: '2K' } }, { images: ['ref'] }]) {
+    assert.equal(signupImageParameters(rule, input, false), undefined);
+  }
+});
