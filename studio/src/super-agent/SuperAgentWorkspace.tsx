@@ -2482,7 +2482,9 @@ export function SuperAgentWorkspace({
     let conversation: SuperAgentChat;
     let artifact: SuperAgentArtifact;
     try {
-      conversation = await ensureChatCreated();
+      conversation = await ensureChatCreated(!activeChat && entryArtifact
+        ? { initialArtifact: entryArtifact, intent: 'video' }
+        : undefined);
       const endpoint = 'id' in action ? 'acquire' : 'open';
       const result = await motionApi<{ artifact: SuperAgentArtifact }>(`/model-catalog/${endpoint}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
