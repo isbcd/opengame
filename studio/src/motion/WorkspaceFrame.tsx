@@ -1393,9 +1393,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
-    {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
-      <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
-    </div>}
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
@@ -1427,6 +1424,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {bfBannerVisible && showHomeTopNav && desktopApp && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
+        {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
+          <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+        </div>}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (
             <div
