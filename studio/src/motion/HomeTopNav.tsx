@@ -284,7 +284,6 @@ export function HomeTopNav({
         {imageScene && (hostedOpenGame && defaultSignupGrantImageModel(signupOffer) ? (
           <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
             aria-label={t('Image')}
-            className="om-home-image-menu"
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined}>{t('Image')}</Button>}>
             <ImageMegaMenu catalog={imageCatalog.catalog} destination={destination} onNavigate={next => {
               click('nav_media', 'image');
