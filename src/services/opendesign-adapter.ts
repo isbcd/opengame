@@ -15,6 +15,11 @@ import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
+  parseSignupGrantOffer,
+  parseSignupGrantUsage,
+  type SignupGrantOffer,
+} from '../../shared/signup-grant.ts';
+import {
   generationOptions,
   musicWireParameters,
   resolveGenerationParameters,
@@ -316,6 +321,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
     if (ctx.amrWorkspaceLifecycleState) {
       headers['x-workspace-lifecycle-state'] = ctx.amrWorkspaceLifecycleState;
+    }
+    if (ctx.appUserId && ctx.amrWorkspaceMemberId && ctx.externalWorkspaceId) {
+      headers['x-vela-product-app-user-id'] = ctx.appUserId;
     }
     if (ctx.externalUserId) {
       headers[this.userHeaderName] = ctx.externalUserId;
@@ -823,6 +831,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       headers: this.buildHeaders(ctx, {
         'Content-Type': 'application/json',
         'Idempotency-Key': ctx.idempotencyKey ?? input.jobId,
+        ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
         ...(this.apiUrl === 'https://amr-api.open-design.ai' && {
           'X-Source-Product': 'openmotion',
           'X-OpenMotion-Job-Id': input.jobId,
@@ -1038,6 +1047,26 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     throw new GatewayError('provider_error', 'Output contains no downloadable source');
   }
 
+  async getSignupGrantOffer(signal?: AbortSignal): Promise<SignupGrantOffer | undefined> {
+    try {
+      const body = await this.requestJson(`${this.apiUrl}/api/v1/media/signup-grant-usage`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      const offer = parseSignupGrantOffer(body);
+      if (!offer?.enabled) return;
+      const models = offer.models.filter((model) => model.requestKind === 'image_generations');
+      if (models.length === 0) return;
+      const defaultImageModelId = models.some((model) => model.publicModelId === offer.defaultImageModelId)
+        ? offer.defaultImageModelId
+        : null;
+      return { enabled: true, defaultImageModelId, models };
+    } catch {
+      return undefined;
+    }
+  }
+
   async getBillingSummary(
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
@@ -1061,7 +1090,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const billingKey = `${modelCatalogCacheKey(ctx)}:${path}`;
     const fetchBilling = async (upstreamSignal: AbortSignal): Promise<GatewayBillingSummary> => {
       try {
-        const body = await this.requestJson(`${this.apiUrl}${path}`, {
+        const url = new URL(`${this.apiUrl}${path}`);
+        if (ctx.appUserId && ctx.externalWorkspaceId) url.searchParams.set('workspaceId', ctx.externalWorkspaceId);
+        const body = await this.requestJson(url.toString(), {
           method: 'GET',
           headers: this.buildHeaders(ctx),
           signal: upstreamSignal,
@@ -1098,6 +1129,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'month'
               : undefined;
         const signupGrant = parseSignupGrant(body.signupGrant);
+        const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? parseSignupGrantUsage(body.signupGrantUsage) : undefined;
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
@@ -1105,6 +1137,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           balanceUsd: balanceStr,
           ...(billingInterval ? { billingInterval } : {}),
           ...(signupGrant !== undefined ? { signupGrant } : {}),
+          ...(signupGrantUsage ? { signupGrantUsage } : {}),
         };
         return summary;
       } catch (error) {

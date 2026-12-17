@@ -1488,6 +1488,22 @@ it('keeps the empty studio canvas model aligned with composer selection on Codex
   expect(multiRefResult.compatible.some(model => model.modelId === 'single-ref-editor')).toBe(false);
 });
 
+it('keeps models outside the hosted live catalogue visible as previews without making them runnable', async () => {
+  const { sceneDestination, studioScenes } = await import('./creativeStudios');
+  const { creationModels } = await import('./creationModels');
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const previews = buildOpenDesignPreviewModels();
+  const locked = previews.find(model => model.modelId === 'seedream-5.5')!;
+  const live = { ...previews.find(model => model.modelId === 'gpt-image-2.6-flare')!, source: 'live' as const };
+  const result = creationModels({
+    mode: 'opendesign', models: [live, locked],
+    status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }], capabilities: [], agents: [] },
+  }, 'image', locked.id, sceneDestination(studioScenes.find(scene => scene.id === 'text-to-image')!));
+  expect(result.compatible.map(model => model.id)).toContain(locked.id);
+  expect(result.available.map(model => model.id)).toEqual([live.id]);
+  expect(result.selected).toBeUndefined();
+});
+
 it('supports multi-file reference upload up to 5 images on Image blend while keeping single-file upload on Remove background', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const sunburst = { id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 16 };

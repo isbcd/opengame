@@ -167,6 +167,7 @@ function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileSt
 }
 
 interface ParsedGenerationInput {
+  requireSignupGrant?: boolean;
   modality: AssetModality;
   mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
   modelId: string;
@@ -286,6 +287,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     }));
 
   return {
+    ...(raw.requireSignupGrant === true ? { requireSignupGrant: true } : {}),
     modality: modalityRaw,
     mode,
     modelId,
@@ -741,6 +743,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         modelId: spec.modelId,
         prompt: spec.prompt,
         parameters: spec.parameters,
+        ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
         inputs: uploadedInputs,
       });
 

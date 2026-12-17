@@ -106,7 +106,19 @@
     "Billing updated — continuing your request": "账单已更新，正在继续你的任务",
     "Available with Plus or higher": "Plus 及以上账户即可使用",
     "Upgrade to Pro": "升级到 Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "升级到 Pro 即可解锁 Seedream 5.5 等旗舰生图模型、更高分辨率与更大额度（Max 和 Ultra 同样包含）。"
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "升级到 Pro 即可解锁 Seedream 5.5 等旗舰生图模型、更高分辨率与更大额度（Max 和 Ultra 同样包含）。",
+    "View plans": "查看套餐",
+    "Sign in for free images": "登录即可免费生图",
+    "Sign in for ~5 free images": "登录免费生图约 5 张",
+    "Free after sign-in": "登录后免费可用",
+    "Free trial credits running low": "免费体验额度即将用完",
+    "Sign-in trial credit granted,": "登录体验赠金已发放，",
+    "Generate images for free": "去免费生图",
+    "Manage your plan and balance": "管理你的套餐和余额",
+    "Go to top up": "去充值",
+    "Go to upgrade": "去升级",
+    "Could not open billing page. Try again.": "无法打开账单页面，请重试。",
+    "Free (signup grant)": "免费"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -215,7 +227,19 @@
     "Billing updated — continuing your request": "お支払い情報を更新しました — リクエストを続行します",
     "Available with Plus or higher": "Plus 以上のアカウントで利用できます",
     "Upgrade to Pro": "Proにアップグレード",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Proにアップグレードすると、Seedream 5.5などのフラッグシップ画像モデル、高解像度、より大きな利用枠が解放されます（Max・Ultraにも含まれます）。"
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Proにアップグレードすると、Seedream 5.5などのフラッグシップ画像モデル、高解像度、より大きな利用枠が解放されます（Max・Ultraにも含まれます）。",
+    "View plans": "プランを見る",
+    "Sign in for free images": "ログインして無料で画像生成",
+    "Sign in for ~5 free images": "ログインで約5枚無料生成",
+    "Free after sign-in": "ログイン後無料",
+    "Free trial credits running low": "無料体験クレジットが残りわずかです",
+    "Sign-in trial credit granted,": "ログイン体験クレジット付与済み、",
+    "Generate images for free": "無料で画像を生成",
+    "Manage your plan and balance": "プランと残高を管理",
+    "Go to top up": "チャージへ",
+    "Go to upgrade": "アップグレード",
+    "Could not open billing page. Try again.": "請求ページを開けませんでした。もう一度お試しください。",
+    "Free (signup grant)": "無料"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -324,7 +348,19 @@
     "Billing updated — continuing your request": "결제 정보가 업데이트되었습니다 — 요청을 계속합니다",
     "Available with Plus or higher": "Plus 이상 계정에서 사용할 수 있어요",
     "Upgrade to Pro": "Pro로 업그레이드",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Pro로 업그레이드하면 Seedream 5.5 등 플래그십 이미지 모델, 더 높은 해상도 및 더 큰 한도를 사용할 수 있습니다. Max와 Ultra에도 포함됩니다."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Pro로 업그레이드하면 Seedream 5.5 등 플래그십 이미지 모델, 더 높은 해상도 및 더 큰 한도를 사용할 수 있습니다. Max와 Ultra에도 포함됩니다.",
+    "View plans": "플랜 보기",
+    "Sign in for free images": "로그인하여 무료로 이미지 생성",
+    "Sign in for ~5 free images": "로그인 시 약 5장 무료 생성",
+    "Free after sign-in": "로그인 후 무료",
+    "Free trial credits running low": "무료 체험 크레딧이 곧 소진됩니다",
+    "Sign-in trial credit granted,": "로그인 체험 크레딧 지급 완료, ",
+    "Generate images for free": "무료로 이미지 생성",
+    "Manage your plan and balance": "플랜 및 잔액 관리",
+    "Go to top up": "충전하기",
+    "Go to upgrade": "업그레이드",
+    "Could not open billing page. Try again.": "결제 페이지를 열 수 없습니다. 다시 시도해 주세요.",
+    "Free (signup grant)": "무료"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -433,7 +469,19 @@
     "Billing updated — continuing your request": "Abrechnung aktualisiert — deine Anfrage wird fortgesetzt",
     "Available with Plus or higher": "Verfügbar ab Plus",
     "Upgrade to Pro": "Auf Pro upgraden",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Upgrade auf Pro, um Flaggschiff-Bildmodelle wie Seedream 5.5, höhere Auflösungen und größere Kontingente freizuschalten. Auch in Max und Ultra enthalten."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Upgrade auf Pro, um Flaggschiff-Bildmodelle wie Seedream 5.5, höhere Auflösungen und größere Kontingente freizuschalten. Auch in Max und Ultra enthalten.",
+    "View plans": "Pläne ansehen",
+    "Sign in for free images": "Anmelden für kostenlose Bilder",
+    "Sign in for ~5 free images": "Anmelden für ca. 5 Gratis-Bilder",
+    "Free after sign-in": "Gratis nach Anmeldung",
+    "Free trial credits running low": "Kostenloses Testguthaben fast aufgebraucht",
+    "Sign-in trial credit granted,": "Anmelde-Testguthaben gutgeschrieben – ",
+    "Generate images for free": "Kostenlos Bilder erstellen",
+    "Manage your plan and balance": "Plan und Guthaben verwalten",
+    "Go to top up": "Aufladen",
+    "Go to upgrade": "Upgraden",
+    "Could not open billing page. Try again.": "Abrechnungsseite konnte nicht geöffnet werden. Bitte erneut versuchen.",
+    "Free (signup grant)": "Kostenlos"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -542,7 +590,19 @@
     "Billing updated — continuing your request": "Facturation mise à jour — reprise de votre demande",
     "Available with Plus or higher": "Disponible à partir de Plus",
     "Upgrade to Pro": "Passer à Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passez à Pro pour débloquer les modèles d'image phares comme Seedream 5.5, de plus hautes résolutions et de plus grands quotas. Max et Ultra les incluent aussi."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passez à Pro pour débloquer les modèles d'image phares comme Seedream 5.5, de plus hautes résolutions et de plus grands quotas. Max et Ultra les incluent aussi.",
+    "View plans": "Voir les forfaits",
+    "Sign in for free images": "Se connecter pour créer gratuitement",
+    "Sign in for ~5 free images": "Connectez-vous pour ~5 images offertes",
+    "Free after sign-in": "Gratuit après connexion",
+    "Free trial credits running low": "Crédits d'essai gratuit presque épuisés",
+    "Sign-in trial credit granted,": "Crédit d'essai offert à la connexion, ",
+    "Generate images for free": "Générer gratuitement",
+    "Manage your plan and balance": "Gérez votre forfait et votre solde",
+    "Go to top up": "Recharger",
+    "Go to upgrade": "Mettre à niveau",
+    "Could not open billing page. Try again.": "Impossible d'ouvrir la page de facturation. Réessayez.",
+    "Free (signup grant)": "Gratuit"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -651,7 +711,19 @@
     "Billing updated — continuing your request": "Платёжные данные обновлены — продолжаем выполнение запроса",
     "Available with Plus or higher": "Доступно на тарифе Plus и выше",
     "Upgrade to Pro": "Перейти на Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Перейдите на Pro, чтобы открыть флагманские модели изображений вроде Seedream 5.5, более высокое разрешение и увеличенные квоты. Включено также в Max и Ultra."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Перейдите на Pro, чтобы открыть флагманские модели изображений вроде Seedream 5.5, более высокое разрешение и увеличенные квоты. Включено также в Max и Ultra.",
+    "View plans": "Тарифы",
+    "Sign in for free images": "Войти для бесплатной генерации",
+    "Sign in for ~5 free images": "Войдите и получите ~5 бесплатных фото",
+    "Free after sign-in": "Бесплатно после входа",
+    "Free trial credits running low": "Бесплатные пробные кредиты почти закончились",
+    "Sign-in trial credit granted,": "Пробный бонус за вход начислен — ",
+    "Generate images for free": "Создать изображения бесплатно",
+    "Manage your plan and balance": "Управляйте тарифом и балансом",
+    "Go to top up": "Пополнить",
+    "Go to upgrade": "Обновить тариф",
+    "Could not open billing page. Try again.": "Не удалось открыть страницу оплаты. Попробуйте ещё раз.",
+    "Free (signup grant)": "Бесплатно"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -760,7 +832,19 @@
     "Billing updated — continuing your request": "Facturación actualizada — continuando tu solicitud",
     "Available with Plus or higher": "Disponible con Plus o superior",
     "Upgrade to Pro": "Mejorar a Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Mejora a Pro para desbloquear modelos de imagen insignia como Seedream 5.5, mayores resoluciones y más cuota. Max y Ultra también los incluyen."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Mejora a Pro para desbloquear modelos de imagen insignia como Seedream 5.5, mayores resoluciones y más cuota. Max y Ultra también los incluyen.",
+    "View plans": "Ver planes",
+    "Sign in for free images": "Inicia sesión para crear gratis",
+    "Sign in for ~5 free images": "Inicia sesión para ~5 imágenes gratis",
+    "Free after sign-in": "Gratis al iniciar sesión",
+    "Free trial credits running low": "Créditos de prueba gratuita casi agotados",
+    "Sign-in trial credit granted,": "Crédito de prueba otorgado, ",
+    "Generate images for free": "Generar imágenes gratis",
+    "Manage your plan and balance": "Administra tu plan y saldo",
+    "Go to top up": "Recargar",
+    "Go to upgrade": "Mejorar plan",
+    "Could not open billing page. Try again.": "No se pudo abrir la página de facturación. Inténtalo de nuevo.",
+    "Free (signup grant)": "Gratis"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -869,7 +953,19 @@
     "Billing updated — continuing your request": "Faturamento atualizado — continuando sua solicitação",
     "Available with Plus or higher": "Disponível no plano Plus ou superior",
     "Upgrade to Pro": "Fazer upgrade para Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Faça upgrade para Pro para desbloquear modelos de imagem principais como o Seedream 5.5, resoluções mais altas e cotas maiores. Max e Ultra também incluem."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Faça upgrade para Pro para desbloquear modelos de imagem principais como o Seedream 5.5, resoluções mais altas e cotas maiores. Max e Ultra também incluem.",
+    "View plans": "Ver planos",
+    "Sign in for free images": "Entrar para gerar imagens grátis",
+    "Sign in for ~5 free images": "Entre para gerar ~5 imagens grátis",
+    "Free after sign-in": "Grátis ao entrar",
+    "Free trial credits running low": "Créditos de teste grátis acabando",
+    "Sign-in trial credit granted,": "Crédito de teste liberado, ",
+    "Generate images for free": "Gerar imagens grátis",
+    "Manage your plan and balance": "Gerencie seu plano e saldo",
+    "Go to top up": "Recarregar",
+    "Go to upgrade": "Fazer upgrade",
+    "Could not open billing page. Try again.": "Não foi possível abrir a página de cobrança. Tente novamente.",
+    "Free (signup grant)": "Grátis"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -978,7 +1074,19 @@
     "Billing updated — continuing your request": "Fatturazione aggiornata — riprendo la richiesta",
     "Available with Plus or higher": "Disponibile con Plus o superiore",
     "Upgrade to Pro": "Passa a Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passa a Pro per sbloccare modelli immagine di punta come Seedream 5.5, risoluzioni più alte e quote maggiori. Inclusi anche in Max e Ultra."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passa a Pro per sbloccare modelli immagine di punta come Seedream 5.5, risoluzioni più alte e quote maggiori. Inclusi anche in Max e Ultra.",
+    "View plans": "Vedi i piani",
+    "Sign in for free images": "Accedi per generare immagini gratis",
+    "Sign in for ~5 free images": "Accedi per ~5 immagini gratis",
+    "Free after sign-in": "Gratis dopo l'accesso",
+    "Free trial credits running low": "Crediti di prova gratuita quasi esauriti",
+    "Sign-in trial credit granted,": "Credito di prova accreditato, ",
+    "Generate images for free": "Genera immagini gratis",
+    "Manage your plan and balance": "Gestisci piano e saldo",
+    "Go to top up": "Ricarica",
+    "Go to upgrade": "Effettua upgrade",
+    "Could not open billing page. Try again.": "Impossibile aprire la pagina di fatturazione. Riprova.",
+    "Free (signup grant)": "Gratis"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1087,6 +1195,18 @@
     "Billing updated — continuing your request": "Fatura güncellendi — isteğiniz devam ediyor",
     "Available with Plus or higher": "Plus veya üzeri planlarda kullanılabilir",
     "Upgrade to Pro": "Pro'ya yükselt",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Seedream 5.5 gibi amiral gemisi görsel modellerini, daha yüksek çözünürlükleri ve daha yüksek kotaları açmak için Pro'ya yükseltin. Max ve Ultra planlarına da dahildir."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Seedream 5.5 gibi amiral gemisi görsel modellerini, daha yüksek çözünürlükleri ve daha yüksek kotaları açmak için Pro'ya yükseltin. Max ve Ultra planlarına da dahildir.",
+    "View plans": "Planları gör",
+    "Sign in for free images": "Ücretsiz görsel oluşturmak için giriş yap",
+    "Sign in for ~5 free images": "Yaklaşık 5 ücretsiz görsel için giriş yap",
+    "Free after sign-in": "Giriş sonrası ücretsiz",
+    "Free trial credits running low": "Ücretsiz deneme kredisi tükenmek üzere",
+    "Sign-in trial credit granted,": "Giriş deneme kredisi tanımlandı, ",
+    "Generate images for free": "Ücretsiz görsel oluştur",
+    "Manage your plan and balance": "Planınızı ve bakiyenizi yönetin",
+    "Go to top up": "Yükleme yap",
+    "Go to upgrade": "Yükselt",
+    "Could not open billing page. Try again.": "Faturalandırma sayfası açılamadı. Tekrar deneyin.",
+    "Free (signup grant)": "Ücretsiz"
   }
 }

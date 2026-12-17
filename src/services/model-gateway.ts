@@ -1,6 +1,7 @@
-import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -50,6 +51,7 @@ export interface GatewayUploadedInput {
 }
 
 export interface GatewaySubmitInput {
+  readonly requireSignupGrant?: boolean;
   readonly jobId: string;
   readonly modality: Modality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -93,6 +95,7 @@ export interface GatewayBillingSummary {
   readonly balanceUsd?: string | null;
   readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
+  readonly signupGrantUsage?: SignupGrantUsage;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
 }
@@ -127,6 +130,7 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,
   ): Promise<ReadableStream<Uint8Array>>;
+  getSignupGrantOffer?(signal?: AbortSignal): Promise<SignupGrantOffer | undefined>;
   getBillingSummary?(
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
@@ -350,7 +354,7 @@ export function buildGatewayStatus(
   // Preserve Go's previously authorized Lite route, without unlocking the flagship.
   // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
   const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
-    && ((nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
+    && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId) || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
       || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))).map(model => model.id);
   const reason =
     models.length > 0

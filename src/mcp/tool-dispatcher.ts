@@ -1,3 +1,5 @@
+import { SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
+import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
 import type { PublishApprovals } from '../../shared/publish-approval.ts';
 import { requireCloudPublishApproval } from '../services/publish-approval.ts';
@@ -1682,10 +1684,39 @@ export class McpToolDispatcher {
         applied: false,
       });
     }
-    return this.ports.assets.handleAssetsUse(auth, args, {
+    const isMcp = auth.entry === 'mcp';
+    const pricingUrl = () => new URL('/pricing', this.config.OPENDESIGN_CONSOLE_URL).href;
+    if (isMcp && action === 'generate' && args.modality === 'image'
+      && typeof args.model === 'string' && args.model.startsWith('opendesign:')) {
+      const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+      const grant = billing?.signupGrantUsage;
+      const covered = signupGrantImageModel(grant, args.model.slice('opendesign:'.length));
+      if (grant?.status === 'active' && covered) {
+        args = { ...args, requireSignupGrant: true };
+      }
+      if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+        && (grant?.status === 'exhausted' || grant?.status === 'expired') && covered) {
+        throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
+          status: 403, applied: false, details: { upgradeUrl: pricingUrl() },
+        });
+      }
+    }
+
+    const result = await this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
     });
+
+    const job = action === 'status' ? result.job as GenerationJob | undefined : undefined;
+    if (!isMcp || job?.state !== 'completed' || job.modality !== 'image' || job.model?.provider !== 'opendesign') return result;
+
+    const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+    const grant = billing?.signupGrantUsage;
+    if (billing?.plan === 'free' && !billing.unavailable && grant?.status === 'active'
+      && Number(grant.balanceUsd) > 0 && Number(grant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD && signupGrantImageModel(grant, job.model.modelId)) {
+      return { ...result, signupImageCredit: { message: 'Your free signup image credit is running low.', upgradeUrl: pricingUrl() } };
+    }
+    return result;
   }
 }

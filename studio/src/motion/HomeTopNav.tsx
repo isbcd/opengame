@@ -14,6 +14,10 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import { FeedbackPopover } from './FeedbackPopover';
+import { startSignupGrantLogin } from './accountLogin';
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
 import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
@@ -24,6 +28,12 @@ import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contrac
 import { GitHubLink } from './GitHubLink';
 import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
+
+import { currentProductId } from '../../../shared/product-identity';
+import { Popover } from '../components/ui/Popover';
+import { useCloudWebMode } from './entitlementModalBus';
+import { ImageMegaMenu } from './ImageMegaMenu';
+import { useMediaCatalog } from './useMediaCatalog';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { workspacePageHref } from './workspacePageRouting';
@@ -155,6 +165,12 @@ export function HomeTopNav({
   const onImage = activeNavKey === 'image';
   const onVideo = activeNavKey === 'video';
   const onExplore = activeNavKey === 'explore';
+  const guest = useIsKnownCloudGuest();
+  const cloudWeb = useCloudWebMode();
+  const hostedOpenGame = cloudWeb && currentProductId() === 'opengame';
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
+  const imageCatalog = useMediaCatalog(imageMenuOpen, imageMenuOpen);
+  const signupOffer = useSignupGrantOffer(hostedOpenGame);
   const onCommunityActive = activeNavKey === 'community';
   const onMcpActive = activeNavKey === 'mcp';
   const onPluginsActive = activeNavKey === 'plugins';
@@ -265,11 +281,22 @@ export function HomeTopNav({
           </Button>
         ))}
         <span className="om-home-topnav-divider" aria-hidden="true" />
-        {imageScene && (
+        {imageScene && (hostedOpenGame && defaultSignupGrantImageModel(signupOffer) ? (
+          <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
+            aria-label={t('Image')}
+            className="om-home-image-menu"
+            trigger={<Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined}>{t('Image')}</Button>}>
+            <ImageMegaMenu catalog={imageCatalog.catalog} destination={destination} onNavigate={next => {
+              click('nav_media', 'image');
+              setImageMenuOpen(false);
+              onNavigate(next);
+            }} />
+          </Popover>
+        ) : (
           <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined} onClick={() => { click('nav_media', 'image'); openMedia(imageScene); }}>
             {t('Image')}
           </Button>
-        )}
+        ))}
         {videoScene && (
           <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onVideo ? 'page' : undefined} onClick={() => { click('nav_media', 'video'); openMedia(videoScene); }}>
             {t('Video')}
@@ -370,6 +397,11 @@ export function HomeTopNav({
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
+        {guest && pathname === '/explore' && defaultSignupGrantImageModel(signupOffer) && <Button variant="plain" type="button"
+          className="om-home-topnav-link" data-testid="header-signup-grant"
+          onClick={() => void startSignupGrantLogin('header_signin', 'explore')}>
+          {t('Sign in for free images')}
+        </Button>}
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>

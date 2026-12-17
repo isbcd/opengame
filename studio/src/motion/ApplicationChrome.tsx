@@ -5,6 +5,7 @@ import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { currentProductId } from '../../../shared/product-identity';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -67,6 +68,8 @@ export function ApplicationAccountMenu({
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
+  const showOpenGameGuestAvatar = cloudWeb && currentProductId() === 'opengame' && account?.state === 'signed-out';
   useEffect(() => {
     if (!account?.authMode) {
       setTrackingV2IdentityPending(true);
@@ -120,7 +123,6 @@ export function ApplicationAccountMenu({
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
-  const cloudWeb = useCloudWebMode();
   const billingAvailable = signedIn && !account.billingUnavailable;
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
@@ -204,7 +206,7 @@ export function ApplicationAccountMenu({
   );
 
   if (variant === 'sidebar') {
-    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) {
+    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending && !showOpenGameGuestAvatar) {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">

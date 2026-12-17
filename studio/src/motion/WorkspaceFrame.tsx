@@ -64,7 +64,10 @@ import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, preloadSidebarFl
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
+import { currentProductId } from '../../../shared/product-identity';
+import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
+import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
@@ -492,6 +495,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
   const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
+  const [oneTapSettled, setOneTapSettled] = useState(false);
+  const [campaignModalOpen, setCampaignModalOpen] = useState(isMagi2ModalOpen);
+  useEffect(() => {
+    const update = () => setCampaignModalOpen(isMagi2ModalOpen());
+    window.addEventListener(MAGI2_MODAL_OPEN_EVENT, update);
+    return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, update);
+  }, []);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
@@ -1349,10 +1359,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
+    {cloudWeb && routerLocation.pathname === '/explore' && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
+      <SidebarLoginBonusCard guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+    </div>}
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
       stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1553,6 +1567,7 @@ export function WorkspaceGoogleOneTap({
   hostChrome,
   showToast,
   dismissToast,
+  onPromptSettled,
   navigateToLogin,
   stayOnPage,
 }: {
@@ -1560,6 +1575,7 @@ export function WorkspaceGoogleOneTap({
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
+  onPromptSettled?: (settled: boolean) => void;
   navigateToLogin?: (url: string) => void;
   stayOnPage?: boolean | (() => boolean);
 }) {
@@ -1615,7 +1631,8 @@ export function WorkspaceGoogleOneTap({
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
       stayOnPage={stayOnPage}
-      refreshAccount={async () => { await refresh(false); }}
+      onPromptSettled={onPromptSettled}
+      refreshAccount={() => refresh(true)}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}
       locale={locale}

@@ -758,6 +758,7 @@ export function RouteViewport({
               section={visibleSettings}
               onBack={closeSettings}
               onHome={openHome}
+              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
               onSection={openSettings}
               openConnections={entry => openSettings('mcp', entry)}
               mcp={mcpPage}

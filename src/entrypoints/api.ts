@@ -1626,9 +1626,16 @@ function createCloudMediaJobsPort(deps: {
           )
         : [];
 
+    // This flag can only restrict payment. AMR rechecks the actual policy
+    // after queueing, even if the user's entitlement has since changed.
+    const fundingRequirement = input.requireSignupGrant === true ? { requireSignupGrant: true } : {};
+    if (input.requireSignupGrant === true && (modality !== 'image' || resolvedRefs.length > 0)) {
+      throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
+    }
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
+          ...fundingRequirement,
           modality,
           mode,
           modelId,
@@ -1853,6 +1860,7 @@ function createCloudMediaJobsPort(deps: {
 
     const jobId = randomUUID();
     const inputPayload: Record<string, unknown> = {
+      ...fundingRequirement,
       modality,
       mode,
       modelId,
@@ -6046,7 +6054,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     return authWithWelcome(c, next);
   });
-  app.use('/motion-api/account/*', authWithWelcome);
+  app.use('/motion-api/account/*', async (c, next) => {
+    if (c.req.method === 'GET' && c.req.path === '/motion-api/account/signup-grant-usage') {
+      await next();
+      return;
+    }
+    return authWithWelcome(c, next);
+  });
 
   const resolveActiveAgentTurn = (auth: AuthContext, projectId: string) =>
     deps.resolveActiveAgentTurn
