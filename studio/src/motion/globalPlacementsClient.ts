@@ -2,19 +2,19 @@
  * Browser CSR client for Prism `beam/global-placements` in OpenGame Studio.
  *
  * - Single-flight deduplicated fetch shared between Top Banner and Campaign Modal.
- * - Synchronous sessionStorage SWR cache read to avoid CSR layout shift (CLS).
- * - Strict prod/dev delivery origin resolution (never falls back from prod to dev).
+ * - Synchronous 10-minute localStorage SWR cache read to avoid CSR layout shift (CLS).
+ * - Public prod delivery origin by default with explicit runtime/build-external dev override (never bundles internal hosts).
  * - Inbound UTM / ref / gclid / landing-attribution passthrough with highest priority.
  * - Allowlist HTML + inline CSS sanitizer for safe `open` Shadow DOM rendering.
  */
 import { useEffect, useState } from 'react';
-import { prismPublicOrigin } from '../../../shared/prism-publication';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 
 export const GLOBAL_PLACEMENTS_RESOURCE_ID = 'f76fe5c9-8406-4024-95ed-2f512d4d11e7';
 export const GLOBAL_PLACEMENTS_DEFAULT_CHANNEL = 'default';
 export const GLOBAL_PLACEMENTS_DEFAULT_LOCALE = 'en';
 export const GLOBAL_PLACEMENTS_CACHE_PREFIX = 'opengame:beam:global-placements:v2';
+export const PUBLIC_PRISM_DELIVERY_ORIGIN = 'https://r.open-design.ai';
 
 export type PrismDeliveryEnv = 'dev' | 'prod';
 
@@ -236,14 +236,20 @@ interface CachedPlacementsRecord {
 const memCache = new Map<string, CachedPlacementsRecord>();
 const inFlight = new Map<string, Promise<GlobalPlacementsEnvelope | null>>();
 
-const DEV_PRISM_HOST_SUFFIX = (() => {
+function readConfiguredPrismOrigin(): string | null {
   try {
-    const parts = new URL(prismPublicOrigin('dev')).hostname.split('.');
-    return parts.length >= 2 ? `.${parts.slice(-2).join('.')}` : '';
+    const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+    const fromEnv = (metaEnv?.VITE_PRISM_DELIVERY_ORIGIN ?? '').trim();
+    if (/^https?:\/\//i.test(fromEnv)) return fromEnv.replace(/\/+$/, '');
   } catch {
-    return '';
+    // ignore
   }
-})();
+  if (typeof document !== 'undefined') {
+    const metaTag = document.querySelector<HTMLMetaElement>('meta[name="od-prism-origin"]')?.content?.trim();
+    if (metaTag && /^https?:\/\//i.test(metaTag)) return metaTag.replace(/\/+$/, '');
+  }
+  return null;
+}
 
 export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
   try {
@@ -259,7 +265,6 @@ export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
     !host ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
-    (DEV_PRISM_HOST_SUFFIX && host.endsWith(DEV_PRISM_HOST_SUFFIX)) ||
     host.includes('staging') ||
     host.includes('-dev.') ||
     host.includes('-test.')
@@ -269,8 +274,17 @@ export function resolvePrismDeliveryEnv(hostname?: string): PrismDeliveryEnv {
   return 'prod';
 }
 
-export function resolvePrismDeliveryOrigin(env: PrismDeliveryEnv): string {
-  return prismPublicOrigin(env);
+export function resolvePrismDeliveryOrigin(
+  env: PrismDeliveryEnv,
+  originOverride?: string,
+): string {
+  const override = (originOverride ?? '').trim();
+  if (/^https?:\/\//i.test(override)) return override.replace(/\/+$/, '');
+  if (env === 'dev') {
+    const configured = readConfiguredPrismOrigin();
+    if (configured) return configured;
+  }
+  return PUBLIC_PRISM_DELIVERY_ORIGIN;
 }
 
 export function normalizePlacementLocale(locale?: string): string {
@@ -299,8 +313,9 @@ export function resolveGlobalPlacementsLocaleUrl(
   env: PrismDeliveryEnv,
   locale: string,
   channel = GLOBAL_PLACEMENTS_DEFAULT_CHANNEL,
+  originOverride?: string,
 ): string {
-  const origin = resolvePrismDeliveryOrigin(env);
+  const origin = resolvePrismDeliveryOrigin(env, originOverride);
   const loc = normalizePlacementLocale(locale);
   return `${origin}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/${encodeURIComponent(channel)}/${loc}.json`;
 }

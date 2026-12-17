@@ -85,7 +85,6 @@ export function Magi2LaunchModal({
   const activeCmsModal = cmsModals[0] ?? null;
   const cmsBlocksModal =
     cmsStatus === 'loading' ||
-    cmsStatus === 'error' ||
     (cmsStatus === 'ready' && cmsModals.length === 0);
 
   const externallySuppressed = suppressed || isUltra || cmsBlocksModal || (!forcePreview && !blackFridayActive());

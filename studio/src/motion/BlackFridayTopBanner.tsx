@@ -57,7 +57,9 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const startedColdRef = useRef(cmsStatus === 'loading');
   const cmsNotices = filterActivePlacementItems(placements?.topNotices?.items, 'opengame');
   const cmsPending = cmsStatus === 'loading';
-  const cmsEmpty = cmsStatus === 'error' || (cmsStatus === 'ready' && cmsNotices.length === 0);
+  // Hide during initial cold fetch and when CMS explicitly returns 0 active notices;
+  // fall back to native campaign rendering if Prism is unreachable (`error`).
+  const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
   const cmsHidden = cmsPending || cmsEmpty;
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);

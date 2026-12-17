@@ -2,10 +2,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { prismPublicOrigin } from '../../../shared/prism-publication';
 import {
   GLOBAL_PLACEMENTS_RESOURCE_ID,
   GLOBAL_PLACEMENTS_SWR_TTL_MS,
+  PUBLIC_PRISM_DELIVERY_ORIGIN,
   filterActivePlacementItems,
   loadGlobalPlacements,
   mergeAttributedPlacementHref,
@@ -49,16 +49,19 @@ afterEach(() => {
 });
 
 describe('opengame globalPlacementsClient', () => {
-  it('resolves strict prod/dev delivery origins and locale URLs', () => {
+  it('resolves public prod delivery origin by default and supports explicit dev origin override without bundling internal hosts', () => {
     expect(resolvePrismDeliveryEnv('apps.open-design.ai')).toBe('prod');
     expect(resolvePrismDeliveryEnv('studio-test.open-design.ai')).toBe('dev');
     expect(resolvePrismDeliveryEnv('localhost')).toBe('dev');
     expect(normalizePlacementLocale('zh-CN')).toBe('zh');
     expect(resolveGlobalPlacementsLocaleUrl('prod', 'zh-CN')).toBe(
-      `${prismPublicOrigin('prod')}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/zh.json`,
+      `${PUBLIC_PRISM_DELIVERY_ORIGIN}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/zh.json`,
     );
     expect(resolveGlobalPlacementsLocaleUrl('dev', 'ja')).toBe(
-      `${prismPublicOrigin('dev')}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
+      `${PUBLIC_PRISM_DELIVERY_ORIGIN}/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
+    );
+    expect(resolveGlobalPlacementsLocaleUrl('dev', 'ja', 'default', 'https://prism-preview.example.com/')).toBe(
+      `https://prism-preview.example.com/resources/${GLOBAL_PLACEMENTS_RESOURCE_ID}/channels/default/ja.json`,
     );
   });
 
