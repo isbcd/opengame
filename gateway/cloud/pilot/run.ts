@@ -170,6 +170,10 @@ export type PilotTurnDeps = {
   getGameId?: () => string | undefined;
   /** Previews a file the Agent's media tools saved into the conversation's outputs project (OPEND-6755). */
   outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
+  /** Authorized design project IDs already bound to the conversation before this turn. */
+  designIds?: PilotTranslatorContext['designIds'];
+  /** Previews a file saved into an authorized mounted design project. */
+  designFileUrl?: PilotTranslatorContext['designFileUrl'];
   /** Called as soon as a bound game is loaded for the turn so Studio can open its waiting stage immediately. */
   onGameBound?: (gameId: string, game: PilotGame) => Promise<void> | void;
   /**
@@ -567,6 +571,8 @@ export async function followPilotTurn(input: {
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   getGameId?: () => string | undefined;
   outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
+  designIds?: PilotTranslatorContext['designIds'];
+  designFileUrl?: PilotTranslatorContext['designFileUrl'];
   /** Continues a turn whose earlier events are already shown. */
   resume?: PilotTranslatorResume;
   /** The game the turn works on. */
@@ -590,6 +596,8 @@ export async function followPilotTurn(input: {
         ...(input.getGameId ? { getGameId: input.getGameId } : {}),
         ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
         ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
+        ...(input.designIds ? { designIds: input.designIds } : {}),
+        ...(input.designFileUrl ? { designFileUrl: input.designFileUrl } : {}),
       })
     : null;
   let cursor = input.after ?? null;
@@ -778,6 +786,8 @@ async function followToEnd(input: {
       ...(deps.onMediaJobs ? { onMediaJobs: deps.onMediaJobs } : {}),
       ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
       ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
+      ...(deps.designIds ? { designIds: deps.designIds } : {}),
+      ...(deps.designFileUrl ? { designFileUrl: deps.designFileUrl } : {}),
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),
       onProgress: (cursor, replies) => {

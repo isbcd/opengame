@@ -1734,6 +1734,13 @@ export class DesignProjects {
     return this.readAsset;
   }
 
+  /** Preview URL for a project-relative file path (signed preview origin in cloud, local raw route on desktop). */
+  filePreviewUrl(projectId: string, relPath: string): string {
+    const encoded = relPath.split('/').map(encodeURIComponent).join('/');
+    const base = this.previewBase?.(projectId);
+    return base ? `${base}${encoded}` : designRoutes.raw(projectId, relPath);
+  }
+
   /**
    * Whether exports made in the editor are kept as well as downloaded. The cloud keeps them in the project's exports,
    * where the Agent reaches them (OPEND-6489); the desktop's download is already a file on the person's computer.

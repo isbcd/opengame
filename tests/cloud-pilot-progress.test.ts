@@ -220,6 +220,50 @@ test('pilot progress: opendesign media jobs saved into the conversation outputs 
   });
 });
 
+test('pilot progress: media saved into a mounted design project gets live preview URLs while unmounted projects do not', async () => {
+  const events: AgentRunEvent[] = [];
+  const jobs: PilotMediaJobUpdate[] = [];
+  const designId = '96d7d9aa-3936-534e-b10b-9f3f711c3cc4';
+  const otherId = '11111111-1111-4111-8111-111111111111';
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-design', undefined, {
+    outputsFileUrl: path => `/outputs/${path}`,
+    designFileUrl: (id, path) => `https://preview.example/motion-api/design/raw/${id}/~t/tok/${path}`,
+    onMediaJobs: updates => { jobs.push(...updates); },
+  });
+  await translator.apply({ kind: 'settled', event: assistant('1', '', [
+    { id: 'c-create', name: 'opendesign_project_write', arguments: { studio: 'design', action: 'create', title: 'Christmas Doll' } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('2', {
+    type: 'tool', entryId: 2, callId: 'c-create', name: 'opendesign_project_write', outcome: 'ok',
+    text: JSON.stringify({
+      ok: true,
+      studio: 'design',
+      projectId: designId,
+      mount: { writable: true, path: `/workspace/projects/${designId}/` },
+    }),
+  }) });
+  const job = (id: string, proj: string, file: string) => ({
+    id, requestId: `req-${id}`, state: 'completed', phase: 'completed', modality: 'image', capabilityId: 'text-to-image',
+    path: `/workspace/projects/${proj}/${file}`, projectPath: file, bytes: 4096, mimeType: 'image/png',
+  });
+  await translator.apply({ kind: 'settled', event: assistant('3', '', [
+    { id: 'c-wait', name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: ['s1', 'unauth'] } },
+  ]) });
+  await translator.apply({ kind: 'settled', event: settled('4', {
+    type: 'tool', entryId: 4, callId: 'c-wait', name: 'opendesign_job_read', outcome: 'ok',
+    text: JSON.stringify({ ok: true, jobs: [job('s1', designId, 'assets/subject-01.png'), job('unauth', otherId, 'assets/secret.png')] }),
+  }) });
+
+  const own = jobs.find(item => item.id === 's1');
+  assert.equal(own?.designId, designId);
+  assert.equal(own?.path, 'assets/subject-01.png');
+  assert.equal(own?.previewUrl, `https://preview.example/motion-api/design/raw/${designId}/~t/tok/assets/subject-01.png`);
+
+  const foreign = jobs.find(item => item.id === 'unauth');
+  assert.equal(foreign?.designId, undefined);
+  assert.equal(foreign?.previewUrl, undefined);
+});
+
 test('pilot media policy: only denied media tool results with recognized codes are blocked (OPEND-6792)', async () => {
   const events: AgentRunEvent[] = [];
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');

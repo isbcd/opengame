@@ -28,6 +28,7 @@ export type PilotMediaJobUpdate = {
   submitted?: boolean;
   settledOk?: boolean;
   gameSlot?: { gameId: string; path: string; mountedInTurn?: boolean };
+  designId?: string;
   requestId?: string;
   remoteTaskId?: string;
   callId?: string;
@@ -117,22 +118,37 @@ function isSafeMediaAssetPath(path: unknown): path is string {
 /** The preview URL of a file in the conversation's outputs project, by its path there (OPEND-6755). */
 export type PilotOutputsFileUrl = (path: string) => string;
 
+/** The preview URL of a file in an authorized mounted design project, by its project ID and relative path. */
+export type PilotDesignFileUrl = (designId: string, path: string) => string | undefined;
+
 /**
- * Where a media tool saved its file: a game's `assets/` path, previewed from the game, or a file it saved into the
- * conversation's outputs project, which Pilot reports by its sandbox path (OPEND-6755).
+ * Where a media tool saved its file: a game's `assets/` path, previewed from the game, a file it saved into the
+ * conversation's outputs project, or a file saved into an authorized mounted design project (OPEND-6755).
  */
 function generatedMediaLocation(
   savedPath: unknown,
   gameId: string | undefined,
   outputsFileUrl: PilotOutputsFileUrl | undefined,
-): { path: string; previewUrl?: string } | undefined {
+  designFileUrl?: PilotDesignFileUrl,
+): { path: string; previewUrl?: string; designId?: string } | undefined {
   if (isSafeMediaAssetPath(savedPath)) {
     const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath)
       ?? (!gameId && outputsFileUrl ? outputsFileUrl(savedPath) : undefined);
     return { path: savedPath, ...(previewUrl ? { previewUrl } : {}) };
   }
   const path = outputsFileUrl ? outputsRelativePath(savedPath) : undefined;
-  return path && outputsFileUrl ? { path, previewUrl: outputsFileUrl(path) } : undefined;
+  if (path && outputsFileUrl) return { path, previewUrl: outputsFileUrl(path) };
+  if (designFileUrl && typeof savedPath === 'string' && savedPath.startsWith(SANDBOX_PROJECTS_DIR + '/')) {
+    const rest = savedPath.slice(SANDBOX_PROJECTS_DIR.length + 1);
+    const slash = rest.indexOf('/');
+    const designId = slash > 0 ? rest.slice(0, slash) : '';
+    const relPath = slash > 0 ? rest.slice(slash + 1) : '';
+    if (isMountableProjectId(designId) && isSafeMediaAssetPath(relPath) && !relPath.includes('\\')) {
+      const previewUrl = designFileUrl(designId, relPath);
+      if (previewUrl) return { path: relPath, previewUrl, designId };
+    }
+  }
+  return undefined;
 }
 
 export function pilotGameAssetPlayUrl(gameId: string | undefined, assetPath: string | undefined): string | undefined {
@@ -237,6 +253,7 @@ function jobRecordToUpdate(
   gameId: string | undefined,
   fallback?: { callId?: string; args?: Record<string, unknown> },
   outputsFileUrl?: PilotOutputsFileUrl,
+  designFileUrl?: PilotDesignFileUrl,
 ): PilotMediaJobUpdate | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
@@ -251,7 +268,7 @@ function jobRecordToUpdate(
 
   const capabilityId = nonEmptyString(rec.capabilityId) ?? nonEmptyString(args?.capabilityId);
   const targetFilename = nonEmptyString(rec.targetFilename) ?? nonEmptyString(args?.filename);
-  const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl);
+  const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl, designFileUrl);
   const slot = typeof rec.path === 'string' && rec.path.startsWith(SANDBOX_PROJECTS_DIR + '/')
     ? rec.path.slice(SANDBOX_PROJECTS_DIR.length + 1).split('/', 1)[0] : undefined;
   const gameSlot = !saved && slot && isMountableProjectId(slot) && isSafeMediaAssetPath(rec.projectPath)
@@ -294,6 +311,7 @@ function jobRecordToUpdate(
     ...(jobId ? { jobId } : {}),
     ...(rec.outputRole != null ? { outputRole: rec.outputRole === 'deliverable' || rec.outputRole === 'component' ? rec.outputRole : 'invalid' } : {}),
     ...(gameSlot ? { gameSlot } : {}),
+    ...(saved?.designId ? { designId: saved.designId } : {}),
     ...(requestId ? { requestId } : {}),
     ...(remoteTaskId ? { remoteTaskId } : {}),
     ...(fallback?.callId ? { callId: fallback.callId } : {}),
@@ -325,22 +343,23 @@ function extractJobsFromContainer(
   gameId: string | undefined,
   fallback?: { callId?: string; args?: Record<string, unknown> },
   outputsFileUrl?: PilotOutputsFileUrl,
+  designFileUrl?: PilotDesignFileUrl,
 ): PilotMediaJobUpdate[] {
   const rec = asRecord(container);
   if (!rec) return [];
   const updates: PilotMediaJobUpdate[] = [];
   if (Array.isArray(rec.jobs)) {
     for (const item of rec.jobs) {
-      const parsed = jobRecordToUpdate(item, gameId, fallback?.args ? { args: fallback.args } : undefined, outputsFileUrl);
+      const parsed = jobRecordToUpdate(item, gameId, fallback?.args ? { args: fallback.args } : undefined, outputsFileUrl, designFileUrl);
       if (parsed) updates.push(parsed);
     }
   }
   if (rec.job) {
-    const parsed = jobRecordToUpdate(rec.job, gameId, fallback, outputsFileUrl);
+    const parsed = jobRecordToUpdate(rec.job, gameId, fallback, outputsFileUrl, designFileUrl);
     if (parsed) updates.push(parsed);
   }
   if (!updates.length && rec.state !== undefined) {
-    const parsed = jobRecordToUpdate(rec, gameId, fallback, outputsFileUrl);
+    const parsed = jobRecordToUpdate(rec, gameId, fallback, outputsFileUrl, designFileUrl);
     if (parsed) updates.push(parsed);
   }
   return updates;
@@ -397,15 +416,16 @@ function extractMediaProgressUpdates(
   gameId: string | undefined,
   args?: Record<string, unknown>,
   outputsFileUrl?: PilotOutputsFileUrl,
+  designFileUrl?: PilotDesignFileUrl,
 ): PilotMediaJobUpdate[] {
   const fromDetails = tool.details !== undefined
-    ? extractJobsFromContainer(tool.details, gameId, { callId: tool.callId, args }, outputsFileUrl)
+    ? extractJobsFromContainer(tool.details, gameId, { callId: tool.callId, args }, outputsFileUrl, designFileUrl)
     : [];
   if (fromDetails.length > 0) return fromDetails;
   if (!tool.text) return [];
   const parsed = parseProgressJsonText(tool.text);
   if (!parsed) return [];
-  return extractJobsFromContainer(parsed, gameId, { callId: tool.callId, args }, outputsFileUrl);
+  return extractJobsFromContainer(parsed, gameId, { callId: tool.callId, args }, outputsFileUrl, designFileUrl);
 }
 
 function initialMediaJobFromCallArgs(
@@ -448,6 +468,7 @@ function extractSettledMediaJobUpdates(
   args: Record<string, unknown> | undefined,
   gameId: string | undefined,
   outputsFileUrl?: PilotOutputsFileUrl,
+  designFileUrl?: PilotDesignFileUrl,
 ): PilotMediaJobUpdate[] {
   if (!PILOT_MEDIA_TOOLS.has(toolName)) return [];
   const rec = asRecord(output);
@@ -456,7 +477,7 @@ function extractSettledMediaJobUpdates(
   }
 
   if (toolName === 'generate_media') {
-    const saved = ok && rec ? generatedMediaLocation(rec.path, gameId, outputsFileUrl) : undefined;
+    const saved = ok && rec ? generatedMediaLocation(rec.path, gameId, outputsFileUrl, designFileUrl) : undefined;
     if (saved && rec) {
       const modality = normalizePilotMediaModality(rec.kind ?? rec.modality ?? args?.kind, undefined, saved.path);
       const { previewUrl } = saved;
@@ -482,6 +503,7 @@ function extractSettledMediaJobUpdates(
         ...(bytes !== undefined && bytes >= 0 ? { bytes } : {}),
         ...(mimeType ? { mimeType } : {}),
         ...(previewUrl ? { previewUrl } : {}),
+        ...(saved.designId ? { designId: saved.designId } : {}),
       }];
     }
     if (!ok) {
@@ -506,7 +528,7 @@ function extractSettledMediaJobUpdates(
     return [];
   }
 
-  const fromJobs = extractJobsFromContainer(rec, gameId, { callId, args }, outputsFileUrl);
+  const fromJobs = extractJobsFromContainer(rec, gameId, { callId, args }, outputsFileUrl, designFileUrl);
   if (fromJobs.length > 0) {
     // Only the original run can establish ownership. A wait_all may return unrelated jobs and
     // resume/retry_save calls have their own request IDs.
@@ -574,13 +596,14 @@ function generatedMediaFiles(
   output: unknown,
   gameId: string | undefined,
   outputsFileUrl?: PilotOutputsFileUrl,
+  designFileUrl?: PilotDesignFileUrl,
 ): SuperAgentFileOperation[] {
   if (!PILOT_MEDIA_TOOLS.has(tool) || !ok || !output || typeof output !== 'object') return [];
   const rec = asRecord(output);
   if (!rec) return [];
 
   if (tool === 'generate_media') {
-    const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl);
+    const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl, designFileUrl);
     if (!saved) return [];
     return [buildMediaFileOperation(saved.path, finiteNumber(rec.bytes), gameId, saved.previewUrl)];
   }
@@ -592,7 +615,7 @@ function generatedMediaFiles(
     if (!item) return;
     const state = normalizePilotMediaState(item.state);
     if (state !== undefined && state !== 'completed') return;
-    const saved = generatedMediaLocation(item.path, gameId, outputsFileUrl);
+    const saved = generatedMediaLocation(item.path, gameId, outputsFileUrl, designFileUrl);
     if (!saved || seen.has(saved.path)) return;
     seen.add(saved.path);
     ops.push(buildMediaFileOperation(saved.path, finiteNumber(item.bytes), gameId, saved.previewUrl));
@@ -627,6 +650,10 @@ export type PilotTranslatorContext = {
   getGameId?: () => string | undefined;
   /** Previews a file `generate_media` saved into the conversation's outputs project (OPEND-6755). */
   outputsFileUrl?: PilotOutputsFileUrl;
+  /** Authorized design project IDs already bound to the conversation before this turn. */
+  designIds?: readonly string[];
+  /** Previews a file saved into an authorized mounted design project. */
+  designFileUrl?: PilotDesignFileUrl;
   /** Called whenever Pilot emits live media job creation, progress, or completion updates. */
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
 };
@@ -665,10 +692,14 @@ export function createPilotEventTranslator(
   /** Dynamically discovered gameId when a turn creates or duplicates a game mid-turn. */
   let discoveredGameId: string | undefined;
   const mountedGames = new Set<string>();
+  const mountedDesigns = new Set<string>(context.designIds ?? []);
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   const resolveGameId = (): string | undefined =>
     context.getGameId?.() ?? discoveredGameId ?? context.gameId;
+  const resolveDesignFileUrl: PilotDesignFileUrl | undefined = context.designFileUrl
+    ? (designId, relPath) => (mountedDesigns.has(designId) ? context.designFileUrl!(designId, relPath) : undefined)
+    : undefined;
 
   const nextMessage = () => {
     messageIndex += 1;
@@ -737,7 +768,7 @@ export function createPilotEventTranslator(
       const safeTitle = tool.text && isSafeDraftToolTitle(tool.name, tool.text) ? clip(tool.text) : undefined;
       await startTool(tool.callId, tool.name, safeTitle);
       if (PILOT_MEDIA_TOOLS.has(tool.name)) {
-        const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
+        const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl, resolveDesignFileUrl);
         if (updates.length > 0) {
           await emitMediaProgress(tool.callId, updates);
         }
@@ -785,22 +816,25 @@ export function createPilotEventTranslator(
     const output = toolOutput(event.text);
     const ok = event.outcome === 'ok';
     const blocked = mediaPolicyBlock(event, output);
-    if (ok && event.name === 'opendesign_project_write' && args?.studio === 'game') {
+    if (ok && event.name === 'opendesign_project_write' && (args?.studio === 'game' || args?.studio === 'design')) {
       const outRec = asRecord(output);
-      const createdId = nonEmptyString(outRec?.projectId) ?? nonEmptyString(asRecord(outRec?.game)?.id);
-      if (createdId) discoveredGameId = createdId;
+      const createdId = nonEmptyString(outRec?.projectId)
+        ?? nonEmptyString(asRecord(outRec?.game)?.id)
+        ?? nonEmptyString(asRecord(outRec?.project)?.id);
+      if (args.studio === 'game' && createdId) discoveredGameId = createdId;
       // Successful create/duplicate replies describe mounts added after the session snapshot.
       const mount = asRecord(outRec?.mount);
-      if ((args.action === 'create' || args.action === 'duplicate') && outRec?.studio === 'game'
+      if ((args.action === 'create' || args.action === 'duplicate') && outRec?.studio === args.studio
         && createdId && isMountableProjectId(createdId) && mount?.writable === true && mount.path === projectMountPath(createdId, 'rw')) {
-        mountedGames.add(createdId);
+        if (args.studio === 'game') mountedGames.add(createdId);
+        else mountedDesigns.add(createdId);
       }
     }
     const gameId = resolveGameId();
-    const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId, context.outputsFileUrl);
+    const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId, context.outputsFileUrl, resolveDesignFileUrl);
     const fileOp = mediaFiles[0];
     if (context.onMediaJobs && PILOT_MEDIA_TOOLS.has(event.name)) {
-      const updates = extractSettledMediaJobUpdates(event.name, event.callId, ok, output, args, gameId, context.outputsFileUrl);
+      const updates = extractSettledMediaJobUpdates(event.name, event.callId, ok, output, args, gameId, context.outputsFileUrl, resolveDesignFileUrl);
       if (updates.length > 0) {
         for (const update of updates) {
           if (update.gameSlot && mountedGames.has(update.gameSlot.gameId)) update.gameSlot.mountedInTurn = true;

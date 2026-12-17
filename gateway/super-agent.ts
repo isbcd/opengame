@@ -7324,7 +7324,8 @@ export class SuperAgentConversations {
       const mountedSlot = slot && (slot.mountedInTurn
         || active.chat.remote?.session?.mounts?.some(mount => mount.projectId === slot.gameId && mount.access === 'rw')) ? slot : undefined;
       const inOutputs = update.path && update.previewUrl === chatOutputsFileUrl(active.chat.id, update.path);
-      const gameId = inOutputs ? undefined : mountedSlot?.gameId ?? activeGameId;
+      const inDesign = Boolean(update.designId);
+      const gameId = inOutputs || inDesign ? undefined : mountedSlot?.gameId ?? activeGameId;
       const filePath = update.path ?? mountedSlot?.path;
       if (active.pilotDelivery && job && update.settledOk && state === 'completed' && filePath && (gameId || inOutputs)) {
         recordMediaFile(active.pilotDelivery, job, update, gameId, filePath);
@@ -7348,7 +7349,9 @@ export class SuperAgentConversations {
             : update.modality === '3d'
               ? 'asset-3d'
               : 'asset-image';
-        artifactId = `pilot-asset:${gameId ?? active.chat.id}:${normalizedPath}`;
+        artifactId = inDesign
+          ? `pilot-asset:design:${update.designId}:${normalizedPath}`
+          : `pilot-asset:${gameId ?? active.chat.id}:${normalizedPath}`;
         // Older chats sometimes keyed an _outputs card by the active game. Preserve references
         // to that card, but never reuse it for a game file with the same relative path.
         const outputsUrl = chatOutputsFileUrl(active.chat.id, normalizedPath);
@@ -7362,7 +7365,7 @@ export class SuperAgentConversations {
           kind: artifactKind,
           title: update.title || existingArtifact?.title || humanizeAssetTitle(normalizedPath) || 'Media asset',
           ...(update.capabilityId ? { capabilityId: update.capabilityId } : {}),
-          projectId: gameId,
+          projectId: update.designId ?? gameId,
           filePath: normalizedPath,
           url: resolvedPreviewUrl,
           ...(update.modality !== '3d' ? { previewUrl: resolvedPreviewUrl } : {}),
@@ -7380,7 +7383,7 @@ export class SuperAgentConversations {
           if (slotPath) job.slotCard = draft;
         }
         if (!slotPath) {
-          if (!keepGameFocus && update.modality !== '3d' && !existingArtifact?.presentedAt) {
+          if (!keepGameFocus && !inDesign && update.modality !== '3d' && !existingArtifact?.presentedAt) {
             this.presentChatArtifactSync(active, draft);
           } else {
             this.upsertTurnArtifact(active, draft, false);
@@ -8464,6 +8467,10 @@ export class SuperAgentConversations {
       onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
+      designIds: active.chat.artifacts
+        .filter(item => item.kind === 'design-project' && typeof item.projectId === 'string' && item.projectId.trim().length > 0)
+        .map(item => item.projectId!),
+      designFileUrl: (designId, filePath) => designProjectsFor(this.store.directory).filePreviewUrl(designId, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
