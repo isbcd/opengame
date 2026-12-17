@@ -1589,7 +1589,7 @@ export function LiveMediaShelf({
   const visibleJobs = useMemo(() => {
     const activeOrCompletedKeys = new Set<string>();
     const dedupeKey = (job: SuperAgentLiveMediaJob) => {
-      const raw = (job.targetFilename || job.path || job.title || '').trim().toLowerCase();
+      const raw = (job.filePath || job.title || '').trim().toLowerCase();
       return raw ? `${job.modality}:${raw}` : '';
     };
     for (const job of jobs) {
