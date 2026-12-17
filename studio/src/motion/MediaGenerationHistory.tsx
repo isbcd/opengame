@@ -35,6 +35,7 @@ import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
+import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import {
@@ -1153,7 +1154,7 @@ export function MediaGenerationHistory({
               className="om-button h-auto"
               data-primary
               onClick={() => {
-                const loginUrl = buildLoginUrl();
+                const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
                 if (isDesktopApp()) {
                   void startDesktopBrowserLogin({ loginUrl });
                   return;

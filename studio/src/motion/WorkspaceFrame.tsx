@@ -69,7 +69,7 @@ import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTa
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
-import type { McpEntry } from './pageTracking';
+import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
@@ -515,6 +515,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
+    const hookId = intent.action === 'use_template' ? 'template_use' : 'studio_generate';
     const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
@@ -529,14 +530,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (!draftOnly) persistDraft();
       openEntitlementModal({
         mode: 'guest',
-        hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
+        hookId,
         returnTo,
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo);
+    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {
@@ -1590,7 +1591,7 @@ export function WorkspaceGoogleOneTap({
           key: 'onetap-go-login',
           label: t('Go to sign in'),
           onClick: () => {
-            const loginUrl = buildLoginUrl();
+            const loginUrl = buildLoginUrl(undefined, reportSignInClick('onetap_prompt', 'onetap_prompt'));
             if (navigateToLogin) {
               navigateToLogin(loginUrl);
             } else {

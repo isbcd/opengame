@@ -219,7 +219,7 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     assert.match(deniedPage.headers.get('content-type') ?? '', /^text\/html/);
     assert.equal(extractCookieValue(deniedPage.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
     assert.ok(deniedPage.headers.getSetCookie().some((cookie) => cookie.startsWith('om_oidc_tx=;') && cookie.includes('Max-Age=0')));
-    assert.match(await deniedPage.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio"/);
+    assert.match(await deniedPage.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio&amp;hook_id=other_hook&amp;entry_id=[a-f0-9-]{36}"/);
     responseStatus = 404;
     const missing = await login();
     assert.equal(missing.status, 403);
@@ -730,11 +730,23 @@ describe('OAuth 2.1 Proxy & Delegated Modes (RFC 9728, RFC 8414, DCR, PKCE S256,
       resource: 'https://motion.example.test/mcp',
     });
 
+    const guest = await app.request(`/oauth/authorize?${authQuery}`);
+    const login = new URL(guest.headers.get('location')!, config.APP_PUBLIC_ORIGIN);
+    assert.equal(login.searchParams.get('hook_id'), 'cli_login');
+    assert.match(login.searchParams.get('entry_id')!, /^[a-f0-9-]{36}$/);
+    assert.equal(login.searchParams.get('returnTo'), `/oauth/authorize?${authQuery}`);
+
     const consentRes = await app.request(`/oauth/authorize?${authQuery.toString()}`, {
       headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
     });
     assert.equal(consentRes.status, 200);
     const consentHtml = await consentRes.text();
+    const switchHref = consentHtml.match(/class="ui-text-link switch-link" href="([^"]+)"/)?.[1];
+    assert.ok(switchHref);
+    const switchLogin = new URL(switchHref.replaceAll('&amp;', '&'), config.APP_PUBLIC_ORIGIN);
+    assert.equal(switchLogin.searchParams.get('switch'), '1');
+    assert.equal(switchLogin.searchParams.get('hook_id'), 'cli_login');
+    assert.notEqual(switchLogin.searchParams.get('entry_id'), login.searchParams.get('entry_id'));
     const consentTokenMatch = /name="consent_token" value="([^"]+)"/.exec(consentHtml);
     assert.ok(consentTokenMatch);
 
@@ -1451,7 +1463,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
       assert.equal(touchesInteractiveCookies(cb.headers.getSetCookie()), false);
     }
 
-    // 8. A tampered cookie cannot redirect off-origin: returnTo is revalidated when read.
+    // 8. A tampered cookie cannot select the return destination, even on the same origin.
     {
       const attempt = await startSilent('/explore');
       const forged = encodeURIComponent(JSON.stringify({ tx: 'forged', returnTo: 'https://evil.example.net/' }));
@@ -1460,7 +1472,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
         { headers: { Cookie: `${attempt.cookieName}=${forged}` } },
       );
       assert.equal(cb.status, 302);
-      assert.equal(cb.headers.get('location'), '/?od_sso=miss');
+      assert.equal(cb.headers.get('location'), '/auth/silent-complete?od_sso=miss');
     }
   });
 
@@ -2139,7 +2151,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     assert.match(staleBrowserCb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
     const staleHtml = await staleBrowserCb.text();
     assert.match(staleHtml, /Sign-in did not finish/);
-    assert.match(staleHtml, /href="\/auth\/login\?returnTo=%2F"/);
+    assert.match(staleHtml, /href="\/auth\/login\?prompt=login&amp;returnTo=%2F&amp;hook_id=other_hook&amp;entry_id=[a-f0-9-]{36}"/);
     assert.match(staleHtml, /href="\/"/);
     assert.doesNotMatch(staleHtml, /OIDC login session expired/);
     const staleApiCb = await app.request(staleCbUrl, {
@@ -2178,7 +2190,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     const rejectedCb = await app.request(rejected.url, { headers: { Cookie: rejected.cookies, Accept: browserAccept } });
     failTokenExchangeStatus = null;
     assert.equal(rejectedCb.status, 401);
-    assert.match(await rejectedCb.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio"/);
+    assert.match(await rejectedCb.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio&amp;hook_id=other_hook&amp;entry_id=[a-f0-9-]{36}"/);
 
     // 11. An unexpected failure (here the token request itself throws) asks to try again instead of a raw error body
     const thrown = await startInteractive();

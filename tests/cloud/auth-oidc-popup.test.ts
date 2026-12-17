@@ -91,19 +91,24 @@ async function createOidcHarness(options: { failTokenExchange?: boolean; configO
   const app = new Hono<AuthEnv>();
   app.route('/', createAuthRoutes({ config, store, cache, oidc }));
 
-  async function startLogin(path: string) {
+  async function authorizeLogin(path: string) {
     const res = await app.request(path);
     assert.equal(res.status, 302);
     const location = res.headers.get('location')!;
     const authorize = new URL(location);
     latestNonce = authorize.searchParams.get('nonce') ?? '';
     const state = authorize.searchParams.get('state') ?? '';
+    return { res, authorize, state };
+  }
+
+  async function startLogin(path: string) {
+    const { res, authorize, state } = await authorizeLogin(path);
     const txCookie = extractCookieValue(res.headers.getSetCookie(), 'om_oidc_tx');
     assert.ok(txCookie, 'om_oidc_tx cookie must be set');
     return { state, txCookie, authorize };
   }
 
-  return { app, config, store, cache, startLogin, getLatestIdToken: () => latestIdToken };
+  return { app, config, store, cache, startLogin, authorizeLogin, getLatestIdToken: () => latestIdToken };
 }
 
 function extractCookieValue(setCookieHeaders: string[], name: string): string | null {
@@ -336,5 +341,143 @@ describe('Popup OIDC Login & Callback Flow', () => {
     const devRes = await devApp.request('/auth/session');
     assert.equal(devRes.status, 200);
     assert.deepEqual(await devRes.json(), { authenticated: true, authMode: 'dev' });
+  });
+});
+
+describe('Hosted OIDC attribution and client diagnostics', () => {
+  it('omits unknown, orphaned and privacy-suppressed entry pairs at the authorization boundary', async () => {
+    const { app } = await createOidcHarness();
+    for (const [query, headers] of [
+      ['hook_id=unknown&entry_id=orphan', {}],
+      ['hook_id=constructor&entry_id=orphan', {}],
+      ['hook_id=settings_signin&entry_id=clicked', { DNT: '1' }],
+      ['hook_id=header_signin', { 'Sec-GPC': '1' }],
+      ['hook_id=header_signin&tracking=off', { Cookie: 'od_device_id=11111111-1111-4111-8111-111111111111' }],
+    ] as const) {
+      const res = await app.request('/auth/login?' + query, { headers });
+      const params = new URL(res.headers.get('location')!).searchParams;
+      assert.equal(params.has('hook_id'), false);
+      assert.equal(params.has('entry_id'), false);
+      assert.equal(params.has('device_id'), false);
+      assert.equal(params.has('attempt_id'), false);
+    }
+  });
+
+  it('restarts expired attempts from home with fresh PKCE, state and nonce even with stale cookies', async () => {
+    const { app, cache, startLogin } = await createOidcHarness();
+    const first = await startLogin('/auth/login?returnTo=%2Fprivate&hook_id=settings_signin&entry_id=old');
+    const key = 'om:oidc:tx:' + first.state;
+    const tx = JSON.parse((await cache.get(key))!);
+    await cache.set(key, JSON.stringify({ ...tx, createdAt: Date.now() - 601_000 }), 60);
+    const res = await app.request('/auth/callback?code=stale&returnTo=/unsafe&state=' + first.state, {
+      headers: { Cookie: 'om_oidc_tx=' + first.txCookie, Accept: 'text/html' },
+    });
+    assert.equal(res.status, 401);
+    const html = await res.text();
+    assert.doesNotMatch(html, /private|unsafe|settings_signin|stale/);
+    const href = html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+    const retry = new URL(href, 'https://motion.example.test');
+    assert.equal(retry.searchParams.get('returnTo'), '/');
+    assert.equal(retry.searchParams.get('prompt'), 'login');
+    const next = await startLogin(href);
+    for (const param of ['state', 'nonce', 'code_challenge']) {
+      assert.notEqual(next.authorize.searchParams.get(param), first.authorize.searchParams.get(param));
+    }
+  });
+
+  it('retains the verified entry across a manual retry but starts a new attempt', async () => {
+    const { app, startLogin } = await createOidcHarness({ failTokenExchange: true });
+    const first = await startLogin('/auth/login?returnTo=/studio&hook_id=bf_banner&entry_id=clicked&attempt_id=forged');
+    const res = await app.request('/auth/callback?code=bad&hook_id=header_signin&state=' + first.state, {
+      headers: { Cookie: 'om_oidc_tx=' + first.txCookie, Accept: 'text/html' },
+    });
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+    const href = (await res.text()).match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+    const retry = await startLogin(href);
+    assert.equal(retry.authorize.searchParams.get('entry_id'), 'clicked');
+    assert.equal(retry.authorize.searchParams.get('hook_id'), 'campaign_cta');
+    const attempt = first.authorize.searchParams.get('attempt_id');
+    assert.match(attempt!, /^[a-f0-9-]{36}$/);
+    assert.notEqual(attempt, retry.authorize.searchParams.get('attempt_id'));
+  });
+
+  it('ties a silent return to the summary probe and ignores unrelated guest requests', async t => {
+    const { app, authorizeLogin } = await createOidcHarness();
+    app.get('/motion-api/account/summary', c => c.json({ authenticated: false }, 401));
+    const { res, state, authorize } = await authorizeLogin('/auth/login?prompt=none&returnTo=/auth/silent-complete');
+    assert.equal(authorize.searchParams.has('attempt_id'), false);
+    const callback = await app.request('/auth/callback?code=ok&state=' + state, {
+      headers: { Cookie: res.headers.getSetCookie().map(h => h.split(';')[0]).join('; ') },
+    });
+    assert.equal(callback.headers.get('location'), '/auth/silent-complete');
+    const marker = callback.headers.getSetCookie().find(h => h.startsWith('om_oidc_probe='));
+    assert.ok(marker);
+    assert.match(marker, /Max-Age=60; HttpOnly; SameSite=Lax; Secure/);
+    const failures: Record<string, string>[] = [];
+    t.mock.method(process.stderr, 'write', (line: string) => {
+      if (line.includes('oidc_client_failure')) failures.push(JSON.parse(line));
+      return true;
+    });
+    await app.request('/motion-api/account/summary');
+    const probe = await app.request('/motion-api/account/summary', { headers: { Cookie: marker.split(';')[0]! } });
+    assert.equal(probe.status, 401);
+    assert.match(probe.headers.get('set-cookie')!, /Max-Age=0/);
+    assert.deepEqual(failures.map(f => [f.mode, f.reason]), [['silent', 'return_probe_failed']]);
+  });
+
+  it('records only bounded reasons, mode and random ids, excluding normal cancellations and guest probes', async t => {
+    const { app, store, startLogin, cache } = await createOidcHarness();
+    const failures: Record<string, string>[] = [];
+    t.mock.method(process.stderr, 'write', (line: string) => {
+      if (line.includes('oidc_client_failure')) failures.push(JSON.parse(line));
+      return true;
+    });
+    const callback = async (opts: { silent?: boolean; missing?: boolean; mismatch?: boolean; cancel?: boolean } = {}) => {
+      const res = await app.request('/auth/login?' + (opts.silent ? 'prompt=none' : ''));
+      const state = new URL(res.headers.get('location')!).searchParams.get('state')!;
+      const Cookie = opts.mismatch ? 'om_oidc_tx=wrong' : res.headers.getSetCookie().map(h => h.split(';')[0]).join('; ');
+      if (opts.missing) await cache.del('om:oidc:tx:' + state);
+      const query = opts.cancel ? 'error=login_required' : 'code=sensitive';
+      return app.request(`/auth/callback?${query}&state=${state}`, { headers: { Cookie } });
+    };
+    await callback({ silent: true, cancel: true });
+    await app.request('/auth/session');
+    assert.equal(failures.length, 0);
+    await app.request('/auth/callback?code=sensitive');
+    await callback({ silent: true, missing: true });
+    await callback({ mismatch: true });
+    const failed = await createOidcHarness({ failTokenExchange: true });
+    const exchange = await failed.startLogin('/auth/login?hook_id=header_signin&entry_id=clicked');
+    await failed.app.request('/auth/callback?code=sensitive&state=' + exchange.state, {
+      headers: { Cookie: 'om_oidc_tx=' + exchange.txCookie },
+    });
+    assert.equal(failures.at(-1)?.attempt_id, exchange.authorize.searchParams.get('attempt_id'));
+    const finish = async () => {
+      const { state, txCookie } = await startLogin('/auth/login');
+      return app.request('/auth/callback?code=sensitive&state=' + state, {
+        headers: { Cookie: 'om_oidc_tx=' + txCookie, Accept: 'text/html' },
+      });
+    };
+    const success = await finish();
+    const marker = success.headers.getSetCookie().find(h => h.startsWith('om_oidc_probe='))?.split(';')[0];
+    assert.ok(marker);
+    const session = success.headers.getSetCookie().find(h => h.startsWith(SESSION_COOKIE_NAME + '='))!.split(';')[0];
+    const active = await app.request('/auth/session', { headers: { Cookie: marker + '; ' + session } });
+    assert.equal((await active.json() as { authenticated: boolean }).authenticated, true);
+    assert.match(active.headers.get('set-cookie')!, /Max-Age=0/);
+    await app.request('/auth/session', { headers: { Cookie: marker + 'tampered' } });
+    const probe = await app.request('/auth/session', { headers: { Cookie: marker } });
+    assert.match(probe.headers.get('set-cookie')!, /Max-Age=0/);
+    t.mock.method(store, 'createSession', async () => { throw new Error('sensitive'); });
+    assert.equal((await finish()).status, 500);
+    assert.deepEqual(failures.map(f => [f.mode, f.reason]), [
+      ['interactive', 'state_failed'], ['silent', 'transaction_missing_or_expired'], ['interactive', 'binding_failed'],
+      ['interactive', 'exchange_failed'], ['interactive', 'return_probe_failed'], ['interactive', 'session_write_failed'],
+    ]);
+    for (const f of failures) {
+      assert.deepEqual(Object.keys(f).sort(), ['attempt_id', 'level', 'mode', 'msg', 'reason', 'ts']);
+      assert.match(f.attempt_id!, /^[a-f0-9-]{36}$/);
+    }
+    assert.equal(new Set(failures.map(f => f.attempt_id)).size, failures.length);
   });
 });
