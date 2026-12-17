@@ -135,6 +135,30 @@
   --motion-radius-full: 999px;
   --motion-control-sm: 28px;
   --motion-control: 32px;
+  --motion-radius-auth: 12px;
+  --motion-leading-auth: 1.6;
+  --motion-leading-auth-title: 1.15;
+  --motion-auth-tile-shadow: 0 1px 10px rgba(0,0,0,.52);
+  --motion-auth-collage-title-shadow: 0 1px 14px rgba(245,245,245,.92);
+  --motion-auth-collage-subtitle-shadow: 0 1px 10px rgba(245,245,245,.9);
+  --motion-auth-caption-shadow: 0 2px 18px rgba(0,0,0,.42);
+  --motion-auth-subtitle-shadow: 0 1px 10px rgba(0,0,0,.45);
+  --motion-auth-showcase-delay: 700ms;
+  --motion-auth-showcase-fade: var(--motion-auth-showcase-delay) cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-auth-showcase-zoom: 4600ms ease-out;
+  --motion-auth-showcase-scrim: linear-gradient(to top, rgba(8,10,8,.88), rgba(8,10,8,.48), rgba(8,10,8,.1) 44%, transparent 64%), radial-gradient(60% 40% at 92% 96%, rgba(8,10,8,.68), transparent 74%);
+  --motion-auth-showcase-shade: rgba(0,0,0,.1);
+  --motion-auth-showcase-accent: #56e348;
+  --motion-auth-showcase-muted: rgba(222,228,220,.78);
+  --motion-auth-showcase-track: rgba(255,255,255,.28);
+  --motion-auth-collage-paper: #f5f5f5;
+  --motion-auth-collage-ink: #151714;
+  --motion-auth-collage-muted: #4f544e;
+  --motion-auth-collage-accent: #1ca817;
+  --motion-auth-collage-track: rgba(20,24,20,.2);
+  --motion-auth-collage-scrim: linear-gradient(to top, rgba(245,245,245,.95), rgba(245,245,245,.72) 10%, transparent 21%);
+  --motion-auth-collage-shadow: 0 12px 28px rgba(15,20,15,.11);
+  --motion-auth-tile-scrim: linear-gradient(to top, rgba(10,10,10,.74), rgba(10,10,10,.4) 46%, rgba(10,10,10,.08) 78%, transparent);
   --motion-auth-control: 48px;
   --motion-auth-control-compact: 44px;
   --motion-icon: 16px;
@@ -228,6 +252,10 @@
 }
 :where([data-motion-ui]) {
   color-scheme: light;
+  --motion-auth-ink: #202020;
+  --motion-auth-guidance: #164b24;
+  --motion-auth-guidance-bg: linear-gradient(100deg, rgba(113, 245, 138, 0.25), rgba(212, 252, 219, 0.25));
+  --motion-auth-error: #f04142;
   --motion-brand: #00ff08;
   --motion-bg: #ffffff;
   --motion-inset: #ededed;
@@ -386,6 +414,10 @@
 }
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) {
   color-scheme: dark;
+  --motion-auth-ink: #f2f4f0;
+  --motion-auth-guidance: #9ba89d;
+  --motion-auth-guidance-bg: #111813;
+  --motion-auth-error: var(--motion-danger);
   --motion-brand: #00ff08;
   --motion-bg: #191a1b;
   --motion-inset: #111213;
@@ -545,6 +577,10 @@
 @media (prefers-color-scheme: dark) {
   :where([data-motion-ui]:not([data-theme]):not([data-motion-studio])) {
     color-scheme: dark;
+    --motion-auth-ink: #f2f4f0;
+    --motion-auth-guidance: #9ba89d;
+    --motion-auth-guidance-bg: #111813;
+    --motion-auth-error: var(--motion-danger);
     --motion-brand: #00ff08;
     --motion-bg: #191a1b;
     --motion-inset: #111213;

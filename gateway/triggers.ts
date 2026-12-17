@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson, jsonFile } from '../phase1-versions.ts';
 import {
@@ -7,6 +7,7 @@ import {
   type ContentBatchCreateInput,
   type ContentBatchJob,
 } from '../shared/content-batch.ts';
+import { legacyToolName } from '../shared/public-names.mjs';
 import { withProcessLock } from '../shared/process-lock.ts';
 import {
   TRIGGER_TOKEN_PREFIX,
@@ -49,8 +50,28 @@ export type TriggerExecutionHost = BatchExecutionHost & {
   runSuperAgentTurn: (
     target: Extract<TriggerTarget, { kind: 'super-agent' }>,
     payload: Record<string, unknown>,
+    paidRunApproved?: boolean,
   ) => Promise<{ chatId: string; summary?: string }>;
 };
+
+// Apply the same restrictions to resolved MCP pipeline steps and direct trigger targets.
+function webhookHost(host: TriggerExecutionHost): TriggerExecutionHost {
+  return {
+    contentBatches: () => host.contentBatches(),
+    runAgentOptimization: (batch, item, signal) => host.runAgentOptimization(batch, item, signal, false),
+    runSuperAgentTurn: (target, payload) => host.runSuperAgentTurn(target, payload, false),
+    callMcpTool: async (tool, args) => {
+      const name = legacyToolName(tool);
+      const action = typeof args.action === 'string' ? args.action.trim() : '';
+      if (name === 'motion_capability_run'
+        || (name === 'motion_media_use' && action === 'generate')
+        || (name === 'motion_assets' && ['generate', 'trigger', 'batch'].includes(action))) {
+        throw new Error('Webhook runs cannot approve generation or start nested automation');
+      }
+      return host.callMcpTool(tool, args);
+    },
+  };
+}
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
@@ -141,6 +162,10 @@ export class TriggerService {
     this.registryFile = path.join(this.root, 'registry.json');
     this.runsFile = path.join(this.root, 'runs.json');
     this.lockPath = path.join(this.root, '.lock');
+  }
+
+  private signingKeyPath(id: string) {
+    return path.join(this.root, `${id}.hmac`);
   }
 
   private async readRegistry(): Promise<StoredRegistry> {
@@ -242,8 +267,19 @@ export class TriggerService {
       if (reg.triggers.length >= MAX_TRIGGERS) {
         throw new Error('LIMIT_EXCEEDED: Maximum number of triggers reached');
       }
+      if (webhookSecret) {
+        // Keep the signing key separate from the registry and its bearer verifier.
+        const key = createHmac('sha256', webhookSecret).update('openmotion/webhook/v2').digest();
+        await mkdir(this.root, { recursive: true, mode: 0o700 });
+        await writeFile(this.signingKeyPath(stored.id), key, { mode: 0o600, flag: 'wx' });
+      }
       reg.triggers.unshift(stored);
-      await this.saveRegistry(reg);
+      try {
+        await this.saveRegistry(reg);
+      } catch (error) {
+        if (webhookSecret) await rm(this.signingKeyPath(stored.id), { force: true });
+        throw error;
+      }
     });
 
     return {
@@ -290,6 +326,7 @@ export class TriggerService {
       reg.triggers = reg.triggers.filter(item => item.id !== validId);
       if (reg.triggers.length === before) throw new Error('TRIGGER_NOT_FOUND: Trigger not found');
       await this.saveRegistry(reg);
+      await rm(this.signingKeyPath(validId), { force: true });
       return { deleted: true };
     });
   }
@@ -297,7 +334,7 @@ export class TriggerService {
   async authenticateWebhook(
     triggerId: string,
     headers: { authorization?: string; signature?: string },
-    rawBody: string,
+    rawBody: string | Buffer,
   ): Promise<TriggerSummary> {
     const validId = validateUuid(triggerId, 'triggerId');
     const reg = await this.readRegistry();
@@ -322,10 +359,9 @@ export class TriggerService {
       ? headers.signature.match(/^sha256=([a-f0-9]{64})$/i)
       : null;
     if (sigMatch?.[1]) {
-      const expected = Buffer.from(
-        createHmac('sha256', trigger.secretHash).update(rawBody, 'utf8').digest('hex'),
-        'hex',
-      );
+      const key = await readFile(this.signingKeyPath(validId)).catch(() => null);
+      if (key?.length !== 32) throw new Error('Unauthorized webhook');
+      const expected = createHmac('sha256', key).update(rawBody).digest();
       const actual = Buffer.from(sigMatch[1].toLowerCase(), 'hex');
       if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
         return summarizeTrigger(trigger);
@@ -348,6 +384,7 @@ export class TriggerService {
     if (!trigger) throw new Error('TRIGGER_NOT_FOUND: Trigger not found');
     if (!trigger.enabled) throw new Error('TRIGGER_DISABLED: Trigger is disabled');
 
+    if (source === 'webhook') host = webhookHost(host);
     const startedAt = Date.now();
     const run: TriggerRunRecord = {
       id: randomUUID(),

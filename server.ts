@@ -660,6 +660,9 @@ export function superAgentRuntimeFor(store: WorkspaceStore, context: Service, or
   };
 }
 
+// A local Studio session gets a manual-run credential only, never the private editor token.
+const manualTokens = new WeakMap<Service, string>();
+
 export async function handler(req: IncomingMessage, res: ServerResponse, store = sharedStore, context = service, pilotAccess?: PilotAccess) {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
   const rawPath = (req.url || '/').split('?', 1)[0];
@@ -734,10 +737,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       /^\/(?:motion|design|cloud)-api\/agent-runtimes\/bridge\/(?:register|heartbeat|stream|events|tool-call)$/.test(rawPath)
       && typeof req.headers.authorization === 'string'
       && /^Bearer\s+/i.test(req.headers.authorization);
-    const isTriggerWebhookRoute =
-      /^\/(?:motion|design|cloud)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath)
-      && ((typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
-        || typeof req.headers['x-openmotion-signature'] === 'string');
+    const isTriggerWebhookRoute = req.method === 'POST'
+      && /^\/(?:motion|design|cloud)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath);
     if (!['GET', 'HEAD'].includes(req.method || '') && !isBridgeDaemonRoute && !isTriggerWebhookRoute && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
       return json(res, 403, { error: '仅允许当前预览页面发起修改' });
     }
@@ -812,6 +813,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
 
       if (url.pathname === '/api/agent-runtimes' && req.method === 'GET') {
         return json(res, 200, await registry.directory(publicOrigin, pilotAccess));
+      }
+      if (req.method !== 'GET' && !isBridgeDaemonRoute && !mcpHttpFor(store).canManageTokens(req, context)) {
+        return json(res, 403, { error: 'Agent runtime management requires a direct local connection or management credentials' });
       }
       if (url.pathname === '/api/agent-runtimes/default' && req.method === 'PUT') {
         const data = await input(req, 16 * 1024);
@@ -996,6 +1000,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         runtimeRoot: context.runtimeRoot,
       });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
+        if (req.headers['sec-fetch-site'] === 'same-origin' && isDirectLoopback(req) && !mcpHttpFor(store).isAuthRequired()) {
+          const token = manualTokens.get(context) ?? crypto.randomUUID();
+          manualTokens.set(context, token);
+          res.setHeader('X-OpenMotion-Manual-Token', token);
+          res.setHeader('Cache-Control', 'no-store');
+        }
         return json(res, 200, await triggers.list());
       }
       if (url.pathname === '/api/triggers' && req.method === 'POST') {
@@ -1004,36 +1014,41 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (url.pathname === '/api/triggers/runs' && req.method === 'GET') {
         return json(res, 200, await triggers.runs(url.searchParams.get('triggerId') ?? undefined));
       }
-      const triggerRoute = url.pathname.match(/^\/api\/triggers\/([a-f0-9-]+)(?:\/(fire|runs))?$/);
+      const triggerRoute = url.pathname.match(/^\/api\/triggers\/([a-f0-9-]+)(?:\/(fire|manual|runs))?$/);
       if (triggerRoute) {
         const [, triggerId, action] = triggerRoute;
         if (!action && req.method === 'GET') return json(res, 200, { trigger: await triggers.get(triggerId) });
         if (!action && req.method === 'PATCH') return json(res, 200, { trigger: await triggers.update(triggerId, await input(req, 128 * 1024)) });
         if (!action && req.method === 'DELETE') return json(res, 200, await triggers.delete(triggerId));
         if (action === 'runs' && req.method === 'GET') return json(res, 200, await triggers.runs(triggerId));
-        if (action === 'fire' && req.method === 'POST') {
-          const rawBody = await readRawBody(req, 1024 * 1024);
+        if ((action === 'fire' || action === 'manual') && req.method === 'POST') {
+          const body = await readRawBuffer(req, 1024 * 1024);
+          if (action === 'fire') {
+            try {
+              const signature = req.headers['x-openmotion-signature'];
+              await triggers.authenticateWebhook(triggerId, {
+                authorization: req.headers.authorization,
+                signature: typeof signature === 'string' ? signature : undefined,
+              }, body);
+            } catch {
+              return json(res, 401, { error: 'Unauthorized webhook' });
+            }
+          } else {
+            const gateway = mcpHttpFor(store);
+            const token = manualTokens.get(context);
+            const localStudio = token && req.headers['x-openmotion-manual-token'] === token
+              && isDirectLoopback(req) && !gateway.isAuthRequired();
+            if (!localStudio && !gateway.canManageTokens(req, { ...context, requireCredential: true })) {
+              return json(res, 403, { error: 'Manual runs require editor or management credentials' });
+            }
+          }
+          const rawBody = body.toString('utf8');
           let payload: Record<string, unknown> = {};
           if (rawBody.trim()) {
             try { payload = JSON.parse(rawBody); } catch { return json(res, 400, { error: 'Invalid JSON trigger payload' }); }
           }
-          const hasWebhookCreds =
-            (typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
-            || typeof req.headers['x-openmotion-signature'] === 'string';
-          let source: 'webhook' | 'manual' = 'manual';
-          if (!req.headers.origin || hasWebhookCreds) {
-            try {
-              const sigHeader = Array.isArray(req.headers['x-openmotion-signature'])
-                ? req.headers['x-openmotion-signature'][0]
-                : req.headers['x-openmotion-signature'];
-              await triggers.authenticateWebhook(triggerId, { authorization: req.headers.authorization, signature: sigHeader }, rawBody);
-              source = 'webhook';
-            } catch (err) {
-              return json(res, 401, { error: err instanceof Error ? err.message : 'Unauthorized webhook' });
-            }
-          }
-          const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
-          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
+          const wait = url.searchParams.get('wait') === '1' || payload?.wait === true;
+          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, action === 'fire' ? 'webhook' : 'manual', { wait }));
         }
       }
       return json(res, 404, { error: 'Trigger endpoint not found' });
@@ -1338,15 +1353,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
             const start = range?.start ?? 0;
             const end = range?.end ?? file.sizeBytes - 1;
+            const isDownload = url.searchParams.get('download') === '1';
+            const isInlinePassiveMedia = !isDownload
+              && (/^(?:video|audio)\//.test(file.mimeType) || (/^image\//.test(file.mimeType) && file.mimeType !== 'image/svg+xml'));
             res.writeHead(range ? 206 : 200, {
               'Content-Type': file.mimeType,
               'Content-Length': end - start + 1,
               'Accept-Ranges': 'bytes',
               ...(range ? { 'Content-Range': `bytes ${start}-${end}/${file.sizeBytes}` } : {}),
-              ...(url.searchParams.get('download') === '1' ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
+              ...(isDownload ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
-              'Content-Security-Policy': "default-src 'none'; sandbox",
+              ...(isInlinePassiveMedia ? {} : { 'Content-Security-Policy': "default-src 'none'; sandbox" }),
             });
             if (req.method === 'HEAD' || !file.sizeBytes) res.end();
             else await pipeline(file.handle.createReadStream({ start, end }), res).catch(() => res.destroy());

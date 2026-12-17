@@ -1378,6 +1378,45 @@ export function assertGameCoverSize(
   }
 }
 
+/** Render the cover as an image only, in a fresh offline browser, like the isolated brand logo capture. */
+export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait' | 'landscape', runtimeRoot = pluginRoot) {
+  if (!bytes.length || bytes.length > 500_000) throw new GameError('Invalid trailer SVG size');
+  const { width, height } = gameCoverDimensions(bytes, '.svg');
+  assertGameCoverSize({ width, height }, orientation);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width * height > 4096 * 4096) {
+    throw new GameError('Invalid trailer SVG dimensions');
+  }
+  const profile = await mkdtemp(path.join(tmpdir(), 'trailer-cover-'));
+  let browser: Browser | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    browser = await launchGameBrowser(await browserAutomation(runtimeRoot), {
+      executablePath: await browserExecutable(), userDataDir: profile, timeout: 5000,
+      defaultViewport: { width, height, deviceScaleFactor: 1 },
+    });
+    // Bound decode and screenshot as well as loading. This process serves only this cover.
+    const child = browser.process();
+    timer = setTimeout(() => child?.kill('SIGKILL'), 5000);
+    const context = await browser.createBrowserContext({ downloadBehavior: { policy: 'deny' } });
+    const page = await context.newPage();
+    await page.setJavaScriptEnabled(false);
+    await page.setOfflineMode(true);
+    await page.setRequestInterception(true);
+    const source = 'data:image/svg+xml;base64,' + bytes.toString('base64');
+    page.on('request', request => {
+      void (request.url() === source ? request.continue() : request.abort()).catch(() => {});
+    });
+    await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>body{margin:0}img{display:block;width:100vw;height:100vh;object-fit:contain}</style><img src="${source}">`,
+      { waitUntil: 'load', timeout: 5000 });
+    if (!await page.evaluate(() => document.images[0]?.naturalWidth > 0)) throw new GameError('Invalid trailer SVG');
+    return Buffer.from(await page.screenshot({ type: 'png', omitBackground: true }));
+  } finally {
+    await browser?.close().catch(() => {});
+    clearTimeout(timer);
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
 export const BLANK_SCREEN_UNIFORMITY_THRESHOLD = 0.995;
 const LOSSY_BLANK_SCREEN_CHANNEL_TOLERANCE = 4;
 const MAX_BLANK_CHECK_INPUT_PIXELS = 4096 * 4096;

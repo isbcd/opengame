@@ -3792,7 +3792,6 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
     // Explicit P2 501 FEATURE_DEFERRED_P2 HTTP routes
     for (const [method, url] of [
       ['GET', '/motion-api/design/projects'],
-      ['GET', '/motion-api/scenarios/bundles/test/file'],
       ['POST', '/motion-api/brand-kits'],
       ['GET', '/motion-api/transcripts'],
       ['GET', '/motion-api/review-comments'],
@@ -3802,6 +3801,11 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
       const body = (await res.json()) as { code: string };
       assert.equal(body.code, 'FEATURE_DEFERRED_P2');
     }
+
+    // Cloud scenario bundle route validates UUID and returns 404 (not 501) for unknown bundle IDs.
+    const missingBundleRes = await app.request('/motion-api/scenarios/bundles/test/file');
+    assert.equal(missingBundleRes.status, 404);
+    assert.deepEqual(await missingBundleRes.json(), { error: 'BUNDLE_NOT_FOUND' });
 
     // Conversations, games and Agent runtime directories need a data disk and the
     // native Node request, which app.request() does not provide (OPEND-5989).

@@ -35,6 +35,7 @@ export function buildStudioDocumentSecurityHeaders(
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
     enforce?: boolean;
+    embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
   } = {},
@@ -42,6 +43,7 @@ export function buildStudioDocumentSecurityHeaders(
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
+  const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
@@ -50,12 +52,14 @@ export function buildStudioDocumentSecurityHeaders(
     'https://accounts.google.com/gsi/client',
     'https://static.cloudflareinsights.com/beacon.min.js',
     'https://static.cloudflareinsights.com/beacon.min.js/',
+    challengeOrigin,
     ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
   ]);
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
     'https://accounts.google.com/gsi/',
+    challengeOrigin,
     preview,
     // A published guide can fall back to sandboxed navigation when CORS blocks reads.
     prismGuideFiles,
@@ -67,6 +71,7 @@ export function buildStudioDocumentSecurityHeaders(
     // Model previews fetch locally created, same-origin blob URLs for validated GLB assets.
     'blob:',
     'https://accounts.google.com/gsi/',
+    challengeOrigin,
     'http://127.0.0.1:*',
     'http://localhost:*',
     'https:',

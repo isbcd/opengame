@@ -197,6 +197,8 @@ const rawConfigSchema = z.object({
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
+  TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
   RENDER_CAPTURE_WORKERS: renderCaptureWorkersEnv.default('auto'),
   BLOB_GC_GRACE_SECONDS: z.coerce.number().int().min(0).default(604_800),
   HISTORY_COALESCE_WINDOW_MS: z.coerce.number().int().min(0).default(4000),

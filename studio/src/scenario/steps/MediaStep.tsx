@@ -494,7 +494,7 @@ export function MediaStep(props: StepProps) {
 
   const isJobActive = Boolean(
     activeIteration?.job &&
-      (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running'),
+      (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling'),
   );
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
@@ -511,7 +511,9 @@ export function MediaStep(props: StepProps) {
   }, [activeIteration, isJobActive]);
 
   const formattedElapsed = `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
-  const activeJobPhaseTitle = activeIteration?.job?.state === 'queued'
+  const activeJobPhaseTitle = activeIteration?.job?.state === 'cancelling'
+    ? t('Cancelling…')
+    : activeIteration?.job?.state === 'queued'
     ? (activeIteration.job.phase === 'queued_busy'
       ? t('Service busy · retrying automatically…')
       : t('Waiting in queue…'))
@@ -874,7 +876,7 @@ export function MediaStep(props: StepProps) {
 
       {activeIteration && (() => {
         const outputStatus: 'running' | 'failed' | 'ready' =
-          activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running')
+          activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling')
             ? 'running'
             : activeIteration.job && (activeIteration.job.state === 'failed' || activeIteration.job.state === 'cancelled')
               ? 'failed'
@@ -890,7 +892,7 @@ export function MediaStep(props: StepProps) {
             )}
           </div>
 
-          {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running') ? (
+          {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling') ? (
             <div className="om-step-job-progress" role="status" aria-live="polite">
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
@@ -910,13 +912,16 @@ export function MediaStep(props: StepProps) {
               </div>
               <div className="om-step-job-bar">
                 <span className="om-step-muted">
-                  {t('Generating with {model}…', { model: activeJobModelLabel })}
+                  {activeIteration.job.state === 'cancelling'
+                    ? t('Cancelling…')
+                    : t('Generating with {model}…', { model: activeJobModelLabel })}
                 </span>
                 <Button
                   variant="ghost"
                   size="sm"
                   icon={<RemixIcon name="stop-fill" size={12} />}
-                  loading={cancellingId === activeIteration.id}
+                  disabled={activeIteration.job.state === 'cancelling'}
+                  loading={cancellingId === activeIteration.id || activeIteration.job.state === 'cancelling'}
                   onClick={() => void handleCancelJob(activeIteration.id)}
                 >
                   {t('Cancel')}
