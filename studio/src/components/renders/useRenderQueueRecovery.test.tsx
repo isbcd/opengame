@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiUrl } from "../../../../shared/api-paths";
 import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { mountRenderQueue } from "./renderQueueTestHarness";
 
@@ -301,13 +302,17 @@ describe("render progress reconnection", () => {
 
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-  it.each(["no event", "unchanged replay"])("backs off for five retries with %s, then lets Recheck resume the original job", async mode => {
+  const snapshot = { status: "rendering", progress: 37, stage: "encoding" };
+
+  it.each(["no event", "unchanged replay", "local snapshots every 500 ms"])("backs off for five retries with %s, then lets Recheck resume the original job", async mode => {
+    const local = mode === "local snapshots every 500 ms";
+    if (local) setCachedCloudDisklessMode(false);
     const mounted = await start();
     const original = latest();
-    act(() => original.progress({ status: "rendering", progress: 37 }));
+    act(() => original.progress(snapshot));
     for (const delay of [1_000, 2_000, 4_000, 8_000, 15_000]) {
       const previous = latest();
-      fetchMock.mockResolvedValueOnce(json({ job: { id: "native-1", state: "running" } }));
+      if (!local) fetchMock.mockResolvedValueOnce(json({ job: { id: "native-1", state: "running" } }));
       await disconnect();
       expect(previous.closed).toBe(true);
       expect(mounted.api().jobs[0]).toMatchObject({ status: "rendering", progress: 37 });
@@ -316,11 +321,17 @@ describe("render progress reconnection", () => {
       await advance(1);
       expect(latest()).not.toBe(previous);
       expect(latest().url).toBe(original.url);
-      if (mode === "unchanged replay") act(() => latest().progress({ status: "rendering", progress: 37 }));
+      if (mode !== "no event") act(() => latest().progress(snapshot));
+      if (local) {
+        for (let i = 0; i < 3; i++) {
+          await advance(500);
+          act(() => latest().progress(snapshot));
+        }
+      }
     }
     await advance(100);
     await disconnect();
-    expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", progress: 37, lastCheckedAt: Date.now() });
+    expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", progressPaused: true, progress: 37, lastCheckedAt: Date.now() });
     await act(async () => { await mounted.api().reloadRenders({ silent: true }); });
     await advance(60_000);
     expect(ProgressStream.instances).toHaveLength(6);
@@ -330,18 +341,38 @@ describe("render progress reconnection", () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
-  it.each(["new stage", "stable stream", "live event"])("resets the retry delay on a %s after reconnecting", async mode => {
+  it.each([{ progress: 38 }, { stage: "saving" }])("resets backoff and updates the replay baseline on %o", async change => {
     await start();
-    const snapshot = { status: "rendering", progress: 37, stage: "encoding" };
     act(() => latest().progress(snapshot));
     await disconnect();
     await advance(1_125);
-    act(() => latest().progress(mode === "new stage" ? { ...snapshot, stage: "saving" } : snapshot));
-    if (mode === "stable stream") await advance(20_000);
-    if (mode === "live event") act(() => latest().progress(snapshot));
+    act(() => latest().progress(snapshot));
+    await advance(500);
+    const changed = { ...snapshot, ...change };
+    act(() => latest().progress(changed));
     await disconnect();
     await advance(1_125);
     expect(ProgressStream.instances).toHaveLength(3);
+    act(() => latest().progress(changed));
+    await disconnect();
+    await advance(2_124);
+    expect(ProgressStream.instances).toHaveLength(3);
+    await advance(1);
+    expect(ProgressStream.instances).toHaveLength(4);
+  });
+
+  it.each([19_999, 20_000, 20_001])("measures stability from the first replay after %i ms", async elapsed => {
+    await start();
+    act(() => latest().progress(snapshot));
+    await disconnect();
+    await advance(1_125);
+    act(() => latest().progress(snapshot));
+    await advance(19_500);
+    act(() => latest().progress(snapshot));
+    await advance(elapsed - 19_500);
+    await disconnect();
+    await advance(1_125);
+    expect(ProgressStream.instances).toHaveLength(elapsed < 20_000 ? 2 : 3);
   });
 
   it("resets the delay on progress and ignores late callbacks from the previous source", async () => {
@@ -380,7 +411,7 @@ describe("render progress reconnection", () => {
     const mounted = await start();
     fetchMock.mockResolvedValueOnce(json({}, code));
     await disconnect();
-    expect(fetchMock).toHaveBeenCalledWith("/motion-api/exports/native-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl("exports/native-1"), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", lastCheckedAt: Date.now(), requestNotFound: code === 404 });
     expect(mounted.api().isRendering).toBe(false);
     await advance(60_000);
