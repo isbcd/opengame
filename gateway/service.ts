@@ -15,6 +15,7 @@ import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './co
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
+import { CONCURRENCY_GATE_ERROR_CODES } from '../shared/monetization-gate.ts';
 import { renameWithWinRetry, retryBusyFs } from '../shared/fs-retry.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
@@ -560,7 +561,13 @@ export class ModelGateway {
     job: Pick<GenerationJob, 'model' | 'providerOrigin'>,
     error: unknown,
     current: Pick<GenerationJob, 'remoteId' | 'remoteTerminal' | 'attemptKind'>,
-  ): { isBusy: boolean; canRequeue: boolean; kind?: 'pre_submit_busy' | 'remote_terminal_busy'; retryAfterMs?: number } {
+  ): {
+    isBusy: boolean;
+    canRequeue: boolean;
+    kind?: 'pre_submit_busy' | 'remote_terminal_busy';
+    queueReason?: 'concurrency_limit' | 'server_busy';
+    retryAfterMs?: number;
+  } {
     const errorSource = extractErrorSource(error);
     if (errorSource === 'download' || errorSource === 'storage') {
       return { isBusy: false, canRequeue: false };
@@ -574,9 +581,10 @@ export class ModelGateway {
       : undefined;
     const retryAfterExceedsPolicy = retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_COOLDOWN_MS;
     const isBusyCode = Boolean(upstreamCode && BUSY_UPSTREAM_CODES.has(upstreamCode));
+    const isConcurrencyCode = Boolean(upstreamCode && CONCURRENCY_GATE_ERROR_CODES.has(upstreamCode.toLowerCase()));
     const isPreSubmitBusy = !current.remoteId
       && ((status === 429 && (!upstreamCode || isBusyCode)) || (status === 503 && isBusyCode));
-    const isRemoteTerminalBusy = Boolean(current.remoteTerminal && isBusyCode && retryable);
+    const isRemoteTerminalBusy = Boolean(current.remoteTerminal && isBusyCode && (retryable || isConcurrencyCode));
     const isBusy = isPreSubmitBusy || (Boolean(current.remoteTerminal) && isBusyCode) || (status === 429 && (!upstreamCode || isBusyCode));
     // Never auto-requeue explicit recovery attempts (`resume` must only poll the original task,
     // never submit a fresh paid generation), custom third-party Cloud origins whose idempotency
@@ -593,6 +601,7 @@ export class ModelGateway {
       isBusy,
       canRequeue,
       kind: isRemoteTerminalBusy ? 'remote_terminal_busy' : isPreSubmitBusy ? 'pre_submit_busy' : undefined,
+      ...(isBusy ? { queueReason: isConcurrencyCode ? 'concurrency_limit' : 'server_busy' } : {}),
       retryAfterMs,
     };
   }
@@ -2260,7 +2269,7 @@ export class ModelGateway {
           const verified = await verifyDispatchLocked();
           if (verified.key !== key) throw new Error('Provider or model configuration changed; the queued task was not submitted');
         }
-        current.phase = phase; if (remoteId) { current.remoteId = remoteId; job.remoteId = remoteId; } if (download) current.download = download;
+        current.phase = phase; delete current.queueReason; if (remoteId) { current.remoteId = remoteId; job.remoteId = remoteId; } if (download) current.download = download;
         if (phase === 'remote_failed') current.remoteTerminal = true;
         current.updatedAt = now; await this.saveJob(current);
       });
@@ -2447,7 +2456,7 @@ export class ModelGateway {
           const totalOutputBytes = files.reduce((sum, f) => sum + f.bytes, 0);
           const attemptBusyRequeues = !current.attemptKind || current.attemptKind === 'initial' ? (current.busyRequeueCount ?? 0) : 0;
           const reconnectedCount = (finalTimings.reconnectedCount ?? 0) + attemptBusyRequeues;
-          current.state = 'completed'; current.phase = 'completed'; current.savePending = false; delete current.error; delete current.retryable; delete current.nextAttemptAt; delete current.queuedSinceAt; current.updatedAt = doneAt;
+          current.state = 'completed'; current.phase = 'completed'; current.savePending = false; delete current.error; delete current.retryable; delete current.nextAttemptAt; delete current.queuedSinceAt; delete current.queueReason; current.updatedAt = doneAt;
           await this.saveResult(current, {
             ...finalTimings,
             ...(reconnectedCount ? { reconnectedCount } : {}),
@@ -2518,6 +2527,13 @@ export class ModelGateway {
         ) {
           current.state = 'queued';
           current.phase = 'queued_busy';
+          current.queueReason = busy.queueReason ?? 'server_busy';
+          const planCap = isOpenDesignConcurrencyProvider(job.model.provider)
+            ? this.defaultLaneConcurrency(job.model.provider, current)
+            : undefined;
+          if (planCap !== undefined && current.queueReason === 'concurrency_limit') {
+            current.concurrencyLimit = planCap;
+          }
           current.busyRequeueCount = (current.busyRequeueCount ?? 0) + 1;
           current.busyRequeueStartedAt ??= now;
           current.busyRequeueBudgetMs = projectedBusyBudgetMs;

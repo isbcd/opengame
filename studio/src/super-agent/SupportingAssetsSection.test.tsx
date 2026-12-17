@@ -455,6 +455,53 @@ describe('SupportingAssetsSection component', () => {
     expect(failedVisual?.querySelector('.om-sa-live-visual-stage')).toBeTruthy();
   });
 
+  it('renders 9 parallel video jobs (4 running + 5 plan-queued) as non-error particle loading cards with the non-blocking upgrade bar and zero per-card cancel buttons', async () => {
+    const nineVideoJobs: SuperAgentLiveMediaJob[] = Array.from({ length: 9 }, (_, idx) => {
+      const isRunning = idx < 4;
+      return {
+        id: `vid-shot-${idx + 1}`,
+        modality: 'video',
+        title: `Shot ${idx + 1}`,
+        state: isRunning ? 'running' : 'queued',
+        stage: isRunning ? 'generating' : 'queued_concurrency',
+        ...(isRunning ? {} : { queueReason: 'concurrency_limit' as const }),
+        concurrencyLimit: 4,
+        startedAt: 1_000 + idx,
+        updatedAt: 2_000 + idx,
+      };
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <LiveMediaShelf jobs={nineVideoJobs} />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    // All 9 videos render as live loading cards (4 running + 5 queued, 0 failed error cards).
+    expect(container.querySelectorAll('.om-sa-visual-card--live[data-live-state="running"]')).toHaveLength(4);
+    const queuedCards = container.querySelectorAll('.om-sa-visual-card--live[data-live-state="queued"]');
+    expect(queuedCards).toHaveLength(5);
+    expect(container.querySelectorAll('.om-sa-visual-card--live[data-live-state="failed"]')).toHaveLength(0);
+    for (const card of Array.from(queuedCards)) {
+      expect(card.getAttribute('data-loading-scheme')).toBe('particles');
+      expect(card.textContent).toContain('并发排队中，等待空闲槽位…');
+      expect(card.querySelector('button[aria-label*="取消"]')).toBeNull();
+    }
+
+    // Non-blocking upgrade bar sits above the rail with live active/queued counts.
+    const bar = container.querySelector('[data-testid="concurrency-queue-upgrade-bar"]');
+    expect(bar).not.toBeNull();
+    expect(bar!.textContent).toContain('当前套餐 4 个运行中，5 个排队等待中');
+    expect(bar!.textContent).toContain('升级套餐并行提速');
+  });
+
   it('recovers a failed visual thumbnail when the artifact URL updates to a post-commit version (OPEND-6755)', async () => {
     const baseArtifact: SuperAgentArtifact = {
       id: 'pilot-asset:chat-1:assets/star.png',

@@ -130,6 +130,29 @@ it('shows distinct busy-queue retry status in EN and ZH while keeping cancellati
   expect(document.querySelector('.motion-generation-results')!.textContent).toContain('服务较忙，正在自动排队重试…');
   expect(button('取消')).toBeTruthy();
 });
+it('shows plan-concurrency queue copy and non-blocking upgrade prompt while preserving per-job cancellation in MediaGenerator', async () => {
+  const accountModel = { ...model, id: 'account:happywan-lite', provider: 'account' } as Model;
+  const concurrencyQueuedJob = {
+    ...initialJob,
+    model: accountModel,
+    state: 'queued',
+    phase: 'queued_busy',
+    queueReason: 'concurrency_limit',
+    concurrencyLimit: 3,
+    assets: [],
+  } as GenerationJob;
+  await mount({ job: concurrencyQueuedJob });
+  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('Queued · waiting for slot…');
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+  expect(button('Cancel')).toBeTruthy();
+
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  await mount({ zh: true, job: concurrencyQueuedJob });
+  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('并发排队中，等待空闲槽位…');
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+  expect(button('取消')).toBeTruthy();
+});
 it('does not claim cancellation when the server still returns a running job', async () => {
   const running = { ...initialJob, state: 'running' as const, assets: [], updatedAt: 20 };
   await mount({ job: running, cancel: async () => Response.json({ job: running }) });

@@ -20,6 +20,7 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
+import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -125,11 +126,18 @@ export function formatLiveMediaStageLabel(
     case 'submitting':
       base = job.modality === '3d' ? t('Starting 3D model…') : t('Starting generation…');
       break;
+    case 'queued_concurrency':
+      base = t('Queued · waiting for slot…');
+      break;
     case 'queued_busy':
-      base = t('Service busy · retrying automatically…');
+      base = job.queueReason === 'concurrency_limit'
+        ? t('Queued · waiting for slot…')
+        : t('Service busy · retrying automatically…');
       break;
     case 'queued':
-      base = t('Queued…');
+      base = job.queueReason === 'concurrency_limit'
+        ? t('Queued · waiting for slot…')
+        : t('Queued…');
       break;
     case 'base':
       base = t('Building 3D mesh…');
@@ -1681,6 +1689,8 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
+      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" />
+
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />
       )}
