@@ -98,6 +98,35 @@ test("the public declaration resolves with strict side-effect imports", () => {
   }
 });
 
+test("a pending account read shows the loading mark until the guest composer commits", async t => {
+  const { document } = browser(t);
+  const element = document.body.appendChild(document.createElement("div"));
+  const account = Promise.withResolvers();
+  const host = createFakeHost({
+    product: manifest.name,
+    handlers: { "session@1": { getAccount: () => account.promise } },
+  });
+  const { mount } = await import(entry);
+  let pending;
+  await act(async () => { pending = mount(element, host.context()); });
+  const mark = element.querySelector('[role="status"][aria-label="Loading…"][data-opendesign-loading]');
+  const image = mark?.querySelector("img");
+  let handle;
+  try {
+    await act(async () => {
+      account.resolve(hostOk({ state: "signed-out" }));
+      handle = await pending;
+    });
+    assert.ok(image);
+    assert.equal(mark.isConnected, false);
+    assert.equal(mark.childElementCount, 0);
+    assert.match(element.querySelector("[data-game-home]").textContent, /Sign in to send/);
+  } finally {
+    await act(async () => handle?.unmount());
+  }
+  assert.equal(host.activeSubscriptions(), 0);
+});
+
 test("cold mount commits an editable composer before optional model reads finish", async t => {
   const { document } = browser(t);
   const element = document.body.appendChild(document.createElement("div"));

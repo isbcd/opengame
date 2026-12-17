@@ -1,4 +1,5 @@
 import { StudioPortalProvider } from "../../../studio/src/components/ui/PortalContainer";
+import { mountOpenDesignLoading } from "../../design-system/loading";
 import { isBasePath, type MountContext, type MountHandle } from "@opendesignai/contracts";
 import { connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
@@ -18,7 +19,7 @@ import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
 import { createGameRoute, knownPage, relativeGamePath } from "./host/router/routes";
-import { gameI18n, isLocale, useI18n } from "./host/i18n";
+import { gameI18n, isLocale, translate, useI18n } from "./host/i18n";
 import "./mount.css";
 
 function MissingPage() {
@@ -36,6 +37,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const doc = el.ownerDocument;
   const root = doc.createElement("section");
   const viewport = doc.createElement("div");
+  const loading = doc.createElement("div");
+  let stopLoading: (() => void) | undefined;
   const portalRoot = doc.createElement("div");
   let renderer: ReturnType<typeof createRoot> | undefined;
   let router: ReturnType<typeof createBrowserRouter> | undefined;
@@ -100,6 +103,11 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       observer.observe(target, { attributes: true, attributeFilter: ["data-theme"] });
     }
     cleanups.push(() => observer.disconnect());
+    // The shell drops its import notice before the session and route chunk are ready.
+    loading.setAttribute("role", "status");
+    loading.setAttribute("aria-label", translate(isLocale(ctx.locale) ? ctx.locale : "en", "Loading…"));
+    viewport.append(loading);
+    stopLoading = mountOpenDesignLoading(loading);
     const sdk = await connectShell(ctx.bridge);
     const { session, billing, chrome } = sdk;
     // An optional frame update or catalog read must not stall navigation or generation.
@@ -183,6 +191,9 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       throw new AggregateError([error, cleanupError], "Game mount and cleanup failed");
     }
     throw error;
+  } finally {
+    stopLoading?.();
+    loading.remove();
   }
   return { unmount };
 }
