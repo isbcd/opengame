@@ -213,30 +213,48 @@ describe('scratch disk guard', () => {
     const embedded = (html.match(/data:font\/woff2;base64,/g) ?? []).length;
     assert.ok(embedded >= 2025, `only ${embedded} subsets were embedded`);
     assert.equal(await exists(path.join(dir, 'noto-sans-sc')), true);
-    assert.equal(await exists(path.join(dir, 'stale-family')), false);
     await settled(monitor);
+    // Family directories are only evicted once no preview is in flight.
+    assert.equal(await exists(path.join(dir, 'stale-family')), false);
     assert.ok((await measureDirUsage(dir)).bytes <= monitor.fontCache.hardCapBytes);
   });
 
-  it('never evicts a family that an in-flight preview is writing', async () => {
+  it('keeps every family directory, including cached families being read, while a preview is in flight', async () => {
     const dir = path.join(root, 'fonts');
-    for (const family of ['live-family', 'idle-family']) await mkdir(path.join(dir, family), { recursive: true });
-    await writeFile(path.join(dir, 'idle-family', 'a.woff2'), Buffer.alloc(256 * 1024, 1));
+    const subset = 16 * 1024;
+    // A family cached by an earlier preview; a concurrent preview is reading it from disk.
+    await mkdir(path.join(dir, 'cached-family'), { recursive: true });
     const longAgo = new Date(Date.now() - 3_600_000);
-    await utimes(path.join(dir, 'idle-family', 'a.woff2'), longAgo, longAgo);
-    await utimes(path.join(dir, 'idle-family'), longAgo, longAgo);
-    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 64 * 1024 });
+    for (let i = 0; i < 8; i += 1) {
+      const file = path.join(dir, 'cached-family', `${i}.woff2`);
+      await writeFile(file, Buffer.alloc(subset, i));
+      await utimes(file, longAgo, longAgo);
+    }
+    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 8 * subset });
     let release!: () => void;
-    const pending = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
-    // Written after the preview started and beyond the hard cap on its own.
-    for (let i = 0; i < 4; i += 1) await writeFile(path.join(dir, 'live-family', `${i}.woff2`), Buffer.alloc(64 * 1024, i));
+    const reader = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    // A second preview downloads a new family past the hard cap.
+    await mkdir(path.join(dir, 'new-family'), { recursive: true });
+    const burstStart = Date.now();
+    for (let i = 0; i < 16; i += 1) {
+      const file = path.join(dir, 'new-family', `${i}.woff2`);
+      await writeFile(file, Buffer.alloc(subset, i));
+      const at = new Date(burstStart + i * 10);
+      await utimes(file, at, at);
+    }
+    assert.ok((await measureDirUsage(dir)).bytes > guard.fontCache.hardCapBytes);
     await guard.tick();
-    assert.equal(await exists(path.join(dir, 'idle-family')), false, 'the idle family goes first');
-    assert.equal(await exists(path.join(dir, 'live-family')), true, 'the in-flight family directory is kept');
-    // Above the hard cap, only its newest, already read subsets are trimmed.
+
+    // The cached family the reader may still need is untouched.
+    for (let i = 0; i < 8; i += 1) assert.equal(await exists(path.join(dir, 'cached-family', `${i}.woff2`)), true);
+    // Only the newest subsets written during the burst were trimmed, keeping the download's prefix.
+    assert.equal(await exists(path.join(dir, 'new-family', '0.woff2')), true);
+    assert.equal(await exists(path.join(dir, 'new-family', '15.woff2')), false);
     assert.ok((await measureDirUsage(dir)).bytes <= guard.fontCache.hardCapBytes);
+
     release();
-    await pending;
+    await reader;
   });
 
   it('removes nothing below the hard cap while a preview is still embedding fonts', async () => {

@@ -22,10 +22,11 @@ import {
  * that holds at least one complete CJK preview. It evicts whole family directories, never part of
  * one, so a sequential subset scan cannot evict its own prefix. Families used by the most recent
  * previews are kept; families used by more than one preview are protected and evicted only after
- * families used once. Families a preview is writing right now are never evicted as a whole. A hard
- * cap above the budget bounds the disk even while one large preview is still downloading: the
- * preview checks in every few MiB, and the newest subsets go first, which the library has already
- * read back, so the next preview still hits the fixed-order prefix it fetches first.
+ * families used once. While any preview is in flight, no family directory is removed, because the
+ * preview may be reading it. A hard cap above the budget bounds the disk even while one large preview
+ * is still downloading: the preview checks in every few MiB, and the newest subsets written during
+ * the burst go first. The library has already read those back, and the next preview still hits the
+ * fixed-order prefix it fetches first.
  * The guard also records directory usage in gauges; scrapes only read the gauges.
  */
 
@@ -221,8 +222,8 @@ export class FontCacheBudget {
    * families used repeatedly, least recently used first. The most recent batch, families used by
    * a preview in progress and the CSS lookup cache are kept unless the cache exceeds the hard cap;
    * above it, their newest files are removed first. `activeSince` is the start of the oldest
-   * in-flight preview: families written since then are in progress, and nothing is removed below
-   * the hard cap while a preview is in flight.
+   * in-flight preview. While a preview is in flight, nothing is removed below the hard cap and no
+   * family directory is removed; above it, only subsets written since `activeSince` are removed.
    */
   async prune(options: { activeSince?: number; maxEntries?: number } = {}): Promise<FontCachePruneResult> {
     const busy = options.activeSince !== undefined;
@@ -267,22 +268,7 @@ export class FontCacheBudget {
         evicted.push(entry.name);
       }
     };
-    // File times can trail the clock by a fraction of a millisecond; allow one second of slack.
-    const inProgress = (entry: CacheEntry) =>
-      options.activeSince !== undefined && entry.newestMtimeMs >= options.activeSince - 1_000;
-    const keptNames = (name: string) => name === CSS_CACHE_ENTRY || this.recent.has(name) || this.pending.has(name);
-    const kept = (entry: CacheEntry) => keptNames(entry.name) || inProgress(entry);
-    const byAge = (a: CacheEntry, b: CacheEntry) => a.lastUsedMs - b.lastUsedMs;
-    const candidates = entries.filter(e => !kept(e));
-    const limit = busy ? this.hardCapBytes : this.maxBytes;
-    await evictUntil([
-      ...candidates.filter(e => e.uses < 2).sort(byAge),
-      ...candidates.filter(e => e.uses >= 2).sort(byAge),
-    ], limit);
-    if (total > this.hardCapBytes) {
-      // The kept batch alone exceeds the hard cap. Remove its newest files first: the library fetches
-      // subsets in a fixed order, so keeping the oldest prefix lets the next preview hit that prefix
-      // instead of losing every subset to a sequential scan.
+    const removeNewestFiles = async (written: (mtimeMs: number) => boolean) => {
       const files: { file: string; bytes: number; mtimeMs: number }[] = [];
       for (const entry of entries.filter(e => !evicted.includes(e.name))) {
         await collectFiles(path.join(this.root, entry.name), maxEntries, files);
@@ -290,10 +276,35 @@ export class FontCacheBudget {
       files.sort((a, b) => b.mtimeMs - a.mtimeMs);
       for (const entry of files) {
         if (total <= this.hardCapBytes) break;
+        if (!written(entry.mtimeMs)) continue;
         if (!(await unlink(entry.file).then(() => true, () => false))) continue;
         total -= entry.bytes;
         removedBytes += entry.bytes;
       }
+    };
+
+    if (busy) {
+      // A preview in flight may be reading any cached family, so no family directory is removed.
+      // Enforce the hard cap only with subsets written since the oldest in-flight preview started:
+      // the library has already read each of those back and never rereads them within a call.
+      // Families left over from earlier previews are evicted by the pass after the burst ends.
+      const since = options.activeSince! - 1;
+      await removeNewestFiles(mtimeMs => mtimeMs >= since);
+      return { evicted, removedBytes, remainingBytes: total };
+    }
+
+    const keptNames = (name: string) => name === CSS_CACHE_ENTRY || this.recent.has(name) || this.pending.has(name);
+    const byAge = (a: CacheEntry, b: CacheEntry) => a.lastUsedMs - b.lastUsedMs;
+    const candidates = entries.filter(e => !keptNames(e.name));
+    await evictUntil([
+      ...candidates.filter(e => e.uses < 2).sort(byAge),
+      ...candidates.filter(e => e.uses >= 2).sort(byAge),
+    ], this.maxBytes);
+    if (total > this.hardCapBytes) {
+      // The kept batch alone exceeds the hard cap. Remove its newest files first: the library fetches
+      // subsets in a fixed order, so keeping the oldest prefix lets the next preview hit that prefix
+      // instead of losing every subset to a sequential scan.
+      await removeNewestFiles(() => true);
     }
     return { evicted, removedBytes, remainingBytes: total };
   }
