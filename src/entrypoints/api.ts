@@ -4280,10 +4280,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
     bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
   });
-  const enabled = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain';
-  const trailerRuntime = enabled ? deps.trailerRuntime : undefined;
-  if (enabled && !trailerRuntime) throw new Error('Missing trailer runtime');
-  if (trailerRuntime) app.post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
 
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
@@ -4780,6 +4776,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Ignore immutable upstream responses.
     }
   });
+
+  // Workers authenticate with a delivery lease after global tracing and host isolation.
+  if (config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain') {
+    const trailerRuntime = deps.trailerRuntime;
+    if (!trailerRuntime) throw new Error('Missing trailer runtime');
+    app.post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
+  }
 
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
   app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
