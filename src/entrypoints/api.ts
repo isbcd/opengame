@@ -6890,7 +6890,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const preconnectHints = [
         '<link rel="preconnect" href="https://r.open-design.ai" crossorigin>',
         ...(previewHostIsolationEnabled && previewOriginUrl
-          ? [`<link rel="preconnect" href="${previewOriginUrl.origin}" crossorigin>`]
+          ? [
+              // Non-CORS preconnect warms the navigation socket pool used by game/motion iframes;
+              // the crossorigin hint warms the anonymous CORS socket pool for module/asset fetches.
+              `<link rel="preconnect" href="${previewOriginUrl.origin}">`,
+              `<link rel="preconnect" href="${previewOriginUrl.origin}" crossorigin>`,
+            ]
           : []),
       ].join('');
       // Features this server turns on beyond the compiled cloud defaults (shared/cloud-features.ts).

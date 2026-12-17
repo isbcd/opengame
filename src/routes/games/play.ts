@@ -379,6 +379,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       const served = await deps.play.servePlayFile({
         gameId: id,
         templatePublicationId: pin ?? undefined,
+        pathRevisionPinned: Boolean(pathRevision),
         relativePath,
         isolatedPreview,
         auth: isolatedPreview ? null : getOptionalAuth(c),

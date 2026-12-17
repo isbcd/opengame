@@ -640,6 +640,7 @@ export interface GamePreviewUrlResult {
 export interface ServeGamePlayFileInput {
   readonly gameId: string;
   readonly templatePublicationId?: string;
+  readonly pathRevisionPinned?: boolean;
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
@@ -1010,10 +1011,16 @@ export class GamePlayService {
       && !isEntry
       && !input.previewToken
       && !input.isolatedPreview;
+    const isPinnedPublicTemplateAsset =
+      resolved.entry.kind === 'template'
+      && !isEntry
+      && Boolean(input.templatePublicationId)
+      && !input.previewToken;
+    const isHotCacheableTemplateAsset = isPublicTemplateAsset || isPinnedPublicTemplateAsset;
     const readRevision = input.templatePublicationId || resolved.entry.kind === 'share' || isPublicTemplateAsset
       ? resolved.entry.revision
       : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined));
-    const publicAssetCacheKey = isPublicTemplateAsset
+    const publicAssetCacheKey = isHotCacheableTemplateAsset
       ? `${gameId}\0${input.templatePublicationId ?? resolved.entry.templatePublicationId ?? ''}\0${readRevision ?? ''}\0${normalizedPath}`
       : null;
 
@@ -1157,19 +1164,27 @@ export class GamePlayService {
     // short-TTL edge caching; HTML entries, SVG documents, private projects, revocable shares, and
     // tokenized URLs remain strictly non-edge-cacheable.
     const isCdnCacheablePinnedTemplateAsset =
+      isPinnedPublicTemplateAsset &&
+      !executable;
+    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+    // Revision-pinned non-HTML, non-executable private project subresources (`/~t/<token>/...` or
+    // `/.revision/<rev>/...`) are content-immutable for that revision. Allow browser-private caching
+    // while keeping EDGE_NO_STORE_HEADERS (`CDN-Cache-Control: no-store`, OPEND-6533) and keeping
+    // entry HTML, executable SVGs, and unpinned mutable project files strictly `no-store`.
+    const isRevisionPinnedProjectAsset =
       !isEntry &&
       !executable &&
-      resolved.entry.kind === 'template' &&
-      Boolean(input.templatePublicationId) &&
-      !input.previewToken;
-    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+      resolved.entry.kind === 'project' &&
+      Boolean(input.previewToken?.rev || input.pathRevisionPinned);
     const cacheControl = isCdnCacheablePinnedTemplateAsset
       ? 'public, max-age=86400, s-maxage=604800, immutable'
       : isPublicTemplateAsset && !executable
         ? PUBLIC_TEMPLATE_ASSET_CACHE_CONTROL
-        : isEntry || resolved.entry.kind === 'project'
-          ? 'no-store'
-          : 'private, max-age=300';
+        : isRevisionPinnedProjectAsset
+          ? 'private, max-age=3600, immutable'
+          : isEntry || resolved.entry.kind === 'project'
+            ? 'no-store'
+            : 'private, max-age=300';
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mime,
       // Keep edge-injected analytics scripts out of sandboxed game documents.
