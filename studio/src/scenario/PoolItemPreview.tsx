@@ -327,7 +327,7 @@ export function PoolItemPreviewDialog({
                     icon={<RemixIcon name="computer-line" size={14} />}
                     onClick={() => setPageViewport('desktop')}
                   >
-                    {t('Desktop')}
+                    {t('Desktop view')}
                   </Button>
                   <Button
                     variant="ghost"

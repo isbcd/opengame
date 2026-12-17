@@ -54,27 +54,27 @@ export { readAgentTask } from './useScenarioAgentTask';
 
 const AUTOSAVE_DELAY_MS = 800;
 
-const STYLE_VISUAL_META: Record<string, { thumb: string; palette: readonly [string, string, string] }> = {
-  'bf-bold': { thumb: curatedAdArtwork.kineticSneakerImg, palette: ['#FF5C35', '#17171B', '#F4F4F5'] },
-  'bf-luxury': { thumb: curatedAdArtwork.ambrePerfumeImg, palette: ['#C89F74', '#1C1614', '#ECE5DA'] },
-  'bf-studio': { thumb: curatedAdArtwork.northlineBagImg, palette: ['#E7E5E4', '#262626', '#A8A29E'] },
-  'bf-lifestyle': { thumb: curatedAdArtwork.kazeTeaImg, palette: ['#8FB396', '#F4EFE6', '#2B3A2F'] },
-  'inf-hook': { thumb: curatedAdArtwork.solaUgcImg, palette: ['#F4845F', '#231F20', '#FAF3EC'] },
-  'inf-unbox': { thumb: curatedAdArtwork.miaPodcastImg, palette: ['#D4A373', '#2B2623', '#F5EBE0'] },
-  'inf-expert': { thumb: curatedAdArtwork.lumenAudioImg, palette: ['#60A5FA', '#111827', '#E5E7EB'] },
-  'inf-live': { thumb: curatedAdArtwork.yuzuPopImg, palette: ['#FACC15', '#18181B', '#FFFBEB'] },
-  'launch-editorial': { thumb: curatedAdArtwork.atelierGiftImg, palette: ['#D6CFC2', '#1C1917', '#FAFAF9'] },
-  'launch-tech': { thumb: curatedAdArtwork.lumenAudioImg, palette: ['#38BDF8', '#09090B', '#CBD5E1'] },
-  'launch-vibrant': { thumb: curatedAdArtwork.fizzySkyImg, palette: ['#3B82F6', '#F59E0B', '#F8FAFC'] },
-  'launch-warm': { thumb: curatedAdArtwork.kazeTeaImg, palette: ['#B08968', '#FAF6F0', '#3D2C1E'] },
-  'film-cinema': { thumb: curatedAdArtwork.ambrePerfumeImg, palette: ['#C27D38', '#0F0D0C', '#E8DFD5'] },
-  'film-kinetic': { thumb: curatedAdArtwork.kineticSneakerImg, palette: ['#EF4444', '#111113', '#F4F4F5'] },
-  'film-product': { thumb: curatedAdArtwork.lumenAudioImg, palette: ['#94A3B8', '#0B0D10', '#F1F5F9'] },
-  'film-playful': { thumb: curatedAdArtwork.yuzuPopImg, palette: ['#FB7185', '#FDE047', '#FFF1F2'] },
-  'code-neon': { thumb: curatedAdArtwork.kineticSneakerImg, palette: ['#A855F7', '#09090B', '#38BDF8'] },
-  'code-data': { thumb: curatedAdArtwork.lumenAudioImg, palette: ['#22C55E', '#0F172A', '#94A3B8'] },
-  'code-typo': { thumb: curatedAdArtwork.atelierGiftImg, palette: ['#F4F4F5', '#18181B', '#71717A'] },
-  'code-shader': { thumb: curatedAdArtwork.fizzySkyImg, palette: ['#818CF8', '#0E1117', '#F472B6'] },
+const STYLE_VISUAL_META: Record<string, { thumb: string }> = {
+  'bf-bold': { thumb: curatedAdArtwork.kineticSneakerImg },
+  'bf-luxury': { thumb: curatedAdArtwork.ambrePerfumeImg },
+  'bf-studio': { thumb: curatedAdArtwork.northlineBagImg },
+  'bf-lifestyle': { thumb: curatedAdArtwork.kazeTeaImg },
+  'inf-hook': { thumb: curatedAdArtwork.solaUgcImg },
+  'inf-unbox': { thumb: curatedAdArtwork.miaPodcastImg },
+  'inf-expert': { thumb: curatedAdArtwork.lumenAudioImg },
+  'inf-live': { thumb: curatedAdArtwork.yuzuPopImg },
+  'launch-editorial': { thumb: curatedAdArtwork.atelierGiftImg },
+  'launch-tech': { thumb: curatedAdArtwork.lumenAudioImg },
+  'launch-vibrant': { thumb: curatedAdArtwork.fizzySkyImg },
+  'launch-warm': { thumb: curatedAdArtwork.kazeTeaImg },
+  'film-cinema': { thumb: curatedAdArtwork.ambrePerfumeImg },
+  'film-kinetic': { thumb: curatedAdArtwork.kineticSneakerImg },
+  'film-product': { thumb: curatedAdArtwork.lumenAudioImg },
+  'film-playful': { thumb: curatedAdArtwork.yuzuPopImg },
+  'code-neon': { thumb: curatedAdArtwork.kineticSneakerImg },
+  'code-data': { thumb: curatedAdArtwork.lumenAudioImg },
+  'code-typo': { thumb: curatedAdArtwork.atelierGiftImg },
+  'code-shader': { thumb: curatedAdArtwork.fizzySkyImg },
 };
 
 const FOCUS_FAN_PREVIEWS: readonly { thumb: string; labelZh: string; labelEn: string }[] = [
@@ -1798,7 +1798,7 @@ export function ScenarioStudioView({
                                 ? t('ZIP packaging or download failed')
                                 : exportState.bundle?.partial
                                   ? t('Partial kit exported — review missing items')
-                                  : t('Export completed')}
+                                  : t('Export finished')}
                       </strong>
                     </div>
                     <div className="om-ads-zip-actions">
@@ -2196,7 +2196,7 @@ export function ScenarioStudioView({
                   <span className="om-ads-page-dots"><i /><i /><i /></span>
                   <span className="om-ads-page-url">{values.productName?.trim() || item.label}</span>
                   {showTypeBadge && (
-                    <span className="om-ads-page-chip">{t('Product detail page')}</span>
+                    <span className="om-ads-page-chip">{t('Product Detail Page')}</span>
                   )}
                 </div>
                 <div className="om-ads-page-stage">
@@ -2648,7 +2648,7 @@ export function ScenarioStudioView({
               {openRailStep === 1 && (
                 <div className="om-ads-flow-pane">
                   {/* Zone 1: Left-Aligned Compact Import Row */}
-                  <div className="om-ads-rail-block om-ads-import-zone">
+                  <div className="om-ads-rail-block">
                     <div className="om-ads-import-head">
                       <div className="om-ads-source-switch" role="tablist" aria-label={t('Import mode')}>
                         <Button
@@ -3095,7 +3095,7 @@ export function ScenarioStudioView({
               {openRailStep === 3 && (
                 <div className="om-ads-flow-pane om-ads-step3-pane">
                   {scenario.id === 'black-friday' && (
-                    <div className="om-ads-rail-block om-ads-goal-section" role="group" aria-label={t('Commerce deliverable goal')}>
+                    <div className="om-ads-rail-block" role="group" aria-label={t('Commerce deliverable goal')}>
                       <div className="om-ads-step3-section-head">
                         <strong>{t('Primary ad format')}</strong>
                         <span>{values.commerceGoal === 'carousel' ? t('Single · 3:4 carousel') : t('Single · 9:16 vertical')}</span>

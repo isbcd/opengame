@@ -8,6 +8,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { isDeferredP2Error } from '../motion/p2Deferred';
 import { peekCachedScenarioList, scenarioClient } from './scenarioClient';
 
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
@@ -176,6 +177,7 @@ function HubCampaignMenu({
   onOpenScenario,
 }: Pick<ScenarioHubProps, 'active' | 'onOpenScenario'>) {
   const { t, formatDate } = useI18n();
+  const [deferred, setDeferred] = useState(false);
   const [runs, setRuns] = useState<ScenarioRunSummary[]>(() => {
     const cached = peekCachedScenarioList({ offset: 0, limit: 12 });
     return (cached?.runs ?? []).filter(item => item.archivedAt === null);
@@ -185,9 +187,13 @@ function HubCampaignMenu({
     void scenarioClient
       .list({ offset: 0, limit: 12 })
       .then(res => {
+        setDeferred(false);
         setRuns((res.runs ?? []).filter(item => item.archivedAt === null));
       })
-      .catch(() => {
+      .catch(err => {
+        if (isDeferredP2Error(err)) {
+          setDeferred(true);
+        }
         // Non-blocking quick-resume menu.
       });
   }, []);
@@ -203,6 +209,15 @@ function HubCampaignMenu({
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 8);
   }, [runs]);
+
+  if (deferred) {
+    return (
+      <div className="om-scenario-error-panel" role="status" data-deferred-p2="true">
+        <RemixIcon name="route-line" size={16} />
+        <span>{t('Workflows are coming in Phase 2.')}</span>
+      </div>
+    );
+  }
 
   if (sortedRuns.length === 0) return null;
 
