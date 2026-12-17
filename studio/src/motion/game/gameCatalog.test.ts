@@ -300,6 +300,23 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     expect(remixCalls[1].body).toEqual(remixCalls[0].body);
   });
 
+  it('keeps the unpinned remix path when a successful cloud lookup has no publication', async () => {
+    setCachedCloudDisklessMode(true);
+    const card = { id: 'unpublished', source: 'template' } as const;
+    const options = { requestId: 'og-first:unpublished' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(card))
+      .mockResolvedValueOnce(Response.json({ game: { id: 'copy' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await gameRemixIntent(card).copy(options);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('/cloud-api/games/unpublished/card');
+    expect(fetchMock.mock.calls[1][0]).toBe('/cloud-api/games/unpublished/remix');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(options);
+  });
+
   it('skips cloud card resolution for already-pinned templates, owned games, and local mode', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

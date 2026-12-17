@@ -5,6 +5,7 @@
 //   external Game, Design, and Motion templates gated on engineReadyForScaffold).
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
 import { act, useState } from 'react';
+import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
@@ -13,7 +14,7 @@ import type { SuperAgentChat, SuperAgentDesignModuleId, SuperAgentResourceAttach
 import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
-import { bundledGames } from '../motion/game/gameCatalog';
+import * as gameCatalog from '../motion/game/gameCatalog';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
@@ -324,7 +325,7 @@ it.each([
 });
 
 it.each([true, false])('copies the home racing template only on Send and restores it on failure (cloud=%s)', async cloud => {
-  const template = bundledGames.find(game => game.id === 'apex-drift-3d')!;
+  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
   const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
   const requests: Record<string, unknown>[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -379,6 +380,61 @@ it.each([true, false])('copies the home racing template only on Send and restore
     expect(sends[1].meta?.mode).toBeUndefined();
     expect(sends[1].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
   } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('keeps the edited racing draft and retries the cloud lookup before making a single pinned copy', async () => {
+  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
+  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+  const firstSend = vi.spyOn(gameCatalog, 'firstSendRequestId');
+  const copies: Record<string, unknown>[] = [];
+  let lookups = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/cloud-api/games/apex-drift-3d/card')) {
+      if (++lookups === 1) return Response.json({ error: 'Card unavailable' }, { status: 503 });
+      return Response.json({ ...template, templatePublicationId: publicationId });
+    }
+    if (init?.method === 'POST' && url.endsWith('/cloud-api/games/apex-drift-3d/remix')) {
+      copies.push(JSON.parse(String(init.body)));
+      return Response.json({
+        game: { ...template, id: 'racing-copy', source: 'mine', status: 'ready' },
+        agentInstruction: 'Edit racing-copy',
+      });
+    }
+    return Response.json({ games: [] });
+  }));
+  setCachedCloudDisklessMode(true);
+  try {
+    const { sends, errors } = renderHome();
+    await flush();
+    await pickHomeCard('Apex Drift 3D game');
+    const editor = () => container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+    const edit = ' Add a winter track.';
+    await act(async () => {
+      getNearestEditorFromDOMNode(editor())!.update(() => { $getRoot().selectEnd().insertText(edit); });
+    });
+    const draft = editor().textContent;
+    expect(draft).toContain(edit);
+
+    await clickSend();
+    expect(copies).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+    expect(errors[0]).toContain('Card unavailable');
+    expect(editor().textContent).toBe(draft);
+    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toBe('Apex Drift 3D game');
+    const requestId = firstSend.mock.results[0].value;
+    expect(requestId).toMatch(/^og-first:/);
+
+    await clickSend();
+    expect(lookups).toBe(2);
+    expect(copies).toEqual([expect.objectContaining({ requestId, templatePublicationId: publicationId })]);
+    expect(sends).toHaveLength(1);
+    expect(sends[0].text).toContain(edit);
+    expect(sends[0].meta?.requestId).toBe(requestId);
+  } finally {
+    firstSend.mockRestore();
     setCachedCloudDisklessMode(null);
   }
 });

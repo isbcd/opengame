@@ -833,11 +833,8 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
           let publicationId = resolvedPublicationId;
           let callRequestId = requestId;
           if (!publicationId && getCachedCloudDisklessMode() && game.source !== 'mine') {
-            // Bundled starter cards lack a cloud publication pin; fetch the live card once before remixing.
-            const card = await gameApi.cloudCard(id).catch((error: unknown) => {
-              if (error instanceof DOMException && error.name === 'AbortError') throw error;
-              return null;
-            });
+            // Only a successful lookup can confirm that a bundled starter has no publication to pin.
+            const card = await gameApi.cloudCard(id);
             if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
               publicationId = card.templatePublicationId;
               resolvedPublicationId = publicationId;
