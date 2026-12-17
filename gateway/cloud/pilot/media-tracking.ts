@@ -27,6 +27,7 @@ import type {
   V2Studio,
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
+import { isPolicyRejectionCode, policyRejectionFailureCode, policyRejectionStage } from '../../../tracking/v2/policy-rejection.ts';
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -417,12 +418,14 @@ function classifyPilotMediaFailure(
   if (
     explicitCategory === 'content_policy_violation' ||
     lower.includes('content_policy') ||
-    lower.includes('safety policy')
+    lower.includes('safety policy') ||
+    isPolicyRejectionCode([explicitCategory, explicitCode]) ||
+    policyRejectionStage({ text: rawErrorText }) !== undefined
   ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
-      failureCode: 'policy_blocked',
+      failureCode: policyRejectionFailureCode({ codes: [explicitCode, explicitCategory], text: rawErrorText }),
       failureCategory: 'policy',
     };
   }

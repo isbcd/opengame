@@ -1730,6 +1730,30 @@ test('saved turns use the same billing and throttle attribution for HTTP failure
   });
 }));
 
+test('turn_finished splits content-policy rejections into input and output sub-codes', t => fixture(async store => {
+  const turns = trackPilotTurns(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    for (const failure of [
+      'Model request failed: InputImageSensitiveContentDetected.PrivacyInformation',
+      'Model stream ended with {"finish_reason":"content_filter"}',
+      'Model request failed: input_moderation_blocked',
+      'Model request failed: OutputImageSensitiveContentDetected',
+    ]) {
+      const chat = await service().create({ engine: 'codex' });
+      await service().start(chat.id, { requestId: 'failure', text: 'Hello' }, runtime);
+      await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, 'failure')), 'Pilot holds the input');
+      await service().stop(chat.id, failure, 'failed');
+    }
+    assert.deepEqual(turns.map(turn => [turn.failureStage, turn.failureCode, turn.failureCategory]), [
+      ['model', 'input_policy_rejected', 'policy'],
+      ['model', 'output_policy_rejected', 'policy'],
+      ['model', 'input_policy_rejected', 'policy'],
+      ['model', 'output_policy_rejected', 'policy'],
+    ]);
+  });
+}));
+
 test('Pilot reports the original turn outcome once without saved delivery when the final save fails', t => fixture(async store => {
   resetMetricsForTests();
   const turns = trackPilotTurns(t, store.directory);

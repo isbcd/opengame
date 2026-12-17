@@ -28,6 +28,11 @@ import type {
   V2GenerationFailureStage,
   V2Modality,
 } from '../../tracking/v2/enums.ts';
+import {
+  isPolicyRejectionCode,
+  policyRejectionFailureCode,
+  type PolicyRejectionPhase,
+} from '../../tracking/v2/policy-rejection.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
@@ -418,7 +423,7 @@ export function classifyMediaGenerationFailure(
   rawCode?: string,
   stage?: string,
   savePending = false,
-  options?: { upstreamCode?: string },
+  options?: { upstreamCode?: string; policyPhase?: PolicyRejectionPhase },
 ): {
   failureStage: V2GenerationFailureStage;
   failureCode: V2GenerationFailureCode;
@@ -440,8 +445,15 @@ export function classifyMediaGenerationFailure(
               : null;
   const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
 
-  if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
-    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  if (
+    code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION') ||
+    isPolicyRejectionCode([rawCode, options?.upstreamCode])
+  ) {
+    return {
+      failureStage: mappedStage,
+      failureCode: policyRejectionFailureCode({ codes: [rawCode, options?.upstreamCode], phase: options?.policyPhase }),
+      failureCategory: 'policy',
+    };
   }
   if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
@@ -532,6 +544,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let terminalResultTracked = false;
   const startedRunMs = Date.now();
 
+  // Set when AMR refused the synchronous submit call, so a policy refusal there is an input rejection.
+  let submitRefused = false;
   const classifyGenerationFailure = (
     rawCode?: string,
     stage?: string,
@@ -540,7 +554,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => classifyMediaGenerationFailure(rawCode, stage, savePending, { upstreamCode });
+  } =>
+    classifyMediaGenerationFailure(rawCode, stage, savePending, {
+      upstreamCode,
+      policyPhase: submitRefused ? 'submit' : 'result',
+    });
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
@@ -734,15 +752,20 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
       currentStage = 'upstream';
       await publishProgress('running', 'submitting', 20);
-      const submitted = await deps.gateway.submitTask(callCtx, {
-        jobId,
-        modality: spec.modality,
-        mode: spec.mode,
-        modelId: spec.modelId,
-        prompt: spec.prompt,
-        parameters: spec.parameters,
-        inputs: uploadedInputs,
-      });
+      const submitted = await deps.gateway
+        .submitTask(callCtx, {
+          jobId,
+          modality: spec.modality,
+          mode: spec.mode,
+          modelId: spec.modelId,
+          prompt: spec.prompt,
+          parameters: spec.parameters,
+          inputs: uploadedInputs,
+        })
+        .catch((error: unknown) => {
+          submitRefused = error instanceof GatewayError && !error.outcomeUnknown;
+          throw error;
+        });
 
       remoteId = submitted.remoteTaskId;
 

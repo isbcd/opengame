@@ -12,6 +12,7 @@ import {
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
+import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
@@ -70,6 +71,8 @@ export interface OpenDesignGatewayOptions {
   maxRefImageBytes?: number;
   workspaceHeaderName?: string;
   userHeaderName?: string;
+  /** Product sent as `X-AMR-Client-Source` (defaults to the running product). */
+  clientSource?: ProductId;
   /** Custom HTTP fetcher (defaults to SSRF-pinned `publicProviderFetch` for HTTPS URLs). */
   fetcher?: Fetcher;
   /** Custom streaming media fetcher for credential-free output downloads (tests/local HTTP). */
@@ -239,6 +242,14 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
 }
 
 /**
+ * Host attribution for AMR usage, sent with the header name the AMR CLI runtime uses
+ * (`X-AMR-Client-Source`). The value is the running product (`opengame` for OpenGame service
+ * images, `openmotion` for OpenMotion builds). Every request built by `buildHeaders` carries it;
+ * presigned storage transfers never do.
+ */
+export const AMR_CLIENT_SOURCE_HEADER = 'X-AMR-Client-Source';
+
+/**
  * Direct HTTP S2S adapter for the unified OpenDesign Model Gateway (`amr-api` + `amr-link`).
  * Uses ZERO `vela-cli` subprocess spawning and ZERO BYOK secret storage.
  */
@@ -264,6 +275,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly liveCatalogSnapshots = new WeakSet<Model[]>();
   private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
+  private readonly clientSource: ProductId;
 
   constructor(options: OpenDesignGatewayOptions) {
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
@@ -289,6 +301,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.cache = options.cache;
     this.retryBaseDelayMs = options.retryBaseDelayMs;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
+    this.clientSource = options.clientSource ?? currentProductId();
   }
 
   /**
@@ -303,6 +316,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const headers: Record<string, string> = {
       'x-internal-token': this.internalToken,
       Accept: 'application/json',
+      [AMR_CLIENT_SOURCE_HEADER]: this.clientSource,
     };
     if (ctx.externalWorkspaceId) {
       headers['x-workspace-team-id'] = ctx.externalWorkspaceId;

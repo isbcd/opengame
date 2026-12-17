@@ -56,6 +56,7 @@ import type {
   V2TurnFailureStage,
   V2WorkType,
 } from '../tracking/v2/enums.ts';
+import { isPolicyRejectionCode, policyRejectionFailureCode, policyRejectionStage } from '../tracking/v2/policy-rejection.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
 import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
@@ -13300,6 +13301,19 @@ export class SuperAgentConversations {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
           v2FailureCategory = 'user';
+        } else if (
+          rawErrCode.includes('POLICY') ||
+          rawErrDetail.includes('safety') ||
+          isPolicyRejectionCode([options?.pilotFailure?.code]) ||
+          policyRejectionStage({ text: rawError }) !== undefined
+        ) {
+          // Content-policy refusals can arrive before any progress, so they win over the runtime-start fallback.
+          v2FailureStage = 'model';
+          v2FailureCode = policyRejectionFailureCode({
+            codes: [options?.pilotFailure?.code, errorAttribution?.error_code],
+            text: rawError,
+          });
+          v2FailureCategory = 'policy';
         } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
           v2FailureStage = 'runtime_start';
           v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
@@ -13312,10 +13326,6 @@ export class SuperAgentConversations {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
           v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'policy_blocked';
-          v2FailureCategory = 'policy';
         } else if (toolFailureCount > 0 && failedStage !== 'turn') {
           v2FailureStage = 'tool';
           v2FailureCode = 'tool_execution_failed';
