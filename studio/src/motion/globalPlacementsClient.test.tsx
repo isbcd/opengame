@@ -173,9 +173,9 @@ describe('opengame globalPlacementsClient', () => {
     expect(captureTracertSpy).toHaveBeenCalledWith(
       'element_click',
       expect.objectContaining({
+        spm: 'c12.d18',
         spm_c: 'c12',
         spm_d: 'd18',
-        spm_cd: 'c12.d18',
         campaign_id: 'year_end_2026',
         element: 'promo_cta',
         source: 'shadow_dom',

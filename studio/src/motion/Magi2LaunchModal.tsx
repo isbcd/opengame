@@ -402,6 +402,9 @@ export function Magi2LaunchModal({
                 links={cmsOverride.links}
                 tracking={activeCmsModal?.tracking}
                 fallbackAttributedUrl={ctaHref}
+                countdownText={`${String(initH).padStart(2, '0')}:${String(initM).padStart(2, '0')}:${String(initS).padStart(2, '0')}`}
+                style={{ gridColumn: '1 / -1', width: '100%' }}
+                extraCss=":host{grid-column:1 / -1;width:100%;}"
                 onLinkClick={() => {
                   const clickedEntryId = entryId;
                   markCheckoutReturn(clickedEntryId);

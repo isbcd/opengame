@@ -252,10 +252,14 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       data-tracert-expo=""
       data-tracert-spm-c={spmC}
       aria-label={copy.aria}
-      style={{
-        ...(activeCmsNotice?.theme?.backgroundColor ? { background: activeCmsNotice.theme.backgroundColor } : {}),
-        ...(activeCmsNotice?.theme?.textColor ? { color: activeCmsNotice.theme.textColor } : {}),
-      }}
+      style={
+        activeCmsNotice?.theme?.preset === 'custom'
+          ? {
+              ...(activeCmsNotice.theme.backgroundColor ? { background: activeCmsNotice.theme.backgroundColor } : {}),
+              ...(activeCmsNotice.theme.textColor ? { color: activeCmsNotice.theme.textColor } : {}),
+            }
+          : undefined
+      }
       onMouseEnter={() => setRotationPaused(true)}
       onMouseLeave={() => setRotationPaused(false)}
       onFocus={() => setRotationPaused(true)}
@@ -318,6 +322,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
           )}
           {activeCmsNotice?.contentHtml ? (
             <PlacementShadowHtml
+              className={styles.offer}
               html={activeCmsNotice.contentHtml}
               tracking={activeCmsNotice.tracking}
               fallbackAttributedUrl={pricingHref}

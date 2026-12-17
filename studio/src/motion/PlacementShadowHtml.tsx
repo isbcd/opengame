@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import {
   mergeAttributedPlacementHref,
   resolvePlacementSpm,
@@ -36,6 +36,7 @@ export function PlacementShadowHtml({
   countdownText,
   extraCss,
   className,
+  style,
   onLinkClick,
   onClose,
 }: {
@@ -46,6 +47,7 @@ export function PlacementShadowHtml({
   countdownText?: string;
   extraCss?: string;
   className?: string;
+  style?: CSSProperties;
   onLinkClick?: (info: PlacementShadowLinkActivation, event: MouseEvent) => void;
   onClose?: (event: MouseEvent) => void;
 }) {
@@ -54,24 +56,44 @@ export function PlacementShadowHtml({
   onLinkClickRef.current = onLinkClick;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const countdownTextRef = useRef(countdownText);
+  countdownTextRef.current = countdownText;
+  const linksKey = JSON.stringify(links ?? null);
+  const trackingKey = JSON.stringify(tracking ?? null);
+  const stableLinks = useMemo(
+    () => JSON.parse(linksKey) as Record<string, OverrideLink> | null,
+    [linksKey],
+  );
+  const stableTracking = useMemo(
+    () => JSON.parse(trackingKey) as PlacementTracking | null,
+    [trackingKey],
+  );
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const currentLinks = stableLinks ?? undefined;
+    const currentTracking = stableTracking ?? undefined;
     // Prevent document-level Tracert autoClick from firing a duplicate click on the retargeted Shadow host
     host.setAttribute('data-tracert-ignore', '');
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
     const baseCss =
-      ':host{display:block;all:initial;color:inherit;font:inherit;line-height:inherit;box-sizing:border-box;}' +
+      ':host{display:block;all:initial;color:inherit;font:inherit;line-height:inherit;text-align:inherit;white-space:inherit;box-sizing:border-box;}' +
       '*,*::before,*::after{box-sizing:border-box;}';
     shadow.innerHTML = `<style>${baseCss}${extraCss ?? ''}</style>${sanitizePlacementHtml(html)}`;
+
+    if (countdownTextRef.current !== undefined) {
+      shadow.querySelectorAll('[data-placement-countdown]').forEach((el) => {
+        el.textContent = countdownTextRef.current ?? '';
+      });
+    }
 
     const cleanups: Array<() => void> = [];
     const anchors = shadow.querySelectorAll('a[data-placement-link], a[href]');
     anchors.forEach((el) => {
       const anchor = el as HTMLAnchorElement;
       const linkKey = anchor.getAttribute('data-placement-link');
-      const linkCfg = linkKey && links ? links[linkKey] : undefined;
+      const linkCfg = linkKey && currentLinks ? currentLinks[linkKey] : undefined;
       const rawHref = linkCfg?.href ?? anchor.getAttribute('href') ?? '';
       if (rawHref) {
         const attributed = mergeAttributedPlacementHref(rawHref, {
@@ -84,13 +106,16 @@ export function PlacementShadowHtml({
         anchor.setAttribute('target', '_blank');
         anchor.setAttribute('rel', 'noopener noreferrer');
       }
-      const spm = resolvePlacementSpm(tracking, linkCfg?.spm ?? anchor.getAttribute('data-tracert-spm') ?? undefined);
+      const spm = resolvePlacementSpm(
+        currentTracking,
+        linkCfg?.spm ?? anchor.getAttribute('data-tracert-spm') ?? undefined,
+      );
       if (spm.fullSpm) anchor.setAttribute('data-tracert-spm', spm.fullSpm);
 
       const elementName =
         linkCfg?.element ??
         anchor.getAttribute('data-track-element') ??
-        tracking?.element ??
+        currentTracking?.element ??
         linkKey ??
         'cta';
 
@@ -99,11 +124,11 @@ export function PlacementShadowHtml({
         void captureTracertEvent(
           'element_click',
           {
+            spm: spm.fullSpm || undefined,
             spm_c: spm.spmC || undefined,
             spm_d: spm.spmD || undefined,
-            spm_cd: spm.fullSpm || undefined,
-            campaign_id: tracking?.campaignId,
-            placement_id: tracking?.placementId,
+            campaign_id: currentTracking?.campaignId,
+            placement_id: currentTracking?.placementId,
             element: elementName,
             href: currentHref,
             source: 'shadow_dom',
@@ -128,22 +153,27 @@ export function PlacementShadowHtml({
 
     const closeBtns = shadow.querySelectorAll('[data-placement-close]');
     closeBtns.forEach((btn) => {
-      const closeSpm = resolvePlacementSpm(tracking, btn.getAttribute('data-tracert-spm') ?? 'close');
+      const closeSpm = resolvePlacementSpm(
+        currentTracking,
+        btn.getAttribute('data-tracert-spm') ?? 'close',
+      );
       if (closeSpm.fullSpm) btn.setAttribute('data-tracert-spm', closeSpm.fullSpm);
       const handleClose = (event: Event) => {
-        void captureTracertEvent(
-          'element_click',
-          {
-            spm_c: closeSpm.spmC || undefined,
-            spm_d: closeSpm.spmD || undefined,
-            spm_cd: closeSpm.fullSpm || undefined,
-            campaign_id: tracking?.campaignId,
-            placement_id: tracking?.placementId,
-            element: 'close',
-            source: 'shadow_dom',
-          },
-          { eventId: createEventId(), occurredAt: new Date() },
-        );
+        if (!onCloseRef.current) {
+          void captureTracertEvent(
+            'element_click',
+            {
+              spm: closeSpm.fullSpm || undefined,
+              spm_c: closeSpm.spmC || undefined,
+              spm_d: closeSpm.spmD || undefined,
+              campaign_id: currentTracking?.campaignId,
+              placement_id: currentTracking?.placementId,
+              element: 'close',
+              source: 'shadow_dom',
+            },
+            { eventId: createEventId(), occurredAt: new Date() },
+          );
+        }
         onCloseRef.current?.(event as MouseEvent);
       };
       btn.addEventListener('click', handleClose);
@@ -153,7 +183,7 @@ export function PlacementShadowHtml({
     return () => {
       cleanups.forEach((fn) => fn());
     };
-  }, [html, links, tracking, fallbackAttributedUrl, extraCss]);
+  }, [html, stableLinks, stableTracking, fallbackAttributedUrl, extraCss]);
 
   useEffect(() => {
     const shadow = hostRef.current?.shadowRoot;
@@ -163,5 +193,5 @@ export function PlacementShadowHtml({
     });
   }, [countdownText]);
 
-  return <div ref={hostRef} className={className} data-gp-shadow-host="true" />;
+  return <div ref={hostRef} className={className} style={style} data-gp-shadow-host="true" />;
 }
