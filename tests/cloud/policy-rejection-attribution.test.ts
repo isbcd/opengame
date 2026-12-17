@@ -309,6 +309,40 @@ describe('Content-policy rejection sub-codes', () => {
     });
     assert.equal(unknown?.failureCode, 'policy_blocked');
   });
+
+  it('treats an immediate capability-run content-policy refusal as an input rejection', async () => {
+    const { extractPilotMediaGenerationEvents } = await import('../../gateway/cloud/pilot/media-tracking.ts');
+    const immediate = extractPilotMediaGenerationEvents({
+      callId: 'call-capability-policy',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-policy-1', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
+      output: { ok: false, code: 'content_policy_violation', error: 'The request was rejected by content safety policy.' },
+      ok: false,
+      durationMs: 120,
+      chatId: 'chat-policy',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(immediate.length, 1);
+    assert.equal(immediate[0]!.failureCode, 'input_policy_rejected');
+    assert.equal(immediate[0]!.failureCategory, 'policy');
+    // A settled job that failed for policy without a stage stays unattributed.
+    const settled = extractPilotMediaGenerationEvents({
+      callId: 'call-job-policy',
+      tool: 'opendesign_job_read',
+      args: { action: 'wait_all', jobIds: ['job-policy-1'] },
+      output: {
+        ok: true,
+        jobs: [{ id: 'job-policy-1', state: 'failed', modality: 'image', model: 'google/nano-banana-3-lite', errorCode: 'content_policy_violation', error: 'Rejected' }],
+      },
+      ok: true,
+      durationMs: 300,
+      chatId: 'chat-policy',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(settled[0]!.failureCode, 'policy_blocked');
+  });
 });
 
 describe('AMR client-source attribution on direct gateway calls', () => {

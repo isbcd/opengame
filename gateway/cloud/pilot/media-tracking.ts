@@ -27,7 +27,12 @@ import type {
   V2Studio,
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
-import { isPolicyRejectionCode, policyRejectionFailureCode, policyRejectionStage } from '../../../tracking/v2/policy-rejection.ts';
+import {
+  isPolicyRejectionCode,
+  isPolicyRejectionText,
+  policyRejectionFailureCode,
+  type PolicyRejectionPhase,
+} from '../../../tracking/v2/policy-rejection.ts';
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -334,6 +339,7 @@ function extractPilotUpstreamErrorCode(
 function classifyPilotMediaFailure(
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
+  policyPhase: PolicyRejectionPhase = 'result',
 ): {
   outcome: V2Outcome;
   failureStage?: V2GenerationFailureStage;
@@ -420,12 +426,16 @@ function classifyPilotMediaFailure(
     lower.includes('content_policy') ||
     lower.includes('safety policy') ||
     isPolicyRejectionCode([explicitCategory, explicitCode]) ||
-    policyRejectionStage({ text: rawErrorText }) !== undefined
+    isPolicyRejectionText(rawErrorText)
   ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
-      failureCode: policyRejectionFailureCode({ codes: [explicitCode, explicitCategory], text: rawErrorText }),
+      failureCode: policyRejectionFailureCode({
+        codes: [explicitCode, explicitCategory],
+        text: rawErrorText,
+        phase: policyPhase,
+      }),
       failureCategory: 'policy',
     };
   }
@@ -872,7 +882,8 @@ export function extractPilotMediaGenerationEvents(
       generationKey: `job:${rawJobId}`,
       args,
       record: outputObj,
-      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText),
+      // No job was created, so a content-policy refusal here rejected the input.
+      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText, 'submit'),
       rawErrorText,
       durationMs: input.durationMs,
     });

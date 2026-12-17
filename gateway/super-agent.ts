@@ -56,7 +56,7 @@ import type {
   V2TurnFailureStage,
   V2WorkType,
 } from '../tracking/v2/enums.ts';
-import { isPolicyRejectionCode, policyRejectionFailureCode, policyRejectionStage } from '../tracking/v2/policy-rejection.ts';
+import { isPolicyRejectionCode, isPolicyRejectionText, policyRejectionFailureCode } from '../tracking/v2/policy-rejection.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
 import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
@@ -13304,8 +13304,8 @@ export class SuperAgentConversations {
         } else if (
           rawErrCode.includes('POLICY') ||
           rawErrDetail.includes('safety') ||
-          isPolicyRejectionCode([options?.pilotFailure?.code]) ||
-          policyRejectionStage({ text: rawError }) !== undefined
+          isPolicyRejectionCode([options?.pilotFailure?.code, errorAttribution?.error_code]) ||
+          isPolicyRejectionText(rawError)
         ) {
           // Content-policy refusals can arrive before any progress, so they win over the runtime-start fallback.
           v2FailureStage = 'model';

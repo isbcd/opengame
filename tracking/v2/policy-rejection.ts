@@ -51,6 +51,17 @@ export function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): b
   });
 }
 
+// Generic content-policy wording in diagnostic text (AMR/Link public codes and messages, provider phrasing).
+const GENERIC_POLICY_TEXT_RE =
+  /\b(?:content[_ ]policy(?:[_ ]violation)?|policy[_ ]violation|(?:content )?safety (?:policy|system)|moderation[_ ]blocked|content[_ ]filter(?:ed)?|sensitive[_ ]content|prohibited[_ ]content|nsfw)\b/i;
+
+/** True when diagnostic text names a content-policy rejection, with or without a stage. */
+export function isPolicyRejectionText(text: string | null | undefined): boolean {
+  if (typeof text !== 'string' || !text) return false;
+  const bounded = text.slice(0, 4096);
+  return GENERIC_POLICY_TEXT_RE.test(bounded) || INPUT_TEXT_RE.test(bounded) || OUTPUT_TEXT_RE.test(bounded);
+}
+
 /** Returns the rejection stage when the signals establish it, otherwise `undefined`. */
 export function policyRejectionStage(signals: PolicyRejectionSignals): PolicyRejectionStage | undefined {
   let input = false;
