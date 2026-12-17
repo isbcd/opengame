@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useMemo } from 'react';
+import { resolvePlanConcurrencySlotCap } from '../../../../shared/monetization-gate';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
@@ -34,16 +35,7 @@ const TOP_CONCURRENCY_PLANS = new Set<string>([
   'team_enterprise',
 ]);
 
-export function resolvePlanConcurrencySlotCap(plan: string | null | undefined): number {
-  const normalized = (plan ?? '').trim().toLowerCase();
-  if (!normalized || normalized === 'free' || normalized === 'team_basic') return 3;
-  if (normalized === 'go' || normalized === 'team_go') return 10;
-  if (normalized === 'plus' || normalized === 'team_plus') return 20;
-  if (normalized === 'ultra' || normalized === 'team_ultra' || normalized === 'enterprise' || normalized === 'team_enterprise') {
-    return 100;
-  }
-  return 30;
-}
+export { resolvePlanConcurrencySlotCap };
 
 export function isPlanConcurrencyUpgradeable(plan: string | null | undefined): boolean {
   const normalized = (plan ?? '').trim().toLowerCase();

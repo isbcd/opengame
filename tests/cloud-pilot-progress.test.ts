@@ -1134,36 +1134,80 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         modality: 'video',
         model: { id: 'account:happywan-lite', provider: 'account', modelId: 'happywan-lite', label: 'HappyWan', modality: 'video' },
       };
-      const asyncConcurrencyBusy = (gw as unknown as {
-        classifyBusyFailure: (job: unknown, err: unknown, cur: unknown) => {
-          canRequeue: boolean;
-          kind?: string;
-          queueReason?: string;
-        };
-      }).classifyBusyFailure(
-        fakeAccountJob,
-        Object.assign(new Error('Concurrent video limit exceeded'), {
-          status: 429,
-          upstreamCode: 'video_concurrency_limit_exceeded',
-          remoteTerminal: true,
-        }),
-        { remoteId: 'amr_task_99', remoteTerminal: true },
-      );
-      assert.equal(asyncConcurrencyBusy.canRequeue, true);
-      assert.equal(asyncConcurrencyBusy.kind, 'remote_terminal_busy');
-      assert.equal(asyncConcurrencyBusy.queueReason, 'concurrency_limit');
+      const classifyBusy = (err: unknown, cur: unknown) =>
+        (gw as unknown as {
+          classifyBusyFailure: (job: unknown, error: unknown, current: unknown) => {
+            isBusy: boolean;
+            canRequeue: boolean;
+            kind?: string;
+            queueReason?: string;
+          };
+        }).classifyBusyFailure(fakeAccountJob, err, cur);
 
-      const rollingQuotaBlocked = (gw as unknown as {
-        classifyBusyFailure: (job: unknown, err: unknown, cur: unknown) => { canRequeue: boolean };
-      }).classifyBusyFailure(
-        fakeAccountJob,
-        Object.assign(new Error('5h window exhausted'), {
-          status: 429,
-          upstreamCode: 'model_limit_exceeded',
-        }),
-        {},
-      );
-      assert.equal(rollingQuotaBlocked.canRequeue, false);
+      for (const concurrencyCode of [
+        'concurrency_limit',
+        'concurrency_limit_exceeded',
+        'video_concurrency_limit_exceeded',
+        'provider_concurrency_exceeded',
+        'too_many_concurrent_tasks',
+        'tier_limit_exceeded',
+      ]) {
+        const preSubmitConcurrency = classifyBusy(
+          Object.assign(new Error(`Pre-submit ${concurrencyCode}`), {
+            status: 429,
+            upstreamCode: concurrencyCode,
+          }),
+          {},
+        );
+        assert.equal(preSubmitConcurrency.canRequeue, true, `pre-submit ${concurrencyCode} must queue`);
+        assert.equal(preSubmitConcurrency.kind, 'pre_submit_busy');
+        assert.equal(preSubmitConcurrency.queueReason, 'concurrency_limit');
+
+        const asyncConcurrencyBusy = classifyBusy(
+          Object.assign(new Error(`Async ${concurrencyCode}`), {
+            status: 429,
+            upstreamCode: concurrencyCode,
+            remoteTerminal: true,
+          }),
+          { remoteId: 'amr_task_99', remoteTerminal: true },
+        );
+        assert.equal(asyncConcurrencyBusy.canRequeue, true, `remote terminal ${concurrencyCode} must queue`);
+        assert.equal(asyncConcurrencyBusy.kind, 'remote_terminal_busy');
+        assert.equal(asyncConcurrencyBusy.queueReason, 'concurrency_limit');
+      }
+
+      for (const nonQueueableCode of [
+        'model_limit_exceeded',
+        'insufficient_balance',
+        'quota_exceeded',
+        'tier_model_not_entitled',
+      ]) {
+        const hardBlocked = classifyBusy(
+          Object.assign(new Error(`Hard block ${nonQueueableCode}`), {
+            status: 429,
+            upstreamCode: nonQueueableCode,
+          }),
+          {},
+        );
+        assert.equal(hardBlocked.canRequeue, false, `${nonQueueableCode} must not queue`);
+      }
+
+      const reportedCap = (jobPlan?: string) =>
+        (gw as unknown as {
+          reportedAccountConcurrencyLimit: (job?: { accountPlan?: string }) => number | undefined;
+          defaultLaneConcurrency: (provider: string, job?: { accountPlan?: string }) => number;
+        });
+      // Account/plan concurrency metadata reports the real plan cap (10 for Go, 20 for Plus, 3 for Free)
+      // rather than the local scheduler's 4-worker cap, and stays undefined when plan is unknown.
+      assert.equal(reportedCap().defaultLaneConcurrency('account', { accountPlan: 'go' }), 4);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'go' }), 10);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'plus' }), 20);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'free' }), 3);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'unknown' }), undefined);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({}), undefined);
+      gw.account.concurrencyLimit = () => 15;
+      assert.equal(reportedCap().defaultLaneConcurrency('account', { accountPlan: 'plus' }), 4);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'plus' }), 15);
     } finally {
       await gw.close();
     }

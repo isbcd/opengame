@@ -7,7 +7,7 @@ import { WorkspaceStore } from '../workspace.ts';
 import { accountResumableMedia, isModelRunnableOnProvider, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
 import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, validModelId } from './catalog.ts';
 import { detectAgents, generateCodexImage } from './agents.ts';
-import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
+import { boundedUpstreamCode, downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { providerAdapters, waveSpeedModels } from './providers.ts';
 import { cloudModels, productionApi } from './opendesign.ts';
 import { defaultGatewayProviderRank, sortModelsWithinProviders } from '../shared/opendesign-models.ts';
@@ -15,7 +15,12 @@ import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './co
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
-import { CONCURRENCY_GATE_ERROR_CODES } from '../shared/monetization-gate.ts';
+import {
+  BALANCE_GATE_ERROR_CODES,
+  CONCURRENCY_GATE_ERROR_CODES,
+  PLAN_GATE_ERROR_CODES,
+  resolvePlanConcurrencySlotCap,
+} from '../shared/monetization-gate.ts';
 import { renameWithWinRetry, retryBusyFs } from '../shared/fs-retry.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
@@ -153,7 +158,21 @@ type Options = {
 const DEFAULT_MAX_CONCURRENT_JOBS = 4;
 const DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS = 3;
 const DEFAULT_MAX_CONCURRENT_OTHER_JOBS = 2;
-const KNOWN_PAID_ACCOUNT_PLANS = new Set(['go', 'plus', 'pro', 'max', 'team', 'enterprise']);
+const KNOWN_PAID_ACCOUNT_PLANS = new Set([
+  'go',
+  'plus',
+  'pro',
+  'max',
+  'ultra',
+  'team',
+  'enterprise',
+  'team_go',
+  'team_plus',
+  'team_pro',
+  'team_max',
+  'team_ultra',
+  'team_enterprise',
+]);
 // Game asset batches routinely enqueue dozens of images and audio cues at once while active workers stay bounded by concurrency slots.
 export const DEFAULT_MAX_QUEUE_DEPTH = 100;
 const MAX_CONFIGURED_QUEUE_DEPTH = 500;
@@ -202,9 +221,12 @@ const BUSY_UPSTREAM_CODES = new Set([
   'upstream_capacity_unavailable',
   'upstream_rate_limited',
   'provider_concurrency_exceeded',
+  'rate_limited',
   'rate_limit_exceeded',
+  'too_many_requests',
   'tier_limit_exceeded',
   'video_concurrency_limit_exceeded',
+  ...CONCURRENCY_GATE_ERROR_CODES,
 ]);
 const isOpenDesignConcurrencyProvider = (provider: string) => provider === 'opendesign' || provider === 'account';
 const jobLane = (job: Pick<GenerationJob, 'model' | 'modality'>) => `${job.model.provider}:${job.modality}`;
@@ -491,6 +513,24 @@ export class ModelGateway {
     const isConfirmedPaid = KNOWN_PAID_ACCOUNT_PLANS.has(effectivePlan);
     return isConfirmedPaid ? maxTotal : Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS);
   }
+  /**
+   * Account/plan concurrency cap persisted on concurrency-queued jobs for UI display,
+   * kept separate from the local worker scheduler cap (`defaultLaneConcurrency`).
+   */
+  private reportedAccountConcurrencyLimit(job?: Pick<GenerationJob, 'accountPlan'>): number | undefined {
+    const dynamicLimit = this.account.concurrencyLimit();
+    if (dynamicLimit !== undefined && Number.isFinite(dynamicLimit) && dynamicLimit >= 1) {
+      return Math.floor(dynamicLimit);
+    }
+    const livePlan = this.account.knownPlan();
+    const jobPlan = typeof job?.accountPlan === 'string' ? job.accountPlan.trim().toLowerCase() : '';
+    const effectivePlan = livePlan || jobPlan;
+    if (!effectivePlan || effectivePlan === 'unknown') return undefined;
+    if (effectivePlan === 'free' || effectivePlan === 'team_basic' || KNOWN_PAID_ACCOUNT_PLANS.has(effectivePlan)) {
+      return resolvePlanConcurrencySlotCap(effectivePlan);
+    }
+    return undefined;
+  }
   private defaultLaneConcurrency(provider: ProviderId, job?: Pick<GenerationJob, 'accountPlan'>): number {
     const maxTotal = Math.max(1, Math.min(20, this.options.maxConcurrentJobs ?? DEFAULT_MAX_CONCURRENT_JOBS));
     if (provider === 'account') return this.accountConcurrencyCap(job);
@@ -573,19 +613,35 @@ export class ModelGateway {
       return { isBusy: false, canRequeue: false };
     }
     const status = extractHttpStatus(error);
-    const upstreamCode = extractUpstreamErrorCode(error);
+    const rawUpstream = error && typeof error === 'object' ? (error as { upstreamCode?: unknown }).upstreamCode : undefined;
+    const rawUpstreamCode = (typeof rawUpstream === 'string' ? boundedUpstreamCode(rawUpstream.trim()) : undefined)?.toLowerCase();
     const retryable = error && typeof error === 'object' ? (error as { retryable?: unknown }).retryable === true : false;
     const rawRetryAfter = error && typeof error === 'object' ? (error as { retryAfterMs?: unknown }).retryAfterMs : undefined;
     const retryAfterMs = typeof rawRetryAfter === 'number' && Number.isFinite(rawRetryAfter) && rawRetryAfter > 0
       ? rawRetryAfter
       : undefined;
     const retryAfterExceedsPolicy = retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_COOLDOWN_MS;
-    const isBusyCode = Boolean(upstreamCode && BUSY_UPSTREAM_CODES.has(upstreamCode));
-    const isConcurrencyCode = Boolean(upstreamCode && CONCURRENCY_GATE_ERROR_CODES.has(upstreamCode.toLowerCase()));
+    const isHardNonQueueable = Boolean(
+      rawUpstreamCode
+      && (
+        rawUpstreamCode === 'model_limit_exceeded'
+        || PLAN_GATE_ERROR_CODES.has(rawUpstreamCode)
+        || BALANCE_GATE_ERROR_CODES.has(rawUpstreamCode)
+      ),
+    );
+    const isConcurrencyCode = !isHardNonQueueable && Boolean(rawUpstreamCode && CONCURRENCY_GATE_ERROR_CODES.has(rawUpstreamCode));
+    const isBusyCode = !isHardNonQueueable && Boolean(rawUpstreamCode && (BUSY_UPSTREAM_CODES.has(rawUpstreamCode) || isConcurrencyCode));
     const isPreSubmitBusy = !current.remoteId
-      && ((status === 429 && (!upstreamCode || isBusyCode)) || (status === 503 && isBusyCode));
+      && !isHardNonQueueable
+      && (
+        (status === 429 && (!rawUpstreamCode || isBusyCode))
+        || (status === 503 && isBusyCode)
+        || (isConcurrencyCode && (status === undefined || status === 429 || status === 503))
+      );
     const isRemoteTerminalBusy = Boolean(current.remoteTerminal && isBusyCode && (retryable || isConcurrencyCode));
-    const isBusy = isPreSubmitBusy || (Boolean(current.remoteTerminal) && isBusyCode) || (status === 429 && (!upstreamCode || isBusyCode));
+    const isBusy = isPreSubmitBusy
+      || (Boolean(current.remoteTerminal) && isBusyCode)
+      || (!isHardNonQueueable && status === 429 && (!rawUpstreamCode || isBusyCode));
     // Never auto-requeue explicit recovery attempts (`resume` must only poll the original task,
     // never submit a fresh paid generation), custom third-party Cloud origins whose idempotency
     // semantics are not controlled by official AMR (`productionApi`), or responses whose explicit
@@ -2528,11 +2584,13 @@ export class ModelGateway {
           current.state = 'queued';
           current.phase = 'queued_busy';
           current.queueReason = busy.queueReason ?? 'server_busy';
-          const planCap = isOpenDesignConcurrencyProvider(job.model.provider)
-            ? this.defaultLaneConcurrency(job.model.provider, current)
+          const planCap = job.model.provider === 'account' && current.queueReason === 'concurrency_limit'
+            ? this.reportedAccountConcurrencyLimit(current)
             : undefined;
-          if (planCap !== undefined && current.queueReason === 'concurrency_limit') {
+          if (planCap !== undefined) {
             current.concurrencyLimit = planCap;
+          } else {
+            delete current.concurrencyLimit;
           }
           current.busyRequeueCount = (current.busyRequeueCount ?? 0) + 1;
           current.busyRequeueStartedAt ??= now;
