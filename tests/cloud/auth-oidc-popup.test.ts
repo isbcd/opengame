@@ -363,6 +363,125 @@ describe('Hosted OIDC attribution and client diagnostics', () => {
     }
   });
 
+  function retryLink(html: string) {
+    const href = html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+    return new URL(href, 'https://motion.example.test');
+  }
+
+  for (const status of [401, 502]) {
+    it(`keeps tracking off across a ${status} retry despite a stale device cookie`, async () => {
+      const { app, cache } = await createOidcHarness({ failTokenExchange: true });
+      const device = 'od_device_id=11111111-1111-4111-8111-111111111111';
+      const first = await app.request('/auth/login?tracking=off&hook_id=header_signin&entry_id=click&returnTo=/motion', {
+        headers: { Cookie: device },
+      });
+      const authorize = new URL(first.headers.get('location')!);
+      const state = authorize.searchParams.get('state')!;
+      if (status === 401) await cache.del('om:oidc:tx:' + state);
+      const Cookie = [device, ...first.headers.getSetCookie().map(h => h.split(';')[0])].join('; ');
+      const failure = await app.request('/auth/callback?code=bad&tracking=on&hook_id=header_signin&state=' + state, {
+        headers: { Cookie, Accept: 'text/html' },
+      });
+      assert.equal(failure.status, status);
+      const retry = retryLink(await failure.text());
+      const next = await app.request(retry.pathname + retry.search, { headers: { Cookie: device } });
+      const handoff = new URL(next.headers.get('location')!);
+      for (const url of [authorize, retry, handoff]) {
+        for (const key of ['hook_id', 'entry_id', 'device_id', 'attempt_id', 'trace_id']) {
+          assert.equal(url.searchParams.has(key), false, key);
+        }
+      }
+      assert.equal(retry.searchParams.get('tracking'), 'off');
+      assert.equal(retry.searchParams.get('returnTo'), status === 401 ? '/' : '/motion');
+    });
+  }
+
+  for (const silent of [false, true]) {
+    it(`keeps the normalized ${silent ? 'silent miss' : 'cancellation'} Location on the application origin`, async () => {
+      const { app, authorizeLogin } = await createOidcHarness();
+      const target = '/motion/%2e%2e//outside.example.test/path';
+      const { res, state } = await authorizeLogin('/auth/login?returnTo=' + encodeURIComponent(target) + (silent ? '&prompt=none' : ''));
+      const callback = await app.request('/auth/callback?error=access_denied&state=' + state, {
+        headers: { Cookie: res.headers.getSetCookie().map(h => h.split(';')[0]).join('; ') },
+      });
+      assert.equal(callback.status, 302);
+      const location = callback.headers.get('location')!;
+      const origin = 'https://motion.example.test';
+      assert.equal(new URL(location, origin).origin, origin);
+      assert.match(location, /^\/(?!\/)/);
+    });
+  }
+
+  it('recovers only the bound Studio destination between ten and thirty minutes, never the old authorization', async t => {
+    const { app, authorizeLogin, startLogin } = await createOidcHarness();
+    const now = Date.now();
+    let clock = now;
+    t.mock.method(Date, 'now', () => clock);
+    const target = '/editor/abc?view=preview#project/abc';
+    const first = await authorizeLogin('/auth/login?hook_id=header_signin&returnTo=' + encodeURIComponent(target));
+    const bookmark = first.res.headers.getSetCookie().find(h => h.startsWith('om_oidc_restart='));
+    assert.match(bookmark ?? '', /Max-Age=1800; HttpOnly; SameSite=Lax; Secure/);
+    assert.match(bookmark!, /^om_oidc_restart=[\w-]{32};/);
+    const replay = async (cookie: string, state = first.state) => {
+      const cb = await app.request('/auth/callback?code=stale&returnTo=/settings&tracking=on&state=' + state, {
+        headers: { Cookie: cookie, Accept: 'text/html' },
+      });
+      assert.equal(cb.status, 401);
+      assert.equal(extractCookieValue(cb.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+      return retryLink(await cb.text());
+    };
+    const cookie = bookmark!.split(';')[0]!;
+    clock = now + 600_000;
+    assert.equal((await replay(cookie + 'x')).searchParams.get('returnTo'), '/');
+    assert.equal((await replay(cookie, 'different')).searchParams.get('returnTo'), '/');
+    const retry = await replay(cookie);
+    assert.equal(retry.searchParams.get('returnTo'), target);
+    assert.equal(retry.searchParams.get('tracking'), 'off');
+    assert.equal(retry.searchParams.get('prompt'), 'login');
+    assert.equal((await replay(cookie)).searchParams.get('returnTo'), '/');
+    const next = await startLogin(retry.pathname + retry.search);
+    assert.equal(next.authorize.searchParams.has('hook_id'), false);
+    assert.equal(next.authorize.searchParams.has('attempt_id'), false);
+    for (const field of ['state', 'nonce', 'code_challenge']) {
+      assert.notEqual(next.authorize.searchParams.get(field), first.authorize.searchParams.get(field));
+    }
+    const done = await app.request('/auth/callback?code=fresh&state=' + next.state, {
+      headers: { Cookie: 'om_oidc_tx=' + next.txCookie },
+    });
+    assert.equal(done.status, 302);
+    assert.equal(done.headers.get('location'), target);
+    assert.ok(extractCookieValue(done.headers.getSetCookie(), SESSION_COOKIE_NAME));
+
+    const late = await authorizeLogin('/auth/login?returnTo=/motion');
+    clock += 1_800_000;
+    const lateCookie = late.res.headers.getSetCookie().find(h => h.startsWith('om_oidc_restart='))!.split(';')[0]!;
+    assert.equal((await replay(lateCookie, late.state)).searchParams.get('returnTo'), '/');
+  });
+
+  it('restricts delayed restarts to Studio pages and consumes the bookmark on cancellation', async t => {
+    const { app, authorizeLogin } = await createOidcHarness();
+    const now = Date.now();
+    for (const destination of ['/auth/login', '/auth/upgrade-handoff', '/motion/..//outside.example.test', '/api/projects']) {
+      const { res } = await authorizeLogin('/auth/login?returnTo=' + encodeURIComponent(destination));
+      assert.equal(extractCookieValue(res.headers.getSetCookie(), 'om_oidc_restart'), null);
+    }
+    const { res, state, authorize } = await authorizeLogin('/auth/login?returnTo=/settings&hook_id=other_hook&entry_id=drawer');
+    assert.equal(authorize.searchParams.get('hook_id'), 'other_hook');
+    assert.equal(authorize.searchParams.get('entry_id'), 'drawer');
+    const cookies = res.headers.getSetCookie();
+    const bookmark = cookies.find(h => h.startsWith('om_oidc_restart='))!;
+    const cancelled = await app.request('/auth/callback?error=access_denied&state=' + state, {
+      headers: { Cookie: cookies.map(h => h.split(';')[0]).join('; ') },
+    });
+    assert.equal(cancelled.headers.get('location'), '/settings?auth_cancelled=1');
+    assert.equal(extractCookieValue(cancelled.headers.getSetCookie(), 'om_oidc_restart'), '');
+    t.mock.method(Date, 'now', () => now + 1_200_000);
+    const replay = await app.request('/auth/callback?code=stale&state=' + state, {
+      headers: { Cookie: bookmark.split(';')[0]!, Accept: 'text/html' },
+    });
+    assert.equal(retryLink(await replay.text()).searchParams.get('returnTo'), '/');
+  });
+
   it('restarts expired attempts from home with fresh PKCE, state and nonce even with stale cookies', async () => {
     const { app, cache, startLogin } = await createOidcHarness();
     const first = await startLogin('/auth/login?returnTo=%2Fprivate&hook_id=settings_signin&entry_id=old');

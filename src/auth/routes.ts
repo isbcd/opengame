@@ -29,7 +29,7 @@ import {
   parseDesktopStartReturnTo,
 } from './desktop-handoff.ts';
 import { finishOidcProbe, OIDC_PROBE_COOKIE, OidcAttempt } from './oidc-diagnostics.ts';
-import type { VerifiedOidcTransaction } from './oidc.ts';
+import { OIDC_RESTART_TTL_SEC, OIDC_TX_TTL_SEC, type VerifiedOidcTransaction } from './oidc.ts';
 import { createAuthMiddleware, getAuthContext, type AuthEnv, type AuthMiddlewareDeps } from './middleware.ts';
 import {
   buildAuthorizationServerMetadata,
@@ -84,6 +84,7 @@ import {
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
 
+const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const UPGRADE_ALLOWED_TARGET_PREFIXES = [
@@ -460,14 +461,23 @@ function appendLoginEntry(params: URLSearchParams, hook?: string, entry?: string
  *   sign in again with `prompt=login`: the identity provider shows its sign-in page, so the retry cannot silently return
  *   to the same rejection, the user may pick another account there, and the current session is not revoked.
  */
-function renderSignInFailedHtml(options: { status: number; verified: VerifiedOidcTransaction | null }): string {
+function renderSignInFailedHtml(options: {
+  status: number;
+  verified: VerifiedOidcTransaction | null;
+  restartDestination?: string;
+  trackingSuppressed: boolean;
+}): string {
   const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
   const params = new URLSearchParams();
   if (!options.verified || kind === 'rejected') params.set('prompt', 'login');
-  // An unverified callback has no trusted destination or attribution. The explicit
-  // retry button is itself a new entry, never an automatic replay of the old URL.
-  params.set('returnTo', assertSafeReturnTo(options.verified?.returnTo));
-  appendLoginEntry(params, options.verified?.hookId ?? 'other_hook', options.verified?.entryId);
+  params.set('returnTo', assertSafeReturnTo(options.verified?.returnTo ?? options.restartDestination));
+  // A restart bookmark proves a destination only. Never infer consent from it,
+  // a device cookie, or any callback query parameter.
+  if (!options.verified || options.verified.trackingSuppressed || options.trackingSuppressed) {
+    params.set('tracking', 'off');
+  } else {
+    appendLoginEntry(params, options.verified.hookId ?? 'other_hook', options.verified.entryId);
+  }
   return renderUpgradeHandoffNoticeHtml({
     title: 'Sign in to OpenDesign',
     heading: 'Sign-in did not finish',
@@ -597,10 +607,17 @@ function parseSilentSignInAttempt(raw: string | undefined): SilentSignInAttempt 
   }
 }
 
-function silentSignInMissLocation(returnTo: string): string {
+function flaggedReturnLocation(returnTo: string, flag: string, value: string): string {
   const target = new URL(assertSafeReturnTo(returnTo), 'http://local.invalid');
-  target.searchParams.set(SILENT_SIGNIN_MISS_QUERY_PARAM, 'miss');
-  return `${target.pathname}${target.search}${target.hash}`;
+  // Dot segment normalization can expose a second leading slash. Revalidate
+  // the path before serializing it as a relative Location.
+  if (assertSafeReturnTo(target.pathname) !== target.pathname) return `/?${flag}=${value}`;
+  target.searchParams.set(flag, value);
+  return assertSafeReturnTo(target.pathname + target.search + target.hash);
+}
+
+function silentSignInMissLocation(returnTo: string): string {
+  return flaggedReturnLocation(returnTo, SILENT_SIGNIN_MISS_QUERY_PARAM, 'miss');
 }
 
 /** Redirect hosts (never full URIs) for DCR audit logs; input may be unvalidated request JSON. */
@@ -1011,7 +1028,7 @@ function renderAuthPopupCallbackResponse(options: {
     let login;
     try {
       login = await deps.oidc.startLogin(returnTo, {
-        popup, popupAttemptId,
+        popup, popupAttemptId, trackingSuppressed: dntSuppressed,
         prompt: switchAccount ? 'login' : prompt,
         ...(silent ? { statePrefix: SILENT_SIGNIN_STATE_PREFIX } : { v2Handoff }),
       });
@@ -1058,9 +1075,16 @@ function renderAuthPopupCallbackResponse(options: {
         secure: secureCookie,
         sameSite: 'Lax',
         path: '/auth',
-        maxAgeSec: 600,
+        maxAgeSec: OIDC_TX_TTL_SEC,
       }),
     );
+    if (login.restartSecret) {
+      headers.append('Set-Cookie', serializeCookie(OIDC_RESTART_COOKIE, login.restartSecret, {
+        secure: secureCookie, path: '/auth', maxAgeSec: OIDC_RESTART_TTL_SEC,
+      }));
+    } else if (cookies[OIDC_RESTART_COOKIE]) {
+      headers.append('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'));
+    }
     if (hookId || entryId || deviceId) {
       headers.append(
         'Set-Cookie',
@@ -1112,11 +1136,16 @@ function renderAuthPopupCallbackResponse(options: {
     const silentSignIn = isSilentSignInState(state) ? parseSilentSignInAttempt(cookies[silentSignInCookieName(state)]) : null;
     const txCookieValue = silentSignIn ? silentSignIn.txCookieValue : (cookies[OIDC_TX_COOKIE_NAME] ?? null);
     const attempt = new OidcAttempt(Boolean(silentSignIn));
+    const restartSecret = cookies[OIDC_RESTART_COOKIE];
+    const restartDestination = !silentSignIn && state && restartSecret && (code || oauthError)
+      ? await deps.oidc.takeRestartDestination(state, restartSecret, iss).catch(() => undefined)
+      : undefined;
     const clearAttemptCookies = (headers: Headers) => {
       if (silentSignIn) {
         headers.append('Set-Cookie', clearCookie(silentSignInCookieName(state), secureCookie, '/auth'));
         return;
       }
+      if (restartSecret) headers.append('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'));
       headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     };
@@ -1143,8 +1172,7 @@ function renderAuthPopupCallbackResponse(options: {
         }
         const headers = new Headers();
         if (verified) {
-          headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
-          headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
+          clearAttemptCookies(headers);
         }
         if (verified && popup) {
           return renderAuthPopupCallbackResponse({
@@ -1155,10 +1183,7 @@ function renderAuthPopupCallbackResponse(options: {
             headers,
           });
         }
-        const redirectTarget = new URL(assertSafeReturnTo(returnTo), 'http://local.invalid');
-        redirectTarget.searchParams.set('auth_cancelled', '1');
-        const location = `${redirectTarget.pathname}${redirectTarget.search}${redirectTarget.hash}`;
-        headers.set('Location', location);
+        headers.set('Location', flaggedReturnLocation(returnTo, 'auth_cancelled', '1'));
         return new Response(null, { status: 302, headers });
       }
 
@@ -1272,8 +1297,7 @@ function renderAuthPopupCallbackResponse(options: {
       const verifiedPopup = verifiedPopupMeta as VerifiedOidcTransaction | null;
       if (verifiedPopup?.popup) {
         const clearHeaders = new Headers();
-        clearHeaders.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
-        clearHeaders.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
+        clearAttemptCookies(clearHeaders);
         return renderAuthPopupCallbackResponse({
           status: 'error',
           attemptId: verifiedPopup.popupAttemptId,
@@ -1295,9 +1319,9 @@ function renderAuthPopupCallbackResponse(options: {
         const headers = new Headers();
         if (verifiedPopup) {
           // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
-          headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
-          headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
+          clearAttemptCookies(headers);
         } else {
+          if (restartDestination) headers.append('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'));
           // Unverified means the sign-in state is missing, already used or replaced by a newer attempt. A browser that
           // already holds a session (for example a repeated callback after sign-in succeeded) simply continues.
           const existing = readBrowserSessionToken(cookies);
@@ -1312,13 +1336,19 @@ function renderAuthPopupCallbackResponse(options: {
         const status = isCloudError(error) ? error.status : 500;
         return htmlNoticeResponse(
           status,
-          renderSignInFailedHtml({ status, verified: verifiedPopup }),
+          renderSignInFailedHtml({
+            status, verified: verifiedPopup,
+            restartDestination: code && !oauthError && attempt.reason === 'transaction_missing_or_expired'
+              ? restartDestination : undefined,
+            trackingSuppressed: c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1',
+          }),
           headers,
         );
       }
       if (isCloudError(error)) {
         // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
         if (verifiedPopup) {
+          if (restartSecret) c.header('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'), { append: true });
           c.header('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'), { append: true });
           c.header('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'), { append: true });
         }
@@ -1378,6 +1408,7 @@ function renderAuthPopupCallbackResponse(options: {
     headers.append('Set-Cookie', clearCookie(SESSION_COOKIE_NAME, secureCookie, '/'));
     if (deps.config.AUTH_MODE === 'oidc') {
       rotateSignInIntent(headers, cookies);
+      if (cookies[OIDC_RESTART_COOKIE]) headers.append('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'));
       if (cookies[OIDC_PROBE_COOKIE]) headers.append('Set-Cookie', clearCookie(OIDC_PROBE_COOKIE, secureCookie));
     }
     headers.append('Set-Cookie', clearCookie(ONETAP_CTX_COOKIE_NAME, secureCookie, '/auth/one-tap'));

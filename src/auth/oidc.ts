@@ -6,6 +6,7 @@ import {
   type JWTVerifyGetKey,
 } from 'jose';
 import { isUuid } from '../../shared/project-validation.ts';
+import { isSpaRoutePath } from '../../shared/spa-routes.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { OidcAttempt } from './oidc-diagnostics.ts';
@@ -111,6 +112,7 @@ export function verifyPkceS256(codeVerifier: string, expectedChallenge: string):
 
 export interface VerifiedOidcTransaction {
   popup: boolean;
+  trackingSuppressed: boolean;
   popupAttemptId?: string;
   returnTo: string;
   hookId?: string;
@@ -126,6 +128,7 @@ interface CallbackContext {
 }
 
 interface OidcTransactionRecord {
+  trackingSuppressed?: boolean;
   attemptId?: string;
   hookId?: string;
   entryId?: string;
@@ -138,7 +141,20 @@ interface OidcTransactionRecord {
   createdAt: number;
 }
 
-const OIDC_TX_TTL_SEC = 600; // 10 minutes
+export const OIDC_TX_TTL_SEC = 600;
+export const OIDC_RESTART_TTL_SEC = 1800;
+
+function restartKey(state: string, secret: string) {
+  return 'om:oidc:restart:' + sha256Hex(JSON.stringify([state, secret]));
+}
+
+// Never resume an authorization, checkout, CLI consent or other service endpoint
+// after the original transaction expires. Only a Studio navigation can survive.
+function studioDestination(raw: string) {
+  const target = new URL(assertSafeReturnTo(raw), 'https://local.invalid');
+  if (!isSpaRoutePath(target.pathname)) return '/';
+  return assertSafeReturnTo(target.pathname + target.search + target.hash);
+}
 
 export function oidcTxCacheKey(state: string): string {
   return `om:oidc:tx:${state}`;
@@ -274,11 +290,13 @@ export class OidcService {
       popup?: boolean;
       popupAttemptId?: string;
       v2Handoff?: Record<string, string>;
+      trackingSuppressed?: boolean;
     } = {},
   ): Promise<{
     authorizationUrl: string;
     state: string;
     txCookieValue: string;
+    restartSecret?: string;
   }> {
     const doc = await this.discover();
     // An optional prefix lets the callback classify the attempt (e.g. silent sign-in) before reading any cookie.
@@ -297,9 +315,23 @@ export class OidcService {
       attemptId: options.v2Handoff?.attempt_id,
       hookId: options.v2Handoff?.hook_id,
       entryId: options.v2Handoff?.entry_id,
+      trackingSuppressed: options.trackingSuppressed,
       createdAt: Date.now(),
     };
     await this.cache.set(oidcTxCacheKey(state), JSON.stringify(txRecord), OIDC_TX_TTL_SEC);
+
+    // A separate, browser-bound bookmark cannot be used for code exchange.
+    // Losing this optional cache write only drops the destination on expiry.
+    let restartSecret: string | undefined;
+    if (!options.popup && options.prompt !== 'none' && this.cache.getdel) {
+      const destination = studioDestination(txRecord.returnTo);
+      if (destination !== '/') {
+        const secret = randomBase64Url(24);
+        const record = JSON.stringify({ destination, createdAt: txRecord.createdAt });
+        restartSecret = await this.cache.set(restartKey(state, secret), record, OIDC_RESTART_TTL_SEC)
+          .then(() => secret, () => undefined);
+      }
+    }
 
     const authUrl = new URL(doc.authorization_endpoint);
     authUrl.searchParams.set('response_type', 'code');
@@ -325,7 +357,20 @@ export class OidcService {
       authorizationUrl: authUrl.toString(),
       state,
       txCookieValue,
+      restartSecret,
     };
+  }
+
+  // Consume on the first matching callback, including success or cancellation.
+  // An early cache miss is not evidence that ten minutes have elapsed.
+  async takeRestartDestination(state: string, secret: string, iss: string | null): Promise<string | undefined> {
+    const raw = await this.cache.getdel?.(restartKey(state, secret));
+    if (!raw || (iss && iss !== (this.cachedDiscovery?.doc.issuer ?? this.cfg.issuer))) return;
+    const { destination, createdAt } = JSON.parse(raw);
+    const age = Date.now() - createdAt;
+    if (typeof destination === 'string' && age >= OIDC_TX_TTL_SEC * 1000 && age < OIDC_RESTART_TTL_SEC * 1000) {
+      return studioDestination(destination);
+    }
   }
 
   // The browser knows the OIDC transaction secret, but receives the session token
@@ -373,6 +418,7 @@ export class OidcService {
     input.onTransactionVerified?.({
       popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId, returnTo: tx.returnTo,
       hookId: tx.hookId, entryId: tx.entryId,
+      trackingSuppressed: tx.trackingSuppressed !== false,
     });
     return tx;
   }

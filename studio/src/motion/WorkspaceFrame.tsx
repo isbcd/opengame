@@ -515,7 +515,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
-    const hookId = intent.action === 'use_template' ? 'template_use' : 'studio_generate';
+    const hookId = intent.action === 'use_template' ? 'template_use' : draftOnly ? 'studio_generate' : 'other_hook';
     const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
