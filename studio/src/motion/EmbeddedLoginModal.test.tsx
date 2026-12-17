@@ -18,7 +18,7 @@ vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: (props: UseMotionGoogleOn
 let host: HTMLElement;
 let root: Root;
 let fetcher: ReturnType<typeof vi.fn>;
-const defaultBegin = { providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
+const defaultBegin = { forgotPasswordUrl: 'https://accounts.example.test/cloud/forgot-password', providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
 
 beforeEach(() => {
   host = document.createElement('div');
@@ -145,6 +145,61 @@ it('preserves an unrelated authoring draft over a hosted game interaction withou
   } finally {
     assign.mockRestore();
   }
+});
+
+it('offers both hosted recovery paths after the first rejected password and preserves the draft on switch', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const beforeRedirect = vi.fn();
+  try {
+    await render({ returnTo: '/explore', onBeforeAuthRedirect: beforeRedirect,
+      pendingRedirectDraft: { action: 'create_game', instruction: 'Keep my draft' } });
+    await fill('email', 'fixture@example.test');
+    await submit();
+    const forgot = () => host.querySelector<HTMLAnchorElement>('form a');
+    const another = () => [...host.querySelectorAll('form button')].find(button => button.textContent === 'Try another way');
+    expect(forgot()).toBeNull();
+    expect(another()).toBeUndefined();
+    await fill('password', 'fixture-password');
+    fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+    await submit();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Incorrect email or password. Please check and try again.');
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')?.value).toBe('');
+    expect(forgot()?.textContent).toBe('Forgot password?');
+    expect(forgot()?.href).toBe(defaultBegin.forgotPasswordUrl);
+    expect(forgot()?.target).toBe('_blank');
+    expect(forgot()?.rel).toContain('noreferrer');
+    expect(another()?.type).toBe('button');
+    expect(host.querySelector('[data-auth-provider]')).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/auth/embedded/begin', '/auth/embedded/start', '/auth/embedded/password']);
+    await act(async () => { another()!.click(); another()!.click(); });
+    expect(beforeRedirect).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/auth/login?returnTo=%2Fexplore');
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'Keep my draft', returnTo: '/explore' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(confirmed).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('clears the recovery actions on edit and keeps rate limits distinct from credential errors', async () => {
+  await render();
+  await fill('email', 'fixture@example.test');
+  await submit();
+  await fill('password', 'fixture-password');
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+  await submit();
+  expect(host.textContent).toContain('Try another way');
+  await fill('password', 'fixture-retry');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain('Try another way');
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'RATE_LIMITED', retryAfterSeconds: 60 }, { status: 429 }));
+  await submit();
+  expect(host.textContent).toContain('Too many attempts. Try again later.');
+  expect(host.textContent).not.toContain('Try another way');
+  expect(host.querySelector('form a')).toBeNull();
 });
 
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {

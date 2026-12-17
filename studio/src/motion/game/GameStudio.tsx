@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preconnect } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
 import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
 import { gameTag, gameTagLabel } from '../../../../shared/game-tags';
@@ -52,7 +52,8 @@ import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
+import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
+import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import {
@@ -1473,6 +1474,19 @@ function GameProject({
     ? detectGameMonetizationGate({ message: trailer.error }, 'video')
     : null;
   const status = statusLabel(game);
+  useEffect(() => {
+    if (!playable) return;
+    if (game.external?.embeddable) {
+      warmExternalGameOrigins(game.external.url, { includeGameSubdomain: true });
+      return;
+    }
+    if (!game.external) {
+      const previewOrigin = isolatedPreviewOrigin();
+      if (previewOrigin && /^https?:\/\//i.test(previewOrigin)) {
+        preconnect(previewOrigin);
+      }
+    }
+  }, [game.external, playable]);
   useEffect(() => {
     if (!playable) { setUrl(null); return; }
     let revoked: string | null = null, cancelled = false;

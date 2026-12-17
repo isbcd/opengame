@@ -7,7 +7,6 @@ import { newTrackingId, send, type Fields } from './reporting';
 import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
-import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { appendV2AuthHandoffParams } from './trackingV2';
 
 export function buildLoginUrl(
@@ -32,12 +31,10 @@ export function buildLoginUrl(
     if (attribution.popupAttemptId) params.set('popup_id', attribution.popupAttemptId);
   }
   const suppressed = isBrowserTrackingSuppressed();
-  const explicitDeviceId = attribution?.deviceId
-    ?? (typeof window !== 'undefined' && !suppressed ? getBrowserTrackingDeviceId() : undefined);
   appendV2AuthHandoffParams(params, {
     hookId: attribution?.hookId,
     entryId: attribution?.entryId,
-    deviceId: explicitDeviceId,
+    deviceId: attribution?.deviceId,
     suppressDeviceId: suppressed,
     studio: attribution?.studio ?? attribution?.studioId,
     workType: attribution?.workType,

@@ -1408,7 +1408,7 @@ export function normalizeHookId(raw: string | null | undefined): V2HookId | unde
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (HOOK_ID_SET.has(normalized)) return normalized as V2HookId;
-  return LEGACY_HOOK_MAP[normalized];
+  return Object.hasOwn(LEGACY_HOOK_MAP, normalized) ? LEGACY_HOOK_MAP[normalized] : undefined;
 }
 
 export function normalizeWorkType(raw: string | null | undefined): V2WorkType {

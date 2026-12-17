@@ -184,7 +184,7 @@ export function buildCloudSubscriptionUrl(
     // A guest who explicitly signed out must authenticate before the subscription handoff.
     if (freshSignIn) {
       handoff.searchParams.set('prompt', 'login');
-      return new URL(buildLoginUrl(handoff.pathname + handoff.search), baseOrigin).href;
+      return new URL(buildLoginUrl(handoff.pathname + handoff.search, attribution), baseOrigin).href;
     }
     return handoff.href;
   }
