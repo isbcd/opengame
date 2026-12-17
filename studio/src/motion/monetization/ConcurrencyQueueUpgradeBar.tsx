@@ -4,7 +4,6 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
 import { readAccountPlan } from '../entitlementAttribution';
-import { peekCachedGateway } from '../gatewayClient';
 import { openConcurrencyGate, type MonetizationGateRequest } from './monetizationGateBus';
 import './monetizationGate.css';
 
@@ -112,9 +111,7 @@ export function ConcurrencyQueueUpgradeBar({
   const { account } = useAccountSummary({ eager: false });
   const effectivePlan = useMemo(() => {
     if (planOverride !== undefined) return planOverride;
-    const accountPlan = readAccountPlan(account);
-    if (accountPlan) return accountPlan;
-    return peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan ?? 'free';
+    return readAccountPlan(account) ?? 'free';
   }, [account, planOverride]);
 
   const banner = useMemo(
