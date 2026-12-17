@@ -101,7 +101,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const { account, refresh: refreshAccount } = useAccountSummary({ eager: cloudWeb });
   const hostedGuest = cloudWeb && (knownCloudGuest || studio?.guestPreview || account?.state === 'signed-out');
   const scene = studio?.destination.scene;
-  const grantScene = cloudWeb && scene?.id === 'text-to-image' && studio?.destination.studio.id === 'design';
+  const grantScene = cloudWeb && scene?.id === 'text-to-image' && studio?.destination.studio.id === 'design'
+    && draft.modality === 'image' && !draft.target && draft.references.length === 0;
   const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
   const activeGrant = activeSignupGrant(grant);
   const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
@@ -551,7 +552,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     return typeof value !== 'string' || !rule.allowedValues.some(allowed =>
       parameter === 'size' ? allowed.toLowerCase() === value.toLowerCase() : allowed === value);
   };
-  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
+  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
   useEffect(() => {
     if (!showGrantWarning && !exhaustedGrant) return;
     send('surface_view', {
@@ -660,7 +661,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : 1;
       const baseRequest = {
         action: 'generate' as const,
-        ...(currentGrantModel ? { requireSignupGrant: true } : {}),
+        ...(currentGrantModel && !submittedReferences.length ? { requireSignupGrant: true } : {}),
         modality: draft.modality,
         prompt,
         model: selected.id,

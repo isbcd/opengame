@@ -471,3 +471,15 @@ test('Design Studio handbook documents applying a catalog design system with exp
     }
   }
 });
+
+test('signup credit instructions use the hosted grant-only option and cover recovery in every locale', () => {
+  const scenario = mcpScenarios.find(item => item.id === 'signup-credit')!;
+  const assets = cloudPhase1Tools('https://example.test').find(tool => tool.name === 'openmotion_assets_use')!;
+  assert.ok(JSON.stringify(assets.inputSchema).includes('requireSignupGrant'));
+  for (const values of Object.values(loadMcpUiTranslations())) {
+    assert.ok(values[scenario.title] && values[scenario.description]);
+    for (const token of ['action=inspect', 'requireSignupGrant=true', 'requestId', 'jobId', 'signupImageCredit']) {
+      assert.ok(values[scenario.prompt]?.includes(token), token);
+    }
+  }
+});

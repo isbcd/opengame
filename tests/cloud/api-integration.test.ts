@@ -937,6 +937,64 @@ describe('Cloud read ownership', () => {
     };
   }
 
+  it('replays the original MCP signup job after exhaustion and leaves reference edits on ordinary funding', async (t) => {
+    const { app, queues, pgClient, gateway, library, config: { DEV_WORKSPACE_ID: workspaceId } } = createApiFixture();
+    const enqueue = t.mock.method(queues, 'enqueueMediaGenerate', async () => undefined);
+    const models = await gateway.listMediaModels({ workspaceId });
+    t.mock.method(gateway, 'listMediaModels', async () => models.map(m => ({ ...m, source: 'live', maxInputImages: 1 })));
+    let exhausted = false;
+    let reads = 0;
+    Object.assign(gateway, { getBillingSummary: async () => {
+      reads++;
+      return {
+        plan: 'free', mediaEntitlement: 'not-included', hasBalance: !exhausted,
+        signupGrantUsage: {
+          enabled: true, defaultImageModelId: 'mock-image-1',
+          models: [{ publicModelId: 'mock-image-1', requestKind: 'image_generations' }],
+          status: exhausted ? 'exhausted' : 'active', balanceUsd: exhausted ? '0' : '0.02', expiresAt: null,
+        },
+      };
+    } });
+    const call = await connectMcp(app, {});
+    const inspected = await call('openmotion_media_use', { action: 'inspect' });
+    const provider = inspected.structuredContent.providers[0];
+    assert.equal(provider.signupGrantState, 'active');
+    assert.equal(provider.signupGrantCoversLite, false);
+    assert.deepEqual(provider.entitledModelIds, ['opendesign:mock-image-1']);
+    assert.ok(!JSON.stringify(inspected).includes('0.02'));
+    const generate = (extra = {}) => call('openmotion_assets_use', {
+      action: 'generate', requestId: 'mcp-signup-once', model: 'opendesign:mock-image-1', modality: 'image', prompt: 'Yellow flower', ...extra,
+    });
+    const accepted = await generate();
+    assert.ok(!accepted.isError, JSON.stringify(accepted));
+    assert.equal((pgClient.rows('jobs')[0].input_payload as Record<string, unknown>).requireSignupGrant, true);
+    exhausted = true;
+    const beforeReplay = reads;
+    const replay = await generate();
+    assert.ok(!replay.isError, JSON.stringify(replay));
+    assert.equal(replay.structuredContent.job.id, accepted.structuredContent.job.id);
+    assert.equal(reads, beforeReplay);
+    assert.equal((await generate({ prompt: 'New input' })).isError, true);
+    assert.equal((await generate({ requestId: 'after-exhaustion' })).isError, true);
+    assert.equal(enqueue.mock.callCount(), 1);
+    exhausted = false;
+    const assetId = randomUUID();
+    const versionId = randomUUID();
+    const bytes = generateDeterministicPng('flower.png');
+    const shelf = library.seed('frames', 'flower.png', bytes, 'image/png');
+    pgClient.seed('assets', {
+      id: assetId, workspace_id: workspaceId, modality: 'image', current_version_id: versionId, trashed: false,
+    });
+    pgClient.seed('asset_versions', {
+      id: versionId, asset_id: assetId, workspace_id: workspaceId, filename: 'flower.png', mime_type: 'image/png',
+      sha256: createHash('sha256').update(bytes).digest('hex'), size_bytes: bytes.length,
+      shelf_project_id: shelf.projectId, shelf_path: shelf.path, shelf_revision: shelf.revision, shelf_etag: shelf.etag,
+    });
+    const edit = await generate({ requestId: 'ordinary-edit', references: [{ assetId, versionId }] });
+    assert.ok(!edit.isError, JSON.stringify(edit));
+    assert.equal((pgClient.rows('jobs')[1].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
+  });
+
   it('isolates project reads across OpenGame workspaces', async (t) => {
     const { app, authStore, config, eventBus, gateway, library, pgClient, services, storage } = createApiFixture({
       config: { AUTH_MODE: 'oidc', APP_PRODUCT: 'opengame' },

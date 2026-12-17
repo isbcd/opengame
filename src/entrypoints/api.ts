@@ -19,6 +19,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
+import { signupGrantImageModel, signupUsageState } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -1397,6 +1398,7 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
 }
 
 function createCloudMediaJobsPort(deps: {
+  consoleUrl: string;
   db: Database;
   gateway: PlatformModelGateway;
   queues: Pick<QueueService, 'enqueueMediaGenerate'>;
@@ -1628,14 +1630,14 @@ function createCloudMediaJobsPort(deps: {
 
     // This flag can only restrict payment. AMR rechecks the actual policy
     // after queueing, even if the user's entitlement has since changed.
-    const fundingRequirement = input.requireSignupGrant === true ? { requireSignupGrant: true } : {};
-    if (input.requireSignupGrant === true && (modality !== 'image' || resolvedRefs.length > 0)) {
+    let grantOnly = input.requireSignupGrant === true;
+    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || input.target)) {
       throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
     }
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
-          ...fundingRequirement,
+          ...(grantOnly ? { requireSignupGrant: true } : {}),
           modality,
           mode,
           modelId,
@@ -1671,6 +1673,22 @@ function createCloudMediaJobsPort(deps: {
       return { job: serializeJob(existing), replayed: true };
     }
 
+    // Only caller-supplied restrictions belong in the request hash. Freeze
+    // automatic funding on the new job, after replaying any accepted request.
+    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !input.target) {
+      const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+      const grant = billing?.signupGrantUsage;
+      if (grant && signupGrantImageModel(grant, modelId)) {
+        const state = signupUsageState(grant);
+        if (state === 'active') grantOnly = true;
+        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+          && (state === 'exhausted' || state === 'expired')) {
+          throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
+            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+          });
+        }
+      }
+    }
     let cachedCatalogModels: Model[] | null = null;
     const loadCatalogModels = async (propagateError = false): Promise<Model[]> => {
       if (cachedCatalogModels !== null) return cachedCatalogModels;
@@ -1860,7 +1878,7 @@ function createCloudMediaJobsPort(deps: {
 
     const jobId = randomUUID();
     const inputPayload: Record<string, unknown> = {
-      ...fundingRequirement,
+      ...(grantOnly ? { requireSignupGrant: true } : {}),
       modality,
       mode,
       modelId,
@@ -4300,7 +4318,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');

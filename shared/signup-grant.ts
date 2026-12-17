@@ -118,6 +118,13 @@ export function defaultSignupGrantImageModel(offer: SignupGrantOffer | undefined
 }
 
 export function activeSignupGrant(usage: SignupGrantUsage | undefined): SignupGrantUsage | undefined {
-  return usage?.enabled && usage.status === 'active' && Number(usage.balanceUsd) > 0
-    && (!usage.expiresAt || Date.parse(usage.expiresAt) > Date.now()) ? usage : undefined;
+  return usage && signupUsageState(usage) === 'active' ? usage : undefined;
+}
+
+// A pending reservation can temporarily hold the entire spendable balance.
+// Only the billing service can mark that grant exhausted after settlement.
+export function signupUsageState(usage: SignupGrantUsage): SignupGrantState {
+  if (!usage.enabled || usage.status === 'ineligible') return 'none';
+  if (usage.status === 'active' && usage.expiresAt && Date.parse(usage.expiresAt) <= Date.now()) return 'expired';
+  return usage.status;
 }

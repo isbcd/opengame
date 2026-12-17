@@ -4106,24 +4106,25 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
 });
 
 it.each([
+  ['0.005', 'active', false, false, true],
   ['0.03', 'active', false, false],
   ['0.005', 'active', true, false],
   ['0.005', 'active', true, true],
   ['0', 'exhausted', false, false],
   ['0', 'expired', false, false],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks) => {
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
   const base: Model = {
     id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
-    label: 'Configured image', source: 'live', modality: 'image', mode: 'text-to-image',
+    label: 'Configured image', source: 'live', supportsImageReference: true, maxInputImages: 1, modality: 'image', mode: 'text-to-image',
     nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'high' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1536x1024' } },
   };
   const live = { ...base, generationOptions: generationOptions(base) };
   const active = status === 'active';
   const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
-  const draft: AssetDraft = { modality: 'image', prompt: 'Create a poster with the actual balance', references: [] };
+  const draft: AssetDraft = { modality: 'image', prompt: 'Create a poster with the actual balance', references: withReference ? [reference('input')] : [] };
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
@@ -4136,12 +4137,12 @@ it.each([
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
       destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
         catalog: { mode: 'opendesign', models: active ? [live] : [], status: {
-          routes: {}, providers: [{ ...unifiedCloudProvider, available: active, mediaEntitlement: 'not-included' }], capabilities: [], agents: [],
+          routes: {}, providers: [{ ...unifiedCloudProvider, available: active, mediaEntitlement: withReference ? 'included' : 'not-included' }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),
       },
     }} />));
     expect(Boolean(container.querySelector('[data-testid="trial-low-upgrade-bar"]'))).toBe(showWarning);
-    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active);
+    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active && !withReference);
     if (checkLocks) {
       const modelPicker = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
       await act(async () => modelPicker.click());
@@ -4161,7 +4162,12 @@ it.each([
     }
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     await act(async () => submit.click());
-    if (active) {
+    if (withReference) {
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        model: base.id, references: [{ assetId: 'input', versionId: 'v1' }],
+      }));
+      expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+    } else if (active) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         model: base.id, requireSignupGrant: true, parameters: expect.objectContaining({ quality: 'medium', size: '1024x1024' }),
       }));

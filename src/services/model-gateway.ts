@@ -1,4 +1,4 @@
-import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
@@ -346,8 +346,12 @@ export function buildGatewayStatus(
     if (cap.selectedModelId) routes[cap.modality] = cap.selectedModelId;
   }
 
-  const grantState = signupGrantState(billing?.signupGrant);
-  const signupGrantCoversLite = billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
+  const usage = billing?.signupGrantUsage;
+  const grantState = usage ? signupUsageState(usage) : signupGrantState(billing?.signupGrant);
+  const signupGrantCoversLite = usage
+    ? Boolean(signupGrantImageModel(usage, NB3_LITE_MODEL))
+    : billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
+  const grantExpiry = usage ? usage.expiresAt : billing?.signupGrant?.expiresAt;
   const nonIncluded = billing?.mediaEntitlement === 'not-included';
   const liteEntitled = billing?.plan === 'go'
     || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
@@ -382,7 +386,7 @@ export function buildGatewayStatus(
               ...(nonIncluded ? {
                 signupGrantState: grantState,
                 ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),
-                ...(billing.signupGrant ? { signupGrantExpiresAt: billing.signupGrant.expiresAt } : {}),
+                ...(grantExpiry ? { signupGrantExpiresAt: grantExpiry } : {}),
                 entitledModelIds,
               } : billing.mediaEntitlement === 'unknown' ? { signupGrantState: 'unknown' as const, entitledModelIds } : {}),
             }

@@ -1,3 +1,5 @@
+export const signupCreditInstruction = 'Check openmotion_media_use action=inspect for an active grant and an eligible model. Generate one yellow flower via openmotion_assets_use action=generate with requireSignupGrant=true and a unique requestId. Poll action=status with the same jobId. Show signupImageCredit if present. If credit runs out, show pricing and stop.';
+
 /** Tools offered to external clients of hosted OpenGame. Pilot uses its own turn-scoped contract. */
 export const externalMediaTools = [
   {
@@ -11,6 +13,6 @@ export const externalMediaTools = [
     description: 'Generate media in workspace Assets with a model ID and a stable requestId. Poll status using the original jobId. Use get for metadata and read for the saved version’s file URL. Download from this server using the same bearer token.',
     actions: ['generate', 'jobs', 'status', 'get', 'read', 'cancel', 'retry_save', 'resume'],
     fields: ['requestId', 'assetId', 'versionId', 'parentVersionId', 'jobId', 'model', 'modality',
-      'mode', 'audioKind', 'prompt', 'name', 'parameters', 'references', 'offset', 'limit'],
+      'mode', 'audioKind', 'prompt', 'name', 'parameters', 'references', 'requireSignupGrant', 'offset', 'limit'],
   },
 ];

@@ -1,32 +1,45 @@
 import { useEffect, useState } from 'react';
 import { parseSignupGrantOffer, type SignupGrantOffer } from '../../../shared/signup-grant';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { gatewayRequest } from './gatewayClient';
 
-let pendingOffer: Promise<SignupGrantOffer | undefined> | undefined;
-let subscribers = 0;
+type Subscriber = {
+  setOffer: (offer: SignupGrantOffer | undefined) => void;
+  setLeader: (leader: boolean) => void;
+};
+
+const subscribers = new Set<Subscriber>();
+let latest: SignupGrantOffer | undefined;
 
 export function useSignupGrantOffer(enabled: boolean) {
   const [offer, setOffer] = useState<SignupGrantOffer>();
+  const [leader, setLeader] = useState(false);
   useEffect(() => {
     if (!enabled) return;
-    subscribers++;
-    let current = true;
-    const load = () => {
-      pendingOffer ??= gatewayRequest<unknown>('account/signup-grant-usage', 'GET', undefined, { suppressAuthRecovery: true })
-        .then(parseSignupGrantOffer, () => undefined);
-      const request = pendingOffer;
-      void request.then(value => {
-        if (pendingOffer === request) pendingOffer = undefined;
-        if (current) setOffer(value);
-      });
-    };
-    load();
-    const timer = window.setInterval(load, 60_000);
+    const subscriber = { setOffer, setLeader };
+    subscribers.add(subscriber);
+    setOffer(latest);
+    setLeader(subscribers.size === 1);
     return () => {
-      if (--subscribers === 0) pendingOffer = undefined;
-      current = false;
-      window.clearInterval(timer);
+      subscribers.delete(subscriber);
+      const next = subscribers.values().next().value;
+      if (next) next.setLeader(true);
+      else latest = undefined;
     };
   }, [enabled]);
+
+  useVisibilityPolling(async signal => {
+    try {
+      const response = await gatewayRequest<unknown>('account/signup-grant-usage', 'GET', undefined, {
+        suppressAuthRecovery: true, signal,
+      });
+      if (!signal.aborted) latest = parseSignupGrantOffer(response);
+    } catch (error) {
+      if (!signal.aborted) latest = undefined;
+      throw error;
+    } finally {
+      if (!signal.aborted) for (const subscriber of subscribers) subscriber.setOffer(latest);
+    }
+  }, { enabled: enabled && leader, intervalMs: 60_000 });
   return enabled ? offer : undefined;
 }

@@ -5574,3 +5574,10 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
     assert.deepEqual(library.trace, []);
   });
 });
+
+it('classifies queued signup payment failures as balance gates', () => {
+  for (const code of ['signup_grant_exhausted', 'signup_grant_expired', 'signup_grant_insufficient']) {
+    assert.deepEqual(classifyMonetizationGateError({ code }, { provider: 'opendesign' }),
+      { kind: 'balance', reason: 'insufficient_balance' });
+  }
+});
