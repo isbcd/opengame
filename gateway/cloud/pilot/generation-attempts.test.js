@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { Redis } from 'ioredis';
 import { deterministicV2EventId } from '../../../tracking/v2/contract.ts';
-import { extractPilotMediaGenerationEvents } from './media-tracking.ts';
+import { dispatchPilotGenerationEvents, extractPilotMediaGenerationEvents } from './media-tracking.ts';
 import { createCloudTracking } from '../../../src/cloud-tracking.ts';
 import { generationAttempts, generationAttemptsLost, generationAttemptGaps } from '../../../src/observability/metrics.ts';
 import { createApiApp } from '../../../src/entrypoints/api.ts';
@@ -344,4 +344,106 @@ test('Pilot poll with only requestId reports missing identity, including a colli
   assert.equal(batch.length, 1);
   assert.equal(batch[0].generationId, fallback.generationId);
   assert.equal(batch[0].generationGap, undefined);
+});
+
+function capability(output) {
+  const [event] = extractPilotMediaGenerationEvents({
+    tool: 'opendesign_capability_run', chatId: 'chat', callId: 'submit', args: { kind: 'image' },
+    output, ok: false, durationMs: 10, boundProjects: [], activeArtifacts: [],
+  });
+  return event;
+}
+
+for (const reverse of [false, true]) {
+  test(`Pilot collisions retain first analytics result and observe trusted outcome (reverse=${reverse})`,
+    { skip: !url }, async t => {
+      const events = [];
+      const { app, worker } = setup('success', events, url);
+      t.after(() => Promise.all([app.cloudTracking.shutdown(), worker.cloudTracking.shutdown()]));
+      const before = await total(generationAttempts);
+      const successes = await total(generationAttempts, 'success');
+      const gaps = await total(generationAttemptGaps, 'missing_id');
+      const id = randomUUID();
+      const rows = [
+        { requestId: id, kind: 'image', state: 'failed', errorCode: 'invalid_request' },
+        { id, kind: 'image', state: 'completed' },
+      ];
+      if (reverse) rows.reverse();
+      const event = capability({ jobs: rows });
+      assert.equal(event.outcome, reverse ? 'success' : 'failure');
+      app.cloudTrackingHooks.onGenerationFinished(actor, event);
+      await app.cloudTracking.shutdown();
+      assert.equal(await total(generationAttemptGaps, 'missing_id') - gaps, 1);
+      assert.equal(await total(generationAttempts) - before, 1);
+      assert.equal(await total(generationAttempts, 'success') - successes, 1);
+      const sent = events.filter(e => e.event === 'generation_finished').map(e => e.properties);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].outcome, event.outcome);
+      assert.equal(sent[0].failure_code, reverse ? undefined : 'invalid_input');
+      assert.ok(!('generationObservations' in sent[0]));
+    });
+}
+
+for (const attemptNo of [null, 0, -1, 1.2, '1', Number.MAX_SAFE_INTEGER + 1, 2]) {
+  test(`Pilot immediate failure uses explicit attempt ${attemptNo} only for monitoring`,
+    { skip: !url }, async t => {
+      const events = [];
+      const { app, worker } = setup('failure', events, url);
+      t.after(() => Promise.all([app.cloudTracking.shutdown(), worker.cloudTracking.shutdown()]));
+      const before = await total(generationAttempts);
+      const gaps = await total(generationAttemptGaps, 'invalid_attempt');
+      const id = randomUUID();
+      const event = capability({ jobId: id, attemptNo, errorCode: 'invalid_request' });
+      assert.equal(event.attemptNo, 1);
+      assert.equal(event.generationGap, attemptNo === 2 ? undefined : 'invalid_attempt');
+      const failures = await total(generationAttempts, 'failure');
+      app.cloudTrackingHooks.onGenerationFinished(actor, event);
+      app.cloudTrackingHooks.onGenerationFinished(actor,
+        pilot({ id, attemptNo: attemptNo === 2 ? 2 : 1, kind: 'image', state: 'completed' }, 'later')[0]);
+      await app.cloudTracking.shutdown();
+      assert.equal(await total(generationAttemptGaps, 'invalid_attempt') - gaps, attemptNo === 2 ? 0 : 1);
+      assert.equal(await total(generationAttempts, 'failure') - failures, attemptNo === 2 ? 1 : 0);
+      assert.equal(await total(generationAttempts) - before, 1);
+      assert.deepEqual(events.filter(e => e.event === 'generation_finished')
+        .map(e => e.properties.attempt_no).sort(), attemptNo === 2 ? [1, 2] : [1]);
+    });
+}
+
+test('Pilot dispatch preserves per-turn analytics keys across fallback and trusted replays',
+  { skip: !url }, async t => {
+    const events = [];
+    const { app, worker } = setup('success', events, url);
+    t.after(() => Promise.all([app.cloudTracking.shutdown(), worker.cloudTracking.shutdown()]));
+    const before = await total(generationAttempts);
+    const successes = await total(generationAttempts, 'success');
+    const gaps = await total(generationAttemptGaps, 'missing_id');
+    const sent = t.mock.method(app.cloudTrackingHooks, 'onGenerationFinished');
+    for (const reverse of [false, true]) {
+      const id = randomUUID();
+      const keys = new Set();
+      const rows = [
+        pilot({ requestId: id, kind: 'image', state: 'failed' }, 'fallback'),
+        pilot({ id, kind: 'image', state: 'completed' }, 'trusted'),
+      ];
+      if (reverse) rows.reverse();
+      for (const batch of rows) dispatchPilotGenerationEvents(app.cloudTrackingHooks, actor, batch, keys);
+      assert.deepEqual([...keys], ['pilot:job:' + id + ':1']);
+    }
+    await app.cloudTracking.shutdown();
+    assert.deepEqual(sent.mock.calls.map(c => c.arguments[1].outcome), ['failure', 'success']);
+    assert.equal(await total(generationAttemptGaps, 'missing_id') - gaps, 2);
+    assert.equal(await total(generationAttempts) - before, 2);
+    assert.equal(await total(generationAttempts, 'success') - successes, 2);
+    assert.equal(events.filter(e => e.event === 'generation_finished').length, 2);
+  });
+
+test('a throwing replay observer does not block the next analytics event', () => {
+  const one = capability({ jobId: 'one' });
+  const two = capability({ jobId: 'two' });
+  const sent = [];
+  dispatchPilotGenerationEvents({
+    onGenerationReplay() { throw new Error('monitor unavailable'); },
+    onGenerationFinished(_, event) { sent.push(event.generationId); },
+  }, actor, [one, one, two], new Set());
+  assert.deepEqual(sent, ['pilot:job:one', 'pilot:job:two']);
 });

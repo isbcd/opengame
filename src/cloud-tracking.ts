@@ -1,3 +1,4 @@
+import type { PilotGenerationEvent } from '../gateway/cloud/pilot/media-tracking.ts';
 import { createHash } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { generationAttemptGaps, generationAttempts, generationAttemptsLost } from './observability/metrics.ts';
@@ -174,6 +175,8 @@ export interface V2ServerActorContext {
 export interface V2EmitMeta {
   /** Preserve legacy analytics defaults without counting synthesized identities. */
   readonly generationGap?: 'missing_id' | 'invalid_attempt';
+  readonly generationObservations?: PilotGenerationEvent['generationObservations'];
+  readonly monitorOnly?: boolean;
   readonly occurredAt?: Date | string;
   readonly eventId?: string;
 }
@@ -463,7 +466,17 @@ export function createCloudTracking(
   return {
     ...tracking,
     trackGenerationFinished(actor, props, meta) {
-      monitor.record(props, meta);
+      if (meta?.generationObservations) {
+        for (const row of meta.generationObservations) {
+          monitor.record({
+            ...props, generation_id: row.generationId, attempt_no: row.attemptNo,
+            outcome: row.outcome, failure_code: row.failureCode, failure_category: row.failureCategory,
+          }, { generationGap: row.generationGap });
+        }
+      } else {
+        monitor.record(props, meta);
+      }
+      if (meta?.monitorOnly) return false;
       return tracking.trackGenerationFinished(actor, props, meta);
     },
     async shutdown(opts) {
