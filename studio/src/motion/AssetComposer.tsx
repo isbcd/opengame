@@ -2,7 +2,7 @@ import { markExternalCheckoutPending } from './entitlementModalBus';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
 import { campaignPricingUrl } from './campaignAttribution';
 import { openExternalUrl } from '../utils/platformHost';
@@ -60,7 +60,7 @@ import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { attachableReferenceLimit } from './creationModels';
-import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
+import { hasIncludedMediaAccess, isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
@@ -237,6 +237,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const eligibleGrantModel = (model?: typeof preferred) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(selected ?? preferred);
+  const ordinaryMediaAccess = hasIncludedMediaAccess(gateway?.status.providers);
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
   const knownGrantModel = modelId
     ? modelId.startsWith('opendesign:') && signupGrantImageModel(grant, modelId.slice('opendesign:'.length))
@@ -530,14 +531,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     lastGrantRefresh.current = grantJob;
     void refreshAccount(true).then(notifyProvidersChanged);
   }, [grantJob, refreshAccount]);
-  const isLockedGrantParameter = (field: string, value: unknown) => {
-    const parameter = field === 'resolution' ? 'size' : field;
-    const rule = parameter === 'quality' || parameter === 'size' ? currentGrantModel?.parameters?.[parameter] : undefined;
-    if (!rule) return false;
-    return typeof value !== 'string' || !rule.allowedValues.some(allowed =>
-      parameter === 'size' ? allowed.toLowerCase() === value.toLowerCase() : allowed === value);
-  };
-  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
+  const isLockedGrantParameter = (field: string, value: string) => Boolean(
+    currentGrantModel && !ordinaryMediaAccess && !signupImageParameters(currentGrantModel, { [field]: value }, false),
+  );
+  const showGrantWarning = Boolean(!ordinaryMediaAccess && currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
   useEffect(() => {
     if (!showGrantWarning && !exhaustedGrant) return;
     send('surface_view', {
@@ -582,10 +579,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : typeof outputRecord?.resolution === 'string'
           ? outputRecord.resolution
           : undefined;
-      if (effectiveResolution && isLockedGrantParameter('resolution', effectiveResolution)) {
-        openGrantPricing('plan_locked');
-        return;
-      }
       if (effectiveResolution && isLockedHighRes(effectiveResolution)) {
         const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution');
         const resLabel = formatResolutionLabel(resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution);
@@ -633,7 +626,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       if (submittedReferences.some(ref => !ref.assetId?.trim() || !ref.versionId?.trim())) {
         throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
       }
-      if (Object.entries(submittedParameters ?? {}).some(([field, value]) => isLockedGrantParameter(field, value))) {
+      // Match MCP funding on the final request, including restored drafts and nested output resolution.
+      const coveredByGrant = currentGrantModel && !submittedReferences.length
+        && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false));
+      if (currentGrantModel && !coveredByGrant && !ordinaryMediaAccess) {
         openGrantPricing('plan_locked');
         return;
       }
@@ -646,7 +642,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : 1;
       const baseRequest = {
         action: 'generate' as const,
-        ...(currentGrantModel && !submittedReferences.length ? { requireSignupGrant: true } : {}),
+        ...(coveredByGrant ? { requireSignupGrant: true } : {}),
         modality: draft.modality,
         prompt,
         model: selected.id,
@@ -1141,7 +1137,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} signupOffer={guestOffer} />
     : hostedGuest && cloudMediaLocked ? null
     : gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
-    ? <CreationModelPicker signupOffer={activeGrant ?? guestOffer} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
+    ? <CreationModelPicker signupOffer={guestOffer ?? (ordinaryMediaAccess ? undefined : activeGrant)} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
       onLockedModelClick={lockedModel => {

@@ -4184,3 +4184,63 @@ it.each([
     open.mockRestore();
   }
 });
+
+it.each([
+  ['free', 'high', '1024x1024', false],
+  ['plus', 'high', '1024x1024', false],
+  ['pro', 'medium', '1536x1024', false],
+  ['max', 'medium', '1024x1024', true],
+] as const)('preserves %s access with active credit for restored %s / %s settings', async (plan, quality, size, covered) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const base: Model = {
+    id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
+    label: 'Configured image', source: 'live', modality: 'image', mode: 'text-to-image',
+    nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'medium' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1024x1024' } },
+  };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
+  const draft: AssetDraft = {
+    modality: 'image', model: base.id, prompt: 'Restore my image settings', references: [], parameters: { quality, size },
+  };
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'upgraded-user' }, billing: {
+    plan, balanceUsd: '10', hasBalance: true,
+    signupGrantUsage: { ...hostedSignupOffer, status: 'active', balanceUsd: '0.005', expiresAt: null },
+  } });
+  generate.mockResolvedValue({ job: { id: 'upgraded-job' } });
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
+        catalog: { mode: 'opendesign', models: [{ ...base, generationOptions: generationOptions(base) }], status: {
+          routes: {}, providers: [{ ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'free' ? 'not-included' : 'included' }], capabilities: [], agents: [],
+        } }, failed: false, retry: vi.fn(),
+      },
+    }} />));
+    const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    await act(async () => submit.click());
+    if (plan === 'free') {
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(generate).not.toHaveBeenCalled();
+      return;
+    }
+    expect(open).not.toHaveBeenCalled();
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      model: base.id, parameters: expect.objectContaining({ quality, size }),
+    }));
+    if (covered) expect(generate.mock.calls[0][0].requireSignupGrant).toBe(true);
+    else expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+    expect(container.querySelector('[data-testid="trial-low-upgrade-bar"]')).toBeNull();
+    expect(container.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
+    await openImageSettings();
+    const high = imageOptions('Quality').find(row => row.textContent === 'high');
+    expect(high).toBeTruthy();
+    expect(high?.dataset.locked).not.toBe('true');
+  } finally {
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    open.mockRestore();
+  }
+});

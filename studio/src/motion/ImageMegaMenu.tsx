@@ -12,7 +12,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { capabilityScene, sceneDestination, studioScenes, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { MEGA_MENU_DEMO_POSTERS } from './skillCoverMedia';
-import { editImageScene, generationMenuModels, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
+import { editImageScene, generationMenuModels, hasIncludedMediaAccess, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
 import { ModelAvatar } from './settingsPrimitives';
 import type { useMediaCatalog } from './useMediaCatalog';
 import lunarStill from './scene-art/lunar-shot-still.webp';
@@ -97,7 +97,8 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
   const { account } = useAccountSummary({ enabled: cloud, eager: false });
   const guest = cloud && account?.state === 'signed-out';
   const publicOffer = useSignupGrantOffer(guest);
-  const offer = guest ? publicOffer : cloud ? activeSignupGrant(account?.signupGrantUsage) : undefined;
+  const ordinaryMediaAccess = hasIncludedMediaAccess(catalog?.status.providers);
+  const offer = guest ? publicOffer : cloud && !ordinaryMediaAccess ? activeSignupGrant(account?.signupGrantUsage) : undefined;
   const defaultModel = defaultSignupGrantImageModel(offer);
   const visibleCatalog = catalog ?? (guest ? guestMediaCatalog : undefined);
   const capabilities = visibleCatalog?.capabilities ?? defaultCapabilities;
