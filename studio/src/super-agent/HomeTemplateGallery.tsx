@@ -416,9 +416,9 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       count: list.length, pending: !designs && !designError,
       retry: designError ? () => setAttempt(n => n + 1) : undefined,
       grid: <div className="om-home-template-grid">
-        <HomeDesignCards active={active} items={list.slice(0, size)} onOpenProject={projectId => {
-          const idx = list.findIndex(item => item.id === projectId);
-          trackGalleryTemplateClick(id, projectId, idx >= 0 ? idx + 1 : 1);
+        <HomeDesignCards active={active} items={list.slice(0, size)} onOpenProject={(projectId, template) => {
+          const idx = list.slice(0, size).findIndex(item => item.id === template.id);
+          trackGalleryTemplateClick(id, template.id, idx >= 0 ? idx + 1 : 1);
           onOpenProject(projectId);
         }} />
       </div>,
