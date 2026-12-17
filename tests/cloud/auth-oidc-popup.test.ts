@@ -437,7 +437,8 @@ describe('Hosted OIDC attribution and client diagnostics', () => {
     const retry = await replay(cookie);
     assert.equal(retry.searchParams.get('returnTo'), target);
     assert.equal(retry.searchParams.get('tracking'), 'off');
-    assert.equal(retry.searchParams.get('prompt'), 'login');
+    // Same as before this change: only a rejected account forces the sign-in page.
+    assert.equal(retry.searchParams.has('prompt'), false);
     assert.equal((await replay(cookie)).searchParams.get('returnTo'), '/');
     const next = await startLogin(retry.pathname + retry.search);
     assert.equal(next.authorize.searchParams.has('hook_id'), false);
@@ -497,7 +498,8 @@ describe('Hosted OIDC attribution and client diagnostics', () => {
     const href = html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
     const retry = new URL(href, 'https://motion.example.test');
     assert.equal(retry.searchParams.get('returnTo'), '/');
-    assert.equal(retry.searchParams.get('prompt'), 'login');
+    // Same as before this change: only a rejected account forces the sign-in page.
+    assert.equal(retry.searchParams.has('prompt'), false);
     const next = await startLogin(href);
     for (const param of ['state', 'nonce', 'code_challenge']) {
       assert.notEqual(next.authorize.searchParams.get(param), first.authorize.searchParams.get(param));
@@ -664,6 +666,34 @@ describe('Hosted OIDC retries keep a tracking opt-out across hops and unconfirme
       assert.equal(new URL(href, APP_ORIGIN).searchParams.get('tracking'), 'off');
       const next = await app.request(href, { headers: { Cookie: STALE_DEVICE } });
       assertUntracked(new URL(next.headers.get('location')!));
+    }
+  });
+});
+
+describe('Hosted OIDC failure responses stay as users saw them before diagnostics', () => {
+  it('restarts an expired attempt like an ordinary sign-in, without forcing the identity provider login page', async () => {
+    const { app, cache, startLogin } = await createOidcHarness();
+    const first = await startLogin('/auth/login?hook_id=header_signin');
+    await cache.del('om:oidc:tx:' + first.state);
+    const res = await app.request('/auth/callback?code=late&state=' + first.state, {
+      headers: { Cookie: 'om_oidc_tx=' + first.txCookie, Accept: 'text/html' },
+    });
+    assert.equal(res.status, 401);
+    const href = (await res.text()).match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+    assert.equal(new URL(href, 'https://motion.example.test').searchParams.has('prompt'), false);
+    const next = await startLogin(href);
+    assert.equal(next.authorize.searchParams.has('prompt'), false);
+  });
+
+  it('keeps the unchanged server error when starting sign-in fails, for interactive and silent attempts', async t => {
+    const { app } = await createOidcHarness();
+    t.mock.method(OidcService.prototype, 'startLogin', async () => { throw new Error('discovery down'); });
+    t.mock.method(process.stderr, 'write', () => true);
+    for (const path of ['/auth/login?returnTo=%2Fstudio', '/auth/login?prompt=none&returnTo=/auth/silent-complete']) {
+      const res = await app.request(path);
+      assert.equal(res.status, 500);
+      assert.equal(res.headers.get('location'), null);
+      assert.equal(await res.text(), 'Internal Server Error');
     }
   });
 });
