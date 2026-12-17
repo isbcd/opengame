@@ -69,7 +69,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
   let timer: ReturnType<typeof setTimeout> | undefined;
   let probe: AbortController | undefined;
   let retries = 0;
-  let lastSnapshot: Snapshot | undefined;
+  let baseline: Snapshot | undefined;
 
   function stop() {
     stream?.close();
@@ -117,18 +117,18 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
     probe?.abort();
     const source = new EventSource(url);
     stream = source;
-    const retriesAtConnect = retries;
-    let replayCandidate = lastSnapshot;
-    let replayedAt: number | undefined;
+    let firstProgressAt: number | undefined;
     source.addEventListener("progress", event => {
       if (stream !== source) return;
       try {
         const data = JSON.parse(event.data);
         if (!data || typeof data !== "object") return;
-        replayedAt = replayCandidate && sameProgress(replayCandidate, data) ? Date.now() : undefined;
-        replayCandidate = undefined;
-        lastSnapshot = data;
-        retries = 0;
+        // Local Studio repeats the same snapshot every 500 ms, even when the render stalls.
+        firstProgressAt ??= Date.now();
+        if (!baseline || !sameProgress(baseline, data)) {
+          baseline = data;
+          retries = 0;
+        }
         apply(data);
       } catch { /* A malformed progress event is not an execution result. */ }
     });
@@ -136,8 +136,7 @@ function watchProgress(projectId: string, id: string, nativeId: string, updateJo
       if (stream !== source) return;
       source.close();
       stream = undefined;
-      // Both hosts replay the current snapshot on connect. A replay alone can mask a reconnect loop.
-      if (replayedAt !== undefined && Date.now() - replayedAt < STABLE_STREAM_MS) retries = retriesAtConnect;
+      if (firstProgressAt !== undefined && Date.now() - firstProgressAt >= STABLE_STREAM_MS) retries = 0;
       void recover();
     };
   }
