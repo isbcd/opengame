@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { MotionStudioPage } from './MotionStudioPage';
 import { TemplateLibraryDialog } from './TemplateLibraryDialog';
@@ -9,6 +9,7 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadEntitlementPromoModal } from './EntitlementModalHost';
 import * as trackingV2 from './trackingV2';
 import { WorkspaceFrame } from './WorkspaceFrame';
+import { subscribeEntitlementModal, type EntitlementModalRequest } from './entitlementModalBus';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import {
   clearAuthPendingDraft,
@@ -432,5 +433,36 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     expect(login.pathname).toBe('/auth/login');
     expect(login.searchParams.get('hook_id')).toBe(gate!.hook_id);
     expect(login.searchParams.get('entry_id')).toBe(gate!.entry_id);
+  });
+
+  it('reports the button that started guest sign-in: viewing projects is not generation', async () => {
+    window.history.replaceState(null, '', '/?project=proj-1');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/motion-api/project/status') || url.endsWith('/motion-api/projects')) {
+        return new Response(
+          JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED', errorCode: 'auth_required', sessionExpired: false }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const requests: EntitlementModalRequest[] = [];
+    onTestFinished(subscribeEntitlementModal(request => { requests.push(request); }));
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFrame projectId="proj-1" waitForSaves={async () => {}} onNavigate={vi.fn()}>
+            <div>Editor</div>
+          </WorkspaceFrame>
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="project-list-guest"] button')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="新建项目"]')!.click());
+    expect(requests.map(request => request.hookId)).toEqual(['other_hook', 'studio_generate']);
   });
 });

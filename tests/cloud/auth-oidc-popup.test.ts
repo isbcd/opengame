@@ -604,3 +604,66 @@ describe('Hosted OIDC attribution and client diagnostics', () => {
     assert.equal(new Set(failures.map(f => f.attempt_id)).size, failures.length);
   });
 });
+describe('Hosted OIDC retries keep a tracking opt-out across hops and unconfirmed records', () => {
+  const STALE_DEVICE = 'od_device_id=11111111-1111-4111-8111-111111111111';
+  const APP_ORIGIN = 'https://motion.example.test';
+  const retryHref = (html: string) => html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+  const assertUntracked = (authorize: URL) => {
+    for (const param of ['hook_id', 'entry_id', 'device_id', 'attempt_id']) {
+      assert.equal(authorize.searchParams.has(param), false, `${param} must stay off after an opt-out`);
+    }
+  };
+
+  it('carries a tracking opt-out through repeated token endpoint failures despite a stale device cookie', async () => {
+    const { app, startLogin } = await createOidcHarness({ failTokenExchange: true });
+    let href = '/auth/login?tracking=off&hook_id=settings_signin&returnTo=%2Fstudio';
+    for (let hop = 0; hop < 3; hop += 1) {
+      const res = await app.request(href, { headers: { Cookie: STALE_DEVICE } });
+      const authorize = new URL(res.headers.get('location')!);
+      assertUntracked(authorize);
+      const state = authorize.searchParams.get('state')!;
+      const txCookie = extractCookieValue(res.headers.getSetCookie(), 'om_oidc_tx')!;
+      const callback = await app.request('/auth/callback?code=bad&hook_id=header_signin&state=' + state, {
+        headers: { Cookie: `om_oidc_tx=${txCookie}; ${STALE_DEVICE}`, Accept: 'text/html' },
+      });
+      assert.equal(callback.status, 502);
+      href = retryHref(await callback.text());
+      const retry = new URL(href, APP_ORIGIN);
+      assert.equal(retry.searchParams.get('tracking'), 'off');
+      assert.equal(retry.searchParams.get('returnTo'), '/studio');
+      assert.equal(retry.searchParams.has('hook_id'), false);
+      assert.equal(retry.searchParams.has('entry_id'), false);
+    }
+    // The tracked control still restores its verified entry, so the opt-out is what removes attribution.
+    const tracked = await startLogin('/auth/login?hook_id=settings_signin&entry_id=clicked');
+    const res = await app.request('/auth/callback?code=bad&state=' + tracked.state, {
+      headers: { Cookie: 'om_oidc_tx=' + tracked.txCookie, Accept: 'text/html' },
+    });
+    assert.match(retryHref(await res.text()), /hook_id=settings_signin&entry_id=clicked/);
+  });
+
+  it('does not recover a device or attribution when an expired, lost or legacy transaction cannot confirm the preference', async () => {
+    const { app, cache, startLogin } = await createOidcHarness({ failTokenExchange: true });
+    const lost = await startLogin('/auth/login?tracking=off&hook_id=settings_signin');
+    await cache.del('om:oidc:tx:' + lost.state);
+    const expired = await startLogin('/auth/login?hook_id=settings_signin&entry_id=clicked');
+    const expiredKey = 'om:oidc:tx:' + expired.state;
+    const expiredTx = JSON.parse((await cache.get(expiredKey))!);
+    await cache.set(expiredKey, JSON.stringify({ ...expiredTx, createdAt: Date.now() - 601_000 }), 60);
+    // A record written before the suppression bit existed is bound but cannot say whether tracking was off.
+    const legacy = await startLogin('/auth/login?tracking=off&returnTo=%2Fstudio');
+    const legacyKey = 'om:oidc:tx:' + legacy.state;
+    const { trackingSuppressed: _dropped, ...legacyTx } = JSON.parse((await cache.get(legacyKey))!);
+    await cache.set(legacyKey, JSON.stringify(legacyTx), 60);
+    for (const [attempt, status] of [[lost, 401], [expired, 401], [legacy, 502]] as const) {
+      const res = await app.request('/auth/callback?code=bad&hook_id=header_signin&state=' + attempt.state, {
+        headers: { Cookie: `om_oidc_tx=${attempt.txCookie}; ${STALE_DEVICE}`, Accept: 'text/html' },
+      });
+      assert.equal(res.status, status);
+      const href = retryHref(await res.text());
+      assert.equal(new URL(href, APP_ORIGIN).searchParams.get('tracking'), 'off');
+      const next = await app.request(href, { headers: { Cookie: STALE_DEVICE } });
+      assertUntracked(new URL(next.headers.get('location')!));
+    }
+  });
+});

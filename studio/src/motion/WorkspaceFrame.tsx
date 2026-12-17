@@ -17,6 +17,7 @@ import { FieldInput } from "../components/ui/FormField";
 import { DisclosureRow } from "../../../packages/design-system/react/DisclosureRow";
 import { useProjectArchives, ProjectArchiveMenu, type ProjectArchiveActions } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
+import type { EntitlementHookId } from '../../../shared/entitlement-hooks';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { McpClient } from './mcpClients';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
@@ -515,7 +516,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
-    const hookId = intent.action === 'use_template' ? 'template_use' : draftOnly ? 'studio_generate' : 'other_hook';
+    // Opening existing work is not generation; only creation actions report `studio_generate`.
+    const hookId: EntitlementHookId = intent.hookId
+      ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
     const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
@@ -704,7 +707,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openMotionEditor = async (targetId?: string) => {
     if (motionEditorDisabled) return;
     if (guestMode) {
-      startGuestSignIn({ action: 'open_editor' });
+      startGuestSignIn({ action: 'open_editor', hookId: 'other_hook' });
       return;
     }
     if (canReturnToBlockedEditor) {
@@ -1666,7 +1669,7 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
       </div>)}
       {guestMode && !filtered.length && <div className="motion-session-empty" data-testid="project-list-guest">
         <p>{t('Sign in with OpenDesign to view your projects.')}</p>
-        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
+        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor', hookId: 'other_hook' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
       </div>}
       {workspace.status && !filtered.length && <p className="motion-session-empty">{t(query ? 'No matching projects' : 'Create a project with your Agent to start editing.')}</p>}
       {filtered.map(project => <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}
