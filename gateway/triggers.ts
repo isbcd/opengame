@@ -8,6 +8,7 @@ import {
   type ContentBatchJob,
 } from '../shared/content-batch.ts';
 import { legacyToolName } from '../shared/public-names.mjs';
+import { paidMediaAction } from './paid-media-action.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import {
   TRIGGER_TOKEN_PREFIX,
@@ -63,9 +64,12 @@ function webhookHost(host: TriggerExecutionHost): TriggerExecutionHost {
     callMcpTool: async (tool, args) => {
       const name = legacyToolName(tool);
       const action = typeof args.action === 'string' ? args.action.trim() : '';
+      // Also refuse every paid sub-action (for example scenario generation or a
+      // transcription submission), whatever the workspace policy allows.
       if (name === 'motion_capability_run'
         || (name === 'motion_media_use' && action === 'generate')
-        || (name === 'motion_assets' && ['generate', 'trigger', 'batch'].includes(action))) {
+        || (name === 'motion_assets' && ['generate', 'trigger', 'batch'].includes(action))
+        || paidMediaAction(tool, args)) {
         throw new Error('Webhook runs cannot approve generation or start nested automation');
       }
       return host.callMcpTool(tool, args);

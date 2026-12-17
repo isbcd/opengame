@@ -310,3 +310,54 @@ test('Scheduled runs need the auto workspace policy because nobody approved them
     }
   }
 }));
+
+test('Webhook runs refuse paid sub-actions and pipelines even under the auto policy', async t => fixture(async store => {
+  const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
+  process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+  const origin = () => 'http://127.0.0.1:4173';
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
+  });
+  const manager = superAgentConversations(store);
+  let submissions = 0;
+  t.mock.method(gatewayFor(store), 'submit', async () => {
+    submissions++;
+    return { id: randomUUID(), state: 'queued', phase: 'Queued', modality: 'image', model: { id: 'fixture:image' } } as GenerationJob;
+  });
+  t.mock.method(transcriptsFor(store), 'submit', async () => {
+    submissions++;
+    return { id: randomUUID(), state: 'queued', phase: 'Queued' } as TranscriptionJob;
+  });
+  try {
+    await manager.updatePreferences({ paidGenerationPolicy: 'auto' });
+    const { run } = await phase1.call('openmotion_assets_use', {
+      action: 'scenario', scenario: { command: 'create', scenarioId: 'black-friday', title: 'Fixture scenario', requestId: 'fixture-webhook-scenario' },
+    });
+    const scenario = { action: 'scenario', scenario: { command: 'generate', runId: run.id, expectedRevision: run.revision, requestId: 'fixture-webhook-generate', stepId: 'product-images', modality: 'image', model: 'fixture:image', prompt: 'Fixture photo' } };
+    const transcript = { action: 'transcript', transcript: { command: 'submit', projectId: store.projectId, sourcePath: 'fixture.wav', requestId: 'fixture-webhook-transcript' } };
+    const triggers = triggersFor(store);
+    const host = createAutomationHost({ store, origin, phase1: () => phase1, runtimeRoot: pluginRoot });
+    const targets = [
+      { kind: 'mcp-tool' as const, tool: 'openmotion_assets_use', arguments: scenario },
+      { kind: 'mcp-tool' as const, tool: 'openmotion_assets_use', arguments: transcript },
+      {
+        kind: 'content-batch' as const,
+        batchInput: { title: 'Fixture webhook batch', mode: 'mcp-pipeline' as const, items: [{ id: 'a', label: 'A' }], pipeline: [{ id: 'scenario', tool: 'openmotion_assets_use', arguments: scenario }] },
+      },
+    ];
+    for (const target of targets) {
+      const { trigger } = await triggers.create({ name: 'Fixture webhook', kind: 'webhook', target });
+      const { run: fired } = await triggers.fire(trigger.id, {}, host, 'webhook', { wait: true });
+      const label = target.kind === 'mcp-tool' ? `${target.tool}` : 'content-batch';
+      if (target.kind === 'content-batch') {
+        assert.equal((fired.output as { state?: string })?.state, 'failed', label);
+      } else {
+        assert.equal(fired.state, 'failed', label);
+      }
+      assert.equal(submissions, 0, label);
+    }
+  } finally {
+    if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
+    else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+  }
+}));
