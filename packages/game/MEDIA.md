@@ -6,6 +6,17 @@ shell uses the original files. The [media lock](media.lock.json) records each
 source path, content hash, size, type, dimensions, rights reference and URL.
 Both releases retain the lock and the design-system notices under `notices/`.
 
+Vite library mode can inline imports even with `assetsInlineLimit` set to
+zero. Both builds check the emitted scripts and styles for Base64 image,
+audio and video payloads. The npm and hosted tests also compare the emitted
+artwork URLs with the shipped lock. Run `npm run test:game`, then
+`npm run build:game:hosted` and `node --test packages/game/hosted.test.mjs`.
+
+The home composer defers the full workspace. In the workspace gallery, the
+upper covers determine the space left for the lower row. Each lower cover
+and its preview load only when their slot has room in browsers with
+`ResizeObserver`. Resizing the pane can reveal more covers.
+
 To change assets, update the original files and provenance first. From the
 repository root, run `node packages/game/build/prepare-media.mjs`, review
 the lock diff and run `npm run test:game`. The test stages the objects and

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
+import { productApiPrefix } from "@opendesignai/contracts";
 import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
@@ -115,6 +116,63 @@ test("chat links preserve the shell presentation and use the product router only
     assert.equal(resolveWorkspaceLink(link, current), null);
   }
   await assert.rejects(openWorkspaceLink(new URL("https://other.example/settings")), /Invalid/);
+});
+
+test("mounted workspace bookmarks use the same Game destinations as the shell", async t => {
+  const { route, navigate, chrome } = mounted(t);
+  for (const [href, expected] of [
+    ["/studios/game/app", "/"],
+    ["/studios/game/app/explore", "/explore"],
+    ["/studios/game/app/editor/demo", "/editor/demo"],
+    ["/studios/game/app/editor/my%20game/?tag=a&tag=b#play", "/editor/my%20game/?tag=a&tag=b#play"],
+    ["/game/app?id=old#play", "/?game=old#play"],
+    ["/game/app/explore", "/explore"],
+    ["/game/app/editor/demo", "/editor/demo"],
+    ["/?page=game&id=old&tag=a&tag=b#play", "/?tag=a&tag=b&game=old#play"],
+    ["/game/play/one?lang=ja#start", "/play/one?lang=ja#start"],
+    ["/studios/game/play/one", "/play/one"],
+  ]) {
+    await openWorkspaceLink(resolveWorkspaceLink(href, route.current().href));
+    assert.deepEqual(navigate.mock.calls.at(-1)?.arguments, [expected, undefined], href);
+  }
+  assert.equal(chrome.navigate.mock.callCount(), 0);
+  for (const href of ["/studios/game/app/play/one", "/studios/game/text-to-video", "/studios/game/editor/%61"]) {
+    await openWorkspaceLink(resolveWorkspaceLink(href, route.current().href));
+    assert.deepEqual(chrome.navigate.mock.calls.at(-1)?.arguments, [{ to: href }], href);
+  }
+});
+
+test("a custom basename recognizes only supported legacy app bookmarks", async t => {
+  const { route, navigate, chrome } = mounted(t, "/custom/game");
+  await openWorkspaceLink(resolveWorkspaceLink("/custom/game/app/explore?embed=1#list", route.current().href));
+  assert.deepEqual(navigate.mock.calls[0].arguments, ["/explore#list", undefined]);
+  for (const href of ["/custom/game/application", "/custom/game/app/play/one", "/game/application",
+    "/game/app/editor/%20a", "/?page=game&scene=image-to-video"]) {
+    await openWorkspaceLink(resolveWorkspaceLink(href, route.current().href));
+    assert.deepEqual(chrome.navigate.mock.calls.at(-1)?.arguments, [{ to: href }], href);
+  }
+  assert.equal(navigate.mock.callCount(), 1);
+});
+
+test("a root mount leaves non-Game destinations to the shell and ignores API and file links", async t => {
+  const { route, navigate, chrome } = mounted(t, "/");
+  const current = route.current().href;
+  for (const href of ["/settings/models", "/?page=settings", "/assets/a", "/motion/editor/a",
+    "/studios/game/text-to-video", "/?page=game&scene=text-to-video"]) {
+    await openWorkspaceLink(resolveWorkspaceLink(href, current));
+    assert.deepEqual(chrome.navigate.mock.calls.at(-1)?.arguments, [{ to: href }], href);
+  }
+  assert.equal(navigate.mock.callCount(), 0);
+  for (const href of [productApiPrefix("game") + "/games", "/unrelated", "/play/demo.png", "/app/editor/a%2Fb"]) {
+    assert.equal(resolveWorkspaceLink(href, current), null, href);
+  }
+  for (const [href, expected] of [
+    ["/?game=a", "/?game=a"], ["/play/demo", "/play/demo"], ["/app/editor/a", "/editor/a"],
+    ["/game/app", "/"], ["/studios/game/app/explore", "/explore"], ["/?page=game&id=a", "/?game=a"],
+  ]) {
+    await openWorkspaceLink(resolveWorkspaceLink(href, current));
+    assert.deepEqual(navigate.mock.calls.at(-1)?.arguments, [expected, undefined], href);
+  }
 });
 
 test("a publication stays pinned only while viewing the same game", () => {

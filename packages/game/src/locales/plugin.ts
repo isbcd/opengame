@@ -170,19 +170,31 @@ function compile(watch: Watch) {
   return { metadata, files, community, deltas };
 }
 
-function releaseFiles(current: Map<string, string>) {
-  const files = new Map(current);
-  const archive = resolve(root, 'packages/game/locale-archive');
-  const { digests } = JSON.parse(readFileSync(resolve(archive, 'manifest.json'), 'utf8'));
-  if (!Array.isArray(digests) || !digests.length) throw new Error('Missing rollback locale digests');
-  for (const digest of digests) {
-    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid rollback locale digest');
+function pinnedDigests(archive: string) {
+  const { sources } = JSON.parse(readFileSync(resolve(archive, 'manifest.json'), 'utf8'));
+  if (!Array.isArray(sources) || !sources.length) throw new Error('Missing Game locale sources');
+  const digests = new Set<string>();
+  for (const pin of sources) {
+    if (typeof pin?.version !== 'string' || !/^[a-f0-9]{64}$/.test(pin.version)
+      || typeof pin.source !== 'string' || !/^[a-f0-9]{40}$/.test(pin.source)
+      || !Array.isArray(pin.digests) || !pin.digests.length) throw new Error('Invalid Game locale source');
+    for (const digest of pin.digests) {
+      if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid pinned locale digest');
+      digests.add(digest);
+    }
+  }
+  return digests;
+}
+
+export function releaseLocaleFiles(current: Map<string, string>, archive = resolve(root, 'packages/game/locale-archive')) {
+  const files = new Map<string, string | Buffer>(current);
+  for (const digest of pinnedDigests(archive)) {
     const file = digest + '.json';
     if (files.has(file)) continue;
     const path = resolve(archive, file);
-    if (!lstatSync(path).isFile()) throw new Error('Expected a regular rollback locale file: ' + file);
-    const body = readFileSync(path, 'utf8');
-    if (createHash('sha256').update(body).digest('hex') !== digest) throw new Error('Invalid rollback locale: ' + file);
+    if (!lstatSync(path).isFile()) throw new Error('Expected a regular archived locale file: ' + file);
+    const body = readFileSync(path);
+    if (createHash('sha256').update(body).digest('hex') !== digest) throw new Error('Invalid archived locale: ' + file);
     files.set(file, body);
   }
   return files;
@@ -190,7 +202,7 @@ function releaseFiles(current: Map<string, string>) {
 
 function writeLocales(result: ReturnType<typeof compile>, outDir: string) {
   mkdirSync(outDir, { recursive: true });
-  const assets = [...releaseFiles(result.files)].map(([file, body]) => {
+  const assets = [...releaseLocaleFiles(result.files)].map(([file, body]) => {
     writeFileSync(resolve(outDir, file), body);
     return {
       file, url: base + file, sha256: file.slice(0, -5), bytes: Buffer.byteLength(body),
