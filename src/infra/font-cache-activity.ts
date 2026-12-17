@@ -38,6 +38,7 @@ export const FONT_CACHE_PRESSURE_STEP_BYTES = 4 * 1024 * 1024;
 
 const inFlightStarts: number[] = [];
 let listener: FontCacheListener | undefined;
+let evictionGate: Promise<void> | undefined;
 
 const CACHED_TO = /\(cached to (.+)\)\s*$/;
 
@@ -48,6 +49,24 @@ export function fontCacheWritesInFlight(): number {
 /** Start time of the oldest in-flight embedding call, if any. */
 export function fontCacheInFlightSince(): number | undefined {
   return inFlightStarts.length > 0 ? Math.min(...inFlightStarts) : undefined;
+}
+
+/**
+ * Starts an exclusive window for removing family directories. Returns `undefined` when a preview
+ * is in flight or another window is open; otherwise returns the function that closes the window.
+ * Previews that start while the window is open wait until it closes, so no preview can begin
+ * reading a family directory that is being removed.
+ */
+export function tryBeginFamilyEviction(): (() => void) | undefined {
+  if (inFlightStarts.length > 0 || evictionGate) return undefined;
+  let close!: () => void;
+  evictionGate = new Promise<void>(resolve => {
+    close = resolve;
+  });
+  return () => {
+    evictionGate = undefined;
+    close();
+  };
 }
 
 /** Registers the single listener; returns a function that removes it. */
@@ -88,6 +107,8 @@ export async function trackFontCacheWrites<T>(fn: (hooks: FontEmbedHooks) => Pro
       }) as typeof fetch;
     },
   };
+  while (evictionGate) await evictionGate;
+  // No await between the gate check and registering: an eviction window cannot open in between.
   const startedAt = Date.now();
   inFlightStarts.push(startedAt);
   try {

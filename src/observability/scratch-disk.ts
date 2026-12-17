@@ -1,7 +1,7 @@
 import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fontCacheInFlightSince, setFontCacheListener } from '../infra/font-cache-activity.ts';
+import { fontCacheInFlightSince, setFontCacheListener, tryBeginFamilyEviction } from '../infra/font-cache-activity.ts';
 import type { Logger } from '../infra/logger.ts';
 import {
   scratchCacheEvictedBytesTotal,
@@ -165,6 +165,14 @@ interface CacheEntry {
   readonly uses: number;
 }
 
+export interface PruneOptions {
+  /** Start of the oldest in-flight preview, read after the scan; `undefined` when none is in flight. */
+  readonly activeSince?: () => number | undefined;
+  /** Opens the exclusive family-removal window; returns `undefined` if a preview is in flight. */
+  readonly beginEviction?: () => (() => void) | undefined;
+  readonly maxEntries?: number;
+}
+
 export interface FontCachePruneResult {
   readonly evicted: readonly string[];
   readonly removedBytes: number;
@@ -225,8 +233,7 @@ export class FontCacheBudget {
    * in-flight preview. While a preview is in flight, nothing is removed below the hard cap and no
    * family directory is removed; above it, only subsets written since `activeSince` are removed.
    */
-  async prune(options: { activeSince?: number; maxEntries?: number } = {}): Promise<FontCachePruneResult> {
-    const busy = options.activeSince !== undefined;
+  async prune(options: PruneOptions = {}): Promise<FontCachePruneResult> {
     const maxEntries = options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES;
     let names: string[];
     try {
@@ -253,6 +260,29 @@ export class FontCacheBudget {
     const present = new Set(names);
     for (const name of this.uses.keys()) if (!present.has(name)) this.uses.delete(name);
 
+    // Decide after the scan, so a preview that started during it counts as in flight. When no preview
+    // is in flight, hold the eviction window: previews that start now wait until removal finishes.
+    let activeSince = options.activeSince?.();
+    let closeWindow: (() => void) | undefined;
+    if (activeSince === undefined && total > this.maxBytes && options.beginEviction) {
+      closeWindow = options.beginEviction();
+      if (!closeWindow) activeSince = options.activeSince?.() ?? Date.now();
+    }
+    try {
+      return await this.evict(entries, total, activeSince, maxEntries);
+    } finally {
+      closeWindow?.();
+    }
+  }
+
+  private async evict(
+    entries: readonly CacheEntry[],
+    startTotal: number,
+    activeSince: number | undefined,
+    maxEntries: number,
+  ): Promise<FontCachePruneResult> {
+    const busy = activeSince !== undefined;
+    let total = startTotal;
     const evicted: string[] = [];
     let removedBytes = 0;
     if (total <= this.maxBytes || (busy && total <= this.hardCapBytes)) {
@@ -288,7 +318,7 @@ export class FontCacheBudget {
       // Enforce the hard cap only with subsets written since the oldest in-flight preview started:
       // the library has already read each of those back and never rereads them within a call.
       // Families left over from earlier previews are evicted by the pass after the burst ends.
-      const since = options.activeSince! - 1;
+      const since = activeSince - 1;
       await removeNewestFiles(mtimeMs => mtimeMs >= since);
       return { evicted, removedBytes, remainingBytes: total };
     }
@@ -345,7 +375,7 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
 
   const run = async () => {
     try {
-      const pruned = await fontCache.prune({ activeSince: fontCacheInFlightSince() });
+      const pruned = await fontCache.prune({ activeSince: fontCacheInFlightSince, beginEviction: tryBeginFamilyEviction });
       if (pruned.removedBytes > 0) {
         scratchCacheEvictedBytesTotal.inc({ dir: 'font_cache' }, pruned.removedBytes);
         options.logger?.info('Trimmed font cache to its size budget', {

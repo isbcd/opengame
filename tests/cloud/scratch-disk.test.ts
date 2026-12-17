@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { injectDeterministicFontFaces } from '@hyperframes/core/fonts/embed';
-import { trackFontCacheWrites } from '../../src/infra/font-cache-activity.ts';
+import { trackFontCacheWrites, tryBeginFamilyEviction } from '../../src/infra/font-cache-activity.ts';
 import { metricsRegistry, renderPrometheusMetrics } from '../../src/observability/metrics.ts';
 import {
   createScratchDiskMonitor,
@@ -255,6 +255,51 @@ describe('scratch disk guard', () => {
 
     release();
     await reader;
+  });
+
+  it('keeps family directories when a preview starts while a pass is already scanning', async () => {
+    const dir = path.join(root, 'fonts');
+    const longAgo = new Date(Date.now() - 3_600_000);
+    for (const family of ['stale-a', 'stale-b']) {
+      await mkdir(path.join(dir, family), { recursive: true });
+      const file = path.join(dir, family, '0.woff2');
+      await writeFile(file, Buffer.alloc(64 * 1024, 1));
+      await utimes(file, longAgo, longAgo);
+    }
+    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 32 * 1024 });
+    // The pass starts with no preview in flight; a preview that may read the stale families starts
+    // before the pass has finished scanning.
+    const pass = guard.tick();
+    let release!: () => void;
+    const reader = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
+    await pass;
+    assert.equal(await exists(path.join(dir, 'stale-a', '0.woff2')), true);
+    assert.equal(await exists(path.join(dir, 'stale-b', '0.woff2')), true);
+    release();
+    await reader;
+    await guard.tick();
+    assert.ok((await measureDirUsage(dir)).bytes <= 32 * 1024 + 8192, 'the pass after the burst evicts them');
+  });
+
+  it('holds back a preview that starts while family directories are being removed', async () => {
+    const closeWindow = tryBeginFamilyEviction();
+    assert.ok(closeWindow);
+    assert.equal(tryBeginFamilyEviction(), undefined, 'only one eviction window at a time');
+    let started = false;
+    const previewRun = trackFontCacheWrites(async () => {
+      started = true;
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(started, false, 'the preview waits for the eviction window to close');
+    closeWindow();
+    await previewRun;
+    assert.equal(started, true);
+    // A window cannot open while a preview is in flight.
+    let release!: () => void;
+    const inFlight = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
+    assert.equal(tryBeginFamilyEviction(), undefined);
+    release();
+    await inFlight;
   });
 
   it('removes nothing below the hard cap while a preview is still embedding fonts', async () => {
