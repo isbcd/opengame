@@ -4177,6 +4177,9 @@ it.each([
       expect(generate).not.toHaveBeenCalled();
       expect(open).toHaveBeenCalledWith(expect.stringContaining('targetPath=%2Fpricing'), '_blank', 'noopener,noreferrer');
       expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
+      expect(submit.textContent).toContain('Upgrade to Plus');
+      expect(container.textContent).not.toContain('Configure a provider or sign in to use media models.');
+      expect(container.textContent).toContain(status === 'exhausted' ? 'No active signup gift remains.' : 'Your signup gift has expired.');
     }
   } finally {
     resetAccountSummaryCacheForTest();

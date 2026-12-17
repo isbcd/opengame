@@ -1190,6 +1190,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
       : !gateway ? <Skeleton className="om-asset-model-skeleton" />
+        : exhaustedGrant ? <p className="om-muted" role="status">
+          {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
+        </p>
         : nb3Notice ? null : cloudUpgradeNeeded ? subscriptionNotice
           : cloudFeatureUnavailable ? cloudFeatureNotice
             : openDesignMissing ? openDesignSetup
@@ -1232,7 +1235,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
     : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
-  const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images' : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
+  const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
+    : exhaustedGrant ? 'Upgrade to Plus'
+    : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
   const generateButton = !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : isVideoSidebar ? <Button variant="primary" className="om-creation-submit-button" icon={<RemixIcon name="sparkling-fill" size={16} />} {...generateAction}>
