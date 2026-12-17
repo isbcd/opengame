@@ -52,6 +52,7 @@ import {
   injectDeterministicFontFaces,
   type InjectDeterministicFontFacesOptions,
 } from '@hyperframes/core/fonts/embed';
+import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 import {
   GSAP_BASE_URL_META,
   gsapCdnDist,
@@ -658,7 +659,7 @@ async function applyDeterministicFonts(html: string, options: BundlePreviewOptio
     fetchImpl,
   };
   try {
-    return await injectDeterministicFontFaces(html, embedOptions);
+    return await trackFontCacheWrites(() => injectDeterministicFontFaces(html, embedOptions));
   } catch {
     return html;
   }

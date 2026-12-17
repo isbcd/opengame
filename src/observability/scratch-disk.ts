@@ -1,6 +1,7 @@
 import { lstat, readdir, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fontCacheWritesInFlight, onFontCacheIdle } from '../infra/font-cache-activity.ts';
 import type { Logger } from '../infra/logger.ts';
 import {
   scratchCacheEvictedBytesTotal,
@@ -17,13 +18,15 @@ import {
  * downloads every Google Fonts woff2 subset it needs into `$HOME/.cache/hyperframes/fonts` and never
  * removes them, so this cache grows with the variety of fonts and text that users preview.
  *
- * The guard runs in the background: it trims the font cache to a byte budget (oldest files first)
- * and records directory usage in gauges. Scrapes only read the gauges.
+ * The guard keeps that cache off the temporary directory when a larger pod data directory exists,
+ * trims it to a byte budget (oldest files first) after every preview burst and on a timer, and
+ * records directory usage in gauges. Scrapes only read the gauges.
  */
 
-export const DEFAULT_FONT_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+/** Leaves headroom below the smallest configured `/tmp` emptyDir limit (64Mi) for other scratch files. */
+export const DEFAULT_FONT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_SCRATCH_SCAN_INTERVAL_MS = 60_000;
-/** Files written this recently are kept so an in-progress font download can still be read back. */
+/** While a preview is embedding fonts, files written this recently are kept so it can read them back. */
 export const DEFAULT_FONT_CACHE_MIN_AGE_MS = 60_000;
 const DEFAULT_MAX_SCAN_ENTRIES = 100_000;
 
@@ -49,6 +52,21 @@ export function resolveHyperframesFontCacheDir(
   if (explicit) return explicit;
   const named = env.HYPERFRAMES_CACHE_DIR;
   return path.join(named ? path.resolve(named) : path.join(home, '.cache', 'hyperframes'), 'fonts');
+}
+
+/**
+ * Points the font library at the pod data directory when one is configured, so a burst of font
+ * downloads lands on that larger volume instead of the size-limited temporary directory.
+ * An explicit `HYPERFRAMES_FONT_CACHE_DIR` or `HYPERFRAMES_CACHE_DIR` is kept. Returns the effective directory.
+ */
+export function relocateFontCacheToDataDir(
+  dataDir: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (dataDir && !env.HYPERFRAMES_FONT_CACHE_DIR && !env.HYPERFRAMES_CACHE_DIR) {
+    env.HYPERFRAMES_FONT_CACHE_DIR = path.join(path.resolve(dataDir), '.cache', 'hyperframes-fonts');
+  }
+  return resolveHyperframesFontCacheDir(env);
 }
 
 function allocatedBytes(stats: { blocks?: number; size: number }): number {
@@ -120,13 +138,17 @@ export async function pruneCacheDir(
 ): Promise<{ removedFiles: number; removedBytes: number; remainingBytes: number }> {
   const files: FileEntry[] = [];
   let total = 0;
-  await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES, entry => {
+  const { dirBytes } = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES, entry => {
     files.push(entry);
     total += entry.bytes;
   });
+  // Directory blocks stay allocated, so they count against the budget like `measureDirUsage` does.
+  total += dirBytes;
   if (total <= options.maxBytes) return { removedFiles: 0, removedBytes: 0, remainingBytes: total };
 
-  const cutoff = (options.nowMs ?? Date.now()) - (options.minAgeMs ?? DEFAULT_FONT_CACHE_MIN_AGE_MS);
+  const minAgeMs = options.minAgeMs ?? DEFAULT_FONT_CACHE_MIN_AGE_MS;
+  // File times carry sub-millisecond precision, so a zero grace period must not compare against the clock.
+  const cutoff = minAgeMs > 0 ? (options.nowMs ?? Date.now()) - minAgeMs : Number.POSITIVE_INFINITY;
   files.sort((a, b) => a.mtimeMs - b.mtimeMs);
   let removedFiles = 0;
   let removedBytes = 0;
@@ -156,7 +178,7 @@ export interface ScratchDiskMonitorOptions {
 }
 
 export interface ScratchDiskMonitor {
-  /** Runs one prune-and-measure pass; concurrent calls share the pass in progress. */
+  /** Runs one prune-and-measure pass; a call during a pass schedules one more pass after it. */
   tick(): Promise<void>;
   stop(): void;
 }
@@ -173,12 +195,15 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
   const fontCacheMaxBytes = options.fontCacheMaxBytes ?? DEFAULT_FONT_CACHE_MAX_BYTES;
   const now = options.now ?? Date.now;
   let active: Promise<void> | null = null;
+  let rerun = false;
 
   const run = async () => {
     try {
+      // With no preview embedding fonts, nothing will read the cached files back, so any file may go.
+      const minAgeMs = fontCacheWritesInFlight() === 0 ? 0 : options.fontCacheMinAgeMs;
       const pruned = await pruneCacheDir(fontCacheDir, {
         maxBytes: fontCacheMaxBytes,
-        minAgeMs: options.fontCacheMinAgeMs,
+        minAgeMs,
         nowMs: now(),
       });
       if (pruned.removedBytes > 0) {
@@ -196,9 +221,17 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
     }
   };
 
-  const tick = () => {
-    active ??= run().finally(() => {
+  const tick = (): Promise<void> => {
+    if (active) {
+      rerun = true;
+      return active;
+    }
+    active = run().finally(() => {
       active = null;
+      if (rerun) {
+        rerun = false;
+        void tick();
+      }
     });
     return active;
   };
@@ -209,10 +242,16 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
   };
 }
 
-/** Starts the background guard: one pass now, then one per interval. The timer never keeps the process alive. */
+/**
+ * Starts the guard: one pass now, one whenever the last in-flight preview finishes embedding fonts,
+ * and one per interval. The timer never keeps the process alive.
+ */
 export function startScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}): ScratchDiskMonitor {
   const monitor = createScratchDiskMonitor(options);
   void monitor.tick();
+  const stopIdle = onFontCacheIdle(() => {
+    void monitor.tick();
+  });
   const timer = setInterval(() => {
     void monitor.tick();
   }, options.intervalMs ?? DEFAULT_SCRATCH_SCAN_INTERVAL_MS);
@@ -221,6 +260,7 @@ export function startScratchDiskMonitor(options: ScratchDiskMonitorOptions = {})
     tick: monitor.tick,
     stop() {
       clearInterval(timer);
+      stopIdle();
     },
   };
 }

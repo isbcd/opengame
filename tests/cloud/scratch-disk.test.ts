@@ -4,12 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { injectDeterministicFontFaces } from '@hyperframes/core/fonts/embed';
+import { trackFontCacheWrites } from '../../src/infra/font-cache-activity.ts';
 import { metricsRegistry, renderPrometheusMetrics } from '../../src/observability/metrics.ts';
 import {
   createScratchDiskMonitor,
+  DEFAULT_FONT_CACHE_MAX_BYTES,
   measureDirUsage,
   pruneCacheDir,
+  relocateFontCacheToDataDir,
   resolveHyperframesFontCacheDir,
+  startScratchDiskMonitor,
 } from '../../src/observability/scratch-disk.ts';
 
 const WOFF2_BYTES = 64 * 1024;
@@ -136,6 +140,8 @@ describe('scratch disk guard', () => {
     assert.equal(result.removedFiles, 3);
     assert.deepEqual(await Promise.all(files.map(exists)), [false, false, false, true]);
     assert.ok(result.remainingBytes >= perFile / 2);
+    // The reported remainder includes directory blocks, matching what the kubelet and the gauge measure.
+    assert.equal(result.remainingBytes, (await measureDirUsage(dir)).bytes);
     // The directory stays so the font library can keep writing into it.
     assert.ok((await stat(path.join(dir, 'a'))).isDirectory());
   });
@@ -153,6 +159,66 @@ describe('scratch disk guard', () => {
     await monitor.tick();
     const text = await renderPrometheusMetrics();
     assert.equal(sampleValue(text, 'opengame_tmp_bytes', 'tmp'), 0);
+  });
+
+  it('trims a single preview burst as soon as the preview finishes, without waiting for the timer', async () => {
+    const fontCacheDir = path.join(root, 'fonts');
+    process.env.HYPERFRAMES_FONT_CACHE_DIR = fontCacheDir;
+    const budget = FACES_PER_FAMILY * WOFF2_BYTES;
+    const monitor = startScratchDiskMonitor({
+      tmpDir: root,
+      fontCacheDir,
+      fontCacheMaxBytes: budget,
+      intervalMs: 3_600_000,
+    });
+    try {
+      await monitor.tick();
+      // One preview with three families writes about three budgets of subsets in a single call.
+      await trackFontCacheWrites(async () => {
+        for (const family of ['Burst A', 'Burst B', 'Burst C']) await previewWithFont(family);
+        const during = await measureDirUsage(fontCacheDir);
+        assert.ok(during.bytes > 2 * budget, `expected the burst to exceed the budget, got ${during.bytes}`);
+      });
+      const deadline = Date.now() + 5_000;
+      let usage = await measureDirUsage(fontCacheDir);
+      while (usage.bytes > budget && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        usage = await measureDirUsage(fontCacheDir);
+      }
+      assert.ok(usage.bytes <= budget, `font cache ${usage.bytes} still exceeds budget ${budget} after the burst`);
+    } finally {
+      monitor.stop();
+    }
+  });
+
+  it('keeps recently written files while a preview is still embedding fonts', async () => {
+    const fontCacheDir = path.join(root, 'fonts');
+    await mkdir(path.join(fontCacheDir, 'family'), { recursive: true });
+    await writeFile(path.join(fontCacheDir, 'family', 'fresh.woff2'), Buffer.alloc(16 * 1024, 1));
+    const monitor = createScratchDiskMonitor({ tmpDir: root, fontCacheDir, fontCacheMaxBytes: 1 });
+    let release!: () => void;
+    const pending = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
+    await monitor.tick();
+    assert.ok(await stat(path.join(fontCacheDir, 'family', 'fresh.woff2')));
+    release();
+    await pending;
+    await monitor.tick();
+    await assert.rejects(stat(path.join(fontCacheDir, 'family', 'fresh.woff2')));
+  });
+
+  it('moves the font cache to the pod data directory unless an override is set', () => {
+    const env: NodeJS.ProcessEnv = {};
+    assert.equal(relocateFontCacheToDataDir('/data', env), path.join('/data', '.cache', 'hyperframes-fonts'));
+    assert.equal(env.HYPERFRAMES_FONT_CACHE_DIR, path.join('/data', '.cache', 'hyperframes-fonts'));
+    assert.equal(relocateFontCacheToDataDir('/data', { HYPERFRAMES_FONT_CACHE_DIR: '/x' }), '/x');
+    assert.equal(relocateFontCacheToDataDir('/data', { HYPERFRAMES_CACHE_DIR: '/c' }), path.join('/c', 'fonts'));
+    const unset: NodeJS.ProcessEnv = {};
+    assert.equal(relocateFontCacheToDataDir(undefined, unset), resolveHyperframesFontCacheDir({}));
+    assert.equal(unset.HYPERFRAMES_FONT_CACHE_DIR, undefined);
+  });
+
+  it('leaves headroom below the smallest /tmp emptyDir limit', () => {
+    assert.ok(DEFAULT_FONT_CACHE_MAX_BYTES <= 64 * 1024 * 1024 / 2);
   });
 
   it('does not report scratch gauges before the first scan', async () => {
