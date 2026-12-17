@@ -226,7 +226,14 @@ const ALLOWED_ATTRS = new Set([
   'data-tracert-spm-d', 'data-tracert-click', 'data-tracert-expo',
 ]);
 
-const memCache = new Map<string, GlobalPlacementsEnvelope>();
+export const GLOBAL_PLACEMENTS_SWR_TTL_MS = 10 * 60 * 1000;
+
+interface CachedPlacementsRecord {
+  cachedAt: number;
+  envelope: GlobalPlacementsEnvelope;
+}
+
+const memCache = new Map<string, CachedPlacementsRecord>();
 const inFlight = new Map<string, Promise<GlobalPlacementsEnvelope | null>>();
 
 const DEV_PRISM_HOST_SUFFIX = (() => {
@@ -313,23 +320,41 @@ function isValidPlacementsEnvelope(data: unknown): data is GlobalPlacementsEnvel
   );
 }
 
+function isFreshCacheTimestamp(cachedAt: unknown, nowMs: number): cachedAt is number {
+  return (
+    typeof cachedAt === 'number' &&
+    Number.isFinite(cachedAt) &&
+    cachedAt <= nowMs + 60_000 &&
+    nowMs - cachedAt <= GLOBAL_PLACEMENTS_SWR_TTL_MS
+  );
+}
+
 export function readCachedGlobalPlacements(
   locale: string,
   env = resolvePrismDeliveryEnv(),
   channel = resolveGlobalPlacementsChannel(),
+  nowMs = Date.now(),
 ): GlobalPlacementsEnvelope | null {
   const key = cacheKey(env, channel, locale);
   const fromMem = memCache.get(key);
-  if (fromMem) return fromMem;
+  if (fromMem) {
+    if (isFreshCacheTimestamp(fromMem.cachedAt, nowMs)) return fromMem.envelope;
+    memCache.delete(key);
+  }
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(key);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (isValidPlacementsEnvelope(parsed)) {
-      memCache.set(key, parsed);
-      return parsed;
+    const parsed = JSON.parse(raw) as { cachedAt?: unknown; envelope?: unknown } | null;
+    if (
+      parsed &&
+      isFreshCacheTimestamp(parsed.cachedAt, nowMs) &&
+      isValidPlacementsEnvelope(parsed.envelope)
+    ) {
+      memCache.set(key, { cachedAt: parsed.cachedAt, envelope: parsed.envelope });
+      return parsed.envelope;
     }
+    window.localStorage.removeItem(key);
   } catch {
     // ignore storage errors
   }
@@ -341,12 +366,14 @@ function writeCachedGlobalPlacements(
   env: PrismDeliveryEnv,
   channel: string,
   envelope: GlobalPlacementsEnvelope,
+  nowMs = Date.now(),
 ): void {
   const key = cacheKey(env, channel, locale);
-  memCache.set(key, envelope);
+  const record: CachedPlacementsRecord = { cachedAt: nowMs, envelope };
+  memCache.set(key, record);
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(key, JSON.stringify(envelope));
+    window.localStorage.setItem(key, JSON.stringify(record));
   } catch {
     // ignore quota errors
   }
@@ -575,8 +602,30 @@ const HANDOFF_ONLY_PARAMS = new Set([
   'requireAuth',
   'expectedAppUserId',
   'expectedExternalWorkspaceId',
-  'returnPage',
+  'expectedWorkspaceId',
+  'expectedSession',
+  'studioReturnPage',
+  'unavailable',
+  'reauth',
+  'prompt',
+  'auth_cancelled',
 ]);
+
+// Must stay aligned with `UPGRADE_ALLOWED_TARGET_PREFIXES` in `src/auth/routes.ts`.
+const UPGRADE_HANDOFF_ALLOWED_PREFIXES = [
+  '/dashboard',
+  '/cloud/dashboard',
+  '/pricing',
+  '/plans',
+  '/zh/pricing',
+] as const;
+
+function isUpgradeHandoffAllowedPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  return UPGRADE_HANDOFF_ALLOWED_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
 
 export function mergeAttributedPlacementHref(
   rawHref: string,
@@ -606,12 +655,13 @@ export function mergeAttributedPlacementHref(
         const isOpenDesignHost =
           cmsTarget.origin === base.origin || /(^|\.)open-design\.ai$/i.test(cmsTarget.hostname);
 
-        if (isHostedUpgradeHandoff && isOpenDesignHost) {
-          // Preserve hosted cloud `/auth/upgrade-handoff` as the navigation target so account/workspace
-          // binding and guest sign-in handoff are never bypassed.
+        if (isHostedUpgradeHandoff && isOpenDesignHost && isUpgradeHandoffAllowedPath(cmsTarget.pathname)) {
+          // Preserve hosted cloud `/auth/upgrade-handoff` as the navigation target for server-accepted
+          // billing/pricing/dashboard paths so account/workspace binding and guest sign-in handoff stay intact.
           target = refUrl;
-          // If CMS overrides to a non-pricing OpenDesign path, forward it via targetPath.
-          if (!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?pricing\/?$/i.test(cmsTarget.pathname)) {
+          // Preserve the localized pricing targetPath when CMS points at generic `/pricing`,
+          // while forwarding explicit allowed paths such as `/plans`, `/dashboard`, or `/zh/pricing`.
+          if (!/^\/pricing\/?$/i.test(cmsTarget.pathname)) {
             target.searchParams.set('targetPath', cmsTarget.pathname);
           }
           for (const [key, value] of cmsTarget.searchParams) {
@@ -619,7 +669,7 @@ export function mergeAttributedPlacementHref(
             target.searchParams.set(key, value);
           }
         } else {
-          // Copy non-handoff attribution/protocol params (od_entry_id, od_origin, etc.) onto external targets.
+          // Copy non-handoff attribution/protocol params (od_entry_id, od_origin, etc.) onto direct targets.
           for (const [key, value] of refUrl.searchParams) {
             if (AUTH_CONTROL_KEYS.has(key) || HANDOFF_ONLY_PARAMS.has(key)) continue;
             if (!target.searchParams.has(key)) {
@@ -653,7 +703,7 @@ export function mergeAttributedPlacementHref(
     // Apply CMS defaultQuery ONLY when inbound did not supply that key
     if (options.defaultQuery) {
       for (const [key, value] of Object.entries(options.defaultQuery)) {
-        if (!key || !value || AUTH_CONTROL_KEYS.has(key) || inboundAttr[key]) continue;
+        if (!key || !value || AUTH_CONTROL_KEYS.has(key) || HANDOFF_ONLY_PARAMS.has(key) || inboundAttr[key]) continue;
         if (!target.searchParams.has(key)) target.searchParams.set(key, value);
       }
     }

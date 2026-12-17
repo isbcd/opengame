@@ -54,6 +54,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
   const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
+  const startedColdRef = useRef(cmsStatus === 'loading');
   const cmsNotices = filterActivePlacementItems(placements?.topNotices?.items, 'opengame');
   const cmsPending = cmsStatus === 'loading';
   const cmsEmpty = cmsStatus === 'error' || (cmsStatus === 'ready' && cmsNotices.length === 0);
@@ -279,7 +280,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   return (
     <aside
       ref={bannerRef}
-      className={styles.banner}
+      className={startedColdRef.current ? `${styles.banner} ${styles.bannerColdReveal}` : styles.banner}
       data-bf-top-banner="true"
       data-tracert-expo=""
       data-tracert-spm-c={spmC}

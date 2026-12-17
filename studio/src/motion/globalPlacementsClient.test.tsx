@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prismPublicOrigin } from '../../../shared/prism-publication';
 import {
   GLOBAL_PLACEMENTS_RESOURCE_ID,
+  GLOBAL_PLACEMENTS_SWR_TTL_MS,
   filterActivePlacementItems,
   loadGlobalPlacements,
   mergeAttributedPlacementHref,
@@ -33,6 +34,7 @@ let root: Root;
 beforeEach(() => {
   captureTracertSpy.mockClear();
   resetGlobalPlacementsCacheForTests();
+  window.localStorage.clear();
   window.sessionStorage.clear();
   window.history.replaceState({}, '', '/explore?utm_source=google&gclid=test_gclid');
   host = document.createElement('div');
@@ -60,7 +62,7 @@ describe('opengame globalPlacementsClient', () => {
     );
   });
 
-  it('deduplicates in-flight CSR loads and populates synchronous sessionStorage SWR cache', async () => {
+  it('deduplicates in-flight CSR loads and populates 10-minute localStorage SWR cache', async () => {
     const payload = {
       generation: 2,
       locale: 'zh',
@@ -82,7 +84,13 @@ describe('opengame globalPlacementsClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(a?.generation).toBe(2);
     expect(b?.generation).toBe(2);
-    expect(readCachedGlobalPlacements('zh-CN', 'dev', 'default')?.generation).toBe(2);
+
+    const now = Date.now();
+    // Fresh within 10-minute SWR window (including after in-memory cache reset, simulating a new tab)
+    resetGlobalPlacementsCacheForTests();
+    expect(readCachedGlobalPlacements('zh-CN', 'dev', 'default', now + GLOBAL_PLACEMENTS_SWR_TTL_MS - 1000)?.generation).toBe(2);
+    // Expired after 10 minutes
+    expect(readCachedGlobalPlacements('zh-CN', 'dev', 'default', now + GLOBAL_PLACEMENTS_SWR_TTL_MS + 1000)).toBeNull();
   });
 
   it('filters apps, resolves CTA targets, overrideContent, and single-field SPM', () => {
@@ -189,33 +197,75 @@ describe('opengame globalPlacementsClient', () => {
     expect(onLinkClick).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves hosted /auth/upgrade-handoff target for OpenDesign CMS CTAs and strips handoff-only params on third-party URLs', () => {
+  it('preserves hosted /auth/upgrade-handoff only for allowed upgrade paths and strips handoff control params on direct/external URLs', () => {
     const handoff =
-      'https://apps.open-design.ai/auth/upgrade-handoff?targetPath=%2Fzh%2Fpricing%2F&requireAuth=1&expectedAppUserId=usr_1&od_entry_id=ent_1';
-    const pricingOut = mergeAttributedPlacementHref('https://open-design.ai/pricing/', {
-      currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google&gclid=g_1',
-      fallbackAttributedUrl: handoff,
-      defaultQuery: { utm_medium: 'cms_fallback' },
-    });
+      'https://apps.open-design.ai/auth/upgrade-handoff?targetPath=%2Fzh%2Fpricing%2F&requireAuth=1&expectedAppUserId=usr_1&expectedWorkspaceId=ws_1&expectedSession=sess_1&studioReturnPage=%2Fexplore&unavailable=1&reauth=1&prompt=login&auth_cancelled=1&od_entry_id=ent_1';
+    const pricingOut = mergeAttributedPlacementHref(
+      'https://open-design.ai/pricing/?studioReturnPage=%2Fevil&expectedSession=evil',
+      {
+        currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google&gclid=g_1',
+        fallbackAttributedUrl: handoff,
+        defaultQuery: { utm_medium: 'cms_fallback', studioReturnPage: '/override' },
+      },
+    );
     const parsedPricing = new URL(pricingOut);
     expect(parsedPricing.origin).toBe('https://apps.open-design.ai');
     expect(parsedPricing.pathname).toBe('/auth/upgrade-handoff');
     expect(parsedPricing.searchParams.get('targetPath')).toBe('/zh/pricing/');
     expect(parsedPricing.searchParams.get('requireAuth')).toBe('1');
     expect(parsedPricing.searchParams.get('expectedAppUserId')).toBe('usr_1');
+    // CMS query params and defaultQuery must NOT overwrite handoff's own control parameters
+    expect(parsedPricing.searchParams.get('studioReturnPage')).toBe('/explore');
+    expect(parsedPricing.searchParams.get('expectedSession')).toBe('sess_1');
     expect(parsedPricing.searchParams.get('utm_source')).toBe('google');
     expect(parsedPricing.searchParams.get('gclid')).toBe('g_1');
     expect(parsedPricing.searchParams.get('utm_medium')).toBe('cms_fallback');
 
+    // Allowed non-pricing upgrade path (e.g. /plans) stays on /auth/upgrade-handoff with forwarded targetPath
+    const plansOut = mergeAttributedPlacementHref('https://open-design.ai/plans', {
+      currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
+      fallbackAttributedUrl: handoff,
+    });
+    const parsedPlans = new URL(plansOut);
+    expect(parsedPlans.pathname).toBe('/auth/upgrade-handoff');
+    expect(parsedPlans.searchParams.get('targetPath')).toBe('/plans');
+
+    // Non-upgrade OpenDesign destinations (e.g. home, /explore, /blog) MUST NOT be rewritten to /auth/upgrade-handoff
+    const blogOut = mergeAttributedPlacementHref('https://open-design.ai/blog/launch', {
+      currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
+      fallbackAttributedUrl: handoff,
+    });
+    const parsedBlog = new URL(blogOut);
+    expect(parsedBlog.origin).toBe('https://open-design.ai');
+    expect(parsedBlog.pathname).toBe('/blog/launch');
+    expect(parsedBlog.searchParams.get('studioReturnPage')).toBeNull();
+    expect(parsedBlog.searchParams.get('requireAuth')).toBeNull();
+    expect(parsedBlog.searchParams.get('targetPath')).toBeNull();
+    expect(parsedBlog.searchParams.get('od_entry_id')).toBe('ent_1');
+    expect(parsedBlog.searchParams.get('utm_source')).toBe('google');
+
+    // Third-party URLs must also strip studioReturnPage and all other handoff control parameters
     const externalOut = mergeAttributedPlacementHref('https://partner.example.com/landing', {
       currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
       fallbackAttributedUrl: handoff,
     });
     const parsedExternal = new URL(externalOut);
     expect(parsedExternal.origin).toBe('https://partner.example.com');
-    expect(parsedExternal.searchParams.get('requireAuth')).toBeNull();
-    expect(parsedExternal.searchParams.get('expectedAppUserId')).toBeNull();
-    expect(parsedExternal.searchParams.get('targetPath')).toBeNull();
+    for (const forbidden of [
+      'requireAuth',
+      'expectedAppUserId',
+      'expectedExternalWorkspaceId',
+      'expectedWorkspaceId',
+      'expectedSession',
+      'targetPath',
+      'studioReturnPage',
+      'unavailable',
+      'reauth',
+      'prompt',
+      'auth_cancelled',
+    ]) {
+      expect(parsedExternal.searchParams.get(forbidden)).toBeNull();
+    }
     expect(parsedExternal.searchParams.get('od_entry_id')).toBe('ent_1');
     expect(parsedExternal.searchParams.get('utm_source')).toBe('google');
   });
