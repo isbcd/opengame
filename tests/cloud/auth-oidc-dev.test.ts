@@ -169,6 +169,11 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     let nonce = '';
     let status = 'inactive';
     let responseStatus = 200;
+    const reasons: string[] = [];
+    t.mock.method(process.stderr, 'write', (line: string) => {
+      if (line.includes('oidc_client_failure')) reasons.push(JSON.parse(line).reason);
+      return true;
+    });
 
     const resolve = t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
       assert.equal(url.href, 'https://amr.example.test/api/internal/opengame/resolve-identity');
@@ -228,6 +233,7 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     const unavailable = await login();
     assert.equal(unavailable.status, 503);
     assert.equal(extractCookieValue(unavailable.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    assert.deepEqual(reasons, Array(4).fill('identity_failed'));
 
     responseStatus = 200;
     status = 'active';

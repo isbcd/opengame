@@ -463,10 +463,11 @@ export class OidcService {
     });
 
     if (!tokenRes.ok) {
+      const unavailable = tokenRes.status >= 500;
       throw new CloudError(
-        'UNAUTHORIZED',
+        unavailable ? 'SERVICE_UNAVAILABLE' : 'UNAUTHORIZED',
         `OIDC token exchange failed with HTTP ${tokenRes.status}`,
-        { status: 401, cause: { upstreamStatus: tokenRes.status } },
+        { status: unavailable ? 502 : 401, cause: { upstreamStatus: tokenRes.status } },
       );
     }
 
@@ -494,6 +495,7 @@ export class OidcService {
     if (!sub) {
       throw new CloudError('UNAUTHORIZED', 'OIDC id_token missing subject claim', { status: 401 });
     }
+    input.attempt.reason = 'identity_failed';
     const amrPilotIdentity = await input.amrPilotAuth?.resolveIdentity(sub);
     const email = readStringClaim(payload, this.cfg.claimEmail);
     const displayName =
@@ -503,7 +505,6 @@ export class OidcService {
       ? readStringClaim(payload, this.cfg.claimWorkspace)
       : null;
 
-    input.attempt.reason = 'identity_failed';
     const existedBefore = Boolean(await store.findUserByOidcSub(sub));
     const membership = input.amrIdentity
       ? (

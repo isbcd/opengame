@@ -218,7 +218,7 @@ describe('Popup OIDC Login & Callback Flow', () => {
     const failed = await app.request(`/auth/callback?code=auth-code-123&state=${encodeURIComponent(state)}`, {
       headers: { Cookie: `om_oidc_tx=${encodeURIComponent(txCookie)}` },
     });
-    assert.equal(failed.status, 401);
+    assert.equal(failed.status, 502);
     assert.match(failed.headers.get('content-type') ?? '', /text\/html/i);
     const html = await failed.text();
     assert.ok(html.includes('status: "error"'));
@@ -385,15 +385,19 @@ describe('Hosted OIDC attribution and client diagnostics', () => {
     }
   });
 
-  it('retains the verified entry across a manual retry but starts a new attempt', async () => {
+  it('retries a token endpoint outage with the verified entry and a fresh attempt without forcing login', async () => {
     const { app, startLogin } = await createOidcHarness({ failTokenExchange: true });
     const first = await startLogin('/auth/login?returnTo=/studio&hook_id=bf_banner&entry_id=clicked&attempt_id=forged');
     const res = await app.request('/auth/callback?code=bad&hook_id=header_signin&state=' + first.state, {
       headers: { Cookie: 'om_oidc_tx=' + first.txCookie, Accept: 'text/html' },
     });
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
-    const href = (await res.text()).match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
+    assert.equal(res.status, 502);
+    const html = await res.text();
+    assert.match(html, /Try again/);
+    const href = html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&');
     const retry = await startLogin(href);
+    assert.equal(retry.authorize.searchParams.has('prompt'), false);
     assert.equal(retry.authorize.searchParams.get('entry_id'), 'clicked');
     assert.equal(retry.authorize.searchParams.get('hook_id'), 'campaign_cta');
     const attempt = first.authorize.searchParams.get('attempt_id');
