@@ -1,3 +1,4 @@
+import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
@@ -216,7 +217,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
   };
 }
 
-export type ResolutionTier = '1K' | '2K' | '4K';
+export type { ResolutionTier };
 
 const RESOLUTION_RANK: Record<ResolutionTier, number> = { '1K': 1, '2K': 2, '4K': 4 };
 
@@ -245,14 +246,7 @@ export function parseResolutionTier(value: unknown): ResolutionTier | undefined 
 
 export function imageResolutionCap(account: CloudAccountSummary | null | undefined, modelId?: string): ResolutionTier | undefined {
   if (account?.state !== 'signed-in' || account.billingUnavailable) return undefined;
-  const plan = account.plan?.trim().toLowerCase();
-  if (!plan) return undefined;
-  if (plan === 'plus' || plan === 'go plus' || plan === 'go_plus') {
-    return modelId && /gpt[-_\s]?image[-_\s]?2\.0|gpt[-_\s]?2\.0/i.test(modelId) ? '2K' : '1K';
-  }
-  if (plan === 'pro' || plan === 'go pro' || plan === 'go_pro') return '2K';
-  if (plan === 'max' || plan === 'go max' || plan === 'go_max') return '4K';
-  return undefined;
+  return imageResolutionCapForPlan(account.plan, modelId);
 }
 
 export function exceedsResolutionCap(selectedResolution: unknown, cap: ResolutionTier | undefined): boolean {
