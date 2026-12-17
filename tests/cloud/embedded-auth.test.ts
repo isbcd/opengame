@@ -30,7 +30,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
   turnstile: { enabled: boolean; siteKey?: string } = { enabled: false }) {
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
-  const settings = config();
+  const settings = config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test/cloud/?unused=value#section' });
   const requests: Record<string, unknown>[] = [];
   const client = new AmrEmbeddedAuthClient(settings, async (input, init) => {
     assert.equal(new URL(String(input)).origin, 'https://idp.example.test');
@@ -107,6 +107,12 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(embeddedAuthConfigured(config()), true);
     assert.equal(embeddedAuthConfigured(config({ AMR_EMBEDDED_AUTH_ENABLED: 'false' })), false);
     assert.throws(() => config({ STUDIO_CSP_ENFORCE: 'false' }), /AMR_EMBEDDED_AUTH_ENABLED requires/);
+  });
+
+  it('advertises only the configured hosted recovery path before the user enters an email', async () => {
+    const f = fixture(() => { throw new Error('No email request expected'); });
+    assert.equal((await f.begin()).forgotPasswordUrl, 'https://accounts.example.test/cloud/forgot-password');
+    assert.deepEqual(f.requests.map(request => request.action), ['providers']);
   });
 
   it('enables native email with a required site key and forwards fresh challenge tokens only to AMR', async () => {
