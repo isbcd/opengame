@@ -576,6 +576,12 @@ test('a conversation reads its outputs project as its workspace and by sandbox p
     assert.equal(relative.rootKey, 'workspace:chat-outputs');
     await relative.handle.close();
 
+    // When Pilot reports assets/<file> for a standalone _outputs file that landed at root <file>, fall back cleanly.
+    stored.get('p-outputs')!.set('lake-sunrise-photo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 2]));
+    const rootFallback = await openTaskWorkspaceFile(outputsOnly, 'workspace:chat-outputs', 'assets/lake-sunrise-photo.png');
+    assert.deepEqual([rootFallback.rootKey, rootFallback.path, rootFallback.sizeBytes], ['workspace:chat-outputs', 'lake-sunrise-photo.png', 5]);
+    await rootFallback.handle.close();
+
     // Without an outputs project the conversation has no Shelf workspace root.
     const plainRoots = await resolveBrowsableRoots(store.directory, { ...chat, remote: undefined } as never);
     assert.equal(plainRoots.find(root => root.key === 'workspace:chat-outputs'), undefined);

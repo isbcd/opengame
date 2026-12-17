@@ -1533,6 +1533,20 @@ function isOutputsRoot(root: TaskProjectRoot): boolean {
   return root.kind === 'workspace' && Boolean(root.shelfProjectId);
 }
 
+async function openShelfFileWithOutputsFallback(root: TaskProjectRoot, relPath: string): Promise<OpenedWorkspaceFile> {
+  try {
+    return await openShelfFile(root, relPath);
+  } catch (error) {
+    if ((error as Error).message === 'FILE_NOT_FOUND' && isOutputsRoot(root) && relPath.startsWith('assets/')) {
+      const stripped = relPath.slice('assets/'.length);
+      if (stripped && !stripped.split('/').some(seg => !seg || seg === '.' || seg === '..')) {
+        return openShelfFile(root, stripped);
+      }
+    }
+    throw error;
+  }
+}
+
 export async function openTaskWorkspaceFile(
   roots: TaskProjectRoot[],
   rootKey: string,
@@ -1556,7 +1570,7 @@ export async function openTaskWorkspaceFile(
     if (!root) {
       throw new Error('FILE_ROOT_NOT_FOUND');
     }
-    if (root.shelfProjectId) return openShelfFile(root, relPath);
+    if (root.shelfProjectId) return openShelfFileWithOutputsFallback(root, relPath);
 
     const rootReal = await realpath(root.dir).catch(() => null);
     if (!rootReal) throw new Error('FILE_ROOT_NOT_FOUND');
@@ -1577,7 +1591,7 @@ export async function openTaskWorkspaceFile(
   }
 
   const sandboxFile = sandboxProjectFile(trimmedRaw, roots);
-  if (sandboxFile) return openShelfFile(sandboxFile.root, sandboxFile.path);
+  if (sandboxFile) return openShelfFileWithOutputsFallback(sandboxFile.root, sandboxFile.path);
 
   if (path.isAbsolute(trimmedRaw)) {
     // A conversation that can browse only its outputs project has no root for any other absolute path, as before the
@@ -1611,7 +1625,7 @@ export async function openTaskWorkspaceFile(
   const outputsLast = [...roots.filter(root => !isOutputsRoot(root)), ...roots.filter(isOutputsRoot)];
   for (const root of outputsLast) {
     if (root.shelfProjectId) {
-      const found = await openShelfFile(root, relPath).catch(error => {
+      const found = await openShelfFileWithOutputsFallback(root, relPath).catch(error => {
         if ((error as Error).message === 'FILE_NOT_FOUND') return null;
         throw error;
       });
