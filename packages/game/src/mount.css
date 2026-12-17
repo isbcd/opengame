@@ -14,3 +14,9 @@
   color: var(--motion-text);
   font: var(--motion-weight-regular) var(--motion-text-body)/var(--motion-leading-body) var(--motion-font-sans);
 }
+
+[data-game-viewport] > [data-opendesign-loading] {
+  margin: auto;
+  height: var(--motion-space-32);
+  width: 100%;
+}
