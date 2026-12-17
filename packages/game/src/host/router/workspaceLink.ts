@@ -1,9 +1,20 @@
 import { isInAppPath } from "@opendesignai/contracts";
-import { isSpaRoutePath } from "../../../../../shared/spa-routes.ts";
+import { gameHome, isSpaRoutePath, mountedGameTarget } from "../../../../../shared/spa-routes.ts";
 import { getGameHost } from "../binding.ts";
 import { gameRoutePath, navigateShell, relativeGamePath } from "./routes.ts";
 
 const trackingId = /^[0-9a-f-]{36}$/i;
+
+function workspaceGameRoute(target: URL, relative: string | null): string | null {
+  // Check public bookmarks first, then apply the same ownership rules under the host's basename.
+  let mounted = mountedGameTarget(target);
+  if (!mounted && relative !== null && !(target.pathname === "/" && target.searchParams.has("page"))) {
+    mounted = mountedGameTarget({ pathname: gameHome + relative, search: target.search, hash: target.hash });
+  }
+  if (!mounted) return null;
+  const path = mounted.slice(gameHome.length);
+  return path.startsWith("/") ? path : "/" + path;
+}
 
 export function resolveWorkspaceLink(href: string, currentHref: string): URL | null {
   if (href.startsWith("#") || !URL.canParse(currentHref) || !URL.canParse(href, currentHref)) return null;
@@ -16,7 +27,10 @@ export function resolveWorkspaceLink(href: string, currentHref: string): URL | n
     const path = gameRoutePath(relative + target.search + target.hash, basePath);
     // Reuse the Studio extension filter even under a custom shell basename.
     if (path === null || !isSpaRoutePath("/game" + path)) return null;
-  } else if (!isSpaRoutePath(target.pathname)) return null;
+  }
+  if ((relative === null || basePath === "/") && !isSpaRoutePath(target.pathname) && !workspaceGameRoute(target, relative)) {
+    return null;
+  }
   for (const key of ["embed", "sidebar", "conversation", "hostChrome"]) {
     const value = current.searchParams.get(key);
     if (value === null) target.searchParams.delete(key);
@@ -34,11 +48,7 @@ export async function openWorkspaceLink(target: URL) {
   const { basePath, route } = host;
   const next = resolveWorkspaceLink(target.href, route.current().href);
   if (!next || !isInAppPath(next.pathname)) throw new Error("Invalid workspace link");
-  const suffix = next.search + next.hash;
-  const relative = relativeGamePath(next.pathname, basePath);
-  if (relative !== null) return route.go(relative + suffix);
-  if (/^\/game(?:\/app)?\/?$/.test(next.pathname)) {
-    return route.go("/" + suffix);
-  }
-  return navigateShell(host, next.pathname + suffix);
+  const gameRoute = workspaceGameRoute(next, relativeGamePath(next.pathname, basePath));
+  if (gameRoute !== null) return route.go(gameRoute);
+  return navigateShell(host, next.pathname + next.search + next.hash);
 }
