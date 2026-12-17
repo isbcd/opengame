@@ -69,21 +69,13 @@ const sourceTypeLabels: Record<CommunityFeedItem['sourceType'], string> = {
   official: 'Official source',
   reported: 'Media report',
 };
-// Platform artwork the design system ships; the others show their initial on a neutral tile.
+// Platform artwork the design system ships; other platforms use a local glyph.
 const platformArtwork: Partial<Record<CommunityFeedGamePlatform, 'wechat-minigame' | 'douyin' | 'telegram'>> = {
   wechat: 'wechat-minigame',
   douyin: 'douyin',
   telegram: 'telegram',
 };
 
-// The platform's own site icon, loaded from its host like post pictures are; a failed load falls back to a glyph.
-const platformSiteIcons: Partial<Record<CommunityFeedGamePlatform, string>> = {
-  steam: 'https://store.steampowered.com/favicon.ico',
-  roblox: 'https://www.roblox.com/favicon.ico',
-  poki: 'https://poki.com/favicon.ico',
-  taptap: 'https://www.taptap.cn/favicon.ico',
-  youtube: 'https://www.youtube.com/favicon.ico',
-};
 const platformGlyphs: Record<CommunityFeedGamePlatform, string> = {
   wechat: 'gamepad-line', douyin: 'gamepad-line', taptap: 'gamepad-line', telegram: 'gamepad-line', itch: 'gamepad-line', steam: 'gamepad-line',
   web: 'global-line', roblox: 'gamepad-line', poki: 'gamepad-line', crazygames: 'gamepad-line', youtube: 'gamepad-line', discord: 'gamepad-line',
@@ -579,12 +571,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                           {t('{count} posts', { count: topic.count })} · {platformName(topic.lead.gamePlatform, t)}
                         </span>
                       </span>
-                      {topic.image && (
-                        <span className="om-game-community-topic-thumb">
-                          <img src={topic.image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
-                            onError={event => { event.currentTarget.parentElement?.setAttribute('data-broken', ''); }} />
-                        </span>
-                      )}
+                      <TopicThumbnail key={topic.image} image={topic.image} />
                     </Button>
                   </li>
                 ))}
@@ -603,7 +590,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                   <li key={entry.id} className="om-game-community-follow-row">
                     <Button variant="plain" type="button" className="om-game-community-follow-main" aria-pressed={community === entry.id}
                       onClick={() => pickCommunity(community === entry.id ? 'all' : entry.id)}>
-                      <CommunityAvatar platform={entry.id} label={platformName(entry.id, t)} />
+                      <CommunityAvatar platform={entry.id} />
                       <span className="om-game-community-follow-name">
                         <strong>{platformName(entry.id, t)}</strong>
                         <span>{t('{count} posts', { count: entry.count })}</span>
@@ -650,18 +637,32 @@ function CardCover({ item }: { item: CommunityFeedItem }) {
   );
 }
 
-/** The source's face on a card: its site icon when the host serves one, otherwise its initial. */
+/** Keep the topic recognizable while a remote picture is loading or unavailable. */
+function TopicThumbnail({ image }: { image: string | null }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  return (
+    <span className="om-game-community-topic-thumb" aria-hidden="true">
+      {state !== 'ready' && <RemixIcon name="image-line" size={18} />}
+      {image && state !== 'failed' && (
+        <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+          onLoad={() => setState('ready')}
+          onError={() => setState('failed')} />
+      )}
+    </span>
+  );
+}
+
 function SourceAvatar({ item, sourceName }: { item: CommunityFeedItem; sourceName: string }) {
-  const [failed, setFailed] = useState(false);
+  const [failedIcon, setFailedIcon] = useState<string | null>(null);
   const icon = communitySourceIcon(item);
-  if (icon && !failed) {
-    return (
-      <span className="om-game-community-avatar" data-shape="round" data-site-icon aria-hidden="true">
-        <img src={icon} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-      </span>
-    );
-  }
-  return <CommunityAvatar platform={item.gamePlatform} label={sourceName} round />;
+  const initial = sourceName.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase();
+  return (
+    <span className="om-game-community-avatar" data-shape="round" aria-hidden="true">
+      {icon && icon !== failedIcon ? (
+        <img src={icon} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
+      ) : initial || <RemixIcon name="gamepad-line" size={14} />}
+    </span>
+  );
 }
 
 /**
@@ -713,22 +714,13 @@ export function LikeCount({ item, liked, locale, t }: { item: CommunityFeedItem;
   );
 }
 
-function CommunityAvatar({ platform, size, round }: { platform: CommunityFeedGamePlatform; label: string; size?: 'lg'; round?: boolean }) {
-  const shape = round ? 'round' : undefined;
+function CommunityAvatar({ platform }: { platform: CommunityFeedGamePlatform }) {
   const artwork = platformArtwork[platform];
-  const [failed, setFailed] = useState(false);
-  if (artwork) return <span className="om-game-community-avatar" data-size={size} data-shape={shape} data-artwork><PlatformIcon platform={artwork} /></span>;
-  const siteIcon = platformSiteIcons[platform];
-  if (siteIcon && !failed) {
-    return (
-      <span className="om-game-community-avatar" data-size={size} data-shape={shape} data-site-icon aria-hidden="true">
-        <img src={siteIcon} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-      </span>
-    );
-  }
-  const glyph = platformGlyphs[platform];
-  if (glyph) return <span className="om-game-community-avatar" data-size={size} aria-hidden="true"><RemixIcon name={glyph} size={16} /></span>;
-  return <span className="om-game-community-avatar" data-size={size} data-shape={shape} aria-hidden="true"><RemixIcon name={platformGlyphs[platform] ?? 'gamepad-line'} size={14} /></span>;
+  return (
+    <span className="om-game-community-avatar" data-artwork={artwork ? true : undefined} aria-hidden="true">
+      {artwork ? <PlatformIcon platform={artwork} /> : <RemixIcon name={platformGlyphs[platform] ?? 'gamepad-line'} size={16} />}
+    </span>
+  );
 }
 
 function platformName(platform: CommunityFeedGamePlatform, t: Translate): string {

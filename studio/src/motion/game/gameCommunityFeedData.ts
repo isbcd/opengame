@@ -347,14 +347,9 @@ export function writeFollowedTopics(ids: ReadonlySet<string>): void {
   try { setMark(TOPIC_FOLLOW_KEY, JSON.stringify([...ids])); } catch { /* Private mode: follows last for this page only. */ }
 }
 
-/** The picture shown for a post's source: the avatar collected with it, otherwise the source site's own icon. */
+/** Use only a collected author picture. Article hosts need not serve a favicon. */
 export function communitySourceIcon(item: CommunityFeedItem): string | null {
-  if (item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar)) return item.sourceAvatar;
-  try {
-    return `${new URL(item.sourceUrl).origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
+  return item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar) ? item.sourceAvatar : null;
 }
 
 /**
