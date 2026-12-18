@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { designRoutes } from '../../../shared/design-project';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -13,7 +14,7 @@ import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
 // Read each project list before filtering so templates cannot crowd out workspace projects.
 async function loadReferenceProjects() {
   const results = await Promise.allSettled([
-    designClient.listProjects({ trashed: false }).then(({ projects }) => projects
+    ...(embeddedEditors ? [designClient.listProjects({ trashed: false }).then(({ projects }) => projects
       .filter(project => !project.trashedAt)
       .map((project): SuperAgentResourceAttachment => ({
         kind: 'design-project', id: project.id, title: project.title, updatedAt: project.updatedAt,
@@ -25,6 +26,7 @@ async function loadReferenceProjects() {
         kind: 'motion-project', id: project.id, title: project.title, subtitle: 'Video',
         updatedAt: project.openedAt ?? project.createdAt,
       }))),
+    ] : []),
     gameApi.catalog().then(({ games }) => games
       .filter(game => game.source === 'mine')
       .map((game): SuperAgentResourceAttachment => ({
@@ -42,7 +44,7 @@ export type ComposerSubmenuKind = CatalogKind | 'asset' | 'brand-kit';
 
 async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, guest: boolean, query: string) {
   if (guest && kind === 'projects') return { items: [], failed: false };
-  if (cloud && kind === 'templates') {
+  if (embeddedEditors && cloud && kind === 'templates') {
     const lists = await Promise.allSettled([
       loadPublicDesignTemplates(),
       loadCloudMotionTemplatesForMention(locale, query).then(items => items.map(motionTemplateToAttachment)),
@@ -52,7 +54,7 @@ async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, 
       failed: lists.some(list => list.status === 'rejected'),
     };
   }
-  if (guest && kind === 'skills') {
+  if (embeddedEditors && guest && kind === 'skills') {
     const { skills } = await designClient.listSkills();
     return { items: skills.map(designSkillToAttachment), failed: false };
   }

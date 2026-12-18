@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -637,6 +638,7 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
       method: 'POST',
       credentials: 'same-origin',
     }));
+    expect(safeLocalStorage()?.getItem('ogsd.logoutPending.v1')).toBeNull();
     expect(hooks.request).not.toHaveBeenCalledWith('settings/account/logout', expect.anything(), expect.anything());
     expect(document.body.textContent).not.toContain('Action not completed');
     expect(document.body.textContent).not.toContain('Could not sign out');

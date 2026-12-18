@@ -16,7 +16,9 @@ describe('Studio UI layout regressions', () => {
   });
 
   it('shares the inline card surface across composers and preserves pending approvals', () => {
-    const css = readStudioCss('../super-agent/superAgent.css');
+    const workspace = readStudioCss('../super-agent/superAgent.css');
+    expect(workspace).toContain("@import './composerInput.css'");
+    const css = readStudioCss('../super-agent/composerInput.css') + '\n' + workspace;
     expect(css).toMatch(/^\.om-sa-composer\s*\{[^}]*background: var\(--design-card\);/m);
     expect(css).not.toMatch(/^\.om-sa-composer\[data-(?:design|motion)-integrated\]\s*\{[^}]*background:/m);
     expect(css).toMatch(/\.om-sa-composer\[data-approval-pending\]:focus-within\s*\{[^}]*background: color-mix\([^;]*--motion-warning-soft/);
