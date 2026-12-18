@@ -564,15 +564,42 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
 // The creation home rotates short examples in order, independently of Random inspiration.
 // Localized across all supported locales in studio/src/i18n/super-agent-ui/*.json.
 const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
-  'Make a game where you catch stars with the arrow keys',
-  'Design an orange and blue poster for a beach music festival',
-  'Make a planet orbit the title once in a seamless loop',
-  'Cut a 15-second camping video from sunset to the campfire',
-  'Prototype a ticket booking flow with seat selection and order confirmation',
-  'Build a guesthouse website that shows room types and prices',
-  'Show how coffee beans go from harvest to roasting in 5 slides',
-  'Create a store sales dashboard with a month filter',
-  'Recreate the bookstore homepage from the reference screenshot',
+  'What can you build? Suggest a 2-minute starter idea',
+  'Which casual games are earning the most right now?',
+  'What can Motion Studio make? Show 3 standout examples',
+  'Give me 3 quick viral ideas and let me pick one',
+  'Make a quick arrow-key star-catching mini-game demo',
+  'Build a snappy 10-second tap-to-pop mini-game demo',
+  'Make a 5-second seamless planet-orbit title loop demo',
+  'Build a minimalist bio card webpage with theme toggle',
+  'Create an interactive 3-slide product highlight demo',
+];
+
+/** Controlled snake_case tracking IDs paired 1:1 with HOME_PLACEHOLDER_PROMPTS. */
+export const HOME_PLACEHOLDER_IDS: readonly string[] = [
+  'home_chat_capabilities',
+  'home_chat_top_games',
+  'home_chat_motion_examples',
+  'home_chat_viral_ideas',
+  'home_demo_star_catch',
+  'home_demo_tap_pop',
+  'home_demo_planet_loop',
+  'home_demo_bio_card',
+  'home_demo_product_slides',
+];
+
+/** Controlled snake_case tracking IDs paired 1:1 with RANDOM_INSPIRATIONS.default. */
+export const DEFAULT_RANDOM_INSPIRATION_IDS: readonly string[] = [
+  'chat_capabilities',
+  'chat_top_games',
+  'chat_motion_storyboard',
+  'chat_viral_ideas',
+  'chat_hook_breakdown',
+  'demo_star_catch',
+  'demo_brick_breaker',
+  'demo_product_reveal',
+  'demo_ai_hero',
+  'demo_pomodoro_timer',
 ];
 
 function resolveStarterLocale(locale?: string): Locale {
@@ -590,28 +617,28 @@ export function getHomePlaceholderPrompts(locale: string, translateFn?: Translat
 const RANDOM_INSPIRATIONS: Record<PromptStarterStudio, LocalizedInspirationPool> = {
   default: {
     zh: [
-      '做一个像素风猫咪咖啡馆经营小游戏，顾客点单、手冲拉花、攒金币升级烘焙机。',
-      '设计一个极简黑白瑞士平面风格的独立摄影师作品集官网，带全屏画廊灯箱。',
-      '做一支 12 秒潮流球鞋发售倒计时动效短视频，霓虹描边、高速缩放与节奏字幕。',
-      '做一个可以拖拽拼搭的网页版极简白噪音混音台：雨声、壁炉、咖啡馆和森林风声自由调音量。',
-      '做一个复古街机弹球打砖块游戏，击碎砖块随机掉落三球分裂和激光板道具。',
-      '设计一套 6 页极简风个人年度复盘 PPT，包含年度关键词、高光时间轴与下年目标。',
-      '做一段 10 秒 App 图标液体融合变换动效，极光绿到深空黑丝滑渐变。',
-      '做一个互动式旅行预算与行程规划网页，支持按天拖拽景点并自动算总花费。',
-      '做一个双人同屏复古像素乒乓对战游戏，带必杀弧线球和加速狂暴模式。',
-      '做一支 15 秒独立音乐节宣传片头，大号粗体文字随鼓点炸裂入场。',
+      '用 3 句话告诉我你能帮我做哪些作品（小游戏、动效视频、网站），并按最容易出效果的顺序，推荐 1 个 2 分钟就能上手的起步点子。',
+      '盘点最近海外最吸金的 3 类轻量小游戏玩法和变现套路，讲清前 30 秒怎么留住人，再挑 1 个最适合我套模板改出试玩版的方向，先聊方案别急着生成。',
+      'Motion 工作室最高能做出什么水准的视频？举 3 个最惊艳的应用场景，再帮我写 1 个 10 秒产品开场分镜脚本，先看脚本不用直接渲染。',
+      '我还没想好做什么，给我 3 个不同方向的低门槛点子（1 个魔性小游戏、1 个 8 秒酷炫动效、1 个高颜值网页），一句话讲清亮点，让我挑一个直接开始。',
+      '挑 1 款最近很火的轻量小游戏或爆款产品片，拆解它最抓人的前 5 秒设计，再给我 1 个能在这里快速复刻的微创新方向。',
+      '快速做一个极简接星星小游戏 Demo：单指或方向键移动接星星、躲陨石，带连击计分和一键重玩，先出可玩原型让我试手感。',
+      '快速做一个 30 秒解压打砖块小游戏 Demo：单关霓虹配色、清脆音效和连击加分，先跑通核心手感方便我后续加道具。',
+      '快速做一个 6 秒极简新品揭晓动效 Demo：黑金渐变背景、居中大标题弹性入场加光效扫过，先看节奏效果再细调。',
+      '快速做一个单屏 AI 产品首屏网页 Demo：强视觉主标题、3 张特性卡片和深浅主题切换，先出可点击预览让我挑风格。',
+      '快速做一个极简网页版番茄钟小工具 Demo：25 分钟倒计时、暂停重置和轻柔提示音，先跑通交互界面方便我继续加功能。',
     ],
     en: [
-      'Build a cozy pixel cat café management game where players brew lattes, serve quirky guests, and upgrade espresso machines.',
-      'Design a minimalist Swiss-grid photographer portfolio website with full-bleed gallery lightbox and smooth page transitions.',
-      'Create a 12-second sneaker drop countdown motion reel with neon outline trails, rapid zooms, and beat-synced typography.',
-      'Build an interactive ambient sound mixer web app combining rain, fireplace, café murmur, and forest wind sliders.',
-      'Build a retro neon brick-breaker arcade game with multiball splits, laser paddles, and combo multiplier sparks.',
-      'Create a clean 6-slide annual personal review deck with highlight timeline, key metrics, and next-year goals.',
-      'Make a 10-second liquid-morph app icon reveal animation transitioning smoothly from emerald glow to deep obsidian.',
-      'Build an interactive trip planner web app with day-by-day drag-and-drop itinerary cards and live budget totals.',
-      'Build a local 2-player retro neon pong duel with curved power shots and sudden-death overdrive mode.',
-      'Create a 15-second indie music festival teaser opener with bold kinetic headlines synced to heavy drum hits.',
+      'In 3 short bullets, show me what you can build (games, motion videos, websites) and recommend one 2-minute starter idea ranked by how fast it delivers a wow result.',
+      'Break down 3 top-earning casual game loops trending right now, explain how they hook players in the first 30 seconds, and suggest 1 I can remix fast from a template — let’s discuss the plan before generating.',
+      'What quality can Motion Studio reach? Share 3 standout use cases and draft a 10-second product opener storyboard for me — let’s review the script first without rendering yet.',
+      'I’m not sure what to make yet. Give me 3 low-effort, high-impact ideas (1 addictive mini-game, 1 slick 8-second motion clip, 1 sleek webpage) in one line each so I can pick one to start.',
+      'Pick 1 trending casual mini-game or standout launch film, break down its first-5-second hook, and suggest 1 quick twist I can recreate here.',
+      'Quickly build a minimal star-catching mini-game demo: move with arrow keys or one finger to catch stars and dodge meteors, with combo scoring and one-tap restart — ship a playable prototype first.',
+      'Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.',
+      'Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.',
+      'Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.',
+      'Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.',
     ],
   },
   game: {
@@ -883,7 +910,13 @@ export function getStudioPromptStarters(
 export function getStudioRandomInspirations(
   studio: PromptStarterStudio,
   locale?: string,
+  translateFn?: Translate,
 ): readonly string[] {
+  if (studio === 'default') {
+    const resolved = resolveStarterLocale(locale);
+    const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+    return RANDOM_INSPIRATIONS.default.en.map(tr);
+  }
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   return isZh ? RANDOM_INSPIRATIONS[studio].zh : RANDOM_INSPIRATIONS[studio].en;
 }

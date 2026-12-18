@@ -515,6 +515,8 @@ interface ActiveSuperAgentChat {
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
   mediaJobAliases?: Map<string, string>;
   unsubscribeMediaProgress?: () => void;
+  baseTurnLimitMs?: number;
+  turnDeadlineAt?: number;
   presentedArtifactIds?: Set<string>;
   turnArtifactIds?: Set<string>;
   turnUserMessageId?: string;
@@ -5774,6 +5776,8 @@ export class SuperAgentConversations {
       } : {}),
       bin: init.bin,
       abortController: new AbortController(),
+      baseTurnLimitMs: init.limitMs,
+      turnDeadlineAt: init.startedAt + init.limitMs,
       timer: setTimeout(
         () => void this.stop(chat.id, Object.assign(new Error('Agent session timed out. Existing projects and assets remain saved.'), {
           turnLimitReached: true,
@@ -7094,6 +7098,18 @@ export class SuperAgentConversations {
         : existing?.stage
           ? { stage: existing.stage }
           : {}),
+      ...(nextState === 'queued'
+        ? (patch.queueReason !== undefined
+            ? { queueReason: patch.queueReason }
+            : existing?.queueReason
+              ? { queueReason: existing.queueReason }
+              : {})
+        : {}),
+      ...(patch.concurrencyLimit !== undefined
+        ? { concurrencyLimit: patch.concurrencyLimit }
+        : existing?.concurrencyLimit !== undefined
+          ? { concurrencyLimit: existing.concurrencyLimit }
+          : {}),
       ...(patch.progress !== undefined
         ? { progress: patch.progress }
         : nextState === 'completed'
@@ -7157,6 +7173,7 @@ export class SuperAgentConversations {
     }
     const allJobs = [...active.liveMediaJobs.values()];
     const activeJobs = allJobs.filter(item => item.state === 'running' || item.state === 'queued');
+    this.extendTurnDeadlineForMediaQueue(active, allJobs, Date.now());
     const settledBudget = Math.max(0, MAX_LIVE_MEDIA_JOBS - activeJobs.length);
     const settledJobs = settledBudget > 0
       ? allJobs.filter(item => item.state !== 'running' && item.state !== 'queued').slice(-settledBudget)
@@ -7165,6 +7182,37 @@ export class SuperAgentConversations {
     const list = allJobs.filter(item => retainedIds.has(item.id));
     this.updateActivity(active, { liveMediaJobs: list }, immediate);
     return nextJob;
+  }
+
+  /**
+   * Extends the active turn deadline in bounded 10m leases while queued multimodal batch jobs
+   * (e.g. 9 videos executing 3 slots at a time) are waiting for in-flight slots to finish,
+   * capped at +20m above the base turn limit so a wedged session still terminates deterministically.
+   */
+  private extendTurnDeadlineForMediaQueue(
+    active: ActiveSuperAgentChat,
+    allJobs: readonly SuperAgentLiveMediaJob[],
+    now: number,
+  ): void {
+    if (active.stopped || active.deleted || !active.baseTurnLimitMs) return;
+    const hasQueuedMedia = allJobs.some(job => job.state === 'queued');
+    if (!hasQueuedMedia) return;
+    const leaseMs = 10 * 60_000;
+    const maxExtraMs = 20 * 60_000;
+    const ceilingAt = active.turnStartedAt + active.baseTurnLimitMs + maxExtraMs;
+    const currentDeadline = active.turnDeadlineAt ?? (active.turnStartedAt + active.baseTurnLimitMs);
+    const candidateDeadline = Math.min(ceilingAt, now + leaseMs);
+    if (candidateDeadline <= currentDeadline + 5_000) return;
+    active.turnDeadlineAt = candidateDeadline;
+    const effectiveLimitMs = Math.max(active.baseTurnLimitMs, candidateDeadline - active.turnStartedAt);
+    clearTimeout(active.timer);
+    active.timer = setTimeout(
+      () => void this.stop(active.chat.id, Object.assign(new Error('Agent session timed out. Existing projects and assets remain saved.'), {
+        turnLimitReached: true,
+        turnLimitMs: effectiveLimitMs,
+      })),
+      Math.max(0, candidateDeadline - now),
+    );
   }
 
   private removeLiveMediaJob(
@@ -7194,6 +7242,7 @@ export class SuperAgentConversations {
     if (!removed) return;
     const allJobs = [...active.liveMediaJobs.values()];
     const activeJobs = allJobs.filter(item => item.state === 'running' || item.state === 'queued');
+    this.extendTurnDeadlineForMediaQueue(active, allJobs, Date.now());
     const settledBudget = Math.max(0, MAX_LIVE_MEDIA_JOBS - activeJobs.length);
     const settledJobs = settledBudget > 0
       ? allJobs.filter(item => item.state !== 'running' && item.state !== 'queued').slice(-settledBudget)
@@ -7406,6 +7455,8 @@ export class SuperAgentConversations {
           ...(update.capabilityId ? { capabilityId: update.capabilityId } : {}),
           state,
           stage,
+          ...(update.queueReason ? { queueReason: update.queueReason } : {}),
+          ...(update.concurrencyLimit !== undefined ? { concurrencyLimit: update.concurrencyLimit } : {}),
           ...(update.progress !== undefined ? { progress: update.progress } : {}),
           ...(update.createdAt !== undefined ? { startedAt: update.createdAt } : {}),
           ...(artifactId && !slotPath ? { artifactId } : {}),
@@ -11280,13 +11331,27 @@ export class SuperAgentConversations {
                 ? 'queued'
                 : 'running';
         const jobPhaseRaw = typeof job.phase === 'string' ? job.phase.toLowerCase() : '';
+        const queueReason: SuperAgentLiveMediaJob['queueReason'] =
+          job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+            ? job.queueReason
+            : undefined;
+        const concurrencyLimit =
+          typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit > 0
+            ? Math.floor(job.concurrencyLimit)
+            : undefined;
         const stage = state === 'completed'
           ? 'completed'
           : state === 'failed'
             ? 'failed'
             : state === 'queued'
-              ? (jobPhaseRaw === 'queued_busy' ? 'queued_busy' : 'queued')
-              : 'generating';
+              ? (queueReason === 'concurrency_limit'
+                  ? 'queued_concurrency'
+                  : jobPhaseRaw === 'queued_busy'
+                    ? 'queued_busy'
+                    : 'queued')
+              : (jobPhaseRaw === 'uploading_refs' || jobPhaseRaw === 'submitting' || jobPhaseRaw === 'saving'
+                  ? jobPhaseRaw
+                  : 'generating');
         const firstRef = Array.isArray(job.libraryAssets) ? job.libraryAssets[0] : undefined;
         const artifactId = firstRef?.assetId && firstRef?.versionId
           ? `asset:${firstRef.assetId}:${firstRef.versionId}`
@@ -11304,6 +11369,8 @@ export class SuperAgentConversations {
             ...(typeof rec.capabilityId === 'string' ? { capabilityId: rec.capabilityId } : {}),
             state,
             stage,
+            ...(queueReason ? { queueReason } : {}),
+            ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}),
             ...(artifactId ? { artifactId } : {}),
             ...(firstRef?.assetId ? { assetId: firstRef.assetId } : {}),
             ...(firstRef?.versionId ? { versionId: firstRef.versionId } : {}),
@@ -11420,6 +11487,16 @@ export class SuperAgentConversations {
         ? gatewayFor(this.store).subscribeJobUpdates(updated => {
             if (!waitAllIdSet.has(updated.id) || active.stopped || active.deleted) return;
             syncLiveJobFromResult({ job: updated }, updated.id);
+          })
+        : undefined;
+      const liveMediaRequestId = liveMediaKey && typeof args.requestId === 'string' && args.requestId.trim()
+        ? args.requestId.trim()
+        : undefined;
+      const unsubscribeLiveMedia = liveMediaKey && liveMediaRequestId
+        ? gatewayFor(this.store).subscribeJobUpdates(updated => {
+            if (active.stopped || active.deleted) return;
+            if (updated.idempotencyKey !== liveMediaRequestId && updated.id !== liveMediaKey) return;
+            syncLiveJobFromResult({ job: updated }, liveMediaKey);
           })
         : undefined;
       const combinedWaitSignal = isWaitAllCall
@@ -11556,6 +11633,7 @@ export class SuperAgentConversations {
         throw error;
       } finally {
         unsubscribeWaitAll?.();
+        unsubscribeLiveMedia?.();
       }
 
       if (liveMediaKey) {
