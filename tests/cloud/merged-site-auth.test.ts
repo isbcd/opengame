@@ -175,6 +175,13 @@ describe('merged-host sign-in routes', () => {
     assert.ok(viaGateway.headers.getSetCookie().includes('om_session=; Path=/studio; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax; Secure'));
     const direct = await api.request('/auth/logout', { method: 'POST', headers: { origin: MERGED_ORIGIN } });
     assert.equal(direct.status, 403);
+    // The OpenDesign site on the merged origin (/cloud) signs Studio out with a same-origin call; others are refused.
+    const fromSite = await api.request('/auth/logout', {
+      method: 'POST', headers: { ...GATEWAY, origin: MERGED_ORIGIN, referer: `${MERGED_ORIGIN}/cloud/settings`, 'sec-fetch-site': 'same-origin' },
+    });
+    assert.equal(fromSite.status, 200);
+    const foreign = await api.request('/auth/logout', { method: 'POST', headers: { ...GATEWAY, origin: 'https://other.example.test' } });
+    assert.equal(foreign.status, 403);
   });
 });
 

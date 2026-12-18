@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { resetPublicBaseCache } from '../../../shared/public-base';
+import { safeLocalStorage } from '../utils/safeStorage';
+import {
+  OD_SESSION_CHANNEL_NAME,
+  announceOdSessionChange,
+  isOdSessionChangedMessage,
+  noteOdSessionAccount,
+  resetOdSessionChannelForTest,
+  subscribeOdSessionChanges,
+  type OdSessionChangedMessage,
+} from './odSessionChannel';
+
+function useMergedSite(): void {
+  const meta = document.createElement('meta');
+  meta.name = 'od-public-base';
+  meta.content = '/studio';
+  meta.dataset.origin = window.location.origin;
+  meta.dataset.api = '/studio/_api/site';
+  meta.dataset.auth = '/studio/_api/game';
+  meta.dataset.assets = '/studio-assets/game/abc1234';
+  document.head.appendChild(meta);
+  resetPublicBaseCache();
+}
+
+/** Another same-origin page (the OpenDesign site or another Studio tab). */
+function otherPage() {
+  const received: unknown[] = [];
+  const page = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+  page.onmessage = event => { received.push(event.data); };
+  return { received, page };
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+beforeEach(() => {
+  resetOdSessionChannelForTest();
+  safeLocalStorage()?.clear();
+});
+
+afterEach(() => {
+  resetOdSessionChannelForTest();
+  document.head.querySelectorAll('meta[name="od-public-base"]').forEach(meta => meta.remove());
+  resetPublicBaseCache();
+});
+
+it('stays silent on the application host', async () => {
+  const { received, page } = otherPage();
+  const notices: OdSessionChangedMessage[] = [];
+  const unsubscribe = subscribeOdSessionChanges(message => notices.push(message));
+  announceOdSessionChange('logout');
+  noteOdSessionAccount('user-a');
+  noteOdSessionAccount('user-b');
+  page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  await settle();
+  expect(received).toEqual([]);
+  expect(notices).toEqual([]);
+  unsubscribe();
+  page.close();
+});
+
+it('announces sign-out and sign-in to the other same-origin pages without account data', async () => {
+  useMergedSite();
+  const { received, page } = otherPage();
+  announceOdSessionChange('logout');
+  announceOdSessionChange('login');
+  await settle();
+  expect(received).toEqual([
+    { type: 'od-session-changed', source: 'studio', reason: 'logout' },
+    { type: 'od-session-changed', source: 'studio', reason: 'login' },
+  ]);
+  page.close();
+});
+
+it('re-reads the session for valid notices from the OpenDesign site and ignores anything else', async () => {
+  useMergedSite();
+  const notices: OdSessionChangedMessage[] = [];
+  const unsubscribe = subscribeOdSessionChanges(message => notices.push(message));
+  const { page } = otherPage();
+  for (const message of [
+    { type: 'od-session-changed', source: 'cloud', reason: 'logout' },
+    { type: 'od-session-changed', source: 'cloud', reason: 'switch', token: 'ignored-extra' },
+    { type: 'od-session-changed', source: 'cloud', reason: 'refresh' },
+    { type: 'other', source: 'cloud', reason: 'logout' },
+    { type: 'od-session-changed', source: 'evil', reason: 'logout' },
+    'od-session-changed',
+    null,
+  ]) page.postMessage(message);
+  await settle();
+  expect(notices.map(notice => notice.reason)).toEqual(['logout', 'switch']);
+  unsubscribe();
+  page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+  await settle();
+  expect(notices).toHaveLength(2);
+  page.close();
+  expect(isOdSessionChangedMessage({ type: 'od-session-changed', source: 'studio', reason: 'login' })).toBe(true);
+});
+
+it('announces a sign-in and then a switch once each as the verified account changes in this browser', async () => {
+  useMergedSite();
+  const { received, page } = otherPage();
+  noteOdSessionAccount('user-a');
+  noteOdSessionAccount('user-a');
+  noteOdSessionAccount(undefined);
+  noteOdSessionAccount('user-b');
+  noteOdSessionAccount('user-b');
+  await settle();
+  expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'switch']);
+  // After a sign-out the next account is a sign-in again, not a switch.
+  announceOdSessionChange('logout');
+  noteOdSessionAccount('user-c');
+  await settle();
+  expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'switch', 'logout', 'login']);
+  for (const message of received) expect(Object.keys(message as object).sort()).toEqual(['reason', 'source', 'type']);
+  page.close();
+});
