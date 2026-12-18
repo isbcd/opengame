@@ -7798,6 +7798,10 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger:not(:hover, [data-active]) {
+  background: transparent;
+}
+
 .om-sa-mode-param-trigger:hover:not(:disabled) {
   background: var(--motion-hover);
 }
