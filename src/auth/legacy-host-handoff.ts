@@ -19,12 +19,10 @@
  */
 import { Hono, type Env } from 'hono';
 import {
-  collectLegacyHandoffDrafts,
   collectLegacyHandoffProducts,
-  encodeLegacyHandoffCarry,
-  LEGACY_HANDOFF_CARRY_MAX_BYTES,
-  LEGACY_HANDOFF_CARRY_VERSION,
-  type LegacyHandoffDraftCollector,
+  LEGACY_HANDOFF_CARRY_MAX_CHARS,
+  STUB_CARRY_COLLECTOR_SOURCE,
+  type LegacyHandoffCarryCollectorSource,
   type LegacyHandoffProductCollector,
 } from './legacy-handoff-carry.ts';
 import type { PublicBase } from '../../shared/public-base.ts';
@@ -85,8 +83,8 @@ export interface LegacyHostHandoffDeps {
       options?: { bypassCache?: boolean },
     ): Promise<AuthContext>;
   };
-  /** Page hooks: B (drafts) and C (product list) supply them; they default to the shared stubs. */
-  readonly collectDrafts?: LegacyHandoffDraftCollector;
+  /** Page hooks: B's `DRAFT_CARRY_COLLECTOR_SOURCE` and C's product list reader; they default to stubs. */
+  readonly carryCollectorSource?: LegacyHandoffCarryCollectorSource;
   readonly collectProducts?: LegacyHandoffProductCollector;
   readonly now?: () => number;
 }
@@ -181,21 +179,19 @@ function escapeHtmlAttr(value: string): string {
  */
 export function renderLegacyHandoffPage(
   target: string,
-  hooks: { collectDrafts: LegacyHandoffDraftCollector; collectProducts: LegacyHandoffProductCollector },
+  hooks: { carryCollectorSource: LegacyHandoffCarryCollectorSource; collectProducts: LegacyHandoffProductCollector },
 ): Response {
   const nonce = randomBase64Url(18);
   const script = `(function () {
   var target = ${serializeScriptJson(target)};
-  var max = ${LEGACY_HANDOFF_CARRY_MAX_BYTES};
   var fragment = '';
   try {
-    var drafts = {};
     var products = [];
-    try { drafts = (${hooks.collectDrafts.toString()})(window.localStorage, window.sessionStorage, max); } catch (e) { drafts = {}; }
-    try { products = (${hooks.collectProducts.toString()})(window.localStorage, max); } catch (e) { products = []; }
-    if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) drafts = {};
+    try { products = (${hooks.collectProducts.toString()})(window.localStorage); } catch (e) { products = []; }
     if (!Array.isArray(products)) products = [];
-    fragment = (${encodeLegacyHandoffCarry.toString()})({ v: ${LEGACY_HANDOFF_CARRY_VERSION}, drafts: drafts, products: products }, max);
+    var carried = (${hooks.carryCollectorSource})(window, { products: products });
+    var value = carried && typeof carried.value === 'string' ? carried.value : '';
+    if (value && value.length <= ${LEGACY_HANDOFF_CARRY_MAX_CHARS} && /^[A-Za-z0-9_-]+$/.test(value)) fragment = '#og_carry=' + value;
   } catch (e) {
     fragment = '';
   }
@@ -224,7 +220,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const secureMergedCookie = isHttpsOrigin(mergedBase.origin);
   const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
   const hooks = {
-    collectDrafts: deps.collectDrafts ?? collectLegacyHandoffDrafts,
+    carryCollectorSource: deps.carryCollectorSource ?? STUB_CARRY_COLLECTOR_SOURCE,
     collectProducts: deps.collectProducts ?? collectLegacyHandoffProducts,
   };
   const sessionOptions = { authMode: deps.config.AUTH_MODE, cache };

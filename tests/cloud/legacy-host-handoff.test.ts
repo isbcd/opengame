@@ -46,7 +46,7 @@ import { sha256Hex } from '../../src/auth/store.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase, MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
-import { encodeLegacyHandoffCarry } from '../../src/auth/legacy-handoff-carry.ts';
+import { LEGACY_HANDOFF_CARRY_MAX_CHARS } from '../../src/auth/legacy-handoff-carry.ts';
 import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
 import {
   captureResponse,
@@ -581,46 +581,70 @@ describe('sign-out hook for Pilot turns', () => {
   });
 });
 
+/**
+ * Stand-in with the contract of B's `DRAFT_CARRY_COLLECTOR_SOURCE` (`shared/draft-carry.ts`, #1241):
+ * `(win, { products }) => { value }`, the value being base64url of `{ v: 1, drafts, products? }`.
+ */
+const CONTRACT_COLLECTOR_SOURCE = `function collectOgCarry(win, options) {
+  var drafts = {};
+  var scope = win.localStorage.getItem('om:swr:v1:private-scope');
+  if (scope) drafts['om:swr:v1:private-scope'] = scope;
+  var home = win.localStorage.getItem('motion.home.draft.v1');
+  if (home) drafts['motion.home.draft.v1'] = home;
+  var payload = { v: 1, drafts: drafts };
+  if (options.products.length) payload.products = options.products;
+  if (!home && !options.products.length) return { value: '' };
+  var bytes = new TextEncoder().encode(JSON.stringify(payload));
+  var binary = '';
+  for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return { value: btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '') };
+}`;
+
+function runPage(html: string, storage: Record<string, string>): string {
+  const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)![1]!;
+  const store = { getItem: (key: string) => storage[key] ?? null };
+  let navigated = '';
+  new Function('window', script)({ localStorage: store, sessionStorage: store, location: { replace: (url: string) => { navigated = url; } } });
+  return navigated;
+}
+
 describe('legacy host hand-off page hooks', () => {
-  it('inlines the draft and product collectors and carries their data in the fragment', async () => {
+  it('inlines the draft collector source and the product reader and appends their fragment', async () => {
     const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
-      collectDrafts: function collect(local: Storage) { return { 'motion.home.draft.v1': local.getItem('motion.home.draft.v1') }; },
-      collectProducts: function collect() { return [{ id: 'p1' }]; },
+      carryCollectorSource: CONTRACT_COLLECTOR_SOURCE,
+      collectProducts: function collect(local: Storage) { return JSON.parse(local.getItem('products') || '[]'); },
     });
-    const html = await response.text();
-    const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)![1]!;
-    let navigated = '';
-    const storage = { getItem: (key: string) => (key === 'motion.home.draft.v1' ? '你好 draft' : null) };
-    new Function('window', script)({ localStorage: storage, sessionStorage: storage, location: { replace: (url: string) => { navigated = url; } } });
-    const fragment = new URL(navigated).hash;
+    const navigated = runPage(await response.text(), {
+      'motion.home.draft.v1': '你好 draft', 'om:swr:v1:private-scope': 'u1:w1', products: '[{"id":"p1"}]',
+    });
     assert.ok(navigated.startsWith(`${COMPLETE}?code=abc#og_carry=`));
-    const carried = JSON.parse(Buffer.from(fragment.slice('#og_carry='.length), 'base64url').toString('utf8'));
-    assert.deepEqual(carried, { v: 1, drafts: { 'motion.home.draft.v1': '你好 draft' }, products: [{ id: 'p1' }] });
-  });
-
-  it('still navigates when a collector throws, and drops data over the limit', async () => {
-    const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
-      collectDrafts: function collect() { throw new Error('storage blocked'); },
-      collectProducts: function collect() { return 'not-an-array' as unknown as unknown[]; },
+    const carried = JSON.parse(Buffer.from(new URL(navigated).hash.slice('#og_carry='.length), 'base64url').toString('utf8'));
+    assert.deepEqual(carried, {
+      v: 1, drafts: { 'om:swr:v1:private-scope': 'u1:w1', 'motion.home.draft.v1': '你好 draft' }, products: [{ id: 'p1' }],
     });
-    const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(await response.text())![1]!;
-    let navigated = '';
-    new Function('window', script)({ localStorage: {}, sessionStorage: {}, location: { replace: (url: string) => { navigated = url; } } });
-    assert.equal(navigated, `${COMPLETE}?code=abc`);
-    assert.equal(encodeLegacyHandoffCarry({ v: 1, drafts: { a: 'x'.repeat(40) }, products: ['y'.repeat(40)] }, 90).length > 0, true);
-    assert.equal(encodeLegacyHandoffCarry({ v: 1, drafts: { a: 'x'.repeat(100) }, products: [] }, 70), '');
-    assert.equal(encodeLegacyHandoffCarry({ v: 1, drafts: {}, products: [] }, 70), '');
   });
 
-  it('uses the shared stubs by default, which carry nothing', async () => {
+  it('still navigates without a fragment when a hook throws or returns something unusable', async () => {
+    for (const carryCollectorSource of [
+      'function collect() { throw new Error("storage blocked"); }',
+      'function collect() { return { value: "not base64url!" }; }',
+      `function collect() { return { value: "${'a'.repeat(LEGACY_HANDOFF_CARRY_MAX_CHARS + 1)}" }; }`,
+      'function collect() { return null; }',
+    ]) {
+      const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
+        carryCollectorSource,
+        collectProducts: function collect() { throw new Error('blocked'); },
+      });
+      assert.equal(runPage(await response.text(), {}), `${COMPLETE}?code=abc`, carryCollectorSource.slice(0, 40));
+    }
+  });
+
+  it('uses stubs by default, which carry nothing', async () => {
     const f = await fixture();
     const { userId, workspaceId } = await f.user();
     const original = await createBrowserSession(f.store, { userId, workspaceId });
     const { html } = await handOff(f, original.token);
-    const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)![1]!;
-    let navigated = '';
-    new Function('window', script)({ localStorage: {}, sessionStorage: {}, location: { replace: (url: string) => { navigated = url; } } });
-    assert.match(navigated, /^https:\/\/site\.example\.test\/studio\/_api\/game\/auth\/legacy-handoff\/complete\?code=[A-Za-z0-9_-]{43}$/);
+    assert.match(runPage(html, { 'motion.home.draft.v1': 'x' }), /^https:\/\/site\.example\.test\/studio\/_api\/game\/auth\/legacy-handoff\/complete\?code=[A-Za-z0-9_-]{43}$/);
   });
 });
 

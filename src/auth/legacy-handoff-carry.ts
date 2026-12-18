@@ -1,56 +1,30 @@
 /**
- * Local data the application-host sign-in hand-off page carries to the merged host in the URL fragment
+ * Hooks of the application host's hand-off page, which carries local data to the merged host in the URL fragment
  * `#og_carry=<base64url(UTF-8 JSON)>`. The fragment never reaches a server or an access log.
  *
- * Contract (merged-site hand-off, A/B/C): `{ v: 1, drafts: { <storage key>: <value> }, products: [...] }`, at most
- * {@link LEGACY_HANDOFF_CARRY_MAX_BYTES} of JSON. Drafts (B) and the product list (C) are read by collectors that run
- * inside the hand-off page. The page inlines each collector with `Function#toString`, so a collector must be a
- * self-contained function: no imports, closures or module-level values, only its arguments and browser globals.
- * The collectors below are stubs that carry nothing until the draft and product work replaces their bodies.
+ * Contract (merged-site hand-off, A/B/C):
+ * - Drafts (B, `shared/draft-carry.ts`): `DRAFT_CARRY_COLLECTOR_SOURCE`, a self-contained function source called as
+ *   `(source)(window, { products })`. It reads the drafts and the account scope, applies the size limit and priorities,
+ *   and returns `{ value }`, the base64url fragment value (empty when there is nothing to carry).
+ * - Products (C): a self-contained function `(localStorage) => unknown[]`, inlined with `Function#toString`; its list is
+ *   passed to the draft collector, which places it in the payload.
  *
- * Collectors and the encoder are browser code: no Node built-ins.
+ * Until those land, the defaults below carry nothing.
  */
 
-export const LEGACY_HANDOFF_CARRY_VERSION = 1;
-/** Upper bound of the carried JSON in UTF-8 bytes. */
-export const LEGACY_HANDOFF_CARRY_MAX_BYTES = 32 * 1024;
+/** Upper bound of the fragment value the page appends (base64url characters), as in `shared/draft-carry.ts`. */
+export const LEGACY_HANDOFF_CARRY_MAX_CHARS = 32 * 1024;
 
-export interface LegacyHandoffCarry {
-  readonly v: typeof LEGACY_HANDOFF_CARRY_VERSION;
-  readonly drafts: Record<string, unknown>;
-  readonly products: unknown[];
-}
+/** Source of `(win, { products }) => { value: string }`; must not reference anything outside itself. */
+export type LegacyHandoffCarryCollectorSource = string;
 
-/** Reads the drafts to carry within `maxBytes` of JSON, dropping lower-priority entries itself when over. */
-export type LegacyHandoffDraftCollector = (local: Storage, session: Storage, maxBytes: number) => Record<string, unknown>;
-/** Reads the product list to carry within `maxBytes` of JSON. */
-export type LegacyHandoffProductCollector = (local: Storage, maxBytes: number) => unknown[];
+/** Reads the "My products" list; self-contained, inlined with `Function#toString`. */
+export type LegacyHandoffProductCollector = (local: Storage) => unknown[];
 
-/** Stub draft collector (B replaces the body). Self-contained: see the module note. */
-export const collectLegacyHandoffDrafts: LegacyHandoffDraftCollector = function collectLegacyHandoffDrafts() {
-  return {};
-};
+/** Default draft collector source: carries nothing. */
+export const STUB_CARRY_COLLECTOR_SOURCE: LegacyHandoffCarryCollectorSource = 'function collectOgCarry() { return { value: \'\' }; }';
 
-/** Stub product collector (C replaces the body). Self-contained: see the module note. */
+/** Default product collector: carries nothing. */
 export const collectLegacyHandoffProducts: LegacyHandoffProductCollector = function collectLegacyHandoffProducts() {
   return [];
 };
-
-/**
- * The URL fragment for a carry (`#og_carry=...`), or an empty string when there is nothing to carry. Over the byte
- * limit it drops the products, then everything, so the hand-off itself never fails on local data.
- * Self-contained: the hand-off page inlines it.
- */
-export function encodeLegacyHandoffCarry(carry: LegacyHandoffCarry, maxBytes: number): string {
-  const encode = (value: LegacyHandoffCarry): string | null => {
-    const bytes = new TextEncoder().encode(JSON.stringify(value));
-    if (bytes.length > maxBytes) return null;
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
-    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  };
-  const hasDrafts = Object.keys(carry.drafts).length > 0;
-  if (!hasDrafts && carry.products.length === 0) return '';
-  const encoded = encode(carry) ?? (hasDrafts ? encode({ v: carry.v, drafts: carry.drafts, products: [] }) : null);
-  return encoded ? `#og_carry=${encoded}` : '';
-}
