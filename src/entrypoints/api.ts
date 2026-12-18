@@ -12,6 +12,8 @@ import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
 import { mergedSiteVary, renderMergedSiteDocument } from '../infra/merged-site.ts';
 import { installMergedSite } from './merged-site-middleware.ts';
+import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
+import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -4827,15 +4829,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       c.json({ code: 'EXTERNAL_AGENT_UNAVAILABLE', error: externalAgentUnavailable }, 404));
   }
 
+  mountLegacyHostHandoff(app, authDeps);
   app.route('/', createAuthRoutes({
     ...authDeps, motionLane,
     authRateLimiter: requestRateLimiter,
     cloudTracking,
-    onBrowserLogout: async sessionKey => {
-      if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
-        await (await cloudBridge).stopPilotSession(sessionKey);
-      }
-    },
+    onBrowserLogout: stopPilotSessionsOnLogout(() => (config.OPENGAME_INTERNAL_API_TOKEN ? cloudBridge : null), config.APP_MERGED_SITE_ORIGIN ? authStore : undefined),
     onPatRevoked: async tokenId => {
       await authCache.del(amrPilotPatCacheKey(tokenId)).catch(() => {});
       if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {

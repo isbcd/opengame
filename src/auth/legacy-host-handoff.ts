@@ -1,0 +1,378 @@
+/**
+ * Merged-site sign-in hand-off: carries a signed-in visitor of the application host (`APP_PUBLIC_ORIGIN`) over to the
+ * merged host (`APP_MERGED_SITE_ORIGIN`, sign-in routes under its auth prefix) without asking for credentials. Both
+ * hosts reach this backend; the gateway marks merged-host requests (see `src/infra/merged-site.ts`).
+ *
+ * 1. Merged host `GET /auth/legacy-handoff/start?returnTo=/studio/...`: sets a 120-second state cookie scoped to the
+ *    hand-off path and redirects to the application host's page, passing only `sha256(state)` and `returnTo`.
+ * 2. Application host `GET /auth/legacy-handoff` (top-level navigation only): with a valid session it stores a 60-second
+ *    single-use code and serves a small page that reads local drafts through the collector hooks and navigates to the
+ *    merged host's complete route, the drafts in the URL fragment. Without a session it redirects there with
+ *    `error=no_session`.
+ * 3. Merged host `GET /auth/legacy-handoff/complete?code=...`: consumes the code with GETDEL, checks it against the state
+ *    cookie, re-checks the application-host session and the AMR account, and creates a new session that expires no
+ *    later than that session and joins its sign-in lineage. A merged-host session that is already active is kept.
+ *
+ * Both ends are fixed by configuration; no request parameter names a host. Responses are `no-store` with
+ * `Referrer-Policy: no-referrer`; the access log records route templates only, never the code. Every route is
+ * registered only while `APP_MERGED_SITE_ORIGIN` is set.
+ */
+import { Hono, type Env } from 'hono';
+import {
+  collectLegacyHandoffDrafts,
+  collectLegacyHandoffProducts,
+  encodeLegacyHandoffCarry,
+  LEGACY_HANDOFF_CARRY_MAX_BYTES,
+  LEGACY_HANDOFF_CARRY_VERSION,
+  type LegacyHandoffDraftCollector,
+  type LegacyHandoffProductCollector,
+} from './legacy-handoff-carry.ts';
+import type { PublicBase } from '../../shared/public-base.ts';
+import type { AuthContext, AuthMode } from '../contracts/auth.ts';
+import { createLogger } from '../infra/logger.ts';
+import {
+  configuredMergedSiteBase,
+  MERGED_SITE_KEEP_LOCATION_HEADER,
+  resolveMergedSiteBase,
+  type MergedSiteConfig,
+} from '../infra/merged-site.ts';
+import { serializeScriptJson } from './browser-handoff.ts';
+import {
+  clearCookie,
+  createBrowserSession,
+  isHttpsOrigin,
+  parseCookies,
+  readBrowserSessionToken,
+  resolveBrowserSession,
+  resolveBrowserSessionByTokenHash,
+  revokeBrowserSession,
+  serializeCookie,
+  SESSION_COOKIE_NAME,
+} from './session.ts';
+import { claimSessionLineage, copySessionCapabilities } from './session-lineage.ts';
+import {
+  assertSafeReturnTo,
+  randomBase64Url,
+  sha256Hex,
+  timingSafeStringEqual,
+  type AuthKeyValueCache,
+  type AuthStore,
+} from './store.ts';
+
+export const LEGACY_HANDOFF_PAGE_PATH = '/auth/legacy-handoff';
+export const LEGACY_HANDOFF_START_PATH = '/auth/legacy-handoff/start';
+export const LEGACY_HANDOFF_COMPLETE_PATH = '/auth/legacy-handoff/complete';
+export const LEGACY_HANDOFF_STATE_COOKIE = 'om_legacy_handoff';
+const STATE_COOKIE_PATH = '/auth/legacy-handoff';
+const STATE_TTL_SEC = 120;
+export const LEGACY_HANDOFF_CODE_TTL_SEC = 60;
+const RANDOM_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+const MAX_RETURN_TO_LENGTH = 2048;
+
+export function legacyHandoffCodeKey(codeHash: string): string {
+  return `om:auth:legacy-handoff:${codeHash}`;
+}
+
+export interface LegacyHostHandoffDeps {
+  readonly config: MergedSiteConfig & { readonly AUTH_MODE: AuthMode };
+  readonly store: AuthStore;
+  readonly cache?: AuthKeyValueCache;
+  readonly amrIdentity?: {
+    verifyAndEnrichAuthContext(
+      store: AuthStore,
+      auth: AuthContext,
+      options?: { bypassCache?: boolean },
+    ): Promise<AuthContext>;
+  };
+  /** Page hooks: B (drafts) and C (product list) supply them; they default to the shared stubs. */
+  readonly collectDrafts?: LegacyHandoffDraftCollector;
+  readonly collectProducts?: LegacyHandoffProductCollector;
+  readonly now?: () => number;
+}
+
+interface HandoffCodeRecord {
+  readonly v: 1;
+  readonly userId: string;
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly tokenHash: string;
+  readonly stateHash: string;
+  readonly returnTo: string;
+  readonly expiresAt: number;
+}
+
+function parseCodeRecord(raw: string | null): HandoffCodeRecord | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<HandoffCodeRecord>;
+    const strings = [value.userId, value.workspaceId, value.sessionId, value.tokenHash, value.stateHash, value.returnTo];
+    if (value.v !== 1 || strings.some(entry => typeof entry !== 'string' || !entry) || typeof value.expiresAt !== 'number') return null;
+    return value as HandoffCodeRecord;
+  } catch {
+    // fail-open: an unreadable record is treated as no record, so it cannot be redeemed.
+    return null;
+  }
+}
+
+/**
+ * A `returnTo` the hand-off may navigate to: a relative public page path under the page prefix, without a fragment,
+ * dot segments, encoded separators or a sign-in/API prefix. Null for anything else.
+ */
+export function legacyHandoffReturnTo(value: string | null | undefined, base: PublicBase): string | null {
+  if (!value || value.length > MAX_RETURN_TO_LENGTH || assertSafeReturnTo(value) !== value) return null;
+  if (value.includes('#') || /%(?:2e|2f|5c)/i.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value, 'http://return.invalid');
+  } catch {
+    // fail-open: an unparsable path is treated as no return target.
+    return null;
+  }
+  if (url.origin !== 'http://return.invalid' || url.pathname + url.search !== value) return null;
+  const underPrefix = (prefix: string) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
+  if (!underPrefix(base.pagePrefix) || underPrefix(base.apiPrefix) || underPrefix(base.authPrefix)) return null;
+  return value;
+}
+
+function encodeStateCookie(state: string, returnTo: string): string {
+  return `${state}.${Buffer.from(returnTo, 'utf8').toString('base64url')}`;
+}
+
+function parseStateCookie(value: string | undefined, base: PublicBase): { state: string; returnTo: string } | null {
+  if (!value) return null;
+  const dot = value.indexOf('.');
+  const state = value.slice(0, dot);
+  if (dot < 0 || !RANDOM_32_BYTES.test(state)) return null;
+  const returnTo = legacyHandoffReturnTo(Buffer.from(value.slice(dot + 1), 'base64url').toString('utf8'), base);
+  return returnTo ? { state, returnTo } : null;
+}
+
+/** `navigation` for a top-level document navigation, `unknown` for a browser without fetch metadata, else `rejected`. */
+function navigationKind(request: Request): 'navigation' | 'unknown' | 'rejected' {
+  const mode = request.headers.get('sec-fetch-mode');
+  const dest = request.headers.get('sec-fetch-dest');
+  if (mode === null && dest === null) return 'unknown';
+  return mode === 'navigate' && dest === 'document' ? 'navigation' : 'rejected';
+}
+
+function protectiveHeaders(headers: Headers): Headers {
+  headers.set('Cache-Control', 'no-store');
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  return headers;
+}
+
+function refusal(status: 403 | 404 | 405): Response {
+  const headers = protectiveHeaders(new Headers({ 'Content-Type': 'text/plain; charset=utf-8' }));
+  if (status === 405) headers.set('Allow', 'GET');
+  return new Response(status === 405 ? 'Method Not Allowed' : status === 403 ? 'Forbidden' : 'Not Found', { status, headers });
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * The application host's hand-off page: reads local data through the hooks, then replaces itself with the merged
+ * host's complete URL plus the carry fragment. Without script it still continues, without the local data.
+ */
+export function renderLegacyHandoffPage(
+  target: string,
+  hooks: { collectDrafts: LegacyHandoffDraftCollector; collectProducts: LegacyHandoffProductCollector },
+): Response {
+  const nonce = randomBase64Url(18);
+  const script = `(function () {
+  var target = ${serializeScriptJson(target)};
+  var max = ${LEGACY_HANDOFF_CARRY_MAX_BYTES};
+  var fragment = '';
+  try {
+    var drafts = {};
+    var products = [];
+    try { drafts = (${hooks.collectDrafts.toString()})(window.localStorage, window.sessionStorage, max); } catch (e) { drafts = {}; }
+    try { products = (${hooks.collectProducts.toString()})(window.localStorage, max); } catch (e) { products = []; }
+    if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) drafts = {};
+    if (!Array.isArray(products)) products = [];
+    fragment = (${encodeLegacyHandoffCarry.toString()})({ v: ${LEGACY_HANDOFF_CARRY_VERSION}, drafts: drafts, products: products }, max);
+  } catch (e) {
+    fragment = '';
+  }
+  window.location.replace(target + fragment);
+})();`;
+  if (/<\/script/i.test(script)) throw new Error('Hand-off page hooks must not contain a closing script tag.');
+  const headers = protectiveHeaders(new Headers({ 'Content-Type': 'text/html; charset=utf-8' }));
+  headers.set('Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex"><title>Signing you in</title>
+<noscript><meta http-equiv="refresh" content="0;url=${escapeHtmlAttr(target)}"></noscript></head>
+<body><script nonce="${nonce}">${script}</script></body></html>`;
+  return new Response(body, { status: 200, headers });
+}
+
+/** The three hand-off routes, or null while the merged site is off or the cache cannot consume codes atomically. */
+export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono | null {
+  const mergedBase = configuredMergedSiteBase(deps.config);
+  const cache = deps.cache;
+  if (!mergedBase || !cache?.getdel) return null;
+  const getdel = cache.getdel.bind(cache);
+  const now = deps.now ?? (() => Date.now());
+  const log = createLogger({ bindings: { component: 'legacy-handoff' } });
+  const appOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
+  const secureMergedCookie = isHttpsOrigin(mergedBase.origin);
+  const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
+  const hooks = {
+    collectDrafts: deps.collectDrafts ?? collectLegacyHandoffDrafts,
+    collectProducts: deps.collectProducts ?? collectLegacyHandoffProducts,
+  };
+  const sessionOptions = { authMode: deps.config.AUTH_MODE, cache };
+
+  async function amrAccountActive(auth: AuthContext, bypassCache: boolean): Promise<boolean> {
+    if (deps.config.AUTH_MODE !== 'oidc' || !deps.amrIdentity) return true;
+    try {
+      await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, auth, { bypassCache });
+      return true;
+    } catch {
+      // fail-closed: a suspended account or an unreachable AMR ends the hand-off; normal sign-in remains.
+      return false;
+    }
+  }
+
+  const app = new Hono();
+
+  app.all(LEGACY_HANDOFF_START_PATH, (c) => {
+    const base = resolveMergedSiteBase(deps.config, c.req.raw);
+    if (!base) return c.notFound();
+    if (c.req.method !== 'GET') return refusal(405);
+    if (navigationKind(c.req.raw) === 'rejected') return refusal(403);
+    const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), base) ?? base.pagePrefix;
+    const state = randomBase64Url(32);
+    const target = new URL(LEGACY_HANDOFF_PAGE_PATH, appOrigin);
+    target.searchParams.set('sh', sha256Hex(state));
+    target.searchParams.set('returnTo', returnTo);
+    const headers = protectiveHeaders(new Headers({ Location: target.toString() }));
+    headers.set(MERGED_SITE_KEEP_LOCATION_HEADER, '1');
+    headers.append('Set-Cookie', serializeCookie(LEGACY_HANDOFF_STATE_COOKIE, encodeStateCookie(state, returnTo), {
+      httpOnly: true, secure: secureMergedCookie, sameSite: 'Lax', path: STATE_COOKIE_PATH, maxAgeSec: STATE_TTL_SEC,
+    }));
+    return new Response(null, { status: 302, headers });
+  });
+
+  app.all(LEGACY_HANDOFF_PAGE_PATH, async (c) => {
+    // The page belongs to the application host; the merged host never serves it.
+    if (resolveMergedSiteBase(deps.config, c.req.raw)) return c.notFound();
+    if (c.req.method !== 'GET') return refusal(405);
+    const navigation = navigationKind(c.req.raw);
+    if (navigation === 'rejected') return refusal(403);
+    const stateHash = c.req.query('sh') ?? '';
+    if (!SHA256_HEX.test(stateHash)) return refusal(403);
+    const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), mergedBase) ?? mergedBase.pagePrefix;
+    const noSession = (reason: string) => {
+      log.info('Legacy sign-in hand-off found no session', { reason });
+      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?error=no_session` }));
+      return new Response(null, { status: 302, headers });
+    };
+    if (navigation !== 'navigation') return noSession('no_fetch_metadata');
+    const rawSession = readBrowserSessionToken(parseCookies(c.req.header('cookie')));
+    // fail-open: a session that cannot be resolved counts as none; the merged host falls back to normal sign-in.
+    const session = rawSession ? await resolveBrowserSession(deps.store, rawSession, sessionOptions).catch(() => null) : null;
+    if (!session) return noSession('no_session');
+    if (!await amrAccountActive(session.auth, false)) return noSession('account_inactive');
+    const code = randomBase64Url(32);
+    const record: HandoffCodeRecord = {
+      v: 1,
+      userId: session.auth.userId,
+      workspaceId: session.auth.workspaceId,
+      sessionId: session.auth.sessionId ?? '',
+      tokenHash: session.tokenHash,
+      stateHash,
+      returnTo,
+      expiresAt: now() + LEGACY_HANDOFF_CODE_TTL_SEC * 1000,
+    };
+    if (!record.sessionId) return noSession('no_session');
+    try {
+      await cache.set(legacyHandoffCodeKey(sha256Hex(code)), JSON.stringify(record), LEGACY_HANDOFF_CODE_TTL_SEC);
+    } catch {
+      // fail-closed: without a stored code the merged host falls back to normal sign-in.
+      return noSession('code_store_failed');
+    }
+    return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, hooks);
+  });
+
+  app.all(LEGACY_HANDOFF_COMPLETE_PATH, async (c) => {
+    const base = resolveMergedSiteBase(deps.config, c.req.raw);
+    if (!base) return c.notFound();
+    if (c.req.method !== 'GET') return refusal(405);
+    const navigation = navigationKind(c.req.raw);
+    if (navigation === 'rejected') return refusal(403);
+    const cookies = parseCookies(c.req.header('cookie'));
+    const pending = parseStateCookie(cookies[LEGACY_HANDOFF_STATE_COOKIE], base);
+    const headers = protectiveHeaders(new Headers());
+    headers.append('Set-Cookie', clearCookie(LEGACY_HANDOFF_STATE_COOKIE, secureMergedCookie, STATE_COOKIE_PATH));
+    const finish = (location: string, outcome: string) => {
+      log.info('Legacy sign-in hand-off finished', { outcome });
+      headers.set('Location', location);
+      return new Response(null, { status: 302, headers });
+    };
+    const fallback = pending?.returnTo ?? base.pagePrefix;
+    const code = c.req.query('code') ?? '';
+    if (c.req.query('error')) return finish(fallback, 'no_session');
+    if (!RANDOM_32_BYTES.test(code)) return finish(fallback, 'missing_code');
+    // Consume first: a code works at most once, whatever happens next.
+    // fail-open: an unreadable code counts as invalid and ends in normal sign-in.
+    const record = parseCodeRecord(await getdel(legacyHandoffCodeKey(sha256Hex(code))).catch(() => null));
+    if (!record || record.expiresAt <= now()) return finish(fallback, 'invalid_code');
+    if (navigation !== 'navigation') return finish(fallback, 'no_fetch_metadata');
+    if (!pending || !timingSafeStringEqual(sha256Hex(pending.state), record.stateHash) || pending.returnTo !== record.returnTo) {
+      return finish(fallback, 'state_mismatch');
+    }
+    const returnTo = legacyHandoffReturnTo(record.returnTo, base);
+    if (!returnTo) return finish(base.pagePrefix, 'invalid_return');
+
+    const existingToken = readBrowserSessionToken(cookies);
+    // fail-open: an unresolvable merged-host cookie counts as signed out, as everywhere else.
+    const existing = existingToken ? await resolveBrowserSession(deps.store, existingToken, sessionOptions).catch(() => null) : null;
+    if (existing) return finish(returnTo, existing.auth.userId === record.userId ? 'already_signed_in' : 'account_mismatch');
+
+    // fail-open: an application-host session that cannot be re-checked counts as ended; no session is created.
+    const original = await resolveBrowserSessionByTokenHash(deps.store, record.tokenHash, sessionOptions).catch(() => null);
+    if (!original || original.auth.sessionId !== record.sessionId || original.auth.userId !== record.userId) {
+      return finish(returnTo, 'session_ended');
+    }
+    if (!await amrAccountActive(original.auth, true)) return finish(returnTo, 'account_inactive');
+    const ttlSec = Math.floor((original.expiresAt.getTime() - now()) / 1000);
+    if (ttlSec <= 0) return finish(returnTo, 'session_ended');
+    // fail-open: without a lineage the sessions could not be signed out together, so no session is created.
+    const lineageRoot = await claimSessionLineage(deps.store, record.sessionId).catch(() => null);
+    if (!lineageRoot) return finish(returnTo, 'lineage_unavailable');
+
+    const session = await createBrowserSession(deps.store, { userId: record.userId, workspaceId: original.auth.workspaceId, ttlSec });
+    // Link before the final check, so a sign-out on the application host at any point either is seen here or ends
+    // this session through the lineage.
+    // fail-open: a session that could not be linked is revoked below instead of being handed out.
+    const linked = await deps.store.sessionLineage?.link(session.sessionId, lineageRoot).catch(() => false);
+    const stillActive = linked ? await deps.store.findActiveSessionByTokenHash(record.tokenHash) : null;
+    if (!stillActive || await deps.store.sessionLineage?.isRevoked(lineageRoot)) {
+      await revokeBrowserSession(deps.store, { tokenHash: session.tokenHash }, cache);
+      return finish(returnTo, 'session_ended');
+    }
+    await copySessionCapabilities(cache, record.tokenHash, session.tokenHash, ttlSec, now());
+    headers.append('Set-Cookie', serializeCookie(SESSION_COOKIE_NAME, session.token, {
+      httpOnly: true, secure: secureMergedCookie, sameSite: 'Lax', path: '/', maxAgeSec: ttlSec,
+    }));
+    return finish(returnTo, 'signed_in');
+  });
+
+  return app;
+}
+
+/** Test seam: the state cookie value for a state and return path. */
+export const legacyHandoffStateCookieValue = encodeStateCookie;
+
+/** Mounts the hand-off routes on the application while the merged site is on; nothing otherwise. */
+export function mountLegacyHostHandoff<E extends Env>(app: Hono<E>, deps: LegacyHostHandoffDeps): void {
+  const routes = createLegacyHostHandoffRoutes(deps);
+  if (routes) app.route('/', routes);
+}
