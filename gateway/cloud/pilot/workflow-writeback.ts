@@ -4,6 +4,10 @@
  * Syncs verified assets, Design projects, Motion projects, and optional extracted brief/social
  * summaries produced during a bound Cloud Pilot turn back into the user's PostgreSQL ScenarioRun
  * without adding LLM-managed workflow tools or modifying L1/L2 system prompts.
+ *
+ * When asynchronous `shelf_index` jobs are still pending after the foreground wait window, a
+ * detached bounded exponential-backoff reconciler continues polling and idempotently syncs late
+ * confirmations into the run pool without blocking chat transition to `idle`.
  */
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,6 +20,9 @@ import { ScenarioError, ScenarioRuns, type ScenarioHost } from '../../scenario-r
 import type { CloudScenarioAccess } from '../scenario-runs.ts';
 import type { LibraryAccess, ShelfIndexReceipt } from '../shelf/library-index.ts';
 import { extractBoundWorkflowAttachment, parseWorkflowSummaryBlock } from './workflow-context.ts';
+
+const DEFAULT_FOREGROUND_DELAYS_MS = [250, 500, 750, 1000, 1500] as const;
+const DEFAULT_BACKGROUND_DELAYS_MS = [2000, 4000, 6000, 8000, 10000, 15000, 15000] as const;
 
 export type PilotWorkflowWritebackInput = {
   chat: Pick<SuperAgentChat, 'id' | 'messages' | 'artifacts'>;
@@ -33,8 +40,12 @@ export type PilotWorkflowWritebackInput = {
   designProjects?: Pick<DesignProjects, 'get'>;
   motionLookup?: (projectId: string) => Promise<{ title: string } | null>;
   log?: (message: string, detail?: Record<string, unknown>) => void;
-  /** Override poll delay in tests. */
+  /** Override uniform poll delay in tests (sets both foreground and background step delays when explicit arrays are omitted). */
   pollDelayMs?: number;
+  /** Override foreground polling delay schedule in tests. */
+  foregroundDelaysMs?: readonly number[];
+  /** Override background late-reconciliation delay schedule in tests. */
+  backgroundDelaysMs?: readonly number[];
 };
 
 export type PilotWorkflowWritebackResult = {
@@ -45,6 +56,9 @@ export type PilotWorkflowWritebackResult = {
   linkedDesignProjectId?: string;
   linkedMotionProjectId?: string;
   socialPostsCount?: number;
+  pendingReceiptsCount?: number;
+  /** Present when detached background reconciliation was scheduled for late-confirming Shelf index receipts. */
+  reconcilePromise?: Promise<number>;
 };
 
 type DiscoveredAssetRef = {
@@ -53,6 +67,8 @@ type DiscoveredAssetRef = {
   label?: string;
   modalityHint?: 'image' | 'video' | 'audio';
 };
+
+type PendingReceiptItem = { path: string; jobId: string };
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
 const VIDEO_EXT_RE = /\.(?:mp4|mov|m4v|webm|mkv)$/i;
@@ -143,11 +159,69 @@ function collectTurnAssetRefsFromMessagesAndArtifacts(
         : undefined;
       add(assetId, versionId, label, modalityHint);
     } catch {
-      // Truncated preview JSON is ignored; indexed Shelf receipts cover generated files authoritatively.
+      // fail-open: truncated preview JSON is ignored; indexed Shelf receipts cover generated files authoritatively.
     }
   }
 
   return found;
+}
+
+async function pollPendingReceiptsPass(
+  pending: readonly PendingReceiptItem[],
+  options: {
+    outputsProjectId?: string;
+    outputsCommittedRevision?: string;
+    libraryAccess?: LibraryAccess;
+    delaysMs: readonly number[];
+    unrefTimers?: boolean;
+  },
+): Promise<{ confirmed: DiscoveredAssetRef[]; remaining: PendingReceiptItem[] }> {
+  const confirmed: DiscoveredAssetRef[] = [];
+  const seen = new Set<string>();
+  let remaining = [...pending];
+
+  if (!remaining.length || !options.outputsProjectId || !options.outputsCommittedRevision || !options.libraryAccess) {
+    return { confirmed, remaining };
+  }
+
+  for (const waitMs of options.delaysMs) {
+    if (remaining.length === 0) break;
+    if (waitMs > 0) await delay(waitMs, undefined, options.unrefTimers ? { ref: false } : undefined);
+    const nextRemaining: PendingReceiptItem[] = [];
+    for (const item of remaining) {
+      try {
+        const res = await options.libraryAccess.index({
+          projectId: options.outputsProjectId,
+          revision: options.outputsCommittedRevision,
+          files: [],
+          checkJobId: item.jobId,
+          checkPath: item.path,
+          source: 'generated',
+        }) as { receipts?: ShelfIndexReceipt[] } | undefined;
+        const latest = res?.receipts?.[0];
+        if (latest?.status === 'confirmed') {
+          const key = `${latest.assetId}:${latest.versionId}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            confirmed.push({
+              assetId: latest.assetId,
+              versionId: latest.versionId,
+              label: labelFromPath(latest.path),
+              modalityHint: inferModalityFromPath(latest.path),
+            });
+          }
+        } else if (!latest || latest.status === 'pending') {
+          nextRemaining.push(item);
+        }
+      } catch {
+        // fail-open: retry transient shelf-index poll errors on the next backoff interval.
+        nextRemaining.push(item);
+      }
+    }
+    remaining = nextRemaining;
+  }
+
+  return { confirmed, remaining };
 }
 
 async function resolveConfirmedReceipts(
@@ -156,63 +230,41 @@ async function resolveConfirmedReceipts(
     outputsProjectId?: string;
     outputsCommittedRevision?: string;
     libraryAccess?: LibraryAccess;
-    pollDelayMs: number;
+    delaysMs: readonly number[];
   },
-): Promise<DiscoveredAssetRef[]> {
-  if (!initialReceipts?.length) return [];
+): Promise<{ confirmed: DiscoveredAssetRef[]; pending: PendingReceiptItem[] }> {
+  if (!initialReceipts?.length) return { confirmed: [], pending: [] };
   const confirmed: DiscoveredAssetRef[] = [];
   const seen = new Set<string>();
-  const pending: Array<{ path: string; jobId: string }> = [];
-
-  const record = (receipt: ShelfIndexReceipt) => {
-    if (receipt.status !== 'confirmed') return;
-    const key = `${receipt.assetId}:${receipt.versionId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    confirmed.push({
-      assetId: receipt.assetId,
-      versionId: receipt.versionId,
-      label: labelFromPath(receipt.path),
-      modalityHint: inferModalityFromPath(receipt.path),
-    });
-  };
+  const pending: PendingReceiptItem[] = [];
 
   for (const receipt of initialReceipts) {
-    if (receipt.status === 'confirmed') record(receipt);
-    else if (receipt.status === 'pending') pending.push({ path: receipt.path, jobId: receipt.jobId });
-  }
-
-  if (pending.length && options.outputsProjectId && options.outputsCommittedRevision && options.libraryAccess) {
-    let remaining = [...pending];
-    const maxAttempts = 4;
-    for (let attempt = 0; attempt < maxAttempts && remaining.length > 0; attempt += 1) {
-      if (options.pollDelayMs > 0) await delay(options.pollDelayMs);
-      const nextRemaining: Array<{ path: string; jobId: string }> = [];
-      for (const item of remaining) {
-        try {
-          const res = await options.libraryAccess.index({
-            projectId: options.outputsProjectId,
-            revision: options.outputsCommittedRevision,
-            files: [],
-            checkJobId: item.jobId,
-            checkPath: item.path,
-            source: 'generated',
-          }) as { receipts?: ShelfIndexReceipt[] } | undefined;
-          const latest = res?.receipts?.[0];
-          if (latest?.status === 'confirmed') {
-            record(latest);
-          } else if (!latest || latest.status === 'pending') {
-            nextRemaining.push(item);
-          }
-        } catch {
-          nextRemaining.push(item);
-        }
+    if (receipt.status === 'confirmed') {
+      const key = `${receipt.assetId}:${receipt.versionId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        confirmed.push({
+          assetId: receipt.assetId,
+          versionId: receipt.versionId,
+          label: labelFromPath(receipt.path),
+          modalityHint: inferModalityFromPath(receipt.path),
+        });
       }
-      remaining = nextRemaining;
+    } else if (receipt.status === 'pending') {
+      pending.push({ path: receipt.path, jobId: receipt.jobId });
     }
   }
 
-  return confirmed;
+  const polled = await pollPendingReceiptsPass(pending, options);
+  for (const asset of polled.confirmed) {
+    const key = `${asset.assetId}:${asset.versionId}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      confirmed.push(asset);
+    }
+  }
+
+  return { confirmed, pending: polled.remaining };
 }
 
 function findActiveStepForType(
@@ -252,11 +304,7 @@ function buildCloudScenarioHost(
       };
     },
     ...(designProjects ? { design: designProjects as DesignProjects } : {}),
-    ...(motionLookup
-      ? {
-          readMotionCatalog: async () => ({ projects: [], sessions: [] }),
-        }
-      : {}),
+    ...(motionLookup ? { readMotionCatalog: async () => ({ projects: [], sessions: [] }) } : {}),
   };
 }
 
@@ -276,9 +324,89 @@ async function withRevisionRetry<T>(
   }
 }
 
+async function syncAssetsToScenarioRun(params: {
+  candidates: readonly DiscoveredAssetRef[];
+  currentRun: ScenarioRun;
+  scenario: ScenarioDefinition;
+  runs: ScenarioRuns;
+  readRun: () => Promise<ScenarioRun>;
+  host: ScenarioHost;
+  scenarioAccess: CloudScenarioAccess;
+  runId: string;
+  chatId: string;
+  requestId: string;
+  log: (message: string, detail?: Record<string, unknown>) => void;
+}): Promise<{ run: ScenarioRun; addedCount: number }> {
+  const { candidates, scenario, runs, readRun, host, scenarioAccess, runId, chatId, requestId, log } = params;
+  let { currentRun } = params;
+  if (!candidates.length || !scenarioAccess.resolveAsset) return { run: currentRun, addedCount: 0 };
+
+  const existingAssetKeys = new Set(
+    currentRun.pool
+      .filter((item): item is PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> } => item.ref.type === 'asset')
+      .map(item => `${item.ref.assetId}:${item.ref.versionId}`),
+  );
+
+  const uniqueCandidates: DiscoveredAssetRef[] = [];
+  const seen = new Set<string>();
+  for (const item of candidates) {
+    const key = `${item.assetId}:${item.versionId}`;
+    if (existingAssetKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    uniqueCandidates.push(item);
+  }
+  if (!uniqueCandidates.length) return { run: currentRun, addedCount: 0 };
+
+  const poolEntries: Array<{ ref: PoolRef; label?: string; stepId: string | null; source: PoolItem['source'] }> = [];
+  for (const candidate of uniqueCandidates.slice(0, 30)) {
+    let modality = candidate.modalityHint;
+    let label = candidate.label;
+    try {
+      const resolved = await scenarioAccess.resolveAsset({ assetId: candidate.assetId, versionId: candidate.versionId });
+      if (!resolved) continue;
+      if (resolved.asset.modality === 'image' || resolved.asset.modality === 'video' || resolved.asset.modality === 'audio') {
+        modality = resolved.asset.modality;
+      }
+      label = label || resolved.asset.name;
+    } catch {
+      // fail-open: skip individual unresolved assets while still syncing remaining verified outputs.
+      continue;
+    }
+    if (!modality) continue;
+    const targetStep = findActiveStepForType(scenario, currentRun, modality);
+    poolEntries.push({
+      ref: { type: 'asset', assetId: candidate.assetId, versionId: candidate.versionId },
+      ...(label ? { label } : {}),
+      stepId: targetStep?.id ?? null,
+      source: 'agent',
+    });
+  }
+
+  if (!poolEntries.length) return { run: currentRun, addedCount: 0 };
+
+  try {
+    const added = await withRevisionRetry(readRun, revision =>
+      runs.addPool(
+        { runId, expectedRevision: revision, requestId, items: poolEntries, recordIteration: true },
+        host,
+      ),
+    );
+    currentRun = added.run;
+    return { run: currentRun, addedCount: added.poolItemIds.length };
+  } catch (error) {
+    log('Cloud workflow writeback failed to add pool items', {
+      chatId,
+      runId,
+      error: (error as Error)?.message,
+    });
+    return { run: currentRun, addedCount: 0 };
+  }
+}
+
 /**
  * Deterministically writes verified deliverables from a completed Cloud Pilot turn back to its
- * bound ScenarioRun. Safe against retries, revision conflicts, and failed/cancelled turns.
+ * bound ScenarioRun. Safe against retries, revision conflicts, slow async media indexing, and
+ * failed/cancelled turns.
  */
 export async function writeBackPilotWorkflowTurn(
   input: PilotWorkflowWritebackInput,
@@ -291,7 +419,6 @@ export async function writeBackPilotWorkflowTurn(
   const turnKey = (input.pilotRequestId || input.turnUserMessageId || String(input.turnStartedAt)).slice(0, 96);
   const runs = new ScenarioRuns(input.directory, undefined, undefined, input.scenarioAccess.records);
   const log = input.log ?? (() => {});
-
   const readRun = async (): Promise<ScenarioRun> => (await runs.get(binding.runId)).run;
 
   let currentRun: ScenarioRun;
@@ -317,7 +444,10 @@ export async function writeBackPilotWorkflowTurn(
   }
 
   const turnMessages = turnMessagesSinceUser(input.chat.messages, input.turnUserMessageId, input.turnStartedAt);
-  const pollDelayMs = input.pollDelayMs ?? 500;
+  const foregroundDelaysMs = input.foregroundDelaysMs
+    ?? (input.pollDelayMs !== undefined ? Array.from({ length: 4 }, () => input.pollDelayMs!) : DEFAULT_FOREGROUND_DELAYS_MS);
+  const backgroundDelaysMs = input.backgroundDelaysMs
+    ?? (input.pollDelayMs !== undefined ? Array.from({ length: 6 }, () => input.pollDelayMs!) : DEFAULT_BACKGROUND_DELAYS_MS);
 
   let briefUpdated = false;
   let addedPoolCount = 0;
@@ -326,11 +456,11 @@ export async function writeBackPilotWorkflowTurn(
   let socialPostsCount = 0;
 
   // 1. Collect verified workspace library assets created or imported during this turn.
-  const receiptAssets = await resolveConfirmedReceipts(input.indexedReceipts, {
+  const receiptResult = await resolveConfirmedReceipts(input.indexedReceipts, {
     outputsProjectId: input.outputsProjectId,
     outputsCommittedRevision: input.outputsCommittedRevision,
     libraryAccess: input.libraryAccess,
-    pollDelayMs,
+    delaysMs: foregroundDelaysMs,
   });
   const artifactAssets = collectTurnAssetRefsFromMessagesAndArtifacts(
     turnMessages,
@@ -339,81 +469,87 @@ export async function writeBackPilotWorkflowTurn(
     input.turnStartedAt,
   );
 
-  const existingAssetKeys = new Set(
-    currentRun.pool
-      .filter((item): item is PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> } => item.ref.type === 'asset')
-      .map(item => `${item.ref.assetId}:${item.ref.versionId}`),
-  );
-
-  const mergedAssets: DiscoveredAssetRef[] = [];
-  const candidateSeen = new Set<string>();
-  for (const item of [...receiptAssets, ...artifactAssets]) {
-    const key = `${item.assetId}:${item.versionId}`;
-    if (existingAssetKeys.has(key) || candidateSeen.has(key)) continue;
-    candidateSeen.add(key);
-    mergedAssets.push(item);
-  }
-
   const host = buildCloudScenarioHost(input.scenarioAccess, input.designProjects, input.motionLookup);
+  const synced = await syncAssetsToScenarioRun({
+    candidates: [...receiptResult.confirmed, ...artifactAssets],
+    currentRun,
+    scenario,
+    runs,
+    readRun,
+    host,
+    scenarioAccess: input.scenarioAccess,
+    runId: binding.runId,
+    chatId: input.chat.id,
+    requestId: wbRequestId(turnKey, 'pool'),
+    log,
+  });
+  currentRun = synced.run;
+  addedPoolCount = synced.addedCount;
 
-  if (mergedAssets.length > 0 && input.scenarioAccess.resolveAsset) {
-    const poolEntries: Array<{
-      ref: PoolRef;
-      label?: string;
-      stepId: string | null;
-      source: PoolItem['source'];
-    }> = [];
-
-    for (const candidate of mergedAssets.slice(0, 30)) {
-      let modality = candidate.modalityHint;
-      let label = candidate.label;
-      try {
-        const resolved = await input.scenarioAccess.resolveAsset({
-          assetId: candidate.assetId,
-          versionId: candidate.versionId,
+  // Detached bounded reconciliation for slow asynchronous `shelf_index` workers (e.g. video probing).
+  let reconcilePromise: Promise<number> | undefined;
+  if (
+    receiptResult.pending.length > 0
+    && input.outputsProjectId
+    && input.outputsCommittedRevision
+    && input.libraryAccess
+    && input.scenarioAccess.resolveAsset
+    && backgroundDelaysMs.length > 0
+  ) {
+    reconcilePromise = (async () => {
+      let remaining = receiptResult.pending;
+      let totalLateAdded = 0;
+      for (let idx = 0; idx < backgroundDelaysMs.length && remaining.length > 0; idx += 1) {
+        const pass = await pollPendingReceiptsPass(remaining, {
+          outputsProjectId: input.outputsProjectId,
+          outputsCommittedRevision: input.outputsCommittedRevision,
+          libraryAccess: input.libraryAccess,
+          delaysMs: [backgroundDelaysMs[idx]],
+          unrefTimers: true,
         });
-        if (!resolved) continue;
-        if (resolved.asset.modality === 'image' || resolved.asset.modality === 'video' || resolved.asset.modality === 'audio') {
-          modality = resolved.asset.modality;
-        }
-        label = label || resolved.asset.name;
-      } catch {
-        continue;
-      }
-      if (!modality) continue;
-      const targetStep = findActiveStepForType(scenario, currentRun, modality);
-      poolEntries.push({
-        ref: { type: 'asset', assetId: candidate.assetId, versionId: candidate.versionId },
-        ...(label ? { label } : {}),
-        stepId: targetStep?.id ?? null,
-        source: 'agent',
-      });
-    }
-
-    if (poolEntries.length > 0) {
-      try {
-        const added = await withRevisionRetry(readRun, revision =>
-          runs.addPool(
-            {
-              runId: binding.runId,
-              expectedRevision: revision,
-              requestId: wbRequestId(turnKey, 'pool'),
-              items: poolEntries,
-              recordIteration: true,
-            },
+        remaining = pass.remaining;
+        if (!pass.confirmed.length) continue;
+        try {
+          const latestRun = await readRun();
+          const lateKey = pass.confirmed.map(item => `${item.assetId}:${item.versionId}`).sort().join(',');
+          const lateSynced = await syncAssetsToScenarioRun({
+            candidates: pass.confirmed,
+            currentRun: latestRun,
+            scenario,
+            runs,
+            readRun,
             host,
-          ),
-        );
-        currentRun = added.run;
-        addedPoolCount = added.poolItemIds.length;
-      } catch (error) {
-        log('Cloud workflow writeback failed to add pool items', {
+            scenarioAccess: input.scenarioAccess,
+            runId: binding.runId,
+            chatId: input.chat.id,
+            requestId: wbRequestId(turnKey, `pool-late:${lateKey}`),
+            log,
+          });
+          totalLateAdded += lateSynced.addedCount;
+        } catch (error) {
+          log('Cloud workflow late receipt reconciliation failed', {
+            chatId: input.chat.id,
+            runId: binding.runId,
+            error: (error as Error)?.message,
+          });
+        }
+      }
+      if (remaining.length > 0) {
+        log('Cloud workflow late receipt reconciliation timed out with pending outputs', {
           chatId: input.chat.id,
           runId: binding.runId,
-          error: (error as Error)?.message,
+          pendingCount: remaining.length,
         });
       }
-    }
+      return totalLateAdded;
+    })();
+    void reconcilePromise.catch((error: unknown) => {
+      log('Cloud workflow late receipt reconciliation crashed', {
+        chatId: input.chat.id,
+        runId: binding.runId,
+        error: (error as Error)?.message,
+      });
+    });
   }
 
   // Only completed turns can link projects or record extracted brief/social summaries.
@@ -422,6 +558,7 @@ export async function writeBackPilotWorkflowTurn(
       written: addedPoolCount > 0,
       runId: binding.runId,
       addedPoolCount,
+      ...(receiptResult.pending.length ? { pendingReceiptsCount: receiptResult.pending.length, reconcilePromise } : {}),
     };
   }
 
@@ -525,9 +662,7 @@ export async function writeBackPilotWorkflowTurn(
       const alreadySet = Array.isArray(existing)
         ? existing.length > 0
         : typeof existing === 'string' && existing.trim().length > 0;
-      if (!alreadySet) {
-        missingOnlyPatch[key] = value;
-      }
+      if (!alreadySet) missingOnlyPatch[key] = value;
     }
     if (Object.keys(missingOnlyPatch).length > 0) {
       try {
@@ -578,12 +713,13 @@ export async function writeBackPilotWorkflowTurn(
   }
 
   return {
-    written: Boolean(briefUpdated || addedPoolCount > 0 || linkedDesignProjectId || linkedMotionProjectId || socialPostsCount > 0),
+    written: Boolean(addedPoolCount || linkedDesignProjectId || linkedMotionProjectId || briefUpdated || socialPostsCount),
     runId: binding.runId,
-    ...(briefUpdated ? { briefUpdated } : {}),
-    ...(addedPoolCount ? { addedPoolCount } : {}),
-    ...(linkedDesignProjectId ? { linkedDesignProjectId } : {}),
-    ...(linkedMotionProjectId ? { linkedMotionProjectId } : {}),
-    ...(socialPostsCount ? { socialPostsCount } : {}),
+    briefUpdated,
+    addedPoolCount,
+    linkedDesignProjectId,
+    linkedMotionProjectId,
+    socialPostsCount,
+    ...(receiptResult.pending.length ? { pendingReceiptsCount: receiptResult.pending.length, reconcilePromise } : {}),
   };
 }

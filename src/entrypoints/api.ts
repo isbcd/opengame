@@ -1,5 +1,6 @@
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
+import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
 export { cloudDesignStudioEnabled, isolatedPreviewOrigin, resolveApiCorsAllowedOrigins };
 import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
@@ -571,14 +572,6 @@ export function registerHttpShutdown(
   shutdown.register('http-server', closeServer);
   if (bridge) shutdown.register('cloud-bridge-drain', async () => (await bridge()).drain());
 }
-/** Shelf media the bridge hands to the library after a turn or a conversation upload (OPEND-6234). */
-type CloudLibraryIndexInput = Omit<Parameters<AssetLibraryService['indexShelfFiles']>[0], 'workspaceId'>;
-type CloudLibraryVersionFile = {
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  shelf: { projectId: string; path: string; revision: string; etag?: string };
-};
 /** What a cloud trailer uses of the api (OPEND-6533); mirrors `CloudTrailerServices` in `gateway/cloud/game-trailer.ts`. */
 interface CloudTrailerServices {
   scopedRecording?: ScopedRecording;
@@ -613,15 +606,7 @@ interface CloudBridgeModule {
       find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
       list?(workspaceId: string, visibility?: AttachableMotionProjectVisibility): Promise<Array<{ id: string; title: string; templateId?: string }>>;
     };
-    library?: {
-      index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
-      queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
-      versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
-      resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<{
-        asset: import('../../shared/asset-library.ts').LibraryAsset;
-        version: import('../../shared/asset-library.ts').AssetVersion;
-      } | null>;
-    };
+    library?: CloudLibraryBridge;
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
@@ -725,25 +710,8 @@ export function amrPilotPatSession(
  * binds its library here when it is created and the bridge reaches it through this indirection.
  */
 let cloudLibraryIndexer: AssetLibraryService | undefined;
-/** Saved OpenAds / Scenario workflow stores of the running api app, bound when the app is created. */
 let cloudScenarioStores: ScenarioStoresByOwner | undefined;
-const delegatedCloudScenarioStores: ScenarioStoresByOwner = {
-  forOwner(owner) {
-    const requireStore = () => {
-      if (!cloudScenarioStores) throw new Error('Cloud scenario stores are not available before the api app is created');
-      return cloudScenarioStores.forOwner(owner);
-    };
-    return {
-      list: () => requireStore().list(),
-      read: runId => requireStore().read(runId),
-      save: run => requireStore().save(run),
-      readReceipt: (scope, requestId) => requireStore().readReceipt(scope, requestId),
-      writeReceipt: (scope, requestId, receipt) => requireStore().writeReceipt(scope, requestId, receipt),
-      withLock: work => requireStore().withLock(work),
-      get bundles() { return requireStore().bundles; },
-    };
-  },
-};
+const delegatedCloudScenarioStores = createDelegatedScenarioStores(() => cloudScenarioStores);
 /** The running app's trailer services, bound like the library when the app is created (OPEND-6533). */
 let cloudTrailerServices: CloudTrailerServices | undefined;
 const boundTrailerServices = (): CloudTrailerServices => {
@@ -887,47 +855,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
       scenarios: delegatedCloudScenarioStores,
-      library: {
-        index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
-        queueCancelledOutputs: async (workspaceId, projectId) => cloudLibraryIndexer?.queueCancelledOutputs(workspaceId, projectId),
-        versionFile: async (workspaceId, assetId, versionId) => {
-          if (!cloudLibraryIndexer) return null;
-          // A version still in S3 is moved to Shelf here, since Pilot reads attachments from Shelf only.
-          const file = await cloudLibraryIndexer
-            .getAssetVersionShelfFile({ workspaceId }, { assetId, versionId })
-            .catch((error: unknown) => {
-              if (error instanceof CloudError && error.status === 404) return null;
-              throw error;
-            });
-          if (!file) return null;
-          const { projectId, path, revision, etag } = file.location;
-          return { filename: file.filename, mimeType: file.mimeType, sizeBytes: file.sizeBytes, shelf: { projectId, path, revision, ...(etag ? { etag } : {}) } };
-        },
-        resolveAsset: async (workspaceId, ref) => {
-          if (!cloudLibraryIndexer) return null;
-          const readCtx: AuthContext = {
-            workspaceId,
-            userId: 'system',
-            role: 'editor',
-            scopes: ['assets:read'],
-            authMode: config.AUTH_MODE,
-            authMethod: 'pilot_turn',
-            entry: 'mcp',
-          };
-          const found = await cloudLibraryIndexer
-            .getAsset(readCtx, ref.assetId, ref.versionId)
-            .catch((error: unknown) => {
-              if (error instanceof CloudError && error.status === 404) return null;
-              throw error;
-            });
-          if (!found) return null;
-          const version = found.version
-            ?? found.asset.versions.find(item => item.id === found.asset.currentVersionId)
-            ?? found.asset.versions[0];
-          if (!version) return null;
-          return { asset: found.asset, version };
-        },
-      },
+      library: createCloudLibraryBridge(() => cloudLibraryIndexer, config.AUTH_MODE),
     });
   })();
   return cloudBridge;

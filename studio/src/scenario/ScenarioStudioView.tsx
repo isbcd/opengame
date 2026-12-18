@@ -1,5 +1,6 @@
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
-import { getSuperAgentChat } from '../super-agent/superAgentClient';
+import { applyPendingQuickUrlPatch, hasScenarioLaunchInput } from './scenarioLaunch';
+import { useScenarioAgentTaskPoll } from './useScenarioAgentTaskPoll';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioBriefField, ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
@@ -327,6 +328,7 @@ export type ScenarioStudioViewProps = {
   onOpenMotionProject(id: string): Promise<boolean>;
   onCopyAgentPrompt(customPrompt?: string): Promise<boolean>;
   onRunInSuperAgent?(idea?: string): Promise<{ chatId: string; runId: string | null } | null>;
+  onPollAgentTask?(chatId: string): Promise<{ state: string } | null>;
   onOpenAgentChat?(chatId: string): void;
   onExportBundle(options?: PoolExportOptions): Promise<ScenarioBundleReceipt | null>;
   exportingBundle: boolean;
@@ -526,6 +528,7 @@ export function ScenarioStudioView({
   onOpenMotionProject,
   onCopyAgentPrompt,
   onRunInSuperAgent,
+  onPollAgentTask,
   onOpenAgentChat,
   onExportBundle,
   exportingBundle,
@@ -854,35 +857,10 @@ export function ScenarioStudioView({
   }, [api, handedOffAt]);
 
   const agentWorking = agentTask?.state === 'running' || agentTask?.state === 'waiting';
-
-  useEffect(() => {
-    if (!agentWorking || !agentTask?.chatId) return;
-    let cancelled = false;
-    const chatId = agentTask.chatId;
-    const boundRunId = agentTask.runId;
-    const poll = async () => {
-      try {
-        const { conversation } = await getSuperAgentChat(chatId, { fresh: true });
-        if (cancelled) return;
-        if (AGENT_TASK_STATES.includes(conversation.state as AgentTask['state'])) {
-          const nextState = conversation.state as AgentTask['state'];
-          if (nextState !== agentTask.state) {
-            const nextTask: AgentTask = { chatId, runId: boundRunId, state: nextState };
-            writeAgentTask(boundRunId, nextTask);
-            setAgentTask(nextTask);
-          }
-        }
-      } catch {
-        // Keep refreshing run outputs even if chat state poll transiently fails.
-      }
-      if (!cancelled) void api.refresh().catch(() => {});
-    };
-    const id = setInterval(() => void poll(), AGENT_POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [agentWorking, agentTask?.chatId, agentTask?.runId, agentTask?.state, api]);
+  useScenarioAgentTaskPoll({
+    task: agentTask, intervalMs: AGENT_POLL_MS, onPollAgentTask, onRefresh: () => api.refresh(),
+    onTaskTransition: nextTask => { writeAgentTask(nextTask.runId, nextTask); setAgentTask(nextTask); },
+  });
 
   const chosen = deliverables.filter(step => run?.steps[step.id]?.status !== 'skipped');
   const chosenStepIds = useMemo(() => new Set(chosen.map(step => step.id)), [chosen]);
@@ -1204,15 +1182,7 @@ export function ScenarioStudioView({
       ...latest.current,
       ...(overrideIdea !== undefined ? { idea: overrideIdea } : {}),
     };
-    // Auto-apply an unapplied URL pasted into the input box so users can click Generate in one step.
-    const rawQuickUrl = quickUrl.trim();
-    if (rawQuickUrl && rawQuickUrl !== (freshValues.pageUrl ?? '').trim()) {
-      const parsedQuick = parseQuickProductUrl(rawQuickUrl, scenario.id, isZh);
-      if (parsedQuick) {
-        Object.assign(freshValues, parsedQuick.patch);
-        update(parsedQuick.patch);
-      }
-    }
+    applyPendingQuickUrlPatch({ quickUrl, freshValues, scenarioId: scenario.id, isZh, update });
     if (isGameMode && !(freshValues.idea ?? '').trim()) {
       const selectedGame =
         openGameChoices.find(g => g.id === selectedGameId) ??
@@ -1230,24 +1200,8 @@ export function ScenarioStudioView({
       freshValues.idea = fallbackGameIdea;
       update({ idea: fallbackGameIdea });
     }
-    const hasUrl = Boolean((freshValues.pageUrl ?? '').trim());
-    const hasUploadedPhoto = Boolean(
-      product?.images?.length
-      || references.length
-      || poolItems.some(item => item.kind === 'image' && (item.source === 'upload' || item.tags.includes('product'))),
-    );
-    const hasAnyTextInput = Boolean(
-      (freshValues.idea ?? '').trim()
-      || (freshValues.productName ?? '').trim()
-      || (freshValues.brandName ?? '').trim()
-      || inputFields.some(field => Boolean((freshValues[field.id] ?? '').trim())),
-    );
-    if (!hasUrl && !hasUploadedPhoto && !hasAnyTextInput) {
-      toast.showToast(
-        isZh ? '请先粘贴商品链接、上传商品图或填写商品信息' : 'Paste a product link, upload a photo, or enter a brief first',
-        'error',
-        'feedback',
-      );
+    if (!hasScenarioLaunchInput({ values: freshValues, inputFields, productImageCount: product?.images?.length ?? 0, referenceCount: references.length, poolItems })) {
+      toast.showToast(t('Fill in {field} first', { field: t('Destination URL') }), 'error', 'feedback');
       return;
     }
     setMaking(true);

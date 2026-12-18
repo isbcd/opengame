@@ -347,9 +347,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string;
-  /** Saved workflow run; id still identifies the workflow definition. */
-  runId?: string;
+  id: string; runId?: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;

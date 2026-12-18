@@ -4,7 +4,7 @@ import { isHostedPackageTarget, type SuperAgentChat } from '../../../shared/supe
 import { gatewayRequest } from '../motion/gatewayClient';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { savedPermissionMode } from '../utils/superAgentPreferences';
-import { createSuperAgentChat } from './superAgentClient';
+import { createSuperAgentChat, getSuperAgentChat } from './superAgentClient';
 
 export type BackgroundSuperAgentTask =
   | { ok: true; chat: SuperAgentChat }
@@ -57,4 +57,20 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
     },
   });
   return { ok: true, chat: conversation };
+}
+
+/**
+ * Polls the current state of a background Super Agent chat.
+ * Returns null when the chat permanently no longer exists (HTTP 404/410); transient errors throw so callers can back off.
+ */
+export async function getBackgroundSuperAgentTaskState(chatId: string): Promise<{ state: SuperAgentChat['state'] } | null> {
+  try {
+    const { conversation } = await getSuperAgentChat(chatId, { fresh: true });
+    return { state: conversation.state };
+  } catch (error) {
+    const status = (error as { status?: unknown })?.status;
+    const code = (error as { code?: unknown })?.code;
+    if (status === 404 || status === 410 || code === 'NOT_FOUND') return null;
+    throw error;
+  }
 }

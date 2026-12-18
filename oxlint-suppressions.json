@@ -10628,7 +10628,7 @@
   },
   "studio/src/scenario/ScenarioStudioView.tsx": {
     "no-unused-vars": {
-      "count": 10
+      "count": 9
     },
     "od/no-cjk-literal": {
       "count": 299
@@ -10646,7 +10646,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 8
     },
     "react-hooks/exhaustive-deps": {
       "count": 2

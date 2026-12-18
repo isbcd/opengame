@@ -151,7 +151,7 @@ const commonBriefFields: readonly ScenarioBriefField[] = [
   { id: 'audience', label: 'Audience', kind: 'text', placeholder: 'Who is this for?', maxLength: 200 },
   { id: 'tone', label: 'Copy tone', kind: 'select', options: toneOptions },
   { id: 'language', label: 'Copy language', kind: 'select', options: languageOptions },
-  { id: 'pageUrl', label: 'Product or source URL', kind: 'url', placeholder: 'https://example.com/product', maxLength: 2000 },
+  { id: 'pageUrl', label: 'Destination URL', kind: 'url', placeholder: 'https://example.com', maxLength: 2000 },
   { id: 'brandName', label: 'Brand name', kind: 'text', placeholder: 'Optional brand or studio name', maxLength: 120 },
 ];
 

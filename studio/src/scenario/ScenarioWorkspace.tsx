@@ -38,7 +38,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
-import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
+import { getBackgroundSuperAgentTaskState, startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
+import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
@@ -656,28 +657,7 @@ export function ScenarioWorkspace({
         ensuredRun = run;
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
-      const visible = (idea ?? '').trim();
-      const pageUrl = typeof ensuredRun?.brief?.pageUrl === 'string' ? ensuredRun.brief.pageUrl.trim() : '';
-      const productName = typeof ensuredRun?.brief?.productName === 'string' ? ensuredRun.brief.productName.trim() : '';
-      const brandName = typeof ensuredRun?.brief?.brandName === 'string' ? ensuredRun.brief.brandName.trim() : '';
-      const isZhLocale = locale.toLowerCase().startsWith('zh');
-      const visibleDetails = [
-        pageUrl ? (isZhLocale ? `商品链接：${pageUrl}` : `Product URL: ${pageUrl}`) : '',
-        productName && !visible.includes(productName)
-          ? (isZhLocale ? `商品名称：${productName}` : `Product: ${productName}`)
-          : '',
-        visible,
-      ].filter(Boolean).join('\n');
-      const promptText = visibleDetails
-        ? (isZhLocale
-            ? `请基于以下信息为「${t(scenario.title)}」制作全套营销广告物料：\n${visibleDetails}`
-            : `Make the full campaign kit for "${t(scenario.title)}":\n${visibleDetails}`)
-        : t('Make the full kit for this workflow');
-      let urlHost = '';
-      if (pageUrl) {
-        try { urlHost = new URL(pageUrl).hostname.replace(/^www\./i, ''); } catch { urlHost = ''; }
-      }
-      const taskTitle = (productName || brandName || urlHost || visible.split('\n')[0]?.trim() || t(scenario.title)).slice(0, 60);
+      const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
       const payload = buildSuperAgentHandoff(
         { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
         {
@@ -1255,6 +1235,7 @@ export function ScenarioWorkspace({
               onOpenMotionProject={onOpenMotionProject}
               onCopyAgentPrompt={handleCopyAgentPrompt}
               onRunInSuperAgent={chrome?.openInSuperAgent ? handleRunInSuperAgent : undefined}
+              onPollAgentTask={getBackgroundSuperAgentTaskState}
               onOpenAgentChat={chrome?.openSuperAgentChat}
               onExportBundle={handleExportBundle}
               exportingBundle={exportingBundle}

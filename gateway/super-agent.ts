@@ -293,18 +293,15 @@ import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFai
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
-import { libraryAccessFor, type ShelfIndexReceipt } from './cloud/shelf/library-index.ts';
+import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
-import { scenarioAccessFor } from './cloud/scenario-runs.ts';
-import { writeBackPilotWorkflowTurn } from './cloud/pilot/workflow-writeback.ts';
-import { findScenario } from '../shared/scenarios.ts';
-import { ScenarioRuns } from './scenario-runs.ts';
+import { createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, indexChatOutputs, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -1594,14 +1591,7 @@ function validateTurnInput(
   if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.length > 30)) {
     throw new Error('Too many resource attachments (max 30)');
   }
-  for (const attachment of input.attachments ?? []) {
-    if (
-      attachment.runId !== undefined
-      && (attachment.kind !== 'workflow' || typeof attachment.runId !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(attachment.runId))
-    ) {
-      throw new Error('Invalid saved workflow run association');
-    }
-  }
+  validateWorkflowAttachments(input.attachments);
   if (input.followUpBehavior !== undefined && input.followUpBehavior !== 'steer' && input.followUpBehavior !== 'queue') {
     throw new Error('Invalid follow-up behavior');
   }
@@ -8346,28 +8336,7 @@ export class SuperAgentConversations {
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
       ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
-      ...(scenarioAccessFor(this.store.directory)
-        ? {
-            workflowRun: async (scenarioId: string, runId: string) => {
-              const access = scenarioAccessFor(this.store.directory);
-              const scenario = findScenario(scenarioId);
-              if (!access || !scenario) return null;
-              const runs = new ScenarioRuns(this.store.directory, undefined, undefined, access.records);
-              try {
-                const { run } = await runs.get(runId);
-                if (run.scenarioId !== scenarioId) return null;
-                return {
-                  scenario,
-                  run,
-                  designStudioEnabled: access.designStudioEnabled,
-                  ...(run.locale ? { locale: run.locale } : {}),
-                };
-              } catch {
-                return null;
-              }
-            },
-          }
-        : {}),
+      ...(createCloudWorkflowRunLookup(this.store.directory) ? { workflowRun: createCloudWorkflowRunLookup(this.store.directory)! } : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -8495,9 +8464,7 @@ export class SuperAgentConversations {
         ? { watchApprovals: (record: SuperAgentPilotInput, client: PilotInputClient) => this.watchPilotApprovals(active, record, client) }
         : {}),
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
-      onCancelled: async () => {
-        await this.indexPilotOutputs(active, { state: 'cancelled' });
-      },
+      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }, true),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
@@ -8523,11 +8490,7 @@ export class SuperAgentConversations {
     this.pilotResumeRetryAt.delete(active.chat.id);
     // Cancellation can already have queued the project before clearing the input. The worker
     // waits for the save independently of Stop, including when the local deadline wins.
-    if (outcome.state === 'stopped' || active.stopped) {
-      const receipts = await this.indexPilotOutputs(active, outcome);
-      await this.writeBackPilotWorkflow(active, outcome, receipts);
-      return;
-    }
+    if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     let outputsIndexed = false;
     if (outcome.state === 'idle') {
       if (active.pilotDelivery) active.pilotDelivery.committed = outcome.revisions;
@@ -8539,21 +8502,12 @@ export class SuperAgentConversations {
       }
       await this.deliverPilotDesigns(active, outcome);
     }
-    if (active.stopped) {
-      const receipts = await this.indexPilotOutputs(active, outcome);
-      await this.writeBackPilotWorkflow(active, outcome, receipts);
-      return;
-    }
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     await this.refreshPilotMediaArtifacts(active, outcome);
-    if (active.stopped) {
-      const receipts = await this.indexPilotOutputs(active, outcome);
-      await this.writeBackPilotWorkflow(active, outcome, receipts);
-      return;
-    }
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
-      const receipts = await this.indexPilotOutputs(active, outcome);
       outputsIndexed = true;
-      await this.writeBackPilotWorkflow(active, outcome, receipts);
+      await this.indexPilotOutputs(active, outcome);
     }
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
@@ -8561,10 +8515,7 @@ export class SuperAgentConversations {
     const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
     await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
-    if (!outputsIndexed) {
-      const receipts = await this.indexPilotOutputs(active, outcome);
-      await this.writeBackPilotWorkflow(active, outcome, receipts);
-    }
+    if (!outputsIndexed) await this.indexPilotOutputs(active, outcome);
   }
 
   private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
@@ -8650,71 +8601,22 @@ export class SuperAgentConversations {
    * is listed. The library points at the files where they are; files whose content was already listed are skipped.
    * A failure only leaves them out of the library.
    */
-  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<ShelfIndexReceipt[]> {
-    const projectId = chatOutputsShelfProject(active.chat);
-    const library = libraryAccessFor(this.store.directory);
-    const shelf = gameShelf();
-    if (!projectId || !library || !shelf) return [];
-    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
-    if (outcome.state === 'idle' && !committed) return [];
-    // A turn that did not complete lists the project only when the Agent could write it.
-    const writable = active.chat.remote?.session?.mounts?.some(mount =>
-      mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
-    if (outcome.state !== 'idle' && !writable) return [];
-    // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
-    // yields "stopped", but has no pending cancel and must not start watching the project.
-    const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
-    try {
-      if (cancelled) {
-        if (active.deleted) return [];
-        active.cancelledOutputs ??= library.queueCancelledOutputs(projectId);
-        await active.cancelledOutputs;
-        return [];
-      } else {
-        return await indexChatOutputs(shelf, projectId, library.index, committed);
-      }
-    } catch (error) {
-      if (cancelled) active.cancelledOutputs = undefined;
-      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
-      return [];
-    }
-  }
-
-  private async writeBackPilotWorkflow(
-    active: ActiveSuperAgentChat,
-    outcome: PilotTurnOutcome,
-    indexedReceipts: readonly ShelfIndexReceipt[],
-  ): Promise<void> {
-    const scenarioAccess = scenarioAccessFor(this.store.directory);
-    if (!scenarioAccess) return;
-    const outputsProjectId = chatOutputsShelfProject(active.chat);
-    const outputsCommittedRevision = outcome.state === 'idle' && outputsProjectId
-      ? outcome.revisions?.[outputsProjectId]
-      : undefined;
-    try {
-      await writeBackPilotWorkflowTurn({
-        chat: active.chat,
-        directory: this.store.directory,
-        turnStartedAt: active.turnStartedAt,
-        turnUserMessageId: active.turnUserMessageId,
-        turnArtifactIds: active.turnArtifactIds,
-        pilotRequestId: active.pilotRequestId,
-        outcomeState: outcome.state,
-        indexedReceipts,
-        outputsProjectId,
-        outputsCommittedRevision,
-        libraryAccess: libraryAccessFor(this.store.directory),
-        scenarioAccess,
-        designProjects: designProjectsFor(this.store.directory),
-        motionLookup: motionProjectLookupFor(this.store.directory),
-        log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
-      });
-    } catch (error) {
-      console.warn('[super-agent] Could not write Pilot outputs back to workflow run', {
-        chatId: active.chat.id,
-        error: (error as Error)?.message,
-      });
-    }
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome, skipWriteback = false): Promise<void> {
+    await indexAndWriteBackPilotTurnOutputs({
+      directory: this.store.directory,
+      chat: active.chat,
+      deleted: active.deleted,
+      hasPilotStop: Boolean(active.pilotStop),
+      cancelledOutputs: active.cancelledOutputs,
+      setCancelledOutputs: next => { active.cancelledOutputs = next; },
+      turnStartedAt: active.turnStartedAt,
+      turnUserMessageId: active.turnUserMessageId,
+      turnArtifactIds: active.turnArtifactIds,
+      pilotRequestId: active.pilotRequestId,
+      outcome,
+      designProjects: designProjectsFor(this.store.directory),
+      skipWriteback,
+    });
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */

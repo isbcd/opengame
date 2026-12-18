@@ -11,10 +11,7 @@ import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { ScenarioHub } from './ScenarioHub';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { clearAdsStudioSeed, peekAdsStudioSeed } from './adsStudioSeed';
-
-vi.mock('../super-agent/superAgentClient', () => ({
-  getSuperAgentChat: vi.fn().mockResolvedValue({ conversation: { id: 'chat-1', state: 'idle' } }),
-}));
+import { useScenarioAgentTaskPoll, type ScenarioAgentTaskRef } from './useScenarioAgentTaskPoll';
 
 vi.mock('./scenarioClient', async () => {
   const actual = await vi.importActual<typeof import('./scenarioClient')>('./scenarioClient');
@@ -27,11 +24,11 @@ vi.mock('./scenarioClient', async () => {
   };
 });
 
-function makeRun(brief: Record<string, string | string[]> = {}): ScenarioRun {
+function makeRun(brief: Record<string, string | string[]> = {}, id = '11111111-1111-4111-8111-111111111111'): ScenarioRun {
   const scenario = findScenario('black-friday')!;
   return {
     schemaVersion: 1,
-    id: '11111111-1111-4111-8111-111111111111',
+    id,
     scenarioId: 'black-friday',
     title: 'Promo Kit',
     locale: 'zh-CN',
@@ -61,12 +58,12 @@ describe('OpenAds relaxed URL-first launch flow', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     clearAdsStudioSeed();
-    window.localStorage.clear();
     originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ games: [], runs: [] }), { status: 200 }));
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     globalThis.fetch = originalFetch;
     await act(async () => {
       root.unmount();
@@ -130,8 +127,10 @@ describe('OpenAds relaxed URL-first launch flow', () => {
               refresh: async () => {},
             }}
             toast={{ showToast: vi.fn() } as any}
-            onAddPoolItems={async () => {}}
+            onAddPoolItems={async () => []}
             onRemovePoolItem={async () => {}}
+            onOpenDesignProject={() => {}}
+            onOpenMotionProject={async () => true}
             onCopyAgentPrompt={async () => true}
             onRunInSuperAgent={async (idea) => {
               startedIdeas.push(idea);
@@ -139,6 +138,7 @@ describe('OpenAds relaxed URL-first launch flow', () => {
             }}
             onExportBundle={async () => null}
             exportingBundle={false}
+            onOpenMcp={() => {}}
           />
         </I18nProvider>,
       );
@@ -158,7 +158,7 @@ describe('OpenAds relaxed URL-first launch flow', () => {
 
   it('still blocks generation when URL, photos, productName, and idea are all empty', async () => {
     const scenario = findScenario('black-friday')!;
-    const run = makeRun({});
+    const run = makeRun({}, '11111111-1111-4111-8111-111111111112');
     const showToast = vi.fn();
     const onRunInSuperAgent = vi.fn();
 
@@ -175,12 +175,15 @@ describe('OpenAds relaxed URL-first launch flow', () => {
               refresh: async () => {},
             }}
             toast={{ showToast } as any}
-            onAddPoolItems={async () => {}}
+            onAddPoolItems={async () => []}
             onRemovePoolItem={async () => {}}
+            onOpenDesignProject={() => {}}
+            onOpenMotionProject={async () => true}
             onCopyAgentPrompt={async () => true}
             onRunInSuperAgent={onRunInSuperAgent}
             onExportBundle={async () => null}
             exportingBundle={false}
+            onOpenMcp={() => {}}
           />
         </I18nProvider>,
       );
@@ -197,5 +200,41 @@ describe('OpenAds relaxed URL-first launch flow', () => {
 
     expect(onRunInSuperAgent).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalled();
+  });
+
+  it('stops visibility-aware task polling immediately on permanent 404 (null) response', async () => {
+    vi.useFakeTimers();
+    const pollSpy = vi.fn().mockResolvedValue(null);
+    const refreshSpy = vi.fn().mockResolvedValue(undefined);
+    const transitions: ScenarioAgentTaskRef[] = [];
+
+    function Harness({ task }: { task: ScenarioAgentTaskRef }) {
+      useScenarioAgentTaskPoll({
+        task,
+        intervalMs: 4000,
+        onPollAgentTask: pollSpy,
+        onTaskTransition: next => transitions.push(next),
+        onRefresh: refreshSpy,
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<Harness task={{ chatId: 'missing-chat', runId: 'run-1', state: 'running' }} />);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+
+    expect(pollSpy).toHaveBeenCalledTimes(1);
+    expect(transitions).toEqual([{ chatId: 'missing-chat', runId: 'run-1', state: 'failed' }]);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+
+    // Further intervals must NOT keep polling once stopped.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(pollSpy).toHaveBeenCalledTimes(1);
   });
 });

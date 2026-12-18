@@ -361,7 +361,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
               },
             });
           } catch {
-            // Skip unavailable historical pool assets without blocking the workflow turn.
+            // fail-open: skip unavailable historical pool assets without blocking the workflow turn.
           }
         }
       }

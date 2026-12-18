@@ -157,7 +157,7 @@ test('preparePilotAttachments resolves bound workflow, stages pool photos to san
   assert.equal(handed.attachments[0].kind, 'image');
   assert.match(handed.attachments[0].uri, /^shelf:\/\/refs\/_attachments\/\.openmotion\/attachments\/library\//);
   assert.match(handed.text, new RegExp(`<${WORKFLOW_CONTEXT_TAG}>`));
-  assert.match(handed.text, /请使用 zh-CN 输出/);
+  assert.match(handed.text, /Author all user-facing replies.*in zh-CN/);
   assert.match(handed.text, /https:\/\/shop\.example\.com\/p\/serum/);
   assert.match(handed.text, /unavailableDeliverables.*detail-page/s);
   assert.match(handed.text, /skipped.*sales-film/s);
@@ -210,6 +210,49 @@ test('buildPilotWorkflowContext stays within byte cap and parseWorkflowSummaryBl
   assert.match(ctx, /flexible guidance, not a rigid checklist/i);
   assert.match(ctx, /Anti-bot & honesty redline/i);
 
+  // Stress-test declared max-length brief fields + 10 mounted pool assets with long sandbox paths in both locales.
+  const maxBrief: Record<string, string | string[]> = {};
+  for (const field of scenario.briefFields) {
+    if (field.kind === 'url') {
+      maxBrief[field.id] = `https://store.example.com/products/${'p'.repeat(350)}`;
+    } else if (field.kind === 'list' || field.kind === 'multi') {
+      maxBrief[field.id] = Array.from({ length: 8 }, (_, idx) => `item-${idx}-${'v'.repeat(120)}`);
+    } else {
+      maxBrief[field.id] = 'a'.repeat(field.maxLength ?? 500);
+    }
+  }
+  const poolAssetPaths = new Map<string, string>();
+  const tenPoolItems = Array.from({ length: 10 }, (_, idx) => {
+    const assetId = `22222222-2222-4222-8222-22222222220${idx}`;
+    const versionId = `33333333-3333-4333-8333-33333333330${idx}`;
+    poolAssetPaths.set(`${assetId}:${versionId}`, `/workspace/refs/_attachments/.openmotion/attachments/library/${assetId}/${versionId}/long-product-photo-angle-${idx}.png`);
+    return {
+      id: `pool-${idx}`,
+      kind: 'image' as const,
+      ref: { type: 'asset' as const, assetId, versionId },
+      label: `Product Detail Photo Angle Number ${idx} With Very Descriptive Filename.png`,
+      stepId: null,
+      source: 'upload' as const,
+      tags: ['product'],
+      pinned: true,
+      addedAt: idx,
+    };
+  });
+  for (const locale of ['en', 'zh-CN'] as const) {
+    const heavyCtx = buildPilotWorkflowContext({
+      scenario,
+      run: { ...run, locale, brief: maxBrief, pool: tenPoolItems },
+      designStudioEnabled: true,
+      locale,
+      poolAssetPaths,
+    });
+    assert.ok(
+      Buffer.byteLength(heavyCtx, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES,
+      `Expected ${locale} context <= ${WORKFLOW_CONTEXT_MAX_BYTES} bytes, got ${Buffer.byteLength(heavyCtx, 'utf8')}`,
+    );
+    assert.match(heavyCtx, new RegExp(`in ${locale}`));
+  }
+
   const reply = [
     'All done!',
     `\`\`\`${WORKFLOW_SUMMARY_FENCE}`,
@@ -222,8 +265,8 @@ test('buildPilotWorkflowContext stays within byte cap and parseWorkflowSummaryBl
         "unknownField": "drop me",
       },
       "socialPosts": [
-        { "platform": "小红书", "title": "手打抹茶仪式感", "text": "3分钟在家喝到京都同款抹茶拿铁", "hashtags": ["#抹茶", "居家好物"] },
-        { "platform": "Twitter", "text": "Craft café-grade matcha at home." }
+        { "platform": "rednote", "title": "Matcha Ritual", "text": "3-minute cafe-grade matcha latte at home", "hashtags": ["#matcha", "homecafe"] },
+        { "platform": "Twitter", "text": "Craft cafe-grade matcha at home." }
       ]
     }`,
     '```',
@@ -238,7 +281,7 @@ test('buildPilotWorkflowContext stays within byte cap and parseWorkflowSummaryBl
   assert.equal((parsed.brief as Record<string, unknown>)?.unknownField, undefined);
   assert.equal(parsed.socialPosts?.length, 2);
   assert.equal(parsed.socialPosts?.[0].platform, 'xiaohongshu');
-  assert.deepEqual(parsed.socialPosts?.[0].hashtags, ['抹茶', '居家好物']);
+  assert.deepEqual(parsed.socialPosts?.[0].hashtags, ['matcha', 'homecafe']);
   assert.equal(parsed.socialPosts?.[1].platform, 'x');
 
   assert.equal(parseWorkflowSummaryBlock('No summary block here', scenario), null);
@@ -338,7 +381,7 @@ test('writeBackPilotWorkflowTurn syncs assets (with pending receipt poll), Desig
         records,
         designStudioEnabled: true,
         publicOrigin: 'https://app.example.com',
-        resolveAsset: async ({ assetId, versionId }) => {
+        resolveAsset: async ({ assetId }) => {
           if (assetId === IMG_ASSET_ID) {
             return {
               asset: { id: IMG_ASSET_ID, name: 'hero-lamp.png', modality: 'image', currentVersionId: IMG_VERSION_ID, versions: [], tags: [], createdAt: 0, updatedAt: 0, trashed: false } as any,
@@ -414,7 +457,85 @@ test('writeBackPilotWorkflowTurn syncs assets (with pending receipt poll), Desig
       },
     });
     assert.equal((await runs.get(run.id)).run.revision, revisionBeforeReplay);
-    assert.equal(replay.addedPoolCount, undefined);
+    assert.equal(replay.addedPoolCount, 0);
+  }));
+
+test('writeBackPilotWorkflowTurn reconciles late-confirming pending Shelf receipts after foreground polling finishes', () =>
+  fixture(async store => {
+    const records = memoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+    const { run } = await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'wb-late-create',
+      brief: { pageUrl: 'https://brand.example.com/p/video-lamp' },
+    });
+
+    let pollCount = 0;
+    const result = await writeBackPilotWorkflowTurn({
+      chat: {
+        id: 'chat-wb-late',
+        messages: [
+          {
+            id: 'u-late',
+            role: 'user',
+            text: 'Make promo video from https://brand.example.com/p/video-lamp',
+            createdAt: 100,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'Promo Kit' }],
+          },
+        ],
+        artifacts: [],
+      },
+      directory: store.directory,
+      turnStartedAt: 100,
+      turnUserMessageId: 'u-late',
+      pilotRequestId: 'req-late-1',
+      outcomeState: 'idle',
+      indexedReceipts: [{ path: 'videos/promo-cut.mp4', status: 'pending', jobId: 'job-slow-video' }],
+      outputsProjectId: 'shelf-outputs-late',
+      outputsCommittedRevision: 'rev-late-1',
+      foregroundDelaysMs: [0, 0],
+      backgroundDelaysMs: [0, 0, 0],
+      libraryAccess: {
+        index: async () => {
+          pollCount += 1;
+          return {
+            queued: 0,
+            // Stay pending past all 2 foreground polls and confirm on the 4th poll (background pass #2).
+            receipts: pollCount >= 4
+              ? [{ path: 'videos/promo-cut.mp4', status: 'confirmed', assetId: VID_ASSET_ID, versionId: VID_VERSION_ID }]
+              : [{ path: 'videos/promo-cut.mp4', status: 'pending', jobId: 'job-slow-video' }],
+          };
+        },
+        queueCancelledOutputs: async () => {},
+        versionFile: async () => null,
+      },
+      scenarioAccess: {
+        records,
+        designStudioEnabled: true,
+        publicOrigin: 'https://app.example.com',
+        resolveAsset: async ({ assetId }) =>
+          assetId === VID_ASSET_ID
+            ? {
+                asset: { id: VID_ASSET_ID, name: 'promo-cut.mp4', modality: 'video', currentVersionId: VID_VERSION_ID, versions: [], tags: [], createdAt: 0, updatedAt: 0, trashed: false } as any,
+                version: { id: VID_VERSION_ID, number: 1, filename: 'promo-cut.mp4', mimeType: 'video/mp4', bytes: 8192, sha256: 'abc', createdAt: 0 } as any,
+              }
+            : null,
+      },
+    });
+
+    // Foreground returned without blocking, while scheduling background reconciliation.
+    assert.equal(result.addedPoolCount, 0);
+    assert.equal(result.pendingReceiptsCount, 1);
+    assert.ok(result.reconcilePromise);
+
+    const lateAdded = await result.reconcilePromise;
+    assert.equal(lateAdded, 1);
+    assert.equal(pollCount, 4);
+
+    const reconciled = (await runs.get(run.id)).run;
+    assert.equal(reconciled.pool.length, 1);
+    assert.equal(reconciled.pool[0].kind, 'video');
+    assert.equal(reconciled.steps['sales-film'].iterations.length, 1);
   }));
 
 test('writeBackPilotWorkflowTurn never marks deliverables complete on failed or anti-bot stopped turns', () =>
