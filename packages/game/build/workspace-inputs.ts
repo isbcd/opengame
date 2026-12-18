@@ -23,6 +23,8 @@ export const workspaceInputs = new Set([
   "creationModels.ts", "creativeStudios.ts", "generationLabels.ts", "imageMenuModels.ts",
   "modelHubMeta.ts", "studioDestinations.ts", "model-hubs/fableCollection.ts",
   "modelAssetPreview.css",
+  "MediaModelPopover.tsx", "mediaModelPopover.css",
+  "monetization/ConcurrencyQueueUpgradeBar.tsx", "monetization/concurrencyQueueBar.css",
   "gameAssetPreview/index.ts", "gameAssetPreview/GameAssetPreview.tsx", "gameAssetPreview/InspectorControls.tsx",
   "gameAssetPreview/SpritePreview.tsx", "gameAssetPreview/TiledMap.ts",
   "gameAssetPreview/TiledMapPreview.tsx", "gameAssetPreview/atlas.ts", "gameAssetPreview/formats.ts",
