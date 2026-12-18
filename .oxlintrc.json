@@ -29,6 +29,15 @@
     {
       "files": ["gateway/**", "server.ts"],
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
+    },
+    {
+      "files": ["shared/draft-carry.ts"],
+      "rules": {
+        "od/no-product-token": [
+          "error",
+          { "allow": ["openmotion.auth.pending-draft.v1", "openmotion.studio.drafts.v1"] }
+        ]
+      }
     }
   ]
 }
