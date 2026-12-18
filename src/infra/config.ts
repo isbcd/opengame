@@ -22,6 +22,7 @@ import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../trackin
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
+import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -195,6 +196,8 @@ const rawConfigSchema = z.object({
   // Hand Game routes to the shell. On OpenGame this also enables the Motion mount and shared account flow.
   APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
+  // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
+  ...mergedSiteEnvSchema,
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
@@ -333,6 +336,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  validateMergedSiteConfig(config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
