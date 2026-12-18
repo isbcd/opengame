@@ -1,3 +1,5 @@
+import guideMessages from './template-guide-messages.json' with { type: 'json' };
+
 export type GuideAppearance = {
   theme: 'light' | 'dark';
   background: string;
@@ -7,11 +9,16 @@ export type GuideAppearance = {
   border: string;
 };
 
-export const motionGuidePreviewPath = '/api/motion-guide-preview.html';
+export function motionGuidePreviewUrl(origin: string, file: string): string {
+  const url = new URL('api/motion-guide-preview.html', origin);
+  url.searchParams.set('file', file);
+  return url.href;
+}
+
 export const prismGuideFiles = 'https://r.open-design.ai/files/';
 
-/** Self-contained so the isolated preview can run the same adapter as local Studio. */
-export function prepareMotionGuide(source: string, url: string, appearance: GuideAppearance, locale?: string, forwardEscape = false): string {
+/** The preview serializes this function and supplies the message registry explicitly. */
+export function prepareMotionGuide(source: string, url: string, appearance: GuideAppearance, locale?: string, forwardEscape = false, messages = guideMessages): string {
   // These selectors affect the guide's chrome, never the artwork in its nested demo frames.
   const guideStyles = `
 html[data-openmotion-guide] { color-scheme: var(--om-guide-scheme); }
@@ -49,11 +56,11 @@ html[data-openmotion-guide="dark"] :is(.identity, .palette, .overview, .type-bas
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.fullscreenElement) return;
         event.preventDefault();
-        parent.postMessage('openmotion:guide-escape', '*');
+        parent.postMessage(${JSON.stringify(messages.escape)}, '*');
       });
     }
     window.addEventListener('message', event => {
-      if (event.source !== parent || event.data?.type !== 'openmotion:guide-appearance') return;
+      if (event.source !== parent || event.data?.type !== ${JSON.stringify(messages.appearance)}) return;
       const value = event.data.appearance;
       if (!value || !['light', 'dark'].includes(value.theme)) return;
       const root = document.documentElement;

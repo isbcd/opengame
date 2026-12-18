@@ -112,7 +112,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     props.onClose();
   };
   const hosted = async () => {
-    if (redirecting) return;
+    if (redirectIntent.current || closed.current || committed.current) return;
     const pending = props.pendingRedirectDraft;
     const gameInteraction = pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
     preserveDraft(!gameInteraction);

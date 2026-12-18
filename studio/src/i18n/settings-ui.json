@@ -11,6 +11,7 @@
     "General": "通用",
     "Appearance": "外观",
     "Privacy & data": "隐私与数据",
+    "About OpenDesign": "关于 OpenDesign",
     "About OpenMotion": "关于 OpenMotion",
     "Personal": "个人",
     "Models & connections": "模型与连接",
@@ -564,6 +565,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "登录后升级到 Plus，即可在 OpenGame 中直接生成 3D 资产、游戏原画、音效、配音与视频，无需配置 API 密钥。"
   },
   "ja": {
+    "About OpenDesign": "OpenDesign について",
     "Go back": "戻る",
     "Local Agents": "ローカル Agent",
     "Default Agent & models": "既定の Agent とモデル",
@@ -898,6 +900,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "サインイン後に Plus へアップグレードすると、OpenGame で 3D アセット、ゲーム原画、効果音、ナレーション、動画を直接生成できます。API キーの設定は不要です。"
   },
   "ko": {
+    "About OpenDesign": "OpenDesign 정보",
     "Go back": "뒤로",
     "What's new": "새로운 소식",
     "Feedback": "피드백",
@@ -1127,6 +1130,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "로그인 후 Plus로 업그레이드하면 OpenGame에서 3D 에셋, 게임 원화, 효과음, 내레이션, 영상을 바로 생성할 수 있습니다. API 키 설정이 필요 없습니다."
   },
   "de": {
+    "About OpenDesign": "Über OpenDesign",
     "Go back": "Zurück",
     "What's new": "Neuigkeiten",
     "Feedback": "Feedback",
@@ -1356,6 +1360,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Melde dich an und upgrade auf Plus, um 3D-Assets, Game-Art, SFX, Voiceover und Videos direkt in OpenGame zu generieren. Keine API-Schlüssel nötig."
   },
   "fr": {
+    "About OpenDesign": "À propos d’OpenDesign",
     "Go back": "Retour",
     "What's new": "Nouveautés",
     "Feedback": "Commentaires",
@@ -1585,6 +1590,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Connectez-vous puis passez à Plus pour générer des assets 3D, visuels de jeu, effets sonores, voix off et vidéos directement dans OpenGame. Aucune clé API à configurer."
   },
   "ru": {
+    "About OpenDesign": "Об OpenDesign",
     "Go back": "Назад",
     "What's new": "Что нового",
     "Feedback": "Обратная связь",
@@ -1814,6 +1820,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Войдите и перейдите на Plus, чтобы генерировать 3D-ассеты, игровой арт, звуки, озвучку и видео прямо в OpenGame. Настройка API-ключей не требуется."
   },
   "es": {
+    "About OpenDesign": "Acerca de OpenDesign",
     "Go back": "Volver",
     "What's new": "Novedades",
     "Feedback": "Comentarios",
@@ -2043,6 +2050,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Inicia sesión y actualiza a Plus para generar recursos 3D, arte de juegos, efectos de sonido, locuciones y video directamente en OpenGame. Sin configurar claves API."
   },
   "pt-BR": {
+    "About OpenDesign": "Sobre o OpenDesign",
     "Go back": "Voltar",
     "What's new": "Novidades",
     "Feedback": "Feedback",
@@ -2272,6 +2280,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Entre e faça upgrade para o Plus para gerar assets 3D, arte de jogos, efeitos sonoros, narrações e vídeos diretamente no OpenGame. Sem precisar configurar chaves de API."
   },
   "it": {
+    "About OpenDesign": "Informazioni su OpenDesign",
     "Go back": "Indietro",
     "What's new": "Novità",
     "Feedback": "Feedback",
@@ -2501,6 +2510,7 @@
     "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Accedi e passa a Plus per generare asset 3D, arte di gioco, SFX, voiceover e video direttamente in OpenGame. Nessuna chiave API da configurare."
   },
   "tr": {
+    "About OpenDesign": "OpenDesign hakkında",
     "Go back": "Geri",
     "What's new": "Yenilikler",
     "Feedback": "Geri bildirim",
