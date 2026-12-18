@@ -15,7 +15,7 @@ import {
   type GameStyle,
 } from '../../../shared/game-contract';
 import { formatResolutionLabel } from '../../../shared/generation-options';
-import { isModelRunnableOnProvider, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import { type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -34,7 +34,7 @@ import {
   worldSettingLabels,
 } from '../motion/game/gameCatalog';
 import { providerRank, providerReady } from '../motion/imageMenuModels';
-import { ModelAvatar } from '../motion/settingsPrimitives';
+import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
@@ -1217,18 +1217,6 @@ export function buildModeContextTags(
   return tags;
 }
 
-function modelShortDescription(model: Model, t: (text: string) => string): string {
-  if (model.description?.trim()) return t(model.description.trim());
-  const hints: string[] = [];
-  if (model.modality === 'image' && model.supportsImageReference) hints.push(t('Supports image reference & edit'));
-  if (model.modality === 'video' && (model.maxInputImages ?? 0) > 0) hints.push(t('Supports start-frame reference'));
-  if (model.modality === 'audio') {
-    hints.push(t(model.mode === 'text-to-speech' ? 'Text to speech' : 'Audio'));
-  }
-  if (hints.length) return hints.join(' · ');
-  return model.provider;
-}
-
 /**
  * Keeps model, generation route, and reference choices above the composer.
  */
@@ -1455,143 +1443,24 @@ export function ModeComposerTopBar({
       providers,
     );
     const selectedModel = selectedId !== 'auto' ? findPreferredTemplateModel(list, selectedId, undefined, providers) : undefined;
-    const displayModel = selectedModel ?? defaultRouteModel;
-    const label = displayModel?.label ?? fallbackLabel;
-    const settingsTitle = imageSettings ? t('Parameter settings') : undefined;
-    const triggerLabel = imageSettings ? `${label} · ${imageSettings.summary || settingsTitle}` : label;
-    const autoSelected = modelsActive && !selectedModel;
-
     return (
-      <Popover
+      <MediaModelPopover
         open={openMenu === menuKey}
         onOpenChange={next => setOpenMenu(next ? menuKey : null)}
-        side="top"
-        align="start"
-        initialFocus={false}
-        aria-label={settingsTitle ?? title}
-        tooltip={settingsTitle}
-        className={imageSettings
-          ? 'om-sa-mode-popover om-parameter-popover om-sa-creation-settings'
-          : cn('om-sa-mode-popover om-sa-mode-model-popover', modeId === 'design' && 'om-parameter-popover')}
-        trigger={
-          <Button
-            variant="plain"
-            type="button"
-            className="om-sa-composer-top-pill"
-            aria-label={imageSettings ? [settingsTitle, label, imageSettings.summary].filter(Boolean).join(' · ') : undefined}
-            data-active={!imageSettings || undefined}
-            data-open={openMenu === menuKey || undefined}
-            disabled={disabled}
-          >
-            {displayModel ? (
-              <span className="om-sa-mode-param-avatar" aria-hidden="true">
-                <ModelAvatar
-                  name={displayModel.label}
-                  modelId={displayModel.modelId}
-                  provider={{ id: displayModel.provider, custom: false }}
-                />
-              </span>
-            ) : modality === 'video' ? (
-              <span className="om-sa-mode-param-avatar" aria-hidden="true">
-                <RemixIcon name="movie-line" size={14} />
-              </span>
-            ) : (
-              <RemixIcon name="add-line" size={13} />
-            )}
-            <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
-            {imageSettings && imageParameters.activeAdvancedCount > 0 && (
-              <span className="om-sa-param-badge">+{imageParameters.activeAdvancedCount}</span>
-            )}
-            <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
-          </Button>
-        }
-      >
-        <div className="om-sa-mode-menu">
-          <div className="om-sa-mode-menu-head">
-            <span className="om-sa-popover-label">{title}</span>
-            <span className="om-sa-mode-menu-count">{list.length}</span>
-          </div>
-          <div className="om-sa-mode-model-list" role="listbox" aria-label={title}>
-            <Button
-              variant="plain"
-              type="button"
-              role="option"
-              aria-selected={autoSelected}
-              data-active={autoSelected || undefined}
-              className="om-sa-mode-model-row"
-              onClick={() => {
-                onSelect('auto', defaultRouteModel);
-                if (!imageSettings) setOpenMenu(null);
-              }}
-            >
-              <span className="om-sa-mode-model-avatar" aria-hidden="true">
-                <RemixIcon name="sparkling-fill" size={14} />
-              </span>
-              <span className="om-sa-mode-model-copy">
-                <strong>{t('Auto (Recommended)')}</strong>
-                <span>{defaultRouteModel ? t('Uses {model}', { model: defaultRouteModel.label }) : t('Pick best configured model automatically')}</span>
-              </span>
-              {autoSelected && <RemixIcon name="check-line" size={15} />}
-            </Button>
-
-            {list.map(model => {
-              const isSelected = modelsActive && selectedModel?.id === model.id;
-              const ready = isModelRunnableOnProvider(model, providers);
-              return (
-                <Button
-                  key={model.id}
-                  variant="plain"
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  data-active={isSelected || undefined}
-                  className="om-sa-mode-model-row"
-                  onClick={() => {
-                    onSelect(model.id, model);
-                    if (!imageSettings) setOpenMenu(null);
-                  }}
-                >
-                  <span className="om-sa-mode-model-avatar" aria-hidden="true">
-                    <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: false }} />
-                  </span>
-                  <span className="om-sa-mode-model-copy">
-                    <span className="om-sa-mode-model-title-line">
-                      <strong>{model.label}</strong>
-                      <span className="om-sa-model-group-dot" data-ready={ready || undefined} aria-hidden="true" />
-                    </span>
-                    <span>{modelShortDescription(model, t)}</span>
-                  </span>
-                  {isSelected && <RemixIcon name="check-line" size={15} />}
-                </Button>
-              );
-            })}
-
-            {list.length === 0 && (
-              <div className="om-sa-model-unavailable">
-                <p className="om-muted">{t(modelProvidersEnabled ? 'No configured models yet. Connect a provider in Settings.' : 'No models available')}</p>
-              </div>
-            )}
-          </div>
-          {modelProvidersEnabled && (
-            <div className="om-sa-model-menu-foot">
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-popover-link-row"
-                onClick={() => {
-                  setOpenMenu(null);
-                  onOpenModelSettings();
-                }}
-              >
-                <RemixIcon name="settings-3-line" size={15} />
-                <span>{t('Manage providers')}</span>
-                <RemixIcon name="arrow-right-up-line" size={14} />
-              </Button>
-            </div>
-          )}
-        </div>
-        {imageSettings?.panel}
-      </Popover>
+        title={title}
+        modality={modality}
+        list={list}
+        providers={providers}
+        defaultRouteModel={defaultRouteModel}
+        selectedModel={selectedModel}
+        parameterStyle={modeId === 'design'}
+        modelsActive={modelsActive}
+        fallbackLabel={fallbackLabel}
+        disabled={disabled}
+        imageSettings={imageSettings && { ...imageSettings, advancedCount: imageParameters.activeAdvancedCount }}
+        onSelect={onSelect}
+        onOpenModelSettings={modelProvidersEnabled ? onOpenModelSettings : undefined}
+      />
     );
   };
 

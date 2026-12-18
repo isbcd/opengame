@@ -35,6 +35,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import type { OmTracking } from '../shared/tracking.ts';
 import { slug } from '../tracking/core.ts';
 import { BundleBuildError, buildScenarioBundle } from './scenario-bundle.ts';
+import { summarizeRun } from './scenario-run-summary.ts';
 import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 function safeScenarioSlug(value: string): string {
@@ -77,6 +78,7 @@ export type ScenarioHost = {
   createMotionProject: (input: Record<string, unknown>) => Promise<any>;
   exportMotionArchive: (input: { action: 'export'; requestId: string; projectIds: string[] }) => Promise<any>;
   readMotionArchiveBytes?: (archive: any) => Promise<Buffer>;
+  signBundleDownload?: (input: { bundleId: string; runId: string }) => { signedDownloadUrl: string; expiresAt: number };
 };
 
 type RequestReceipt = { inputHash: string; result: unknown };
@@ -195,36 +197,6 @@ function isProviderUnavailableMessage(message: string): boolean {
   return /selected model is unavailable|configure an available provider|api key required|no .* provider/i.test(message);
 }
 
-function summarizeRun(run: ScenarioRun): ScenarioRunSummary {
-  const scenario = findScenario(run.scenarioId);
-  const validStepIds = scenario ? new Set(scenario.steps.map(step => step.id)) : null;
-  const stepStates = Object.entries(run.steps)
-    .filter(([stepId]) => !validStepIds || validStepIds.has(stepId))
-    .map(([, step]) => step);
-  const doneSteps = stepStates.filter(step => step.status === 'done').length;
-  let pendingJobs = 0;
-  for (const step of stepStates) {
-    for (const iter of step.iterations) {
-      if (iter.job && isScenarioJobPending(iter.job.state)) {
-        pendingJobs += 1;
-      }
-    }
-  }
-  return {
-    id: run.id,
-    scenarioId: run.scenarioId,
-    title: run.title,
-    createdAt: run.createdAt,
-    updatedAt: run.updatedAt,
-    archivedAt: run.archivedAt,
-    revision: run.revision,
-    activeStepId: run.activeStepId,
-    poolCount: run.pool.length,
-    doneSteps,
-    pendingJobs,
-  };
-}
-
 function computeDefaultBindings(run: ScenarioRun, scenario: ScenarioDefinition): ScenarioRun {
   const poolById = new Map(run.pool.map(item => [item.id, item]));
   const activePoolOutputs = (stepId: string, kinds?: PoolKind[]): string[] => {
@@ -257,10 +229,9 @@ function computeDefaultBindings(run: ScenarioRun, scenario: ScenarioDefinition):
 
     if (def.type === 'image' && !Object.hasOwn(bindings, 'references')) {
       if (def.scenes?.includes('image-blend') || def.scenes?.includes('image-edit')) {
-        const personaRefs = run.pool
+        bindings.references = run.pool
           .filter(item => item.kind === 'image' && item.source === 'upload' && item.tags.some(t => t === 'persona' || t === 'product'))
           .map(item => item.id);
-        bindings.references = def.scenes?.includes('image-blend') ? personaRefs : [];
       } else {
         bindings.references = [];
       }
@@ -1162,13 +1133,21 @@ export class ScenarioRuns {
         }
 
         const outputs = input.iteration.outputs ?? [];
+        let briefPatch: Record<string, string | string[]> | null = null;
         for (const out of outputs) {
           if (out.type === 'pool' && !poolIds.has(out.poolItemId)) {
             throw new ScenarioError('POOL_ITEM_NOT_FOUND', `Output pool item ${out.poolItemId} not found`);
           }
           if (out.type === 'brief') {
-            validateBriefPatch(scenario, out.values);
+            const validated = validateBriefPatch(scenario, out.values);
+            briefPatch = briefPatch ? { ...briefPatch, ...validated } : validated;
           }
+        }
+
+        if (briefPatch) {
+          const previousBrief = run.brief;
+          run.brief = { ...previousBrief, ...briefPatch };
+          this.seedPrompts(run, scenario, previousBrief);
         }
 
         const created = this.pushIteration(step, {
@@ -1193,7 +1172,9 @@ export class ScenarioRuns {
         }
 
         step.activeIterationId = created.id;
-        if (step.status === 'todo') {
+        if (stepDef.type === 'brief' && briefPatch && (step.status === 'todo' || step.status === 'in-progress')) {
+          step.status = 'done';
+        } else if (step.status === 'todo') {
           step.status = 'in-progress';
         }
         return { run, iteration: created };
@@ -1300,6 +1281,12 @@ export class ScenarioRuns {
             jobId: job.id,
             state: job.state,
             ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+            ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+              ? { queueReason: job.queueReason }
+              : {}),
+            ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+              ? { concurrencyLimit: job.concurrencyLimit }
+              : {}),
             modality: input.modality,
             model: input.model,
             ...(job.error ? { error: job.error } : {}),
@@ -1341,6 +1328,8 @@ export class ScenarioRuns {
       iterationId: string;
       state: ScenarioJobState;
       phase?: string;
+      queueReason?: 'concurrency_limit' | 'server_busy';
+      concurrencyLimit?: number;
       error?: string;
       resolvedAssets: { assetId: string; versionId: string; label: string; kind: PoolKind }[];
     };
@@ -1385,6 +1374,12 @@ export class ScenarioRuns {
         iterationId: item.iterationId,
         state: job.state,
         ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+        ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+          ? { queueReason: job.queueReason }
+          : {}),
+        ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+          ? { concurrencyLimit: job.concurrencyLimit }
+          : {}),
         ...(job.error ? { error: job.error } : {}),
         resolvedAssets,
       });
@@ -1400,10 +1395,20 @@ export class ScenarioRuns {
         const iter = step?.iterations.find(candidate => candidate.id === update.iterationId);
         if (!step || !iter || !iter.job) continue;
 
-        if (iter.job.state !== update.state || iter.job.phase !== update.phase || iter.job.error !== update.error) {
+        if (
+          iter.job.state !== update.state
+          || iter.job.phase !== update.phase
+          || iter.job.queueReason !== update.queueReason
+          || iter.job.concurrencyLimit !== update.concurrencyLimit
+          || iter.job.error !== update.error
+        ) {
           iter.job.state = update.state;
           if (update.phase !== undefined) iter.job.phase = update.phase;
           else delete iter.job.phase;
+          if (update.queueReason !== undefined) iter.job.queueReason = update.queueReason;
+          else delete iter.job.queueReason;
+          if (update.concurrencyLimit !== undefined) iter.job.concurrencyLimit = update.concurrencyLimit;
+          else delete iter.job.concurrencyLimit;
           if (update.error !== undefined) iter.job.error = update.error;
           else delete iter.job.error;
           changed = true;

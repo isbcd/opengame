@@ -347,7 +347,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string;
+  id: string; runId?: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -448,8 +448,12 @@ export type SuperAgentLiveMediaJob = {
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
   stage?: string;
+  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
+  concurrencyLimit?: number;
   /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
   startedAt: number;

@@ -125,8 +125,7 @@
   font-weight: var(--motion-weight-semibold); pointer-events: none; animation: om-game-community-plus 700ms var(--motion-ease-out) forwards; }
 @keyframes om-game-community-pop { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 70% { transform: scale(0.92); } 100% { transform: scale(1); } }
 @keyframes om-game-community-plus { 0% { opacity: 0; transform: translate(-50%, 0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -18px); } }
-.om-game-community-avatar[data-site-icon] { background: var(--motion-brand-surface); }
-.om-game-community-avatar[data-site-icon] img { display: block; width: 62%; height: 62%; object-fit: contain; }
+.om-game-community-avatar[data-shape="round"] img { width: 100%; height: 100%; object-fit: cover; }
 .om-game-community-more { min-height: var(--motion-space-32); }
 
 /* An opened post: pictures first, then title, summary and the way to the original. */
@@ -249,8 +248,8 @@ a.om-game-community-topic strong { display: -webkit-box; overflow: hidden; -webk
 .om-game-community-topic-body strong { font-size: var(--motion-text-sm); font-weight: var(--motion-weight-bold); line-height: 1.4; overflow-wrap: anywhere; }
 .om-game-community-topic-lead { display: -webkit-box; overflow: hidden; color: var(--motion-muted); font-size: var(--motion-text-xs); line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .om-game-community-topic-meta { display: flex; align-items: center; gap: var(--motion-space-4); color: var(--motion-dim); font-size: var(--motion-text-xs); }
-.om-game-community-topic-thumb { display: block; width: 88px; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--motion-radius-md); background: var(--motion-inset); }
-.om-game-community-topic-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.om-game-community-topic-thumb { position: relative; display: grid; place-items: center; color: var(--motion-muted); width: 88px; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--motion-radius-md); background: var(--motion-inset); }
+.om-game-community-topic-thumb img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .om-game-community-topic-thumb[data-broken] { display: none; }
 
 .om-game-community-follow-row { display: flex; align-items: center; gap: var(--motion-space-8); min-width: 0; padding: var(--motion-space-4); border-radius: var(--motion-radius-lg); overflow: hidden;

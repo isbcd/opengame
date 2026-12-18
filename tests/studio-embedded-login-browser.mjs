@@ -417,13 +417,15 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               await challenge.click();
             }
             await modal.getByRole('button', { name: 'Log in', exact: true }).click();
-            await modal.getByRole('alert').getByText('Incorrect email or password. Please check and try again.').waitFor();
+            await modal.getByRole('alert').getByText('Incorrect password.', { exact: true }).waitFor();
             assert.equal(await password.getAttribute('aria-invalid'), 'true');
             assert.equal(await password.inputValue(), '');
             const forgot = modal.getByRole('link', { name: 'Forgot password?' });
-            const another = modal.getByRole('button', { name: 'Try another way' });
+            // The existing hosted fallback keeps its label; only the reset link is new.
+            const another = modal.getByRole('button', { name: 'Continue on OpenDesign' });
             await forgot.waitFor();
             await another.waitFor();
+            assert.equal(await modal.getByRole('button', { name: 'Try another way' }).count(), 0);
             assert.equal(passwordAttempts, 1);
             if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
               await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `recovery-${method}-${theme}-${viewport.width}.png`) });
@@ -442,7 +444,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               assert.equal(startAttempts, 1);
             }
             if (theme === 'dark') {
-              const errorColor = await modal.getByRole('alert').getByText('Incorrect email or password. Please check and try again.').evaluate(node => getComputedStyle(node).color);
+              const errorColor = await modal.getByRole('alert').getByText('Incorrect password.', { exact: true }).evaluate(node => getComputedStyle(node).color);
               assert.equal(errorColor, 'rgb(255, 122, 89)', 'dark auth error uses the shared error color');
               const border = () => password.evaluate(node => getComputedStyle(node).borderTopColor);
               await closeButton.focus();

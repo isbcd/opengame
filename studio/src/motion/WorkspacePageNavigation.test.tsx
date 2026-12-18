@@ -707,33 +707,28 @@ it('applies Motion starter settings to the composer alongside their prompts', as
   const settings = document.querySelector('[aria-label="Motion graphics parameters"]')!;
   expect(settings.querySelectorAll('.om-sa-ratio-mini')).toHaveLength(4);
   const groups = [...settings.querySelectorAll('.om-parameter-choices')];
-  expect(groups.map(group => group.querySelectorAll('button').length)).toEqual([4, 7, 2, 4]);
+  expect(groups.map(group => group.querySelectorAll('button').length)).toEqual([4, 7, 3]);
   expect(groups.map(group => group.querySelector('[aria-pressed="true"]')?.textContent))
-    .toEqual(['16:9', '15s', '30fps', 'Kinetic Type']);
+    .toEqual(['16:9', '15s', '30fps']);
   await click('9:16');
   await click('9:16 · 15s · 30fps');
   expect(summary()).toBe('9:16 · 15s · 30fps');
 
-  await click('Launch film');
-  const starters = container.querySelector('.om-sa-prompt-starters')!;
-  expect([...starters.querySelectorAll('.om-sa-starter-film')].map(film => film.querySelectorAll('img').length))
-    .toEqual([1, 1, 3, 1]);
-  expect(starters.querySelector('.om-sa-prompt-starter-go, [data-active]')).toBeNull();
-  await click('3D intro');
-  expect(summary()).toBe('9:16 · 8s · 30fps');
-  await click('9:16 · 8s · 30fps');
-  await click('16:9');
-  await click('16:9 · 8s · 30fps');
-
+  await click('Layout 1');
   await click('Social promo');
-  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+  const starters = container.querySelector('.om-sa-prompt-starters')!;
+  expect([...starters.querySelectorAll('.om-sa-starter-film')].map(film => film.querySelectorAll('img, video').length))
+    .toEqual([3, 3, 3, 3]);
+  expect(starters.querySelector('.om-sa-prompt-starter-go, [data-active]')).toBeNull();
+  await act(async () => [...starters.querySelectorAll('button')].find(item => item.textContent?.includes('Social promo'))!.click());
+  expect(composerText()).toContain('12-second high-energy 9:16 vertical promo reel');
   expect(summary()).toBe('9:16 · 12s · 30fps');
   await click('9:16 · 12s · 30fps');
   expect(button('9:16').getAttribute('aria-pressed')).toBe('true');
   expect(button('12s').getAttribute('aria-pressed')).toBe('true');
   await click('20s');
   expect(summary()).toBe('9:16 · 20s · 30fps');
-  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+  expect(composerText()).toContain('12-second high-energy 9:16 vertical promo reel');
 });
 
 it('tracks active and expanded state on the sidebar All projects action while the dialog is open', async () => {
@@ -1240,18 +1235,13 @@ it('opens the design workflow directly while preserving the OpenAds game context
     expect(button('OpenAds')).toBeUndefined();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
-    const sampleBoard = container.querySelector('.om-ads-platform-stage');
-    expect(sampleBoard?.textContent).toContain('AeroNote v2.0 Launch Promo');
-    expect(sampleBoard?.textContent).not.toMatch(/Steam|TapTap|PALE MERIDIAN/);
+    const setupCard = container.querySelector('.om-ads-workspace[data-layout="focus"] .om-ads-inspector--clean');
+    expect(setupCard).not.toBeNull();
+    expect(setupCard?.textContent).not.toMatch(/Steam|TapTap|PALE MERIDIAN/);
     expect(button('Games')).toBeUndefined();
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/phase1/call'))).toBe(false);
     expect(readRunVisualSeed('design-full-chain')).toEqual(gameContext);
     expect(peekAdsStudioSeed('design-full-chain')).toMatchObject(gameContext);
-
-    await click('Step by step');
-    expect(page()).toMatchObject({ scenarioEntry: 'design', scenarioMode: 'manual' });
-    await traverse(-1);
-    expect(page()).toMatchObject({ scenarioEntry: 'design', scenarioMode: null });
   } finally {
     clearAdsStudioSeed();
     saveRunVisualSeed('design-full-chain', null);
@@ -3156,17 +3146,16 @@ it.each([
   else expect(draft.textContent).toBe('');
 });
 
-it('switches to AI Video inside Motion Studio without adding a history entry for the switch', async () => {
+it('switches Motion layouts without exposing the engine picker or adding a history entry', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="motion"]')!.click());
   const index = workspaceHistoryIndex()!;
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-bar .om-sa-composer-top-pill')!.click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')]
-    .find(button => button.textContent?.includes('AI Video'))!.click());
+  expect(container.querySelector('.om-sa-composer-top-bar .om-sa-composer-top-pill')).toBeNull();
+  await click('Layout 1');
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
-  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
+  expect(button('Layout 1').getAttribute('aria-pressed')).toBe('true');
   expect(location.pathname + location.search).toBe('/agent?mode=motion');
   expect(workspaceHistoryIndex()).toBe(index);
   await openNewTaskFromSidebar();
@@ -3237,7 +3226,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   const design = await fill(0);
   expect(new Set([home, game, motion, design]).size).toBe(4);
   await visitOpenAds();
-  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-proof-input-row input')!;
+  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
   await waitForMount(brief, 'OpenAds brief');
   expect(brief().value).toBe('');
   await act(async () => {

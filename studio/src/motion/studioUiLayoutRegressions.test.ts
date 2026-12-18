@@ -6,6 +6,11 @@ const readStudioCss = (relativePath: string) =>
   readFileSync(resolve(import.meta.dirname, relativePath), 'utf8');
 
 describe('Studio UI layout regressions', () => {
+  it('keeps design template metadata labels on one line while tag values wrap', () => {
+    const css = readStudioCss('../design/design.css');
+    expect(css).toMatch(/\.om-design-tpl-meta-row > \.om-design-muted\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap;/);
+  });
+
   it('uses the shell surface throughout the pinned sidebar and mobile drawer', () => {
     const css = readStudioCss('./appSidebar.css');
     for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
