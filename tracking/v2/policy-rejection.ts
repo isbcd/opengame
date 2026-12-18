@@ -43,7 +43,7 @@ function normalizeCode(code: string): string {
 }
 
 /** True when any code is a content-policy rejection (stage-specific or generic). */
-export function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): boolean {
+function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): boolean {
   return (codes ?? []).some((code) => {
     if (typeof code !== 'string' || !code.trim()) return false;
     const normalized = normalizeCode(code);
@@ -53,10 +53,10 @@ export function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): b
 
 // Generic content-policy wording in diagnostic text (AMR/Link public codes and messages, provider phrasing).
 const GENERIC_POLICY_TEXT_RE =
-  /\b(?:content[_ ]policy(?:[_ ]violation)?|policy[_ ]violation|(?:content )?safety (?:policy|system)|moderation[_ ]blocked|content[_ ]filter(?:ed)?|sensitive[_ ]content|prohibited[_ ]content|nsfw)\b/i;
+  /\b(?:content[_ ]policy|policy[_ ]violation|(?:content )?safety (?:policy|system)|moderation[_ ]blocked|content[_ ]filter|sensitive[_ ]content|prohibited[_ ]content|nsfw\b)/i;
 
 /** True when diagnostic text names a content-policy rejection, with or without a stage. */
-export function isPolicyRejectionText(text: string | null | undefined): boolean {
+function isPolicyRejectionText(text: string | null | undefined): boolean {
   if (typeof text !== 'string' || !text) return false;
   const bounded = text.slice(0, 4096);
   return GENERIC_POLICY_TEXT_RE.test(bounded) || INPUT_TEXT_RE.test(bounded) || OUTPUT_TEXT_RE.test(bounded);
@@ -85,4 +85,15 @@ export function policyRejectionStage(signals: PolicyRejectionSignals): PolicyRej
 export function policyRejectionFailureCode(signals: PolicyRejectionSignals): PolicyRejectionFailureCode {
   const stage = policyRejectionStage(signals);
   return stage === 'input' ? 'input_policy_rejected' : stage === 'output' ? 'output_policy_rejected' : 'policy_blocked';
+}
+
+/**
+ * The policy failure code when the signals name a content-policy rejection (or `known` says the
+ * caller already identified one), otherwise `undefined`.
+ */
+export function policyRejectionFailure(
+  signals: PolicyRejectionSignals & { known?: boolean },
+): PolicyRejectionFailureCode | undefined {
+  if (!signals.known && !isPolicyRejectionCode(signals.codes) && !isPolicyRejectionText(signals.text)) return undefined;
+  return policyRejectionFailureCode(signals);
 }

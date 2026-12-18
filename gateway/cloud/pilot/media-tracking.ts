@@ -27,12 +27,7 @@ import type {
   V2Studio,
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
-import {
-  isPolicyRejectionCode,
-  isPolicyRejectionText,
-  policyRejectionFailureCode,
-  type PolicyRejectionPhase,
-} from '../../../tracking/v2/policy-rejection.ts';
+import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../tracking/v2/policy-rejection.ts';
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -483,24 +478,8 @@ function classifyPilotMediaFailure(
     };
   }
 
-  if (
-    explicitCategory === 'content_policy_violation' ||
-    lower.includes('content_policy') ||
-    lower.includes('safety policy') ||
-    isPolicyRejectionCode([explicitCategory, explicitCode]) ||
-    isPolicyRejectionText(rawErrorText)
-  ) {
-    return {
-      outcome: 'failure',
-      failureStage: 'upstream',
-      failureCode: policyRejectionFailureCode({
-        codes: [explicitCode, explicitCategory],
-        text: rawErrorText,
-        phase: policyPhase,
-      }),
-      failureCategory: 'policy',
-    };
-  }
+  const policyCode = policyRejectionFailure({ codes: [explicitCode, explicitCategory], text: rawErrorText, phase: policyPhase });
+  if (policyCode) return { outcome: 'failure', failureStage: 'upstream', failureCode: policyCode, failureCategory: 'policy' };
 
   if (
     explicitCategory === 'invalid_parameters' ||

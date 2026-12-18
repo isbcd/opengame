@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { extractPilotMediaGenerationEvent } from '../../gateway/cloud/pilot/media-tracking.ts';
+import { classifySuperAgentTurnFailure } from '../../gateway/super-agent-turn-failure.ts';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
@@ -9,7 +10,8 @@ import { workspaces } from '../../src/db/schema/auth.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { GatewayError } from '../../src/services/model-gateway.ts';
-import { AMR_CLIENT_SOURCE_HEADER, OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
+import { AMR_CLIENT_SOURCE_HEADER } from '../../src/services/amr-upstream-headers.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { V2_GENERATION_FAILURE_CODES, V2_TURN_FAILURE_CODES } from '../../tracking/v2/enums.ts';
 import { policyRejectionFailureCode, policyRejectionStage } from '../../tracking/v2/policy-rejection.ts';
@@ -345,6 +347,36 @@ describe('Content-policy rejection sub-codes', () => {
   });
 });
 
+describe('turn_finished content-policy classification', () => {
+  const turn = (rawError: string, extra: Partial<Parameters<typeof classifySuperAgentTurnFailure>[0]> = {}) =>
+    classifySuperAgentTurnFailure({ errorCode: 'TURN_FAILED', errorDetail: 'unknown', isTimeout: false, toolFailureCount: 0, rawError, ...extra });
+
+  it('splits stage-named rejections and keeps generic ones as policy_blocked, even before any progress', () => {
+    // `failedStage: 'initialize'` is a failure before the first progress event (previously runtime_start).
+    const early = { failedStage: 'initialize' };
+    assert.deepEqual(turn('Model request failed: InputImageSensitiveContentDetected.PrivacyInformation', early), {
+      stage: 'model', code: 'input_policy_rejected', category: 'policy',
+    });
+    assert.equal(turn('Model stream ended with {"finish_reason":"content_filter"}', early).code, 'output_policy_rejected');
+    assert.equal(turn('Model request failed: input_moderation_blocked', early).code, 'input_policy_rejected');
+    assert.equal(turn('Model request failed: OutputImageSensitiveContentDetected').code, 'output_policy_rejected');
+    assert.deepEqual(turn('Model request failed: content_policy_violation', early), {
+      stage: 'model', code: 'policy_blocked', category: 'policy',
+    });
+    assert.equal(turn('Blocked by content safety policy').code, 'policy_blocked');
+    assert.equal(turn('failed', { pilotFailureCode: 'output_moderation_blocked' }).code, 'output_policy_rejected');
+  });
+
+  it('leaves non-policy failures on their existing classification', () => {
+    assert.deepEqual(turn('Model request failed: upstream returned 500'), { stage: 'model', code: 'model_error', category: 'upstream' });
+    assert.equal(turn('spawn failed', { failedStage: 'initialize' }).code, 'sandbox_start_failed');
+    assert.equal(turn('quota', { errorDetail: 'quota_exhausted' }).code, 'insufficient_balance');
+    assert.equal(turn('nope', { pilotFailureCode: 'model_not_entitled' }).code, 'entitlement_required');
+    assert.equal(turn('slow', { isTimeout: true }).code, 'timeout');
+    assert.equal(turn('tool broke', { toolFailureCount: 1, failedStage: 'tool' }).code, 'tool_execution_failed');
+  });
+});
+
 describe('AMR client-source attribution on direct gateway calls', () => {
   it('sends X-AMR-Client-Source on AMR API/Link calls but never on presigned uploads', async () => {
     const seen: Array<{ url: string; source: string | null }> = [];
@@ -352,13 +384,13 @@ describe('AMR client-source attribution on direct gateway calls', () => {
       const url = String(input);
       const source = new Headers(init?.headers).get(AMR_CLIENT_SOURCE_HEADER);
       seen.push({ url, source });
-      if (url.endsWith('/api/v1/media/uploads')) {
+      if (url.endsWith('v1/media/uploads')) {
         return Response.json({ asset_id: 'asset_123', upload_url: 'https://storage.test/put?X-Amz-Signature=deadbeef' });
       }
       if (url.startsWith('https://storage.test/')) return new Response(null, { status: 200 });
       if (url.endsWith('/commit')) return Response.json({ status: 'ready' });
       if (url.endsWith('/v1/models')) return Response.json({ data: [] });
-      if (url.includes('/api/v1/media/videos/tasks/')) return Response.json({ status: 'running' });
+      if (url.includes('v1/media/videos/tasks/')) return Response.json({ status: 'running' });
       return new Response('not found', { status: 404 });
     };
     const gateway = new OpenDesignModelGateway({

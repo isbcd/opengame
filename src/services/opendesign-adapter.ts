@@ -13,6 +13,7 @@ import {
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
+import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
@@ -286,14 +287,6 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
 }
 
 /**
- * Host attribution for AMR usage, sent with the header name the AMR CLI runtime uses
- * (`X-AMR-Client-Source`). The value is the running product (`opengame` for OpenGame service
- * images, `openmotion` for OpenMotion builds). Every request built by `buildHeaders` carries it;
- * presigned storage transfers never do.
- */
-export const AMR_CLIENT_SOURCE_HEADER = 'X-AMR-Client-Source';
-
-/**
  * Direct HTTP S2S adapter for the unified OpenDesign Model Gateway (`amr-api` + `amr-link`).
  * Uses ZERO `vela-cli` subprocess spawning and ZERO BYOK secret storage.
  */
@@ -353,35 +346,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
    * CRITICAL: NEVER attach `Authorization: Bearer` — AMR's `createAuthenticateRequest`
    * prioritizes Bearer and routes it into the control-key branch instead of internal trust.
    */
-  private buildHeaders(
-    ctx: GatewayCallContext,
-    extra: Record<string, string> = {},
-  ): Record<string, string> {
-    const headers: Record<string, string> = {
-      'x-internal-token': this.internalToken,
-      Accept: 'application/json',
-      [AMR_CLIENT_SOURCE_HEADER]: this.clientSource,
-    };
-    if (ctx.externalWorkspaceId) {
-      headers['x-workspace-team-id'] = ctx.externalWorkspaceId;
-      headers[this.workspaceHeaderName] = ctx.externalWorkspaceId;
-    }
-    if (ctx.amrWorkspaceMemberId) {
-      headers['x-workspace-member-id'] = ctx.amrWorkspaceMemberId;
-    }
-    if (ctx.amrWorkspaceRole) {
-      headers['x-workspace-role'] = ctx.amrWorkspaceRole;
-    }
-    if (ctx.amrWorkspaceLifecycleState) {
-      headers['x-workspace-lifecycle-state'] = ctx.amrWorkspaceLifecycleState;
-    }
-    if (ctx.externalUserId) {
-      headers[this.userHeaderName] = ctx.externalUserId;
-    }
-    return {
-      ...headers,
-      ...extra,
-    };
+  private buildHeaders(ctx: GatewayCallContext, extra: Record<string, string> = {}): Record<string, string> {
+    const { internalToken, workspaceHeaderName, userHeaderName, clientSource } = this;
+    return buildAmrUpstreamHeaders({ internalToken, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
   }
 
   private async requestJson(
