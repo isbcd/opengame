@@ -179,19 +179,39 @@ it.each([null, {}, { games: null }, { games: {} }])('settles an invalid game res
   expect(gallery!).toMatchObject({ pending: false, error: false, counts: {}, hero: [], page: { games: page.games, total: 1, nextOffset: null } });
 });
 
-it('keeps usable game summaries without timestamps and drops invalid neighbors', async () => {
+it('normalizes partial summaries and rejects unsafe display fields in both catalog and gallery', async () => {
+  vi.useFakeTimers();
   const summary = { id: 'one', title: 'One', source: 'mine', cover: 'cover.webp', status: 'ready', genre: 'casual', playUrl: '/play/one' };
   const invalid = [
     { status: undefined }, { status: 'unknown' }, { genre: undefined }, { genre: 'constructor' },
-    { playUrl: undefined }, { playUrl: {} },
+    { playUrl: undefined }, { playUrl: {} }, { description: {} }, { controls: [] },
+    { i18n: { en: null } }, { i18n: { en: { title: {} } } }, { i18n: { en: { description: 1 } } },
+    { i18n: { en: { controls: [] } } }, { external: { url: '/game', author: {} } },
+    { plays: {} }, { likes: [] }, { genreId: {} }, { templatePublicationId: [] },
   ].map(fields => ({ ...summary, ...fields }));
-  globalThis.fetch = vi.fn(async () => Response.json({ games: [null, {}, ...invalid, summary] }));
-  expect((await gameApi.catalog()).games).toEqual([{ ...summary, updatedAt: '' }]);
+  const translated = { ...summary, id: 'two', description: 'Two', controls: 'Tap', i18n: { en: { title: 'Two' } } };
+  const games = [null, {}, ...invalid, summary, { ...translated, createdAt: {}, updatedAt: 1, style: 'illustrated', setting: 'constructor' }];
+  globalThis.fetch = vi.fn(async () => Response.json({ games }));
+  const expected = [
+    { ...summary, createdAt: '', updatedAt: '', description: '', controls: '' },
+    { ...translated, createdAt: '', updatedAt: '', style: null, setting: null },
+  ];
+  expect((await gameApi.catalog()).games).toEqual(expected);
+
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, 'all', '', 'relevance', 'en');
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(gallery!.page.games).toEqual(expected);
 });
 
 it('filters withdrawn templates without hiding community games with the same ID', async () => {
   const template = sampleGalleryPage('school-tycoon-3d').games[0];
-  const community = { ...template, source: 'community' };
+  const community = { ...template, source: 'community', createdAt: template.updatedAt, description: 'Drift', controls: 'Tap' };
   globalThis.fetch = vi.fn(async () => Response.json({ games: [template, community] }));
   expect((await gameApi.catalog()).games).toEqual([community]);
 });

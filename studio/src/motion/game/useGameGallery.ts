@@ -3,7 +3,7 @@ import type { GameGalleryPage, GameHeroCover } from '../../../../shared/game-gal
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
 import { communityGames } from './gameCatalogRuntime';
-import { isGameCardSummary } from './gameCatalogValidation';
+import { normalizeGameSummaries } from './gameCatalogValidation';
 
 const covers = new Map(communityGames.map(game => [game.id, game.cover]));
 const empty: GameGalleryPage = { games: [], counts: {}, total: 0, nextOffset: null };
@@ -53,7 +53,7 @@ export function useGameGallery(enabled: boolean, category: string, query: string
       if (hero) setHero(hero.map(card => ({ ...card, cover: covers.get(card.id) ?? card.cover })));
       const previous = offset === 0 ? [] : session.page.games;
       const seen = new Set(previous.map(game => game.id));
-      const added = result.games.filter(game => isGameCardSummary(game) && !seen.has(game.id)).map(game => game.source === 'community'
+      const added = normalizeGameSummaries(result.games).filter(game => !seen.has(game.id)).map(game => game.source === 'community'
         ? { ...game, cover: covers.get(game.id) ?? null } : game);
       const games = [...previous, ...added];
       const total = Number.isSafeInteger(result.total) ? result.total : games.length;
