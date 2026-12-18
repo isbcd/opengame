@@ -20,8 +20,10 @@ let mountedCache;
 try {
   if (mountedSdkDir) mountedCache = await mkdtemp(path.join(tmpdir(), 'opengame-ci-npm-'));
   const cache = mountedCache ?? path.join(privateDir, 'cache');
-  const result = spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--cache', cache, ...process.argv.slice(2)], {
+  const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const result = spawnSync(npmBin, ['ci', '--no-audit', '--no-fund', '--cache', cache, ...process.argv.slice(2)], {
     stdio: 'inherit',
+    shell: process.platform === 'win32',
   });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
