@@ -5,6 +5,7 @@
  * off this middleware passes every response through untouched.
  */
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
+import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import type { PublicBase } from '../../shared/public-base.ts';
 import { publicServerPath, resolveMergedSiteBase, type MergedSiteConfig } from '../infra/merged-site.ts';
 
@@ -80,7 +81,8 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
   const mergedOrigin = config.APP_MERGED_SITE_ORIGIN ? new URL(config.APP_MERGED_SITE_ORIGIN).origin : null;
   return async (c, next) => {
     await next();
-    if (!mergedOrigin) return;
+    // Streamed responses were written to the socket already; the shared sentinel must never be changed.
+    if (!mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
     const base = resolveMergedSiteBase(config, c.req.raw);
     const framing = CSP_HEADERS.some(name => /\bframe-ancestors\b/i.test(c.res.headers.get(name) ?? ''));
     if (!base && !framing) return;

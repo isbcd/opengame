@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import { Hono } from 'hono';
+import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { resolveApiCorsAllowedOrigins } from '../../src/entrypoints/api-origins.ts';
 import { installMergedSite, publicLocation } from '../../src/entrypoints/merged-site-middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -232,6 +233,16 @@ describe('merged-site response translation', () => {
     assert.equal(merged.status, 302);
     assert.equal(merged.headers.get('Location'), `${MERGED_ORIGIN}/studio/agent`);
     assert.equal((await app.request('/x')).headers.get('Location'), `${PUBLIC_ORIGIN}/agent`);
+  });
+
+  it('leaves responses already written to the socket alone', async () => {
+    const before = [...RESPONSE_ALREADY_SENT.headers];
+    const app = new Hono();
+    installMergedSite(app, mergedConfig());
+    app.get('*', () => RESPONSE_ALREADY_SENT);
+    const response = await app.request('/x', { headers: { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN, origin: MERGED_ORIGIN } });
+    assert.equal(response, RESPONSE_ALREADY_SENT);
+    assert.deepEqual([...RESPONSE_ALREADY_SENT.headers], before);
   });
 
   it('is not installed while the merged origin is unset', async () => {
