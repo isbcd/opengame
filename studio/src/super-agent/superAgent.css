@@ -17129,8 +17129,8 @@
 
 .om-sa-film-preview-copy p {
   margin: 0;
-  color: var(--motion-muted);
-  font-size: var(--motion-text-body);
+  color: var(--motion-dim);
+  font-size: var(--motion-text-md);
   line-height: 1.5;
 }
 
@@ -17155,7 +17155,7 @@
     grid-template-columns: 41% minmax(0, 1fr);
   }
 
-  .om-sa-film-preview-copy p { font-size: var(--motion-text-md); }
+  .om-sa-film-preview-copy p { font-size: var(--motion-text-sm); }
 
   .om-sa-film-preview-copy button {
     padding-inline: var(--motion-space-8);
