@@ -213,7 +213,10 @@ try {
   for (const key of CARRIED) assert.ok(before[key], `original host has ${key}`);
   await screenshotWithInspector(page, '02-old-host-all-drafts.png', 'original host storage before the handoff', CARRIED.map(key => `${key} = ${before[key].slice(0, 140)}`));
 
-  // 2. Silent sign-in missed on the merged host: same-tab full-page handoff through the original host.
+  // 2. The tab opens the merged host and its silent sign-in misses. Before the full-page jump to `start`, the fallback
+  //    (PR 3) calls `expectDraftCarry()`; stand-in: write the same marker into this tab's sessionStorage.
+  await page.goto(`${NEW_ORIGIN}/studio/agent`, { waitUntil: 'networkidle' });
+  await storage.write(NEW_ORIGIN, false, 'og:draft-carry-expected', String(Date.now()));
   await page.goto(`${NEW_ORIGIN}${AUTH_PREFIX}/auth/legacy-handoff/start?returnTo=${encodeURIComponent('/studio/agent')}`);
   await page.waitForURL(url => url.origin === NEW_ORIGIN && url.pathname === '/studio/agent');
   await page.waitForLoadState('networkidle');
@@ -243,7 +246,18 @@ try {
   assert.equal(restoredPrompt, imagePrompt, 'Image composer prompt restored on the merged host');
   await screenshotWithInspector(page, '06-new-host-image-draft.png', `${STUDIO}: Image composer prompt restored`, [`prompt = ${restoredPrompt}`]);
 
-  // 4. Default off: the same fragment on a host without the public base meta is left alone.
+  // 4. A crafted carry link in a tab that did not start a handoff is discarded.
+  const crafted = base64url({ v: 1, drafts: { [HOME]: 'planted by a link' } });
+  const craftedContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const craftedPage = await craftedContext.newPage();
+  const craftedStorage = await storageProbe(craftedContext, craftedPage);
+  await craftedPage.goto(`${NEW_ORIGIN}/studio/agent#og_carry=${crafted}`, { waitUntil: 'networkidle' });
+  assert.equal(new URL(craftedPage.url()).hash, '', 'crafted fragment cleared');
+  assert.equal((await craftedStorage.read(NEW_ORIGIN))[HOME], undefined, 'crafted carry not written');
+  await screenshotWithInspector(craftedPage, '08-crafted-link-discarded.png', 'crafted #og_carry link without a started handoff: discarded and cleared', [`${HOME} = null`]);
+  await craftedContext.close();
+
+  // 5. Default off: the same fragment on a host without the public base meta is left alone.
   const offContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const off = await offContext.newPage();
   const offStorage = await storageProbe(offContext, off);

@@ -6,6 +6,8 @@ import {
   CARRY_PENDING_DRAFT_KEY,
   CARRY_PRIVATE_SCOPE_KEY,
   CARRY_STUDIO_DRAFTS_KEY,
+  DRAFT_CARRY_EXPECTED_KEY,
+  DRAFT_CARRY_EXPECTED_TTL_MS,
   decodeDraftCarry,
   draftCarryArea,
   readDraftCarryHash,
@@ -20,6 +22,13 @@ import { safeLocalStorage, safeSessionStorage } from './safeStorage';
  *
  * Only active when the document carries the public base element (the merged-site switch). Without it the function
  * returns `disabled` and touches neither storage nor history.
+ *
+ * A carry is only accepted by the tab that started the handoff: the merged host calls `expectDraftCarry()` right before
+ * its full-page jump to `{authPrefix}/auth/legacy-handoff/start`, which records a short-lived marker in this origin's
+ * sessionStorage (per tab, unreadable and unwritable by other origins). Without a fresh marker the fragment is cleared
+ * and discarded (`unexpected`), so a crafted link cannot seed drafts. The marker is consumed on every carry.
+ *
+ * Carried drafts never act on their own: a pending draft's `autoResume` is removed, so the user resumes it manually.
  *
  * Merge rules (a value already on this host is never replaced by an older carried one):
  * - sign-in pending draft and Game Studio guest draft: written when this host has none, or when the carried `savedAt`
@@ -36,7 +45,7 @@ import { safeLocalStorage, safeSessionStorage } from './safeStorage';
  * the 30-minute expiry continues from when the user saved the draft on the original host.
  */
 
-export type DraftCarryStatus = 'disabled' | 'absent' | 'invalid' | 'applied';
+export type DraftCarryStatus = 'disabled' | 'absent' | 'unexpected' | 'invalid' | 'applied';
 
 export interface DraftCarryResult {
   readonly status: DraftCarryStatus;
@@ -77,10 +86,47 @@ function parseRecord(raw: string | null): JsonRecord | null {
   }
 }
 
-/** Root-relative internal path for this host; see the module comment. */
+/** Records that this tab is about to start the legacy handoff, so the carry it brings back is accepted once. */
+export function expectDraftCarry(storage: Storage | null = safeSessionStorage(), now = Date.now()): void {
+  try {
+    storage?.setItem(DRAFT_CARRY_EXPECTED_KEY, String(now));
+  } catch {
+    // fail-open: without the marker the carried drafts are discarded; sign-in itself is unaffected.
+  }
+}
+
+/** Consumes the marker; true when this tab started a handoff within the allowed window. */
+function consumeExpectedCarry(storage: Storage | null, now: number): boolean {
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(DRAFT_CARRY_EXPECTED_KEY);
+    storage.removeItem(DRAFT_CARRY_EXPECTED_KEY);
+    const startedAt = raw === null ? Number.NaN : Number(raw);
+    return Number.isFinite(startedAt) && now >= startedAt && now - startedAt <= DRAFT_CARRY_EXPECTED_TTL_MS;
+  } catch {
+    // fail-open: an unreadable marker means the carry was not requested here; it is discarded.
+    return false;
+  }
+}
+
+const UNSAFE_PATH_CHARACTERS = /[\\\u0000-\u001f\u007f]/;
+
+function isInternalPath(value: string, origin: string): boolean {
+  if (!value.startsWith('/') || value.startsWith('//') || UNSAFE_PATH_CHARACTERS.test(value)) return false;
+  try {
+    return new URL(value, origin).origin === origin;
+  } catch {
+    // fail-open: an unparsable path is not internal; the caller falls back to `/`.
+    return false;
+  }
+}
+
+/** Root-relative internal path for this host, validated before and after translation; `/` otherwise. */
 export function mergedHostReturnTo(value: unknown, base: PublicBase | null): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return fromPublic(value, base);
+  const origin = base?.origin ?? 'http://internal.invalid';
+  if (typeof value !== 'string' || !isInternalPath(value, origin)) return '/';
+  const internal = fromPublic(value, base);
+  return isInternalPath(internal, origin) ? internal : '/';
 }
 
 function savedAt(record: JsonRecord | null): number | null {
@@ -111,7 +157,8 @@ function mergeValue(key: string, carried: string, context: MergeContext): string
       const carriedAt = savedAt(draft);
       if (currentAt === null || carriedAt === null || currentAt >= carriedAt) return null;
     }
-    const rewritten = draft.returnTo === undefined ? draft : { ...draft, returnTo: mergedHostReturnTo(draft.returnTo, base) };
+    const { autoResume: _ignored, ...rest } = draft;
+    const rewritten = rest.returnTo === undefined ? rest : { ...rest, returnTo: mergedHostReturnTo(rest.returnTo, base) };
     return JSON.stringify(rewritten);
   }
   if (key === CARRY_STUDIO_DRAFTS_KEY) {
@@ -173,13 +220,14 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
   if (value === null) return { status: 'absent', written: [], skipped: [] };
   const history = options.history ?? globalThis.history;
   try {
-    const payload = decodeDraftCarry(value);
-    if (!payload) return { status: 'invalid', written: [], skipped: [] };
     const areas: Record<DraftCarryArea, Storage | null> = {
       sessionStorage: options.sessionStorage !== undefined ? options.sessionStorage : safeSessionStorage(),
       localStorage: options.localStorage !== undefined ? options.localStorage : safeLocalStorage(),
     };
     const now = options.now ?? Date.now();
+    if (!consumeExpectedCarry(areas.sessionStorage, now)) return { status: 'unexpected', written: [], skipped: [] };
+    const payload = decodeDraftCarry(value);
+    if (!payload) return { status: 'invalid', written: [], skipped: [] };
     const written: string[] = [];
     const skipped: string[] = [];
     const conversationKeys = Object.keys(payload.drafts).filter(key => key.startsWith(CARRY_CONVERSATION_DRAFT_PREFIX));

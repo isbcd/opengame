@@ -9,7 +9,7 @@ import {
   decodeDraftCarry,
   draftCarryFragment,
 } from '../../../shared/draft-carry';
-import { applyDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
+import { applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
 import { matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
 
@@ -61,7 +61,11 @@ function encode(payload: unknown): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function land(path: string) {
+const EXPECTED = 'og:draft-carry-expected';
+
+/** Lands on a merged-host URL; a carry URL arrives in the tab that started the handoff unless `started` is false. */
+function land(path: string, started = true) {
+  if (started && path.includes('og_carry=')) expectDraftCarry(session(), NOW - 2_000);
   window.history.replaceState(null, '', path);
 }
 
@@ -336,6 +340,11 @@ describe('draft carry write-back on the merged host', () => {
     expect(mergedHostReturnTo('/\\evil.example', base)).toBe('/');
     expect(mergedHostReturnTo('https://apps.example.test/agent', base)).toBe('/');
     expect(mergedHostReturnTo(42, base)).toBe('/');
+    expect(mergedHostReturnTo('/studio//evil.example', base)).toBe('/');
+    expect(mergedHostReturnTo('/studio/\\evil.example', base)).toBe('/');
+    expect(mergedHostReturnTo('/\t/evil.example', base)).toBe('/');
+    expect(mergedHostReturnTo('/studio/\n/evil.example', base)).toBe('/');
+    expect(mergedHostReturnTo('/agent\u007f', base)).toBe('/');
 
     addMeta();
     const host = oldHost();
@@ -345,6 +354,38 @@ describe('draft carry write-back on the merged host', () => {
     applyDraftCarry({ now: NOW });
     expect(readAuthPendingDraft(NOW)!.returnTo).toBe('/');
     expect(JSON.parse(session().getItem(GUEST)!).returnTo).toBe('/');
+  });
+
+  it('discards a carry this tab did not start and clears it', () => {
+    addMeta();
+    const value = collectDraftCarry(fillOldHost()).value;
+    land(`/studio/explore#og_carry=${value}`, false);
+    expect(applyDraftCarry({ now: NOW }).status).toBe('unexpected');
+    expect(window.location.hash).toBe('');
+    expect(local().getItem(HOME)).toBeNull();
+    expect(session().getItem(PENDING)).toBeNull();
+
+    // Expired marker.
+    expectDraftCarry(session(), NOW - 11 * 60_000);
+    land(`/studio/explore#og_carry=${value}`, false);
+    expect(applyDraftCarry({ now: NOW }).status).toBe('unexpected');
+    expect(session().getItem(EXPECTED)).toBeNull();
+
+    // The marker is consumed: the same tab cannot apply a second carry.
+    land(`/studio/explore#og_carry=${value}`);
+    expect(applyDraftCarry({ now: NOW }).status).toBe('applied');
+    land(`/studio/explore#og_carry=${value}`, false);
+    expect(applyDraftCarry({ now: NOW }).status).toBe('unexpected');
+  });
+
+  it('never lets a carried pending draft resume on its own', () => {
+    addMeta();
+    const host = oldHost();
+    host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ action: 'create_project', autoResume: true, returnTo: '/explore' })));
+    land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
+    applyDraftCarry({ now: NOW });
+    expect(JSON.parse(session().getItem(PENDING)!)).not.toHaveProperty('autoResume');
+    expect(readAuthPendingDraft(NOW)!.autoResume).toBeUndefined();
   });
 
   it('hands carried products to their owner once', () => {
@@ -358,7 +399,7 @@ describe('draft carry write-back on the merged host', () => {
 
   it('does nothing without the merged-site switch', () => {
     const value = collectDraftCarry(fillOldHost()).value;
-    land(`/explore#og_carry=${value}`);
+    land(`/explore#og_carry=${value}`, false);
     const result = applyDraftCarry({ now: NOW });
     expect(result).toEqual({ status: 'disabled', written: [], skipped: [] });
     expect(window.location.hash).toBe(`#og_carry=${value}`);

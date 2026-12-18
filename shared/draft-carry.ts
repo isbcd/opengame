@@ -32,6 +32,14 @@ export const CARRY_CONVERSATION_DRAFT_PREFIX = 'motion.conversation.draft.v1:';
  */
 export const CARRY_PRIVATE_SCOPE_KEY = 'om:swr:v1:private-scope';
 
+/**
+ * sessionStorage marker the merged host writes right before it starts the legacy handoff in a tab (value: epoch ms).
+ * The write-back only accepts a carry in a tab holding a fresh marker; see `studio/src/utils/draftCarry.ts`.
+ */
+export const DRAFT_CARRY_EXPECTED_KEY = 'og:draft-carry-expected';
+/** How long a started handoff may take before its carry is refused. */
+export const DRAFT_CARRY_EXPECTED_TTL_MS = 10 * 60_000;
+
 export type DraftCarryArea = 'sessionStorage' | 'localStorage';
 
 /** Storage area of every carried key; the merged host writes each value back to the same area. */
