@@ -194,6 +194,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   motion: [
     {
       id: 'motion-featured-launch',
+      preview: { video: '/editor-assets/epm-blurry-text-spin.webm', aspect: 'landscape' },
       motionOptions: { motionDuration: '15s' },
       coverUrl: seedanceHeroArt,
       en: {
@@ -209,6 +210,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-3d-planet',
+      preview: { video: '/editor-assets/epm-motion-hero.mp4', aspect: 'landscape' },
       motionOptions: { motionDuration: '8s' },
       coverUrl: magi2PlanetArt,
       en: {
@@ -224,6 +226,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-reel',
+      preview: { video: '/editor-assets/motion-social-reel.mp4', aspect: 'portrait' },
       motionOptions: { motionAspect: '9:16', motionDuration: '12s' },
       coverUrl: saVideoArt,
       en: {
@@ -239,6 +242,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
     },
     {
       id: 'motion-featured-metrics',
+      preview: { video: '/editor-assets/epm-bar-chart-skyline.webm', aspect: 'landscape' },
       motionOptions: { motionDuration: '12s' },
       coverUrl: bfHeroArt,
       en: {

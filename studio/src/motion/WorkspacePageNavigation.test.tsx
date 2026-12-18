@@ -709,6 +709,9 @@ it('applies Motion starter settings to the composer alongside their prompts', as
   expect(summary()).toBe('9:16 · 15s · 30fps');
 
   await click('Launch film');
+  const starters = container.querySelector('.om-sa-prompt-starters')!;
+  expect(starters.querySelectorAll('.om-sa-starter-film')).toHaveLength(4);
+  expect(starters.querySelector('.om-sa-prompt-starter-go, [data-active]')).toBeNull();
   await click('3D intro');
   expect(summary()).toBe('9:16 · 8s · 30fps');
   await click('9:16 · 8s · 30fps');

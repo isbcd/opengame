@@ -4487,7 +4487,7 @@ export function ConversationStream({
         {!isHomeComposer && showPromptStarters && promptStarters.length > 0 && (
           <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')}>
             {promptStarters.slice(0, 4).map((starter, index) => {
-              const isStarterActive = selectedStarterId === starter.id
+              const isStarterActive = starterStudio !== 'motion' && selectedStarterId === starter.id
                 && (exampleDraftRef.current?.text === starter.prompt || text.trim() === starter.prompt.trim());
               const starterRunReady = signInToSend ? !startingSignIn : canSubmit;
               const triggerStarterRun = (event: React.MouseEvent | React.KeyboardEvent) => {
@@ -4500,31 +4500,36 @@ export function ConversationStream({
                 <PromptStarterCard
                   key={starter.id}
                   coverUrl={starter.coverUrl}
-                  filmCovers={starterStudio === 'motion'
-                    ? (index === 0 ? promptStarters.slice(0, 3).reverse().map(item => item.coverUrl) : [starter.coverUrl])
-                    : undefined}
+                  preview={starter.preview}
+                  film={starterStudio === 'motion' ? {
+                    label: starter.label,
+                    covers: index === 0 ? promptStarters.slice(0, 3).reverse().map(item => item.coverUrl) : [starter.coverUrl],
+                    onViewAll: () => listRef.current?.querySelector('.om-sa-showcase-panel')?.scrollIntoView({ block: 'start' }),
+                  } : undefined}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}
                   onClick={() => applyStarterPrompt(starter, index + 1)}
                 >
                   <span className="om-sa-prompt-starter-title">{starter.label}</span>
-                  <span
-                    className="om-sa-prompt-starter-go"
-                    data-ready={isStarterActive && starterRunReady ? 'true' : undefined}
-                    data-disabled={isStarterActive && !starterRunReady ? 'true' : undefined}
-                    role={isStarterActive && starterRunReady ? 'button' : undefined}
-                    tabIndex={isStarterActive && starterRunReady ? 0 : undefined}
-                    aria-label={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
-                    aria-hidden={!isStarterActive || !starterRunReady ? true : undefined}
-                    title={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
-                    onClick={triggerStarterRun}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' || event.key === ' ') triggerStarterRun(event);
-                    }}
-                  >
-                    {isStarterActive && <span>{t('Run')}</span>}
-                    <RemixIcon name="arrow-up-line" size={13} />
-                  </span>
+                  {starterStudio !== 'motion' && (
+                    <span
+                      className="om-sa-prompt-starter-go"
+                      data-ready={isStarterActive && starterRunReady ? 'true' : undefined}
+                      data-disabled={isStarterActive && !starterRunReady ? 'true' : undefined}
+                      role={isStarterActive && starterRunReady ? 'button' : undefined}
+                      tabIndex={isStarterActive && starterRunReady ? 0 : undefined}
+                      aria-label={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                      aria-hidden={!isStarterActive || !starterRunReady ? true : undefined}
+                      title={isStarterActive && starterRunReady ? t('Click again to start now') : undefined}
+                      onClick={triggerStarterRun}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') triggerStarterRun(event);
+                      }}
+                    >
+                      {isStarterActive && <span>{t('Run')}</span>}
+                      <RemixIcon name="arrow-up-line" size={13} />
+                    </span>
+                  )}
                   {starterStudio !== 'motion' && index === 0 && !starterHandDismissed && (
                     <span className="om-sa-starter-guide-hand" aria-hidden="true">
                       <img src={guideHandUrl} alt="" />

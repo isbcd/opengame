@@ -101,6 +101,13 @@ describe('studioPromptStarters', () => {
     }
   });
 
+  it('keeps the social promo preview vertical like its composer settings', () => {
+    const reel = getStudioPromptStarters('motion').find(card => card.id === 'motion-featured-reel');
+    expect(reel?.motionOptions).toMatchObject({ motionAspect: '9:16', motionDuration: '12s' });
+    expect(reel?.preview?.aspect).toBe('portrait');
+    expect(reel?.preview?.video).toBeTruthy();
+  });
+
   it('previews four home prompts and binds the game, film and brand site to their templates', () => {
     const cards = getStudioPromptStarters('default', 'zh-CN');
     expect(cards.map(card => card.label)).toEqual([
