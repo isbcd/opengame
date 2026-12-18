@@ -283,8 +283,10 @@ export type CampaignPricingContext = {
   account?: HostedSubscriptionAccount | null;
 };
 
+const PUBLIC_PRICING_ORIGIN = 'https://open-design.ai';
+
 function publicPricingUrlForLocale(locale: string | undefined): string {
-  return `https://open-design.ai${pricingLocalePrefix(locale)}/pricing/`;
+  return `${PUBLIC_PRICING_ORIGIN}${pricingLocalePrefix(locale)}/pricing/`;
 }
 
 function pricingTargetPath(locale: string | undefined) {

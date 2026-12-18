@@ -1,4 +1,4 @@
-export const LANDING_PRICING_LOCALES = [
+const LANDING_PRICING_LOCALES = [
   'zh',
   'ja',
   'ko',
@@ -11,7 +11,25 @@ export const LANDING_PRICING_LOCALES = [
   'tr',
 ] as const;
 
-const LANDING_PRICING_LOCALE_SET = new Set<string>(LANDING_PRICING_LOCALES);
+const LOCALE_PREFIX_BY_TAG: Record<string, string> = {
+  zh: '/zh',
+  'zh-cn': '/zh',
+  'zh-hans': '/zh',
+  'zh-tw': '/zh',
+  'zh-hant': '/zh',
+  ja: '/ja',
+  'ja-jp': '/ja',
+  ko: '/ko',
+  'ko-kr': '/ko',
+  de: '/de',
+  fr: '/fr',
+  ru: '/ru',
+  es: '/es',
+  pt: '/pt-br',
+  'pt-br': '/pt-br',
+  it: '/it',
+  tr: '/tr',
+};
 
 export const LOCALIZED_PRICING_PREFIXES = LANDING_PRICING_LOCALES.map(
   (locale) => `/${locale}/pricing`,
@@ -19,9 +37,6 @@ export const LOCALIZED_PRICING_PREFIXES = LANDING_PRICING_LOCALES.map(
 
 export function pricingLocalePrefix(locale: string | undefined): string {
   const norm = (locale ?? '').trim().toLowerCase();
-  if (!norm || norm === 'en' || norm.startsWith('en-')) return '';
-  if (norm.startsWith('zh')) return '/zh';
-  if (norm === 'pt-br' || norm.startsWith('pt')) return '/pt-br';
-  const base = norm.split('-')[0];
-  return LANDING_PRICING_LOCALE_SET.has(base) ? `/${base}` : '';
+  if (!norm) return '';
+  return LOCALE_PREFIX_BY_TAG[norm] ?? LOCALE_PREFIX_BY_TAG[norm.split('-')[0]] ?? '';
 }
