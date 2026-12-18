@@ -16,7 +16,7 @@ import {
   resetPublicBaseCache,
   toPublic,
   type PublicBase,
-} from '../shared/public-base.ts';
+} from '../../shared/public-base.ts';
 
 const base = createPublicBase({
   origin: 'https://site.example.test',
