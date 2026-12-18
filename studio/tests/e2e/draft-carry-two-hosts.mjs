@@ -214,7 +214,8 @@ try {
   await screenshotWithInspector(page, '02-old-host-all-drafts.png', 'original host storage before the handoff', CARRIED.map(key => `${key} = ${before[key].slice(0, 140)}`));
 
   // 2. The tab opens the merged host and its silent sign-in misses. Before the full-page jump to `start`, the fallback
-  //    (PR 3) calls `expectDraftCarry()`; stand-in: write the same marker into this tab's sessionStorage.
+  //    (`startSilentSignInPageFallback` in odSilentSignIn.ts) calls `expectDraftCarry()`; local dev auth is always
+  //    signed in, so the e2e writes the same marker into this tab's sessionStorage instead.
   await page.goto(`${NEW_ORIGIN}/studio/agent`, { waitUntil: 'networkidle' });
   await storage.write(NEW_ORIGIN, false, 'og:draft-carry-expected', String(Date.now()));
   await page.goto(`${NEW_ORIGIN}${AUTH_PREFIX}/auth/legacy-handoff/start?returnTo=${encodeURIComponent('/studio/agent')}`);

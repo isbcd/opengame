@@ -27,6 +27,7 @@ import {
 } from './odSilentSignIn';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { resetPublicBaseCache } from '../../../shared/public-base';
+import { DRAFT_CARRY_EXPECTED_KEY } from '../../../shared/draft-carry';
 
 const originalRun = odSilentSignInFrame.run;
 
@@ -214,6 +215,10 @@ describe('merged host page fallback', () => {
     expect(target.pathname).toBe('/studio/_api/game/auth/legacy-handoff/start');
     expect([...target.searchParams]).toEqual([['returnTo', '/studio/editor/p1?session=s1']]);
     expect(target.hash).toBe('');
+    // The tab that starts the hand-off is the only one that accepts the drafts it carries back.
+    const expected = Number(safeSessionStorage()?.getItem(DRAFT_CARRY_EXPECTED_KEY));
+    expect(Date.now() - expected).toBeGreaterThanOrEqual(0);
+    expect(Date.now() - expected).toBeLessThan(5_000);
 
     // Back on the page still signed out: the tab stays where it is.
     expect(await signedOutVisit()).toBe(false);
@@ -226,6 +231,7 @@ describe('merged host page fallback', () => {
     safeSessionStorage()?.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now() - OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS + 5000));
     await signedOutVisit();
     expect(navigations).toEqual([]);
+    expect(safeSessionStorage()?.getItem(DRAFT_CARRY_EXPECTED_KEY)).toBeNull();
   });
 
   it('tries again only after the window has passed', async () => {
@@ -249,6 +255,7 @@ describe('merged host page fallback', () => {
   it('never navigates on the application host, after a successful sync or when opted out', async () => {
     await signedOutVisit();
     expect(navigations).toEqual([]);
+    expect(safeSessionStorage()?.getItem(DRAFT_CARRY_EXPECTED_KEY)).toBeNull();
 
     useMergedSite();
     resetOdSilentSignInForTest();

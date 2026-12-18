@@ -7,6 +7,7 @@ import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { safeSessionStorage } from '../utils/safeStorage';
+import { expectDraftCarry } from '../utils/draftCarry';
 
 /**
  * Background OpenDesign session sync for hosted Studio.
@@ -147,6 +148,8 @@ function startSilentSignInPageFallback(): boolean {
   }
   // The hand-off returns to this public page path; its URL fragment is reserved for the carried drafts.
   const returnTo = window.location.pathname + window.location.search;
+  // Only this tab accepts the drafts the hand-off brings back (`applyDraftCarry` consumes the marker).
+  expectDraftCarry(storage);
   odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${new URLSearchParams({ returnTo })}`, base));
   return true;
 }
