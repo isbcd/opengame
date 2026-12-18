@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
-import { installPublicBaseRouting, publicUrl, studioHref, studioPathname, studioRouterBasename } from './publicBase';
+import { installPublicBaseRouting, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
+import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { installTrackingContextFetch } from './trackingContextFetch';
 import { workspacePageHref } from '../motion/workspacePageRouting';
 import { navigateWorkspaceHistory } from './workspaceHistory';
@@ -79,7 +80,10 @@ describe('without the public base element (default)', () => {
 });
 
 describe('with the public base element', () => {
-  beforeEach(addMeta);
+  beforeEach(() => {
+    addMeta();
+    registerStudioRoutes(isSpaRoutePath);
+  });
 
   it('classifies internal URLs by destination', () => {
     expect(publicUrl('/')).toBe('/studio/');
@@ -92,6 +96,48 @@ describe('with the public base element', () => {
     expect(publicUrl('/editor-assets/a.js')).toBe('/studio-assets/game/abc123/editor-assets/a.js');
     expect(publicUrl('/design-system/brand/favicon.svg')).toBe('/studio-assets/game/abc123/design-system/brand/favicon.svg');
     expect(publicUrl(`${origin}${apiUrl('x')}`)).toBe(`${origin}/studio/_api/site/motion-api/x`);
+  });
+
+  it('leaves same-origin public-site pages outside the Studio routes at the root', () => {
+    for (const value of ['/pricing/', '/about/', '/terms', '/privacy', '/zh/pricing', '/careers?team=design', `${origin}/pricing/`, `${origin}/about/`]) {
+      expect(publicUrl(value)).toBe(value);
+    }
+    expect(publicUrl(`${origin}/explore`)).toBe(`${origin}/studio/explore`);
+    expect(publicUrl('/editor/p1#project/p1')).toBe('/studio/editor/p1#project/p1');
+  });
+
+  it('keeps public-site links and windows at the root when routing is installed', () => {
+    const openMock = vi.fn(() => null);
+    Object.assign(window, { open: openMock });
+    uninstall = installPublicBaseRouting(host);
+    const anchor = document.createElement('a');
+    anchor.setAttribute('href', '/terms');
+    expect(anchor.getAttribute('href')).toBe('/terms');
+    anchor.href = `${origin}/privacy`;
+    expect(anchor.getAttribute('href')).toBe(`${origin}/privacy`);
+    window.open('/pricing/', '_blank');
+    expect(openMock.mock.calls[0][0]).toBe('/pricing/');
+  });
+
+  it('keeps the absolute same-origin root link on the public site while the Studio root moves under the prefix', () => {
+    const openMock = vi.fn(() => null);
+    Object.assign(window, { open: openMock });
+    uninstall = installPublicBaseRouting(host);
+    const home = document.createElement('a');
+    home.setAttribute('href', `${origin}/`);
+    expect(home.getAttribute('href')).toBe(`${origin}/`);
+    home.href = origin;
+    expect(home.getAttribute('href')).toBe(origin);
+    window.open(`${origin}/`, '_blank');
+    expect(openMock.mock.calls[0][0]).toBe(`${origin}/`);
+    const studioHome = document.createElement('a');
+    studioHome.setAttribute('href', '/');
+    expect(studioHome.getAttribute('href')).toBe('/studio/');
+    const explore = document.createElement('a');
+    explore.href = `${origin}/explore`;
+    expect(explore.getAttribute('href')).toBe(`${origin}/studio/explore`);
+    window.history.replaceState(null, '', new URL('/', origin));
+    expect(window.location.pathname).toBe('/studio/');
   });
 
   it('is idempotent and leaves foreign or relative URLs alone', () => {

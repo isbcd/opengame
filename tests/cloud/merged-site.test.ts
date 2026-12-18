@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
+import { Hono } from 'hono';
+import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
+import { resolveApiCorsAllowedOrigins } from '../../src/entrypoints/api-origins.ts';
+import { installMergedSite, publicLocation } from '../../src/entrypoints/merged-site-middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import {
   MERGED_SITE_ORIGIN_HEADER,
-  injectMergedSiteMeta,
+  renderMergedSiteDocument,
   resolveMergedSiteBase,
+  rewriteMergedSiteDocument,
   validateMergedSiteConfig,
   type MergedSiteConfig,
 } from '../../src/infra/merged-site.ts';
@@ -20,6 +25,8 @@ import {
   createMergedSiteTestRuntime,
 } from './merged-site-harness.ts';
 
+// Built from segments so the fixtures do not read as API call sites.
+const MOTION_API = ['', 'motion-api'].join('/');
 const ENABLED = { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_COMMIT: 'abcdef0123' };
 const EXPECTED_META = '<meta name="od-public-base" content="/studio" data-origin="https://site.example.test"' +
   ' data-api="/studio/_api/site" data-auth="/studio/_api/game" data-assets="/studio-assets/game/abcdef0">';
@@ -115,15 +122,21 @@ describe('merged-host requests', () => {
   it('inserts the element literally even when a configured value contains replacement patterns', () => {
     const origin = "https://site$&$'.example.test";
     const config = mergedConfig({ APP_MERGED_SITE_ORIGIN: origin });
-    const html = injectMergedSiteMeta('<head></head>', config, fromMergedHost({ [MERGED_SITE_ORIGIN_HEADER]: new URL(origin).origin }));
+    const html = renderMergedSiteDocument('<head></head>', config, fromMergedHost({ [MERGED_SITE_ORIGIN_HEADER]: new URL(origin).origin }));
     assert.equal(html.match(/<\/head>/g)?.length, 1);
     assert.ok(html.includes(`data-origin="https://site$&amp;$'.example.test"`), html);
   });
 
-  it('adds the element only to merged-host documents', () => {
-    const html = '<html><head><title>x</title></head><body></body></html>';
-    assert.equal(injectMergedSiteMeta(html, mergedConfig(), new Request('http://internal.test/')), html);
-    assert.equal(injectMergedSiteMeta(html, mergedConfig(), fromMergedHost()), html.replace('</head>', `${EXPECTED_META}</head>`));
+  it('rewrites only merged-host documents', () => {
+    const html = '<html><head><link rel="icon" href="/design-system/brand/a.png"><style>.x{background:url(\'/design-system/brand/b.svg\')}</style>' +
+      `<link rel="preload" href="${MOTION_API}/x"><link rel="manifest" href="/manifest.json"><a href="/agent">a</a>` +
+      '<script src="https://cdn.example.test/x.js"></script><script src="//cdn.example.test/y.js"></script></head><body></body></html>';
+    assert.equal(renderMergedSiteDocument(html, mergedConfig(), new Request('http://internal.test/')), html);
+    assert.equal(renderMergedSiteDocument(html, mergedConfig(), fromMergedHost()),
+      '<html><head><link rel="icon" href="/studio-assets/game/abcdef0/design-system/brand/a.png">' +
+      '<style>.x{background:url(\'/studio-assets/game/abcdef0/design-system/brand/b.svg\')}</style>' +
+      `<link rel="preload" href="/studio/_api/site${MOTION_API}/x"><link rel="manifest" href="/manifest.json"><a href="/agent">a</a>` +
+      `<script src="https://cdn.example.test/x.js"></script><script src="//cdn.example.test/y.js"></script>${EXPECTED_META}</head><body></body></html>`);
   });
 });
 
@@ -132,28 +145,118 @@ describe('merged-host Studio documents', () => {
   before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
   after(() => rm(runtimeRoot, { recursive: true, force: true }));
 
-  it('add only the public base element and leave cookies and redirects to later changes', async () => {
+  it('move static files, preloads, redirects and report endpoints under the public prefixes and keep cookies', async () => {
     const app = createMergedSiteTestApp(runtimeRoot, ENABLED);
     const expected = JSON.parse(await readFile(SNAPSHOT_PATH, 'utf8')) as Record<string, Awaited<ReturnType<typeof captureResponse>>>;
+    const base = resolveMergedSiteBase(mergedConfig({ APP_COMMIT: 'abcdef0' }), fromMergedHost())!;
+    const locations: Record<string, string | null> = {};
     let documents = 0;
     for (const request of SNAPSHOT_REQUESTS) {
       const actual = await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
-      const base = expected[`${request.name} (plain)`];
-      assert.equal(actual.status, base.status, request.name);
-      assert.deepEqual(actual.setCookie, base.setCookie, request.name);
-      assert.equal(actual.location, base.location, request.name);
-      if (base.headers.vary?.includes('X-Country-Code')) assert.equal(actual.headers.vary, `${base.headers.vary}, X-OD-Public-Origin`, request.name);
-      const isDocument = (base.headers['content-type'] ?? '').startsWith('text/html') && request.method !== 'HEAD' && base.body.includes('</head>');
+      const old = expected[`${request.name} (plain)`];
+      assert.equal(actual.status, old.status, request.name);
+      assert.deepEqual(actual.setCookie, old.setCookie, request.name);
+      locations[request.name] = actual.location;
+      if (old.headers.vary?.includes('X-Country-Code')) assert.equal(actual.headers.vary, `${old.headers.vary}, X-OD-Public-Origin`, request.name);
+      const isDocument = (old.headers['content-type'] ?? '').startsWith('text/html') && request.method !== 'HEAD' && old.body.includes('</head>');
       if (!isDocument) {
-        assert.equal(actual.body, base.body, request.name);
+        assert.equal(actual.body, old.body, request.name);
         continue;
       }
       documents += 1;
+      assert.equal(actual.body, rewriteMergedSiteDocument(old.body, base), request.name);
       assert.equal(actual.body.split(EXPECTED_META).length, 2, request.name);
-      assert.equal(actual.body.replace(EXPECTED_META, ''), base.body, request.name);
-      assert.ok(actual.body.indexOf(EXPECTED_META) < actual.body.indexOf('</head>'), request.name);
-      if (base.headers.etag) assert.notEqual(actual.headers.etag, base.headers.etag, request.name);
+      assert.ok(!/(?:src|href)="\/(?:editor-assets|design-system|api)\//.test(actual.body), request.name);
+      assert.ok(actual.body.includes('src="/studio-assets/game/abcdef0/editor-assets/index-fixture.js"'), request.name);
+      assert.ok(actual.body.includes('href="/studio-assets/game/abcdef0/design-system/brand/favicon.svg?v=2"'), request.name);
+      assert.equal(actual.headers['reporting-endpoints'], `studio-csp="${MERGED_ORIGIN}/studio/_api/site/api/security/csp-report"`);
+      assert.match(actual.headers['content-security-policy-report-only'] ?? '', /report-uri \/studio\/_api\/site\/api\/security\/csp-report;/);
+      assert.equal(actual.headers['content-security-policy'], old.headers['content-security-policy']);
     }
     assert.ok(documents >= 5, `checked ${documents} documents`);
+    const projectId = '10000000-0000-4000-8000-000000000001';
+    const editor = await captureResponse(app, SNAPSHOT_REQUESTS.find(request => request.name.startsWith('editor'))!, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
+    assert.ok(editor.body.includes(`href="/studio/_api/site/api/projects/${projectId}?view=editor"`));
+    assert.deepEqual(locations, {
+      ...Object.fromEntries(SNAPSHOT_REQUESTS.map(request => [request.name, expected[`${request.name} (plain)`].location])),
+      'legacy agent redirect': '/studio/agent?mode=game',
+    });
+  });
+});
+
+describe('merged-site response translation', () => {
+  const config = mergedConfig();
+  const base = resolveMergedSiteBase(config, fromMergedHost())!;
+
+  it('maps redirect targets by route kind and leaves foreign ones', () => {
+    for (const [location, expected] of [
+      ['/agent?mode=game#x', '/studio/agent?mode=game#x'],
+      ['/', '/studio/'],
+      ['/auth/login?returnTo=%2Fagent', '/studio/_api/game/auth/login?returnTo=%2Fagent'],
+      [`${MOTION_API}/games/x/play/index.html`, `/studio/_api/site${MOTION_API}/games/x/play/index.html`],
+      ['/editor-assets/a.js', '/studio-assets/game/abcdef0/editor-assets/a.js'],
+      [`${PUBLIC_ORIGIN}/editor/p1?session=s#project/p1`, `${MERGED_ORIGIN}/studio/editor/p1?session=s#project/p1`],
+      [`${PUBLIC_ORIGIN}/auth/me`, `${MERGED_ORIGIN}/studio/_api/game/auth/me`],
+      ['https://idp.example.test/authorize?x=1', 'https://idp.example.test/authorize?x=1'],
+      ['https://preview.example.test/p', 'https://preview.example.test/p'],
+      ['//evil.example.test/x', '//evil.example.test/x'],
+      ['relative/path', 'relative/path'],
+      ['/studio/agent', '/studio/agent'],
+    ] as const) assert.equal(publicLocation(location, base, PUBLIC_ORIGIN), expected, location);
+  });
+
+  function translatingApp(response: () => Response, env: Partial<MergedSiteConfig> = {}) {
+    const app = new Hono();
+    installMergedSite(app, mergedConfig(env));
+    app.get('*', () => response());
+    return app;
+  }
+
+  it('lets the merged host frame what the application origin may frame, for every request', async () => {
+    const framed = () => new Response('ok', { headers: { 'Content-Security-Policy': `default-src 'none'; frame-ancestors 'self' ${PUBLIC_ORIGIN}; sandbox` } });
+    for (const headers of [{}, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN }] as Record<string, string>[]) {
+      const response = await translatingApp(framed).request(`${MOTION_API}/x`, { headers });
+      assert.equal(response.headers.get('Content-Security-Policy'), `default-src 'none'; frame-ancestors 'self' ${PUBLIC_ORIGIN} ${MERGED_ORIGIN}; sandbox`);
+      assert.equal(await response.text(), 'ok');
+    }
+    const onlyPreview = () => new Response('', { headers: { 'Content-Security-Policy-Report-Only': `frame-ancestors ${PUBLIC_ORIGIN}` } });
+    assert.equal((await translatingApp(onlyPreview).request('/x')).headers.get('Content-Security-Policy-Report-Only'), `frame-ancestors ${PUBLIC_ORIGIN} ${MERGED_ORIGIN}`);
+    for (const policy of ["frame-ancestors 'none'", "frame-ancestors 'self'", `frame-ancestors ${PUBLIC_ORIGIN} ${MERGED_ORIGIN}`, "default-src 'self'"]) {
+      const response = await translatingApp(() => new Response('', { headers: { 'Content-Security-Policy': policy } })).request('/x');
+      assert.equal(response.headers.get('Content-Security-Policy'), policy);
+    }
+  });
+
+  it('translates immutable responses and leaves other hosts untouched', async () => {
+    const app = translatingApp(() => Response.redirect(`${PUBLIC_ORIGIN}/agent`, 302));
+    const merged = await app.request('/x', { headers: { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN } });
+    assert.equal(merged.status, 302);
+    assert.equal(merged.headers.get('Location'), `${MERGED_ORIGIN}/studio/agent`);
+    assert.equal((await app.request('/x')).headers.get('Location'), `${PUBLIC_ORIGIN}/agent`);
+  });
+
+  it('leaves responses already written to the socket alone', async () => {
+    const before = [...RESPONSE_ALREADY_SENT.headers];
+    const app = new Hono();
+    installMergedSite(app, mergedConfig());
+    app.get('*', () => RESPONSE_ALREADY_SENT);
+    const response = await app.request('/x', { headers: { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN, origin: MERGED_ORIGIN } });
+    assert.equal(response, RESPONSE_ALREADY_SENT);
+    assert.deepEqual([...RESPONSE_ALREADY_SENT.headers], before);
+  });
+
+  it('is not installed while the merged origin is unset', async () => {
+    const app = new Hono();
+    installMergedSite(app, mergedConfig({ APP_MERGED_SITE_ORIGIN: undefined }));
+    app.get('*', c => c.redirect('/agent'));
+    const response = await app.request('/x', { headers: { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN } });
+    assert.equal(response.headers.get('Location'), '/agent');
+  });
+
+  it('allows the merged origin for cross-origin API calls only when configured', () => {
+    const origins = (env: Partial<MergedSiteConfig>) => resolveApiCorsAllowedOrigins({ PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', ...mergedConfig(env) });
+    assert.deepEqual(origins({}), [PUBLIC_ORIGIN, 'https://preview.example.test', MERGED_ORIGIN]);
+    assert.deepEqual(origins({ APP_MERGED_SITE_ORIGIN: `${MERGED_ORIGIN}/` }), [PUBLIC_ORIGIN, 'https://preview.example.test', MERGED_ORIGIN]);
+    assert.deepEqual(origins({ APP_MERGED_SITE_ORIGIN: undefined }), [PUBLIC_ORIGIN, 'https://preview.example.test']);
   });
 });

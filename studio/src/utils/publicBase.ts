@@ -20,6 +20,15 @@ import {
  * unchanged and nothing is installed.
  */
 
+// The route table (shared/spa-routes.ts) pulls the Studio catalog, which the entry boot must not load. The router
+// registers it before rendering; until then every non-API, non-asset path is treated as a Studio page.
+let isStudioRoute: (pathname: string) => boolean = () => true;
+
+/** Sets which same-origin paths are Studio pages; other paths (public-site pages) stay at the merged host's root. */
+export function registerStudioRoutes(predicate: (pathname: string) => boolean): void {
+  isStudioRoute = predicate;
+}
+
 /** The router basename for the current document, or undefined when the Studio runs at the origin root. */
 export function studioRouterBasename(base: PublicBase | null = readPublicBase()): string | undefined {
   return base?.pagePrefix;
@@ -44,8 +53,8 @@ function within(pathname: string, prefix: string): boolean {
 
 /**
  * Internal URL → the URL the browser must use: sign-in and API routes under their API prefixes, build files under the
- * asset prefix and every other path under the page prefix. Already-public paths, relative paths, other origins and
- * `blob:`/`data:` URLs pass through. Idempotent.
+ * asset prefix and Studio routes (see `registerStudioRoutes`) under the page prefix. Other same-origin paths (public-site pages such as `/pricing`),
+ * already-public paths, relative paths, other origins and `blob:`/`data:` URLs pass through. Idempotent.
  */
 export function publicUrl(input: string, base: PublicBase | null = readPublicBase()): string {
   if (!base || typeof input !== 'string') return input;
@@ -59,7 +68,18 @@ export function publicUrl(input: string, base: PublicBase | null = readPublicBas
   if ([base.pagePrefix, base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => within(pathname, prefix))) return input;
   if (isAuthPath(pathname) || isSiteApiPath(pathname)) return apiPath(input, base);
   if (isAssetPath(pathname)) return assetPath(input, base);
-  return toPublic(input, base);
+  // Only Studio routes move under the page prefix; the merged host serves its own pages at the root.
+  return isStudioRoute(pathname) ? toPublic(input, base) : input;
+}
+
+/**
+ * `publicUrl` for links and windows the Studio renders or opens. Public-site pages other than the root already stay put
+ * because they are not Studio routes. The root is both: the Studio refers to its own root as `/`, while an absolute
+ * same-origin root such as `https://open-design.ai/` is the public site's home link, so that one stays as written.
+ */
+function publicLinkUrl(input: string, base: PublicBase): string {
+  const absolute = input.startsWith('/') ? null : splitAbsolute(input, base);
+  return absolute && /^\/(?:#.*)?$/.test(absolute[1]) ? input : publicUrl(input, base);
 }
 
 /** `publicUrl` for a `URL` object; returns the same object when nothing changes. */
@@ -140,6 +160,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
   const base = readPublicBase(host.document);
   if (!base) return () => {};
   const rewrite = (value: string) => publicUrl(value, base);
+  const rewriteLink = (value: string) => publicLinkUrl(value, base);
   const rewriteInput = (value: unknown): unknown => {
     if (typeof value === 'string') return rewrite(value);
     if (value instanceof host.URL) return publicUrlObject(value, base);
@@ -216,7 +237,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
   if (typeof host.open === 'function') {
     const open = host.open;
     const wrapped = (url?: string | URL, ...rest: unknown[]) =>
-      (open as (...args: unknown[]) => Window | null).call(host, url === undefined ? url : rewriteInput(url), ...rest);
+      (open as (...args: unknown[]) => Window | null).call(host, url === undefined ? url : rewriteLink(String(url)), ...rest);
     host.open = wrapped as typeof host.open;
     restores.push(() => { if (host.open === wrapped) host.open = open; });
   }
@@ -240,7 +261,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
     elementProto.setAttribute = function (this: Element, name: string, value: string) {
       const attribute = String(name).toLowerCase();
       const rewritten = URL_ATTRIBUTES.has(attribute) && URL_ATTRIBUTE_ELEMENTS.has(this.tagName) && typeof value === 'string'
-        ? rewrite(value)
+        ? rewriteLink(value)
         : value;
       return setAttribute.call(this, name, rewritten);
     };
@@ -253,7 +274,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
       const proto = owningPrototype(Object.getPrototypeOf(doc.createElement(tag)), property);
       if (!proto || patched.get(proto)?.has(property)) continue;
       patched.set(proto, (patched.get(proto) ?? new Set()).add(property));
-      const restore = patchProperty(proto, property, rewrite);
+      const restore = patchProperty(proto, property, rewriteLink);
       if (restore) restores.push(restore);
     }
   }
