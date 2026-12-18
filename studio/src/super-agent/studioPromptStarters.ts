@@ -565,7 +565,7 @@ export function getMotionSceneTabs(locale: string) {
     },
     {
       scene: 'launch' as const, icon: 'film-line', label: zh ? '产品发布' : 'Product launch',
-      placeholderPrefix: zh ? '【上传产品图片或粘贴官网链接】' : '[Upload a product image or paste a website link]',
+      placeholderPrefix: zh ? '【上传产品图或粘贴官网链接】' : '[Upload a product image or paste a website link]',
       prompt: zh ? '从材质特写拉远到新品全貌，依次展示三个卖点，最后定格在产品名和发布日期。'
         : 'Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.',
     },
