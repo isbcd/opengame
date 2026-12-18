@@ -2,6 +2,7 @@ import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
+import { NonPublicAddressError } from './public-address-error.ts';
 import type { Modality } from '../shared/gateway.ts';
 import {
   mediaGenerationInvalidParams,
@@ -495,9 +496,6 @@ export async function resolvePublicDns(hostname: string, signal: AbortSignal): P
     signal,
   );
 }
-
-/** Distinguish an address policy refusal from a failed DNS lookup. */
-export class NonPublicAddressError extends Error {}
 
 export async function resolvePublicAddresses(
   hostname: string,
