@@ -17067,6 +17067,54 @@
   }
 }
 
+@property --sa-film-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes sa-film-orbit {
+  to { --sa-film-angle: 1turn; }
+}
+
+@keyframes sa-film-glint {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .om-sa-prompt-starter-card:has(.om-sa-starter-film):hover {
+    --film-tint: color-mix(in oklch, var(--motion-brand) 12%, var(--design-card));
+    --film-edge: color-mix(in oklch, var(--motion-brand) 35%, transparent);
+    --film-cycle: 3.2s;
+    isolation: isolate;
+    border-color: transparent;
+    background:
+      linear-gradient(var(--film-tint), var(--film-tint)) padding-box,
+      conic-gradient(from var(--sa-film-angle),
+        var(--film-edge), var(--motion-brand) 40deg, var(--motion-neutral-n0) 60deg,
+        var(--motion-brand) 80deg, var(--film-edge) 140deg 360deg) border-box;
+    box-shadow: 0 0 18px color-mix(in oklch, var(--motion-brand) 22%, transparent);
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: sa-film-orbit var(--film-cycle) linear infinite;
+
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        pointer-events: none;
+        background: linear-gradient(105deg, transparent 30%,
+          color-mix(in srgb, var(--motion-neutral-n0) 14%, transparent) 45%,
+          transparent 60%) 0 0 / 250% 100% no-repeat;
+        animation: sa-film-glint var(--film-cycle) ease-in-out infinite;
+      }
+    }
+  }
+}
+
 .om-sa-starter-film {
   position: relative;
   flex: 0 0 78px;
