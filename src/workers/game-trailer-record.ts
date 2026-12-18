@@ -7,7 +7,8 @@ import type { Database } from '../db/client.ts';
 import type { Logger } from '../infra/logger.ts';
 import { gameTrailerRecordChannel, type RedisEventBus } from '../infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../infra/storage.ts';
-import { finishGameTrailerRecording, gameTrailerStillRecording, readGameTrailerRun, type GameTrailerRunState } from '../services/game-trailer-store.ts';
+import { GAME_TRAILER_CLIPS } from '../../shared/game-contract.ts';
+import { finishGameTrailerRecording, gameTrailerStillRecording, readGameTrailerRun, recordGameTrailerClip, type GameTrailerRunState } from '../services/game-trailer-store.ts';
 
 /** A staged game revision is at most this large; the api checked it against the game export limit before staging. */
 const MAX_STAGED_FILE_BYTES = 64 * 1024 * 1024;
@@ -80,6 +81,8 @@ export interface GameTrailerRecordDeps {
   readonly tmpBaseDir?: string;
   readonly recordGameTrailerFn?: RecordGameTrailerFn;
   readonly finishRecording?: typeof finishGameTrailerRecording;
+  /** Records each finished clip on the run, so its progress moves on while it records. */
+  readonly recordClip?: typeof recordGameTrailerClip;
   /** Reads the run's row, to stop recording a run that ended meanwhile (its game was deleted) and to log why. */
   readonly readRun?: (run: { workspaceId: string; runId: string }) => Promise<GameTrailerRunState | null>;
   /** Tells the api replica that follows the run that its recording ended. */
@@ -138,6 +141,16 @@ export async function processGameTrailerRecordJob(
     const current = await lookUp();
     if (current !== undefined && !gameTrailerStillRecording(current)) throw new GameTrailerRunEndedError(current);
   };
+  const recordClip = deps.recordClip ?? recordGameTrailerClip;
+  /** After each clip: records the run's progress, then stops when the run ended meanwhile. */
+  const clipDone = async (recordedClips: readonly string[]) => {
+    // Progress is shown, not relied on; a failed write never stops a recording.
+    await recordClip(deps.db, run, { recordedClips: recordedClips.length, totalClips: GAME_TRAILER_CLIPS }).catch((error: unknown) => {
+      deps.logger.warn('Game trailer progress could not be recorded', { ...fields, recordedClips: recordedClips.length, error: error instanceof Error ? error.message : String(error) });
+      return false;
+    });
+    await stopIfEnded();
+  };
   let recorded: RecordedGameTrailer | undefined;
   const announce = (state: 'completed' | 'failed') =>
     deps.eventBus?.publish(gameTrailerRecordChannel(payload.runId), { state }).catch(() => 0);
@@ -162,7 +175,7 @@ export async function processGameTrailerRecordJob(
       read: (relative) => deps.storage.getObjectBuffer(`${gamePrefix}${relative}`, MAX_STAGED_FILE_BYTES),
       tmpDir: deps.tmpBaseDir ?? os.tmpdir(),
       runtimeRoot: deps.runtimeRoot,
-      onClip: stopIfEnded,
+      onClip: clipDone,
       onPhase: (event) => deps.logger.info('Game trailer recording step', { ...fields, ...event }),
     });
     recordMs = elapsed(recordStarted);

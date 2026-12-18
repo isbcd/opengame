@@ -128,6 +128,68 @@ test('PostgreSQL trailer store: worker-render moves a recording run on to compos
     }
   });
 
+test('PostgreSQL trailer store: worker-render records each finished clip on a run still recording, never on one that moved on',
+  { skip: !TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const { finishGameTrailerRecording, recordGameTrailerClip } = await import('../../src/services/game-trailer-store.ts');
+    const connectionString = TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const store = createPgGameTrailerStores(handle.db).forOwner(owner);
+      const gameId = randomUUID();
+      const startedAt = new Date().toISOString();
+      const run = { runId: randomUUID(), status: 'recording' as const, progress: 0, clips: [], recordedClips: 0, totalClips: 3, stepStartedAt: startedAt, updatedAt: startedAt };
+      await store.begin(gameId, run);
+      const at = { workspaceId: owner.workspaceId, runId: run.runId };
+      const column = async () => (await handle.pool.query(`SELECT state, progress FROM jobs WHERE request_id=$1`, [run.runId])).rows[0];
+
+      const seen: { progress?: number; recordedClips?: number; stepStartedAt?: string }[] = [];
+      for (const recordedClips of [1, 2, 3]) {
+        assert.equal(await recordGameTrailerClip(handle.db, at, { recordedClips, totalClips: 3 }), true);
+        const current = await store.read(gameId);
+        assert.equal(current?.status, 'recording');
+        assert.equal(current?.totalClips, 3);
+        seen.push({ progress: current?.progress, recordedClips: current?.recordedClips, stepStartedAt: current?.stepStartedAt });
+        assert.deepEqual(await column(), { state: 'running', progress: recordedClips * 10 });
+      }
+      assert.deepEqual(seen.map(({ progress, recordedClips }) => [progress, recordedClips]), [[0.1, 1], [0.2, 2], [0.3, 3]]);
+      assert.ok(seen.every(({ stepStartedAt }) => typeof stepStartedAt === 'string' && Date.parse(stepStartedAt) >= Date.parse(startedAt)));
+      // The api's writes based on an earlier read are refused, so they never undo a clip's progress.
+      assert.equal(await store.replace(gameId, run, { ...run, updatedAt: new Date().toISOString() }), false);
+
+      assert.equal(await recordGameTrailerClip(handle.db, at, { recordedClips: 2, totalClips: 3 }), false, 'a late write never moves the count back');
+      assert.equal(await recordGameTrailerClip(handle.db, { workspaceId: randomUUID(), runId: run.runId }, { recordedClips: 4, totalClips: 3 }), false,
+        'another workspace cannot write it');
+      assert.equal(await finishGameTrailerRecording(handle.db, at, {}), true);
+      const composing = await store.read(gameId);
+      assert.equal(composing?.status, 'composing');
+      assert.equal(composing?.progress, 0.4);
+      assert.equal(composing?.recordedClips, 3);
+      assert.ok(Date.parse(composing?.stepStartedAt ?? '') >= Date.parse(seen[2].stepStartedAt ?? ''), 'composing starts its own step');
+      assert.equal(await recordGameTrailerClip(handle.db, at, { recordedClips: 4, totalClips: 3 }), false, 'a run that moved on is left as is');
+      assert.equal((await store.read(gameId))?.status, 'composing');
+
+      // A failed run stays failed.
+      await handle.pool.query(`UPDATE jobs SET state='failed' WHERE request_id=$1`, [run.runId]);
+      const next = { ...run, runId: randomUUID() };
+      await store.begin(gameId, next);
+      await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: next.runId }, { error: 'Recording failed: boom' });
+      assert.equal(await recordGameTrailerClip(handle.db, { workspaceId: owner.workspaceId, runId: next.runId }, { recordedClips: 1, totalClips: 3 }), false);
+      const failed = await store.read(gameId);
+      assert.equal(failed?.status, 'failed');
+      assert.equal(failed?.recordedClips, 0);
+    } finally {
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId])
+        .catch(error => console.warn('Could not remove the test trailer rows', error));
+      await handle.close();
+    }
+  });
+
 test('PostgreSQL scoped deliveries serialize claims, retain cleanup after removal and protect replacement',
   { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
@@ -253,7 +315,7 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
   { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
-    const { finishGameTrailerRecording, readGameTrailerRun, gameTrailerStillRecording, GAME_DELETED_TRAILER_ERROR } = await import('../../src/services/game-trailer-store.ts');
+    const { finishGameTrailerRecording, recordGameTrailerClip, readGameTrailerRun, gameTrailerStillRecording, GAME_DELETED_TRAILER_ERROR } = await import('../../src/services/game-trailer-store.ts');
     const connectionString = TEST_DATABASE_URL!;
     await runMigrations({ connectionString });
     const handle = createDbHandle({ connectionString });
@@ -277,7 +339,8 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       await store.begin(gameId, live);
       assert.equal(gameTrailerStillRecording(await readGameTrailerRun(handle.db, at(live.runId))), true);
 
-      await store.remove(gameId);
+      assert.equal(await recordGameTrailerClip(handle.db, at(live.runId), { recordedClips: 1, totalClips: 3 }), true);
+      assert.deepEqual(await store.remove(gameId), { status: 'cancelled', stage: 'recording' }, 'the deletion reports the run it cancelled');
       assert.equal(await store.read(gameId), null, 'the deleted game shows no trailer');
       assert.equal(await readGameTrailerRun(handle.db, at(done.runId)), null, 'a finished run goes with its game, as before');
       // The running run has a definite end the server can still find, with the reason, instead of vanishing.
@@ -290,12 +353,21 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       assert.deepEqual(logged.map(args => args[0]), ['[game-trailers] Cancelled a running trailer because its game was deleted']);
       assert.deepEqual(logged[0][1], { workspaceId: owner.workspaceId, gameId, runId: live.runId, stage: 'recording' });
 
-      // The recording that finishes afterwards does not revive it, and nothing else reads it as the game's trailer.
+      // A later clip or the recording that finishes afterwards does not revive it, and nothing else reads it as the game's trailer.
+      assert.equal(await recordGameTrailerClip(handle.db, at(live.runId), { recordedClips: 2, totalClips: 3 }), false, 'a later clip does not revive it');
+      const [kept] = (await handle.pool.query(
+        `SELECT state, progress, result_json->>'recordedClips' AS clips FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.deepEqual(kept, { state: 'cancelled', progress: 10, clips: '1' });
       assert.equal(await finishGameTrailerRecording(handle.db, at(live.runId), {}), false);
       assert.equal((await readGameTrailerRun(handle.db, at(live.runId)))?.state, 'cancelled');
       const again = newRun();
       assert.equal((await store.begin(gameId, again)).runId, again.runId, 'a game recreated under the same ID starts afresh');
-      await store.remove(gameId);
+      assert.deepEqual(await store.remove(gameId), { status: 'cancelled', stage: 'recording' });
+      const finishedOnly = randomUUID();
+      const finished = newRun();
+      await store.begin(finishedOnly, finished);
+      await store.save(finishedOnly, { ...finished, status: 'ready', progress: 1, videoUrl: '/v.mp4' });
+      assert.equal(await store.remove(finishedOnly), undefined, 'deleting a game whose trailer finished reports nothing');
       assert.equal(logged.length, 2);
       const { rows: [{ count }] } = await handle.pool.query(
         `SELECT count(*)::int AS count FROM jobs WHERE workspace_id=$1 AND state='cancelled' AND deleted_at IS NOT NULL`, [owner.workspaceId]);

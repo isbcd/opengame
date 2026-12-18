@@ -233,3 +233,65 @@ test('worker-render logs each recording step and stops a run whose game was dele
     await rm(work, { recursive: true, force: true });
   }
 });
+
+test('worker-render records the run\'s progress after each clip, and a failed progress write never stops the recording', async () => {
+  const { objects, storage } = fakeStorage();
+  const runId = randomUUID();
+  const prefix = gameTrailerStagingPrefix(owner.workspaceId, runId);
+  const stage = () => {
+    objects.set(`${prefix}game/game.json`, Buffer.from(JSON.stringify({ title: 'Pop' })));
+    objects.set(`${prefix}game/index.html`, Buffer.from('<canvas></canvas>'));
+  };
+  const work = await mkdtemp(path.join(tmpdir(), 'trailer-worker-'));
+  const order: string[] = [];
+  const record: RecordGameTrailerFn = async input => {
+    await mkdir(path.join(work, 'trailer/clips'), { recursive: true });
+    const clips: string[] = [];
+    for (const index of [1, 2, 3]) {
+      const clip = `trailer/clips/${runId}-${index}.mp4`;
+      await writeFile(path.join(work, clip), `clip-${index}`);
+      clips.push(clip);
+      await input.onClip?.(clips);
+    }
+    await writeFile(path.join(work, 'poster.png'), 'poster');
+    return { root: work, clips, hasAudio: false, cover: { file: path.join(work, 'poster.png'), path: 'assets/cover.png' }, dispose: async () => {} };
+  };
+  const payload = { workspaceId: owner.workspaceId, runId, gameId: GAME, mode: 'default' as const };
+  try {
+    stage();
+    const writes: unknown[] = [];
+    const recorded = await processGameTrailerRecordJob(
+      {
+        db: {} as never, storage, logger: memoryLogger().logger,
+        readRun: async () => { order.push('check'); return RECORDING; },
+        recordClip: async (_db, run, clips) => { order.push('progress'); writes.push({ run, clips }); return true; },
+        recordGameTrailerFn: record, finishRecording: async () => true,
+      },
+      payload,
+    );
+    assert.deepEqual(recorded, { clips: 3 });
+    assert.deepEqual(writes, [1, 2, 3].map(recordedClips => ({ run: { workspaceId: owner.workspaceId, runId }, clips: { recordedClips, totalClips: 3 } })));
+    // Each clip's progress is written before the worker checks whether the run ended; the last check is before uploading.
+    assert.deepEqual(order, ['progress', 'check', 'progress', 'check', 'progress', 'check', 'check']);
+
+    // A progress write that fails only logs a warning.
+    await rm(path.join(work, 'trailer'), { recursive: true, force: true });
+    stage();
+    const failing = memoryLogger();
+    const still = await processGameTrailerRecordJob(
+      {
+        db: {} as never, storage, logger: failing.logger, readRun: stillRecording,
+        recordClip: async () => { throw new Error('Connection terminated unexpectedly'); },
+        recordGameTrailerFn: record, finishRecording: async () => true,
+      },
+      payload,
+    );
+    assert.deepEqual(still, { clips: 3 });
+    const warnings = failing.lines.filter(line => line.msg === 'Game trailer progress could not be recorded');
+    assert.deepEqual(warnings.map(line => [line.level, line.fields.recordedClips, line.fields.error]),
+      [1, 2, 3].map(count => ['warn', count, 'Connection terminated unexpectedly']));
+    assert.equal(failing.lines.at(-1)?.msg, 'Game trailer recording finished');
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});

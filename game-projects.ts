@@ -108,7 +108,7 @@ import {
   type PreservationFileSnapshot,
   type PreservationWarning,
 } from './shared/change-preservation.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameSelfTestInstructions, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, normalizeGameplayScreenshots, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameEditableKind, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameRemixState, type GameSelfTestReport, type GameSelfTestVerification, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import { compareGameCatalogOrder, formatGameBriefPrompt, GAME_TRAILER_CLIPS, gameTrailerRecordingProgress, gameAssetInstructions, gameGenreLabels, gameGenres, gameSelfTestInstructions, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, normalizeGameplayScreenshots, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameEditableKind, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameRemixState, type GameSelfTestReport, type GameSelfTestVerification, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
 import { playableFilesDigest } from './gateway/cloud/pilot/delivery.ts';
 import { RuntimeEnv, runtimeEnv } from './shared/runtime-env.ts';
 import { dataDirKey } from './shared/cloud-data-dir.ts';
@@ -4318,10 +4318,12 @@ export class GameProjects {
   async delete(id: string) { return this.mutate(async () => {
     const { dir, resolvedId } = await this.locate(id, true);
     // What is kept beside the game goes first, so a failure leaves the game in place to delete again.
-    await this.media.remove(resolvedId); await this.trailers.remove(resolvedId);
+    await this.media.remove(resolvedId); const cancelledTrailer = (await this.trailers.remove(resolvedId)) ?? undefined;
     await rm(dir, { recursive: true, force: true }); await this.games.remove(resolvedId);
     await rm(this.playtestDiagnosticsDir(id), { recursive: true, force: true }).catch(() => {});
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true, id };
+    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state);
+    // A trailer that was still running when the game went is reported, so the caller knows it will not finish.
+    return { deleted: true as const, id, ...(cancelledTrailer ? { cancelledTrailer } : {}) };
   }); }
   private async inspectLogicModule(
     id: string,
@@ -6107,7 +6109,7 @@ server.listen(port, '127.0.0.1', () => {
     const validation=copy?await copy.service.validate(path.basename(copy.dir)):await this.validate(id);
     if(!validation.passed)throw new GameError('Game validation failed before trailer recording: '+JSON.stringify(validation.diagnostics),409,'GAME_VALIDATION_FAILED',false);
     const {resolvedId,root}=await this.trailerLocation(id,true);
-    const runId=randomUUID(),job:StoredTrailer={runId,ownerPid:process.pid,status:'recording',progress:0,clips:[],updatedAt:new Date().toISOString()};
+    const startedAt=new Date().toISOString(),runId=randomUUID(),job:StoredTrailer={runId,ownerPid:process.pid,status:'recording',progress:0,clips:[],recordedClips:0,totalClips:GAME_TRAILER_CLIPS,stepStartedAt:startedAt,updatedAt:startedAt};
     const current=await this.trailers.begin(resolvedId,job);
     if(current.runId!==runId)return publicTrailer(current);
     if(this.trailerRunner){
@@ -6125,11 +6127,11 @@ server.listen(port, '127.0.0.1', () => {
       try{
         const recorded=await this.recordTrailer(id,root,runId,async current=>{
           const latest=current.at(-1);if(latest)await this.keepTrailerFile(resolvedId,runId,root,latest);
-          await this.updateTrailer(id,runId,{progress:.1+current.length*.08,clips:current.map(file=>`/api/games/${id}/play/${file}`)});
+          await this.updateTrailer(id,runId,{progress:gameTrailerRecordingProgress(current.length),recordedClips:current.length,totalClips:GAME_TRAILER_CLIPS,stepStartedAt:new Date().toISOString(),clips:current.map(file=>`/api/games/${id}/play/${file}`)});
         },{mode});
-        await this.updateTrailer(id,runId,{status:'composing',progress:.4});
+        await this.updateTrailer(id,runId,{status:'composing',progress:.4,stepStartedAt:new Date().toISOString()});
         const projectId=await this.composeTrailer(game,root,recorded.clips,async projectId=>this.updateTrailer(id,runId,{projectId}),{mode,withAudio:recorded.hasAudio,gameDir:copy?.dir});
-        await this.updateTrailer(id,runId,{status:'rendering',progress:.7,projectId});
+        await this.updateTrailer(id,runId,{status:'rendering',progress:.7,projectId,stepStartedAt:new Date().toISOString()});
         const rendered=await this.renderTrailer(projectId,{withAudio:recorded.hasAudio});
         const output=await safeFile(root,'trailer/trailer.mp4',true);await copyFile(rendered,output);
         await this.keepTrailerFile(resolvedId,runId,root,'trailer/trailer.mp4');

@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { JobState } from '../contracts/jobs.ts';
 import type { GameTrailerStore, GameTrailerStoresByOwner, StoredGameTrailer } from '../contracts/game-media.ts';
 import type { GameOwner } from '../contracts/game-store.ts';
+import { gameTrailerRecordingProgress, type CancelledGameTrailer } from '../../shared/game-contract.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -142,13 +143,17 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             await tx.delete(jobs).where(and(gameRows(gameId),
               sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', 'cleaned') = 'cleaned'`));
             // `stage` keeps the step a run was on; only runs that were still going are worth a line.
-            return [...scoped, ...running].filter(row => row.stage === 'recording' || row.stage === 'composing' || row.stage === 'rendering');
+            return [...running, ...scoped].filter((row): row is { runId: string; stage: CancelledGameTrailer['stage'] } =>
+              row.stage === 'recording' || row.stage === 'composing' || row.stage === 'rendering');
           });
           for (const run of cancelled) {
             console.info('[game-trailers] Cancelled a running trailer because its game was deleted', {
               workspaceId: owner.workspaceId, gameId, runId: run.runId, stage: run.stage,
             });
           }
+          // A game has at most one running trailer; the deletion reports it, a run without a cleanup journal first.
+          const [first] = cancelled;
+          return first ? { status: 'cancelled', stage: first.stage } : undefined;
         },
       };
     },
@@ -184,6 +189,41 @@ export function gameTrailerStillRecording(run: GameTrailerRunState | null): bool
 }
 
 /**
+ * Records that worker-render finished another gameplay clip of a run (`recordedClips` of `totalClips`): the run's
+ * progress moves on and its next clip starts now. Only a run still recording is written, so a run that was cancelled
+ * with its game, failed or moved on is never brought back; false when nothing was written.
+ */
+export async function recordGameTrailerClip(
+  db: Database,
+  run: { workspaceId: string; runId: string },
+  clips: { recordedClips: number; totalClips: number },
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const progress = gameTrailerRecordingProgress(clips.recordedClips, clips.totalClips);
+  const patch = { progress, recordedClips: clips.recordedClips, totalClips: clips.totalClips, stepStartedAt: now, updatedAt: now };
+  const rows = await db
+    .update(jobs)
+    .set(asUpdate(jobs, {
+      progress: Math.round(progress * 100),
+      updatedAt: dbNow,
+      resultJson: sql`${jobs.resultJson} || ${jsonb(patch)}`,
+    }))
+    .where(and(
+      isNull(jobs.deletedAt),
+      eq(jobs.workspaceId, run.workspaceId),
+      eq(jobs.kind, KIND),
+      eq(jobs.requestId, run.runId),
+      sql`${jobs.inputPayload}->'trailerStage' is null`,
+      eq(jobs.state, 'running'),
+      sql`${jobs.resultJson}->>'status' = 'recording'`,
+      // Clips only add up; a late or repeated write never moves the count back.
+      sql`coalesce((${jobs.resultJson}->>'recordedClips')::int, 0) < ${clips.recordedClips}`,
+    ))
+    .returning({ id: jobs.id });
+  return rows.length > 0;
+}
+
+/**
  * Records the end of a trailer run's recording step from `worker-render`, which knows the run but not its owner
  * (OPEND-6533): the run moves on to composing, or fails with `error`. A run that is no longer recording is left as is.
  */
@@ -193,7 +233,7 @@ export async function finishGameTrailerRecording(
   outcome: { error?: string },
 ): Promise<boolean> {
   const patch = outcome.error === undefined
-    ? { status: 'composing' as const, progress: 0.4 }
+    ? { status: 'composing' as const, progress: 0.4, stepStartedAt: new Date().toISOString() }
     : { status: 'failed' as const, error: outcome.error.slice(0, 2000) };
   const updatedAt = new Date().toISOString();
   const rows = await db
