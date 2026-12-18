@@ -2,7 +2,7 @@ import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeProjectConfig, pluginRoot } from './hyperframes.ts';
 
-import { motionStarterProjects } from './shared/motion-starter-projects.ts';
+import { audioStarterAssets, motionStarterProjects } from './shared/motion-starter-projects.ts';
 
 // Composer shortcuts are addressable by ID without adding duplicate cards to Explore.
 export const starterTemplates = motionStarterProjects.map(project => ({
@@ -51,8 +51,8 @@ export async function copyTemplate(id: string, directory: string, runtimeRoot: s
       await writeFile(target, html);
     } else await copyFile(path.join(source, file.path), target);
   }
-  if (id === welcomeTemplateId) {
-    for (const [sourcePath, targetPath] of welcomeSharedAssets) {
+  if (id === welcomeTemplateId || id === 'starter-audio') {
+    for (const [sourcePath, targetPath] of id === welcomeTemplateId ? welcomeSharedAssets : audioStarterAssets) {
       const target = path.join(directory, targetPath);
       await mkdir(path.dirname(target), { recursive: true });
       await copyFile(path.join(pluginRoot, sourcePath), target);

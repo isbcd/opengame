@@ -1,4 +1,4 @@
-import { motionStarterProjects } from '../../shared/motion-starter-projects.ts';
+import { audioStarterAssets, motionStarterProjects } from '../../shared/motion-starter-projects.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -188,8 +188,9 @@ export async function assembleBuiltinTemplate(
     }
   }
 
-  if (definition.id === WELCOME_TEMPLATE_ID) {
-    for (const [sourceRel, targetRel] of WELCOME_SHARED_ASSETS) {
+  if (definition.id === WELCOME_TEMPLATE_ID || definition.id === 'starter-audio') {
+    const assets = definition.id === WELCOME_TEMPLATE_ID ? WELCOME_SHARED_ASSETS : audioStarterAssets;
+    for (const [sourceRel, targetRel] of assets) {
       const bytes = await readFile(path.join(repoRoot, sourceRel));
       addFile(targetRel, bytes, true);
     }

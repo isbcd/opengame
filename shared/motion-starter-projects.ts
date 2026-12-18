@@ -119,9 +119,35 @@ export const motionStarterProjects = [
     height: 1920,
     posterTime: 2,
   },
+  {
+    id: 'starter-audio',
+    title: 'Arc One',
+    label: '商品卖点',
+    description: 'Rotating headphones with callouts for noise cancellation, battery life and sound.',
+    duration: 12,
+    width: 1920,
+    height: 1080,
+    posterTime: 2,
+  },
+  {
+    id: 'starter-serum',
+    title: 'Dew Lab',
+    label: '成分解析',
+    description: 'A floating serum bottle, ingredient droplets and three editable formula notes.',
+    duration: 12,
+    width: 1920,
+    height: 1080,
+    posterTime: 2,
+  },
 ].map((project, index) => ({
   ...project,
   sortOrder: 100 + index,
   author: 'OpenMotion',
   sourceUrl: 'https://github.com/nexu-io/openmotion/tree/main/template-library/' + project.id,
 }));
+
+// Reuse the licensed renderer already shipped with the welcome project.
+export const audioStarterAssets = [
+  ['library/skills/openmotion-design-remix/vendor/three-0.147.0/build/three.min.js', 'assets/three.min.js'],
+  ['library/skills/openmotion-design-remix/vendor/three-0.147.0/LICENSE', 'assets/three-LICENSE.txt'],
+] as const;
