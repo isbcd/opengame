@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveFullAppCommit } from '../../shared/build-info.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import { buildDesktopIcons } from './build-icons.mjs';
-import { isHostedOnlyFile } from '../../scripts/local-package-manifest.mjs';
+import { runtimeSourceDirectories } from '../../scripts/distribution.ts';
+import { isHostedOnlyFile, localRuntimeSourceFiles } from '../../scripts/local-package-manifest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
@@ -41,11 +42,12 @@ export const RUNTIME_ROOT_FILES = [
   '.mcp.json',
   'docs/readme/opendesign-symbol.svg',
   'docs/readme/opendesign-symbol-dark.svg',
+  ...localRuntimeSourceFiles,
 ];
 
 export const RUNTIME_DIRECTORIES = [
-  'shared',
-  'gateway',
+  // The same runtime source directories the npm and plugin packages ship.
+  ...runtimeSourceDirectories,
   'tracking',
   'scripts',
   'skills',

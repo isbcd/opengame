@@ -768,7 +768,10 @@ function resolveLocalModule(repoRoot, fromRelPath, specifier) {
 }
 
 function collectTransitiveLocalImports(repoRoot, entrypoints) {
-  const importRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  // Type-only imports are erased by type stripping, so they need not be staged.
+  const importRe = /(?:import|export)\s+(?!type[\s{])(?:([^'"]*?)\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  const typeOnly = clause => /^\{[^}]*\}$/.test(clause?.trim() ?? '')
+    && clause.trim().slice(1, -1).split(',').map(part => part.trim()).filter(Boolean).every(part => /^type\s/.test(part));
   const visited = new Set();
   const queue = [...entrypoints];
   while (queue.length > 0) {
@@ -779,7 +782,8 @@ function collectTransitiveLocalImports(repoRoot, entrypoints) {
     if (!existsSync(absPath)) continue;
     const source = readFileSync(absPath, 'utf8');
     for (const match of source.matchAll(importRe)) {
-      const spec = match[1] ?? match[2];
+      if (typeOnly(match[1])) continue;
+      const spec = match[2] ?? match[3];
       const resolved = resolveLocalModule(repoRoot, current, spec);
       if (resolved && !visited.has(resolved)) {
         queue.push(resolved);

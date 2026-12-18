@@ -27,6 +27,13 @@ const hostedHostContracts = new Set([
   'shared/engine-command-contract.ts', 'shared/signed-config.ts',
 ]);
 
+// Modules under src/ that the local runtime (stdio MCP, local server, render) imports. They and their
+// value imports avoid the service dependencies above; tests/distribution-reachability.test.ts checks it.
+export const localRuntimeSourceFiles = [
+  'src/auth/amr-pilot-auth-error.ts', 'src/contracts/agent-conversations.ts', 'src/contracts/game-store.ts',
+  'src/contracts/pilot-turns.ts', 'src/observability/gateway-metrics.ts', 'src/workers/render-env.ts',
+];
+
 export const isHostedOnlyFile = file => hostedHostContracts.has(file) || isHostedStudioMedia(file);
 
 export async function localPackageManifests(sourcePackage, sourceLock) {

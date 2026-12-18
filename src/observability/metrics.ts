@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
+import { installGatewayMetrics } from './gateway-metrics.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
@@ -442,6 +443,8 @@ export function recordSuperAgentTurn(studio: string, result: string | undefined)
     : TURN_RESULTS.OTHER;
   superAgentTurnsTotal.inc({ studio: TURN_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
 }
+
+installGatewayMetrics({ recordPilotRequest, recordSuperAgentTurn, trackPilotSseStream });
 
 export function recordMcpToolCall(params: {
   tool: string;
