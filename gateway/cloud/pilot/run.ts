@@ -658,6 +658,10 @@ export async function followPilotTurn(input: {
   try {
     final = await waitForPilotInput({
       ...input,
+      // Only arm the processing idle watchdog when an SSE event stream consumer is attached;
+      // without a translator (`after === undefined`), markActivity is never called so a healthy
+      // long processing turn would otherwise be cancelled as stalled.
+      processingIdleTimeoutMs: translator ? input.processingIdleTimeoutMs : undefined,
       getLastActivityAt: () => lastActivityAt,
       markActivity,
     });

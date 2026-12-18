@@ -419,6 +419,30 @@ test('pilot turn: SSE progress arriving during the idle probe prevents false can
   assert.deepEqual(await running, { state: 'idle' });
 });
 
+test('pilot turn: disables processing idle watchdog when no SSE stream is attached (after=undefined) (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup(chatRecord());
+  deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: false, projects: [] });
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  pilot.readHistory = async () => {
+    throw new Error('history unreadable');
+  };
+  let sseSubscribes = 0;
+  const origEvents = pilot.events.bind(pilot);
+  pilot.events = (sessionId, options) => {
+    sseSubscribes += 1;
+    return origEvents(sessionId, options);
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Outlive multiple idle timeout windows without any SSE activity.
+  await delay(120);
+  assert.equal(sseSubscribes, 0, 'no SSE consumer should be attached when startCursor is undefined');
+  assert.equal(pilot.cancels, 0, 'healthy processing turn without SSE tracking must not be cancelled');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
 for (const mode of ['auto', 'ask'] as const) {
   test(`pilot retry: ${mode} to forbid cancels the prior input before using a new ID`, async () => {
     const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode } };

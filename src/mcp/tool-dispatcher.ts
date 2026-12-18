@@ -1148,8 +1148,10 @@ export class McpToolDispatcher {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const work = execute();
-      // Prevent unhandled rejection if the underlying tool settles after timeout wins the race.
-      work.catch(() => {});
+      // fail-open: prevent unhandled rejection if the underlying tool settles after timeout wins the race.
+      work.catch(() => {
+        // fail-open: timeout error has already been returned to the caller.
+      });
       const readOnlyTimeout = isReadOnlyMcpToolCall(name, argsObj);
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
