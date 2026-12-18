@@ -295,3 +295,14 @@ test('worker-render records the run\'s progress after each clip, and a failed pr
     await rm(work, { recursive: true, force: true });
   }
 });
+
+test('a timing listener that throws never affects the recording step it reports', async () => {
+  const { reportTrailerPhase, trailerPhaseClock } = await import('../../gateway/trailer-recording-timing.ts');
+  const heard: string[] = [];
+  const throwing = (event: { phase: string }) => { heard.push(event.phase); throw new Error('listener failed'); };
+  assert.doesNotThrow(() => reportTrailerPhase(throwing, 'page_load', performance.now(), { clip: 1 }));
+  const lap = trailerPhaseClock(throwing);
+  assert.doesNotThrow(() => { lap('browser_launch'); lap('game_start'); });
+  assert.deepEqual(heard, ['page_load', 'browser_launch', 'game_start']);
+  assert.doesNotThrow(() => reportTrailerPhase(undefined, 'cover', performance.now()));
+});

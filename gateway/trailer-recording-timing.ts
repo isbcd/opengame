@@ -2,14 +2,22 @@
 export type TrailerRecordingPhase = { phase: string; ms: number } & Record<string, string | number | boolean>;
 export type TrailerRecordingPhaseListener = (event: TrailerRecordingPhase) => void;
 
-/** Reports a recording step that started at `since` (a `performance.now()` reading) to `listener`, when there is one. */
+/**
+ * Reports a recording step that started at `since` (a `performance.now()` reading) to `listener`, when there is one.
+ * Timing is diagnostic: a listener that throws is ignored and never affects the recording.
+ */
 export function reportTrailerPhase(
   listener: TrailerRecordingPhaseListener | undefined,
   phase: string,
   since: number,
   details: Record<string, string | number | boolean> = {},
 ): void {
-  listener?.({ ...details, phase, ms: Math.round(performance.now() - since) });
+  if (!listener) return;
+  try {
+    listener({ ...details, phase, ms: Math.round(performance.now() - since) });
+  } catch {
+    // Diagnostic only; see above.
+  }
 }
 
 /** Times consecutive steps: each call reports the time since the previous call (or since creation). */

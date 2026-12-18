@@ -63,8 +63,13 @@ export const recordGameTrailerWithGameProjects: RecordGameTrailerFn = async (inp
   const games = (await import(moduleUrl)) as GameProjectsModule;
   const copied = performance.now();
   const copy = await games.copyGameRevision(input);
-  input.onPhase?.({ phase: 'copy_revision', ms: Math.round(performance.now() - copied), files: input.files.length });
   try {
+    // Timing is diagnostic: a listener that throws never stops the recording or leaks the copied workspace.
+    try {
+      input.onPhase?.({ phase: 'copy_revision', ms: Math.round(performance.now() - copied), files: input.files.length });
+    } catch {
+      // Ignored; see above.
+    }
     const recorded = await copy.service.recordTrailerClips(input.gameId, input.runId, input.mode, { onClip: input.onClip, onPhase: input.onPhase });
     return { ...recorded, dispose: () => copy.dispose() };
   } catch (error) {
