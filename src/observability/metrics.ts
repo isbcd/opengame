@@ -205,8 +205,11 @@ function normalizeDependencyOp(op: string): string {
 // Metric Definitions
 // ---------------------------------------------------------------------------
 
+/** Product prefix for metric names exported by this service. */
+export const METRIC_NAME_PREFIX = 'opengame_';
+
 export const httpRequestsTotal = new Counter({
-  name: 'opengame_http_requests_total',
+  name: `${METRIC_NAME_PREFIX}http_requests_total`,
   help: 'Total HTTP requests served by opengame-api.',
   labelNames: ['method', 'route', 'status'] as const,
   registers: [metricsRegistry],
@@ -282,17 +285,6 @@ export const mcpToolCallDurationSeconds = new Histogram({
   help: 'Duration of MCP tool callback invocations in seconds.',
   labelNames: ['tool', 'outcome'] as const,
   buckets: [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60],
-  registers: [metricsRegistry],
-});
-
-/**
- * Browser tracking packets that carried a server-owned field (currently `attribution_scope`).
- * The field is stripped and the event kept; `event` is bounded to the v2 client event names.
- */
-export const trackingClientFieldsStrippedTotal = new Counter({
-  name: 'opengame_tracking_client_fields_stripped_total',
-  help: 'Browser tracking v2 events whose server-owned field was stripped before ingestion.',
-  labelNames: ['event', 'field'] as const,
   registers: [metricsRegistry],
 });
 

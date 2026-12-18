@@ -12,7 +12,7 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
-import { trackingClientFieldsStrippedTotal } from './observability/metrics.ts';
+import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -37,10 +37,7 @@ import {
   deterministicV2EventId,
   generateRandomUuid,
   normalizeHookId,
-  normalizeStudio,
-  normalizeWorkType,
   normalizeWorkspaceType,
-  resolveV2AttributionScope,
   sanitizeAppCommit,
   sanitizeSearchQuery,
   sanitizeV2CapabilityId,
@@ -372,59 +369,6 @@ export function resolveCloudTrackingAppCommit(
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
 }
 
-const SERVER_OWNED_CLIENT_FIELDS = ['attribution_scope'] as const;
-const MAX_STRIPPED_FIELD_LOG_KEYS = 256;
-const strippedFieldLogKeys = new Set<string>();
-
-function clientVersionLabel(item: Record<string, unknown>): string {
-  const version = typeof item.app_version === 'string' ? item.app_version.trim().slice(0, 64) : '';
-  const commit = typeof item.app_commit === 'string' ? item.app_commit.trim().slice(0, 16) : '';
-  return `${version || 'unknown'}@${commit || 'unknown'}`;
-}
-
-function omitKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
-  const copy = { ...record };
-  delete copy[key];
-  return copy;
-}
-
-/**
- * Removes server-owned fields from a browser packet (top level and nested `properties`) without
- * dropping the event. Each stripped field increments a bounded Prometheus counter (labels: client
- * event name and field), and the first occurrence per event, field and client version is logged
- * once per process.
- */
-export function stripServerOwnedClientFields(
-  rawItem: Record<string, unknown>,
-  eventName: string,
-): { item: Record<string, unknown>; nestedProps: Record<string, unknown> | null } {
-  let nestedProps =
-    rawItem.properties && typeof rawItem.properties === 'object' && !Array.isArray(rawItem.properties)
-      ? (rawItem.properties as Record<string, unknown>)
-      : null;
-  let item = rawItem;
-  for (const field of SERVER_OWNED_CLIENT_FIELDS) {
-    const inItem = Object.prototype.hasOwnProperty.call(item, field);
-    const inNested = nestedProps !== null && Object.prototype.hasOwnProperty.call(nestedProps, field);
-    if (!inItem && !inNested) continue;
-    if (inItem) item = omitKey(item, field);
-    if (inNested && nestedProps) {
-      nestedProps = omitKey(nestedProps, field);
-      item = { ...item, properties: nestedProps };
-    }
-    trackingClientFieldsStrippedTotal.inc({ event: eventName, field });
-    const version = clientVersionLabel(rawItem);
-    const logKey = `${eventName}|${field}|${version}`;
-    if (!strippedFieldLogKeys.has(logKey) && strippedFieldLogKeys.size < MAX_STRIPPED_FIELD_LOG_KEYS) {
-      strippedFieldLogKeys.add(logKey);
-      console.warn(
-        `[tracking-v2] stripped client-supplied ${field} from ${eventName} (client ${version}); event kept`,
-      );
-    }
-  }
-  return { item, nestedProps };
-}
-
 export function createCloudTracking(
   appVersion: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -717,8 +661,6 @@ export function createCloudTracking(
         ? normalizeWorkspaceType(actor.workspaceType)
         : 'none';
 
-    const serverStudio = normalizeStudio(actor.studio);
-    const serverWorkType = normalizeWorkType(actor.workType);
     const record = stripUndefined({
       // Meta
       event_id: meta?.eventId && V2_UUID_RE.test(meta.eventId) ? meta.eventId : eventId,
@@ -746,16 +688,7 @@ export function createCloudTracking(
       }),
       is_bot: false,
       // Context
-      studio: serverStudio,
-      work_type: serverWorkType,
-      attribution_scope: resolveV2AttributionScope({
-        event_name: eventName,
-        studio: serverStudio,
-        work_type: serverWorkType,
-        page: props.page,
-        scene: props.scene,
-        work_id: props.work_id,
-      }),
+      ...v2AttributionContext(eventName, actor.studio, actor.workType, props),
       // Client context — strictly null on server/offline events!
       device_id: deviceId,
       visit_id: null,
@@ -975,19 +908,6 @@ export function createCloudTracking(
           typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : '0000000';
         const clientAppCommit = rawClientAppCommit !== '0000000' ? rawClientAppCommit : appCommit;
 
-        const clientStudio = normalizeStudio(typeof item.studio === 'string' ? item.studio : undefined);
-        const clientWorkType = normalizeWorkType(typeof item.work_type === 'string' ? item.work_type : undefined);
-        // Derived on the server from the event's own page so every client version is covered and the
-        // browser envelope stays unchanged (an unknown envelope key would be dropped by older pods).
-        const clientAttributionScope = resolveV2AttributionScope({
-          event_name: eventName,
-          studio: clientStudio,
-          work_type: clientWorkType,
-          page: privateProps.page,
-          scene: privateProps.scene,
-          work_id: privateProps.work_id,
-        });
-
         const record = stripUndefined({
           event_id: eventId,
           event_name: eventName,
@@ -1015,9 +935,7 @@ export function createCloudTracking(
             email: context.email ?? null,
           }),
           is_bot: uaInfo.isBot,
-          studio: clientStudio,
-          work_type: clientWorkType,
-          attribution_scope: clientAttributionScope,
+          ...v2AttributionContext(eventName, item.studio, item.work_type, privateProps),
           device_id: deviceId,
           visit_id: visitId,
           locale: rawLocale,

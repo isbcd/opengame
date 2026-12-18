@@ -30,8 +30,6 @@ describe('Tracking v2 client studio attribution', () => {
 
   beforeEach(() => {
     resetTrackingV2ForTests();
-    localStorage.clear();
-    sessionStorage.clear();
     Object.defineProperty(navigator, 'doNotTrack', { value: '0', configurable: true });
     sent = [];
     vi.stubGlobal(

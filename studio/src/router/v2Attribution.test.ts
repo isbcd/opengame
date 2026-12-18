@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SPA_ROUTE_PREFIXES } from '../../../shared/spa-routes';
-import { isV2AttributionGap, resolveV2AttributionScope } from '../../../tracking/v2/contract';
+import { isV2AttributionGap, resolveV2AttributionScope } from '../../../tracking/v2/attribution';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
 import { resolveV2PageArrival } from './routeRegistry';
 

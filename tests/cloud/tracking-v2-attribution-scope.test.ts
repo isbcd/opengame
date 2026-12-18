@@ -3,12 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
-import {
-  V2_COMMON_FIELD_SPECS,
-  isV2AttributionGap,
-  resolveV2AttributionScope,
-  validateV2Event,
-} from '../../tracking/v2/contract.ts';
+import { isV2AttributionGap, resolveV2AttributionScope } from '../../tracking/v2/attribution.ts';
+import { V2_COMMON_FIELD_SPECS, validateV2Event } from '../../tracking/v2/contract.ts';
 import { V2_PAGES } from '../../tracking/v2/enums.ts';
 
 type Captured = { event: string; properties: Record<string, unknown> };
