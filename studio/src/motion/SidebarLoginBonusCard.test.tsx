@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { currentProductId } from '../../../shared/product-identity';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { I18nProvider } from '../i18n/I18n';
 import { ImageMegaMenu } from './ImageMegaMenu';
 import { startSignupGrantLogin } from './accountLogin';
@@ -55,6 +59,33 @@ it('waits for higher-priority prompts and only names configured image families',
     expect(host.textContent).toBe('');
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it('keeps the dismiss button out of the card layout and hides the offer on click', () => {
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.mocked(useSignupGrantOffer).mockReturnValue({
+    enabled: true, defaultImageModelId: 'image',
+    models: [{ publicModelId: 'image', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+  });
+  try {
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest oneTapSettled page="explore" />
+    </I18nProvider>));
+    act(() => { vi.advanceTimersByTime(3000); });
+    const dismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!;
+    const css = readFileSync(resolve(import.meta.dirname, './SidebarLoginBonusCard.module.css'), 'utf8');
+    const rule = css.match(/\.dismiss\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(rule).toContain('position: absolute');
+    expect(rule).toContain('inset-block-start:');
+    expect(rule).toContain('inset-inline-end:');
+    act(() => dismiss.click());
+    expect(host.querySelector('[data-testid="sidebar-login-bonus-card"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    safeLocalStorage()?.removeItem(`${currentProductId()}:signup-grant-card-dismissed-until`);
   }
 });
 

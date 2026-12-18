@@ -1113,11 +1113,11 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
                 {cloud && signedIn && account.signupGrantUsage?.enabled && <Button variant="plain" type="button"
                   className="om-button om-account-topup-btn" onClick={() => openBilling('recharge')}>{t('Go to top up')}<RemixIcon name="external-link-line" size={14} /></Button>}
               </div>
-              {signedIn && grantImageModel && openFreeImages && <Button type="button" variant="plain"
+              {signedIn && signupGrant && grantImageModel && openFreeImages && <Button type="button" variant="plain"
                 className="om-account-bonus-strip" data-testid="subscription-login-bonus-cta"
                 onClick={() => openFreeImages(grantImageModel.modelId ?? grantImageModel.publicModelId)}>
                 <RemixIcon name="sparkling-fill" size={14} className="om-account-bonus-icon" />
-                <span className="om-account-bonus-copy">{t('Sign-in trial credit granted,')} ${signupGrant?.balanceUsd}</span>
+                <span className="om-account-bonus-copy">{t('Sign-in trial credit granted,')} {formatBalance(signupGrant.balanceUsd)}</span>
                 <span className="om-account-bonus-link">{t('Generate images for free')}
                   <RemixIcon name="arrow-right-line" size={14} className="om-account-bonus-arrow" />
                 </span>

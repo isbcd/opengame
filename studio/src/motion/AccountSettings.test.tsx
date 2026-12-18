@@ -1397,7 +1397,12 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
   }
 });
 
-it('opens the configured signup image and sends recharge to the hosted recharge intent', async () => {
+it.each([
+  ['0.2000', '$0.20'],
+  ['0.0674', '$0.07'],
+  ['0.005', '$0.01'],
+  ['0.0049', '<$0.01'],
+])('formats signup credit %s like the wallet and keeps billing actions available', async (amount, formatted) => {
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   const openFreeImages = vi.fn();
@@ -1406,8 +1411,8 @@ it('opens the configured signup image and sends recharge to the hosted recharge 
     hooks.request.mockResolvedValue({
       authenticated: true, authMode: 'oidc', user: { id: 'test-new-user' },
       billing: {
-        plan: 'free', balanceUsd: '0.005', signupGrantUsage: {
-          enabled: true, status: 'active', balanceUsd: '0.005', expiresAt: null, defaultImageModelId: 'image-rule',
+        plan: 'free', balanceUsd: amount, signupGrantUsage: {
+          enabled: true, status: 'active', balanceUsd: amount, expiresAt: null, defaultImageModelId: 'image-rule',
           models: [{ publicModelId: 'image-rule', modelId: 'configured-image', requestKind: 'image_generations' }],
         },
       },
@@ -1416,8 +1421,8 @@ it('opens the configured signup image and sends recharge to the hosted recharge 
     document.body.append(container);
     root = createRoot(container);
     await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} openFreeImages={openFreeImages} /></I18nProvider>));
-    expect(container.textContent).toContain('$0.005');
-    expect(container.textContent).not.toContain('$$0.005');
+    expect(container.querySelector('.om-account-balance-value')?.textContent).toBe(formatted);
+    expect(container.querySelector('.om-account-bonus-copy')?.textContent).toBe(`Sign-in trial credit granted, ${formatted}`);
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="subscription-login-bonus-cta"]')?.click());
     expect(openFreeImages).toHaveBeenCalledExactlyOnceWith('configured-image');
     const subscription = container.querySelector('[data-testid="subscription-current-plan"]')!;
