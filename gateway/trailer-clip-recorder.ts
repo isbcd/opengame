@@ -1,133 +1,117 @@
-import { spawn } from 'node:child_process';
-import { rename } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { CDPSession, Page } from 'puppeteer-core';
 
 /** Frames per second of every recorded trailer clip. */
 const TRAILER_CLIP_FPS = 30;
 /** Seconds of gameplay each trailer clip keeps. */
 const TRAILER_CLIP_SECONDS = 5;
-/** JPEG quality of the captured page frames; high enough that the H.264 encode, not the capture, sets the quality. */
+/** JPEG quality of captured page frames; high enough that the H.264 encode, not the capture, sets the quality. */
 const FRAME_JPEG_QUALITY = 90;
-/** How long the encoder may take to finish once capture stops. */
-const ENCODER_DRAIN_TIMEOUT_MS = 60_000;
+/** How long encoding one clip may take. */
+const ENCODE_TIMEOUT_MS = 60_000;
 
-/** The H.264 output every trailer clip uses: the same arguments for the single-pass recorder and the frame fallback. */
-function trailerClipVideoArgs(videoFilter: string): string[] {
-  return ['-vf', videoFilter, '-t', String(TRAILER_CLIP_SECONDS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+type Execute = (command: string, args: string[], cwd: string, timeoutMs: number) => Promise<{ code: number | null; stderr: string }>;
+
+/**
+ * One captured clip waiting to be encoded. Clips are encoded only after the browser closed, so the game no longer
+ * renders while FFmpeg encodes; `dir` holds the clip's frames and audio until then.
+ */
+export interface TrailerClipCapture {
+  readonly relative: string;
+  readonly target: string;
+  readonly dir: string;
+  /** FFmpeg input arguments that read the captured frames. */
+  readonly input: readonly string[];
+  /** The clip's final video filter. */
+  readonly videoFilter: string;
+  readonly audio: string | null;
+  readonly timing: Record<string, string | number | boolean>;
 }
 
 /**
- * Emits enough copies of a frame to fill its time on a constant `fps` grid that starts at `start`, so a clip keeps
- * real time however irregularly the browser delivered frames (the same rule as puppeteer's screencast recorder).
+ * The seconds each frame stays on screen: until the next frame, and the last one until capture stopped. The
+ * encoder's `fps` filter then puts frames on the clip's constant 30 fps grid, as puppeteer's screencast recorder did.
  */
-export function framesOnGrid(start: number, from: number, to: number, fps: number): number {
-  return Math.max(0, Math.round((to - start) * fps) - Math.round((from - start) * fps));
+export function frameDurations(timestamps: readonly number[], stoppedAt: number): number[] {
+  return timestamps.map((at, index) => Math.max(0, (index + 1 < timestamps.length ? timestamps[index + 1] : Math.max(stoppedAt, at + 1 / TRAILER_CLIP_FPS)) - at));
 }
 
-export interface JpegClipRecording {
-  /** Stops capturing, waits for the encoder and returns how many frames it received. Throws when encoding failed. */
-  stop(): Promise<{ frames: number; captured: number }>;
+/** An FFmpeg concat list that shows each frame file for its duration. */
+export function frameConcatList(files: readonly string[], durations: readonly number[]): string {
+  const lines = ['ffconcat version 1.0'];
+  files.forEach((file, index) => lines.push(`file '${file}'`, `duration ${durations[index].toFixed(6)}`));
+  // The concat demuxer ignores the last entry's duration unless the file is listed once more.
+  if (files.length) lines.push(`file '${files.at(-1)}'`);
+  return `${lines.join('\n')}\n`;
+}
+
+export interface JpegFrameCapture {
+  /** Stops capturing and writes the frame list; returns the FFmpeg input that reads it and the frame count. */
+  stop(): Promise<{ input: string[]; captured: number }>;
 }
 
 /**
- * Records the page into an H.264 MP4 in one pass: the browser sends JPEG screencast frames, which one FFmpeg process
- * decodes and encodes straight to the clip's final format. This replaces PNG frames, a VP9 WebM intermediate and a
- * second decode and encode, which together took most of a clip's CPU on small workers.
- *
- * `videoFilter` is the clip's final scale/pad/tpad filter; frames are first cropped and padded to the page's native
- * size, as puppeteer's recorder did. The output has no audio; `muxTrailerClipAudio` adds captured audio afterwards.
+ * Captures the page as JPEG screencast frames into `dir`, with the time each frame was shown. Nothing is encoded
+ * while the game runs: no PNG frames, no VP9 intermediate. `encodeTrailerClip` turns the frames into the clip once.
  */
-export async function startJpegClipRecording(page: Page, options: {
-  ffmpeg: string;
-  cwd: string;
-  output: string;
-  viewport: { width: number; height: number; deviceScaleFactor?: number };
-  videoFilter: string;
-}): Promise<JpegClipRecording> {
-  const scale = options.viewport.deviceScaleFactor ?? 1;
-  const width = Math.round(options.viewport.width * scale);
-  const height = Math.round(options.viewport.height * scale);
-  const filter = `crop='min(${width},iw)':'min(${height},ih)':0:0,pad=${width}:${height}:0:0,${options.videoFilter}`;
-  const encoder = spawn(options.ffmpeg, [
-    '-y', '-loglevel', 'error',
-    '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(TRAILER_CLIP_FPS), '-i', 'pipe:0',
-    '-an', ...trailerClipVideoArgs(filter), '-movflags', '+faststart', options.output,
-  ], { cwd: options.cwd, stdio: ['pipe', 'ignore', 'pipe'] });
-  let stderr = '';
-  encoder.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4000); });
-  // The encoder exits by itself once it has the clip's seconds, and writes after that fail with EPIPE. Whether the
-  // clip was made is decided by the encoder's exit status below.
-  encoder.stdin.on('error', () => undefined);
-  const exited = new Promise<number | null>(resolve => {
-    encoder.once('close', code => resolve(code));
-    encoder.once('error', error => { stderr += String(error); resolve(-1); });
-  });
-  let written = 0;
-  let captured = 0;
-  const write = (frame: Buffer, copies: number) => {
-    for (let i = 0; i < copies && encoder.stdin.writable; i++) { encoder.stdin.write(frame); written++; }
-  };
-
-  let client: CDPSession;
-  try {
-    client = await page.createCDPSession();
-  } catch (error) {
-    encoder.kill('SIGKILL');
-    throw error;
-  }
-  let start: number | undefined;
-  let last: { frame: Buffer; at: number } | undefined;
+export async function startJpegFrameCapture(page: Page, dir: string): Promise<JpegFrameCapture> {
+  const client: CDPSession = await page.createCDPSession();
+  const files: string[] = [];
+  const timestamps: number[] = [];
+  let writing: Promise<unknown> = Promise.resolve();
+  let failure: unknown;
   client.on('Page.screencastFrame', event => {
     void client.send('Page.screencastFrameAck', { sessionId: event.sessionId })
-      .catch(() => undefined); // fail-open: a lost ack only ends the capture early; the encoder's result decides the clip
+      .catch(() => undefined); // fail-open: a lost ack only ends the capture early; the frame count decides the clip
     const at = event.metadata.timestamp;
     if (at === undefined) return;
-    captured++;
-    const frame = Buffer.from(event.data, 'base64');
-    start ??= at;
-    if (last) write(last.frame, framesOnGrid(start, last.at, at, TRAILER_CLIP_FPS));
-    last = { frame, at };
+    const file = `f-${String(files.length + 1).padStart(5, '0')}.jpg`;
+    files.push(file);
+    timestamps.push(at);
+    const data = Buffer.from(event.data, 'base64');
+    writing = writing.then(() => writeFile(path.join(dir, file), data)).catch(error => { failure ??= error; });
   });
   try {
     await client.send('Page.startScreencast', { format: 'jpeg', quality: FRAME_JPEG_QUALITY });
   } catch (error) {
-    encoder.kill('SIGKILL');
     await client.detach().catch(() => undefined); // fail-open: the start error below is the one to report
     throw error;
   }
-
   return {
     async stop() {
-      // fail-open: a page that already closed has stopped sending frames; the encoder's exit status decides the clip.
+      // fail-open: a page that already closed has stopped sending frames; the frames captured so far decide the clip.
       await client.send('Page.stopScreencast').catch(() => undefined); // fail-open: see above
       await client.detach().catch(() => undefined); // fail-open: see above
-      // The last frame stays on screen until capture stopped.
-      if (last && start !== undefined) write(last.frame, Math.max(1, framesOnGrid(start, last.at, Date.now() / 1000, TRAILER_CLIP_FPS)));
-      encoder.stdin.end();
-      const timer = setTimeout(() => encoder.kill('SIGKILL'), ENCODER_DRAIN_TIMEOUT_MS);
-      const code = await exited.finally(() => clearTimeout(timer));
-      if (code !== 0) throw new Error(`Gameplay encoder failed (${code}): ${stderr.slice(-800)}`);
-      if (!written) throw new Error('The browser sent no gameplay frames');
-      return { frames: written, captured };
+      const stoppedAt = Date.now() / 1000;
+      await writing;
+      if (failure) throw failure;
+      if (files.length < 2) throw new Error(`The browser sent ${files.length} gameplay frame(s)`);
+      await writeFile(path.join(dir, 'frames.ffconcat'), frameConcatList(files, frameDurations(timestamps, stoppedAt)));
+      return { input: ['-f', 'concat', '-safe', '0', '-i', path.join(dir, 'frames.ffconcat')], captured: files.length };
     },
   };
 }
 
+/** Crops and pads screencast frames to the page's native size before the clip's own filter, as puppeteer did. */
+export function screencastVideoFilter(viewport: { width: number; height: number; deviceScaleFactor?: number }, videoFilter: string): string {
+  const scale = viewport.deviceScaleFactor ?? 1;
+  const width = Math.round(viewport.width * scale);
+  const height = Math.round(viewport.height * scale);
+  return `crop='min(${width},iw)':'min(${height},ih)':0:0,pad=${width}:${height}:0:0,${videoFilter}`;
+}
+
 /**
- * Adds a clip's captured audio to its single-pass video without encoding the video again. Returns whether the audio
- * was added; on failure the video becomes the clip without audio, as the previous encoder fell back to.
+ * Encodes a captured clip to its 5-second 30 fps H.264 MP4, with its captured audio when there is any; a clip whose
+ * audio cannot be encoded is kept without it. Returns whether the clip has audio. Throws when encoding failed.
  */
-export async function muxTrailerClipAudio(options: {
-  ffmpeg: string; cwd: string; video: string; audio: string | null; output: string;
-  execute: (command: string, args: string[], cwd: string, timeoutMs: number) => Promise<{ code: number | null; stderr: string }>;
-}): Promise<boolean> {
-  if (options.audio) {
-    const muxed = await options.execute(options.ffmpeg, [
-      '-y', '-i', options.video, '-i', options.audio, '-map', '0:v:0', '-map', '1:a:0', '-t', String(TRAILER_CLIP_SECONDS),
-      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', options.output,
-    ], options.cwd, ENCODER_DRAIN_TIMEOUT_MS);
-    if (!muxed.code) return true;
+export async function encodeTrailerClip(capture: TrailerClipCapture, ffmpeg: string, cwd: string, execute: Execute): Promise<boolean> {
+  const video = ['-vf', capture.videoFilter, '-t', String(TRAILER_CLIP_SECONDS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+  if (capture.audio) {
+    const withAudio = await execute(ffmpeg, ['-y', ...capture.input, '-i', capture.audio, ...video, '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', capture.target], cwd, ENCODE_TIMEOUT_MS);
+    if (!withAudio.code) return true;
   }
-  await rename(options.video, options.output);
+  const silent = await execute(ffmpeg, ['-y', ...capture.input, '-an', ...video, '-movflags', '+faststart', capture.target], cwd, ENCODE_TIMEOUT_MS);
+  if (silent.code) throw new Error(`Gameplay encoding failed: ${silent.stderr.slice(-800)}`);
   return false;
 }
