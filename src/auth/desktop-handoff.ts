@@ -537,14 +537,16 @@ export function mountDesktopHandoffRoutes(
       const provenance = await oidcProvenanceStore.consume(sha256Hex(rawDesktopOidcCtx));
       if (
         provenance &&
-        provenance.oneTapVerified === true &&
         timingSafeStringEqual(provenance.userId, userId) &&
         timingSafeStringEqual(provenance.codeChallenge, validated.codeChallenge) &&
         timingSafeStringEqual(provenance.redirectUri, validated.redirectUri)
       ) {
-        oneTapVerified = true;
-        interactiveLogin = true;
+        // Any bound OIDC login may carry a proof for the exchanged session; One Tap stays separately gated.
         sessionProof = provenance.sessionProof ?? null;
+        if (provenance.oneTapVerified === true) {
+          oneTapVerified = true;
+          interactiveLogin = true;
+        }
       }
     }
 

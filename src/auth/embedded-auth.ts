@@ -11,7 +11,7 @@ import type { AuthEnv } from './middleware.ts';
 import { randomBase64Url, sha256Hex, type AuthKeyValueCache, type AuthStore } from './store.ts';
 import {
   amrPilotSessionCacheKey, clearCookie, createBrowserSession, DEFAULT_SESSION_TTL_SEC,
-  oneTapRevokedBindingCacheKey, oneTapSessionBindingCacheKey, parseCookies, readBrowserSessionToken,
+  oneTapRevokedBindingCacheKey, oneTapSessionBindingCacheKey, oneTapSessionProofCacheKey, parseCookies, readBrowserSessionToken,
   revokeBrowserSession, serializeCookie, SESSION_COOKIE_NAME,
 } from './session.ts';
 
@@ -328,7 +328,8 @@ export function createEmbeddedAuthRoutes(options: {
         await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
         const sessionProof = readSessionProof(result);
         if (sessionProof && options.saveSessionProof) {
-          await options.saveSessionProof(session.tokenHash, sessionProof.proof, sessionProof.expiresAt);
+          // fail-open: the proof is optional; billing recovers a missing one, so it must not fail sign-in.
+          await options.saveSessionProof(session.tokenHash, sessionProof.proof, sessionProof.expiresAt).catch(() => {});
         }
         if (await canceled()) throw expired();
         const old = readBrowserSessionToken(cookies);
@@ -336,6 +337,8 @@ export function createEmbeddedAuthRoutes(options: {
         if (await canceled()) throw expired();
       } catch (error) {
         await revokeBrowserSession(store, { rawToken: session.token }, cache);
+        // fail-open: the revoked session can no longer present this proof.
+        await cache.del(oneTapSessionProofCacheKey(session.tokenHash)).catch(() => {});
         throw error;
       }
       const headers = new Headers({ 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });

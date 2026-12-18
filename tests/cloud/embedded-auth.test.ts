@@ -290,6 +290,18 @@ describe('First-party embedded authentication BFF', () => {
     }
   });
 
+  it('signs in even when storing the optional proof fails', async () => {
+    const f = fixture(
+      action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json({ ...result, sessionProof: 'embedded-proof' }),
+      undefined,
+      async () => { throw new Error('cache unavailable'); },
+    );
+    await f.begin();
+    await f.post('start', { email });
+    const token = await f.assertSession(await f.post('password', { password: 'fixture-password' }));
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), null);
+  });
+
   it('stores the embedded proof through the mounted auth routes with the One Tap expiry rules', async t => {
     for (const [expiresAt, stored] of [
       [new Date(Date.now() + 10 * 60_000).toISOString(), true],

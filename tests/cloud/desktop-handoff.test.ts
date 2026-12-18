@@ -1100,7 +1100,7 @@ describe('Desktop System-Browser Session Handoff API', () => {
       assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(desktopSession1))), 'otsp_desktop_proof_1');
 
       // Case 2: Ordinary OIDC / silent AMR session reuse (no auth_method: 'google_one_tap') -> interactiveLogin: false, NO pricingHandoffUrl
-      const ordinaryFlow = await runOidcDesktopFlow({ one_tap: true, amr: ['google_one_tap'] }, 'ordinary-oidc');
+      const ordinaryFlow = await runOidcDesktopFlow({ one_tap: true, amr: ['google_one_tap'], motion_session_proof: 'otsp_ordinary_oidc' }, 'ordinary-oidc');
       const startAfterOrdinary = await app.request(ordinaryFlow.returnTo, {
         headers: {
           Cookie: `${SESSION_COOKIE_NAME}=${ordinaryFlow.sessionToken}; ${DESKTOP_OIDC_CTX_COOKIE_NAME}=${ordinaryFlow.desktopOidcCtx}`,
@@ -1120,7 +1120,8 @@ describe('Desktop System-Browser Session Handoff API', () => {
       assert.equal(body2.pricingHandoffUrl, undefined);
       const desktopSession2 = exchange2.headers.getSetCookie()
         .find(value => value.startsWith(`${SESSION_COOKIE_NAME}=`))!.split(';')[0]!.slice(SESSION_COOKIE_NAME.length + 1);
-      assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(desktopSession2))), null);
+      // An ordinary OIDC proof still reaches the exchanged session, without enabling the One Tap pricing shortcut.
+      assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(desktopSession2))), 'otsp_ordinary_oidc');
 
       // Case 3: Existing om_session fast-path + spoofed ?interactive=1&one_tap=1 WITHOUT valid context cookie -> MUST NOT trigger Pricing
       const spoofPair = generatePkcePair();
