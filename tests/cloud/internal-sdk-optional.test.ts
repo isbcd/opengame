@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  assertCloudInternalSdks,
   INTERNAL_SDK_PACKAGES,
   InternalSdkMissingError,
   isInternalSdkInstalled,
   missingInternalSdks,
   resolveInternalSdk,
 } from '../../gateway/cloud/internal-sdk.ts';
-import { assertCloudInternalSdks, parseConfig } from '../../src/infra/config.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const unavailable = (specifier: string): string => {

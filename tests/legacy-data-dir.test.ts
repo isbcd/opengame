@@ -6,13 +6,13 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findRuntimeEnvViolations } from '../scripts/check-runtime-env.ts';
-import { adoptLegacyDataDir, type EnvSource } from '../shared/runtime-env.ts';
+import { adoptLegacyDataDir, runtimeEnv, type EnvSource } from '../shared/runtime-env.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 /** The data directory a fresh process resolves for the given environment (no inherited product variables). */
 function resolvedDataDir(env: EnvSource): string {
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:APP_|MOTION_)/.test(name)));
+  const clean = Object.fromEntries(Object.entries(runtimeEnv.source).filter(([name]) => !/^(?:APP_|MOTION_)/.test(name)));
   return execFileSync(process.execPath, [
     '--experimental-strip-types', '--input-type=module', '-e',
     `const { defaultDataDir } = await import(${JSON.stringify(new URL('../workspace.ts', import.meta.url).href)}); process.stdout.write(defaultDataDir);`,

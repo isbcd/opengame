@@ -282,4 +282,5 @@ export function adoptLegacyDataDir(source: EnvSource): boolean {
 export const runtimeEnv = new RuntimeEnv();
 
 // Applied once to this process before any module reads the data directory; child processes inherit it.
-if ((globalThis as { process?: { env?: EnvSource } }).process?.env) adoptLegacyDataDir(runtimeEnv.source);
+// Without a process (browser bundles) the source is a fresh empty object and nothing changes.
+adoptLegacyDataDir(runtimeEnv.source);

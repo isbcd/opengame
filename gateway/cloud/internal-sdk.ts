@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 export const INTERNAL_SDK_PACKAGES = ['@powerformer-internal/pilot-sdk', '@powerformer-internal/shelf-sdk'] as const;
 export type InternalSdkPackage = typeof INTERNAL_SDK_PACKAGES[number];
 
-export const INTERNAL_SDK_INSTALL_HINT =
+const INTERNAL_SDK_INSTALL_HINT =
   'It is an optional dependency installed only for cloud deployments; install it with scripts/cloud-npm-ci.sh (or scripts/warp-npm-ci.mjs in CI).';
 
 export class InternalSdkMissingError extends Error {
@@ -69,4 +69,20 @@ export function loadShelfSdkModule(): typeof import('@powerformer-internal/shelf
  */
 export function missingInternalSdks(resolve?: (specifier: string) => string): InternalSdkPackage[] {
   return INTERNAL_SDK_PACKAGES.filter(name => !isInternalSdkInstalled(name, resolve));
+}
+
+/**
+ * The internal Pilot/Shelf SDKs are optional dependencies so public source installations work without the private
+ * registry. A cloud deployment that uses Pilot or Shelf, and every production cloud deployment, fails closed at
+ * startup when they are missing instead of failing on the first conversation or game file request.
+ */
+export function assertCloudInternalSdks(
+  { cloud, required }: { cloud: boolean; required: boolean },
+  resolve?: (specifier: string) => string,
+): void {
+  if (!cloud || !required) return;
+  const missing = missingInternalSdks(resolve);
+  if (missing.length) {
+    throw new Error(`INVALID_CONFIG: cloud mode requires ${missing.join(' and ')}. ${INTERNAL_SDK_INSTALL_HINT}`);
+  }
 }

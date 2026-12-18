@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
   GUARDED_PACKAGES,
   parseSemver,
@@ -500,7 +501,7 @@ async function fakeInstallFixture(t, { installed }) {
   const writes = Object.entries(installed).map(([name, version]) =>
     `mkdir -p node_modules/@powerformer-internal/${name} && printf '{"version":"${version}"}' > node_modules/@powerformer-internal/${name}/package.json`);
   await writeFile(path.join(bin, 'npm'), `#!/bin/sh\n${writes.join('\n')}\nexit 0\n`, { mode: 0o755 });
-  return { dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+  return { dir, env: { ...runtimeEnv.source, PATH: `${bin}${path.delimiter}${runtimeEnv.source.PATH}` } };
 }
 
 function runInstaller(command, args, options) {

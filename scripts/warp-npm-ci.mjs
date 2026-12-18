@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -29,11 +29,8 @@ try {
   if (process.exitCode === 0) {
     const missing = SDK_NAMES.filter(name => {
       const installed = path.join('node_modules/@powerformer-internal', name, 'package.json');
-      try {
-        return JSON.parse(readFileSync(installed, 'utf8')).version !== lock.packages[`node_modules/@powerformer-internal/${name}`].version;
-      } catch {
-        return true;
-      }
+      if (!existsSync(installed)) return true;
+      return JSON.parse(readFileSync(installed, 'utf8')).version !== lock.packages[`node_modules/@powerformer-internal/${name}`].version;
     });
     if (missing.length) {
       console.error(`Internal SDK install incomplete: ${missing.map(name => `@powerformer-internal/${name}`).join(', ')} missing or at an unexpected version.`);
