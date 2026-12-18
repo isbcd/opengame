@@ -23,6 +23,7 @@ import {
   startOdSilentSignInIfEligible,
 } from './odSilentSignIn';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 
 const originalRun = odSilentSignInFrame.run;
 
@@ -148,4 +149,33 @@ it('does not clear a newer logout from another tab or auto-login with inaccessib
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+});
+
+function useMergedSite(): void {
+  const meta = document.createElement('meta');
+  meta.name = 'od-public-base';
+  meta.content = '/studio';
+  meta.dataset.origin = window.location.origin;
+  meta.dataset.api = '/studio/_api/site';
+  meta.dataset.auth = '/studio/_api/game';
+  meta.dataset.assets = '/studio-assets/game/abc1234';
+  document.head.appendChild(meta);
+  resetPublicBaseCache();
+}
+
+function leaveMergedSite(): void {
+  document.head.querySelectorAll('meta[name="od-public-base"]').forEach(meta => meta.remove());
+  resetPublicBaseCache();
+}
+
+it('targets the merged host sign-in prefix only when the page announces a public base', () => {
+  try {
+    useMergedSite();
+    const target = new URL(silentSignInFrameUrl(), window.location.origin);
+    expect(target.pathname).toBe('/studio/_api/game/auth/login');
+    expect(target.searchParams.get('returnTo')).toBe('/auth/silent-complete');
+  } finally {
+    leaveMergedSite();
+  }
+  expect(new URL(silentSignInFrameUrl(), window.location.origin).pathname).toBe('/auth/login');
 });

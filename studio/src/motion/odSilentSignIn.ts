@@ -5,6 +5,7 @@ import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
+import { apiPath } from '../../../shared/public-base';
 
 /**
  * Background OpenDesign session sync for hosted Studio.
@@ -77,7 +78,8 @@ export function silentSignInFrameUrl(): string {
     ? getBrowserTrackingDeviceId()
     : undefined;
   if (deviceId) params.set('device_id', deviceId);
-  return `/auth/login?${params.toString()}`;
+  // On the merged host the sign-in routes sit under its sign-in prefix; elsewhere this is the same path.
+  return apiPath(`/auth/login?${params.toString()}`);
 }
 
 /** Loads the silent sign-in in a hidden frame; settles when the frame finishes or the timeout elapses. */
@@ -99,7 +101,7 @@ export const odSilentSignInFrame = {
       frame.addEventListener('load', () => {
         try {
           const location = frame.contentWindow?.location;
-          finish(location?.pathname === OD_SILENT_SIGNIN_COMPLETE_PATH && !new URLSearchParams(location.search).has('od_sso'));
+          finish(location?.pathname === apiPath(OD_SILENT_SIGNIN_COMPLETE_PATH) && !new URLSearchParams(location.search).has('od_sso'));
         } catch {
           finish(false);
         }
