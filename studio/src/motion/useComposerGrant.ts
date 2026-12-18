@@ -13,7 +13,6 @@ import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, 
 type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' | 'activeGrant'> & {
   account: ReturnType<typeof useAccountSummary>['account'];
   model?: Model;
-  modelId?: string;
   available: readonly Model[];
   locale: ReturnType<typeof useI18n>['locale'];
   trackingPage: 'creative_studio' | 'assets';
@@ -22,21 +21,18 @@ type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' |
 };
 
 export function useComposerGrant({
-  grant, activeGrant, account, model, modelId, available, locale, trackingPage, effectiveStudioId, onError,
+  grant, activeGrant, account, model, available, locale, trackingPage, effectiveStudioId, onError,
 }: ComposerGrantOptions) {
   const eligibleGrantModel = (model?: Model) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(model);
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
-  const knownGrantModel = modelId
-    ? modelId.startsWith('opendesign:') && signupGrantImageModel(grant, modelId.slice('opendesign:'.length))
-    : defaultSignupGrantImageModel(grant);
-  const zeroOrdinaryBalance = account?.hasBalance === false
-    || (account?.balance != null && account.balance.trim() !== '' && Number(account.balance) === 0);
   const imageGrantState = grant && signupUsageState(grant);
-  const exhaustedGrant = Boolean((imageGrantState === 'exhausted' || imageGrantState === 'expired') && knownGrantModel
-    && account?.plan?.trim().toLowerCase() === 'free'
-    && zeroOrdinaryBalance);
+  // Wallet cash does not grant access to Studio models. Keep any runnable
+  // ordinary provider available, including when signup credit has ended.
+  const exhaustedGrant = Boolean(defaultSignupGrantImageModel(grant)
+    && (imageGrantState === 'exhausted' || imageGrantState === 'expired' || imageGrantState === 'none')
+    && account?.plan?.trim().toLowerCase() === 'free' && available.length === 0);
   const [grantWarningEntryId] = useState(tracking.newTrackingId);
   const [grantExhaustedEntryId] = useState(tracking.newTrackingId);
   const openGrantPricing = (reason: 'insufficient_credits' | 'quota_exhausted' | 'plan_locked') => {

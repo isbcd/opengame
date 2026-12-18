@@ -247,7 +247,7 @@ export function ApplicationAccountMenu({
           <Button
             variant="plain"
             type="button"
-            className="om-nav-item om-account-trigger om-app-sidebar-account-btn"
+            className={showGuestAvatar ? "om-nav-item om-account-trigger om-app-sidebar-guest-btn" : "om-nav-item om-account-trigger om-app-sidebar-account-btn"}
             aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
             aria-label={t('Account menu')}
             onPointerEnter={() => preloadWorkspacePage('settings')}
@@ -256,11 +256,11 @@ export function ApplicationAccountMenu({
             <span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>
               {avatarGlyph}
             </span>
-            <span className="om-app-sidebar-account-copy">
+            {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
               <strong>{userName}</strong>
               {planText && <small>{planText}</small>}
-            </span>
-            <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />
+            </span>}
+            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
           </Button>
         }
       >

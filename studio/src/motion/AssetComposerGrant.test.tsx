@@ -112,8 +112,12 @@ it.each([
   ['0.005', 'active', true, true],
   ['0', 'exhausted', false, false],
   ['0', 'expired', false, false],
+  ['0', 'exhausted', false, false, false, null, '15'],
+  ['0', 'expired', false, false, false, null, '15'],
+  ['0', 'ineligible', false, false, false, null, '15'],
+  ['0', 'exhausted', false, false, false, null, '15', true],
   ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null) => {
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -130,15 +134,15 @@ it.each([
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
-    plan: 'free', balanceUsd, hasBalance: active,
+    plan: 'free', balanceUsd: wallet, hasBalance: Number(wallet) > 0,
     signupGrantUsage: { ...hostedSignupOffer, status, balanceUsd, expiresAt },
   } });
   generate.mockResolvedValue({ job: { id: 'hosted-signup-job' } });
   try {
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
       destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
-        catalog: { mode: 'opendesign', models: active ? [live] : [], status: {
-          routes: {}, providers: [{ ...unifiedCloudProvider, available: active, mediaEntitlement: withReference ? 'included' : 'not-included' }], capabilities: [], agents: [],
+        catalog: { mode: 'opendesign', models: active || ordinaryAccess ? [live] : [], status: {
+          routes: {}, providers: [{ ...unifiedCloudProvider, available: active || ordinaryAccess, mediaEntitlement: withReference || ordinaryAccess ? 'included' : 'not-included' }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),
       },
     }} />));
@@ -163,7 +167,11 @@ it.each([
     }
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     await act(async () => submit.click());
-    if (withReference) {
+    if (ordinaryAccess) {
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+      expect(open).not.toHaveBeenCalled();
+    } else if (withReference) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         model: base.id, references: [{ assetId: 'input', versionId: 'v1' }],
       }));
@@ -179,7 +187,7 @@ it.each([
       expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
       expect(submit.textContent).toContain('Upgrade to Plus');
       expect(container.textContent).not.toContain('Configure a provider or sign in to use media models.');
-      expect(container.textContent).toContain(status === 'exhausted' ? 'No active signup gift remains.' : 'Your signup gift has expired.');
+      expect(container.textContent).toContain(status === 'expired' || expiresAt ? 'Your signup gift has expired.' : 'No active signup gift remains.');
     }
   } finally {
     resetAccountSummaryCacheForTest();

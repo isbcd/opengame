@@ -236,7 +236,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const {
     currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, modelId, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -1111,7 +1111,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
     : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
-  const generateButton = !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  const generateButton = guestGrantSignup && hostedGuest ? <Button variant="plain" type="button"
+    className="om-button om-creation-submit-button om-creation-login-cta" data-primary {...generateAction}>
+    <RemixIcon name="sparkling-fill" size={16} />{generateLabel}
+  </Button> : !exhaustedGrant && !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : isVideoSidebar || isDock ? <Button
     variant="primary"
@@ -1127,7 +1130,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </Button>;
 
   const generate = <>{showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={() => openGrantPricing('insufficient_credits')}>
-        <span className="om-trial-low-lead"><RemixIcon name="flashlight-fill" size={14} /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
+        <span className="om-trial-low-lead"><RemixIcon name="flashlight-fill" size={14} className="om-trial-low-icon" /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
         <span className="om-trial-low-action">{t('Upgrade to Plus')}<RemixIcon name="arrow-right-line" size={14} className="om-trial-low-arrow" /></span></Button>}{generateButton}</>;
 
   const renderReferenceThumbnails = () => draft.references.length > 0 && (

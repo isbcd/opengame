@@ -3,9 +3,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { ImageMegaMenu } from './ImageMegaMenu';
+import { startSignupGrantLogin } from './accountLogin';
 import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: { state: 'signed-out' } }) }));
+vi.mock('./entitlementModalBus', () => ({ useCloudWebMode: () => true, isCloudWebMode: () => true }));
 vi.mock('./useSignupGrantOffer', () => ({ useSignupGrantOffer: vi.fn() }));
 vi.mock('./pageTracking', () => ({ reportEntitlementGateView: vi.fn() }));
 vi.mock('./accountLogin', () => ({ startSignupGrantLogin: vi.fn() }));
@@ -21,9 +25,9 @@ it('waits for higher-priority prompts and only names configured image families',
   vi.useFakeTimers();
   const host = document.createElement('div');
   const root = createRoot(host);
-  const render = (settled: boolean, ids: string[], guest = true) => {
+  const render = (settled: boolean, ids: string[], guest = true, enabled = true) => {
     vi.mocked(useSignupGrantOffer).mockReturnValue({
-      enabled: true, defaultImageModelId: ids[0] ?? null,
+      enabled, defaultImageModelId: ids[0] ?? null,
       models: ids.map(modelId => ({ publicModelId: modelId, modelId, requestKind: 'image_generations' })),
     });
     act(() => root.render(<I18nProvider initialLocale="en">
@@ -45,8 +49,38 @@ it('waits for higher-priority prompts and only names configured image families',
     render(true, ['another-model']);
     expect(host.textContent).not.toContain('Supports');
     expect(host.textContent).toContain('Go to sign in');
+    render(true, ids, true, false);
+    expect(host.textContent).toBe('');
     render(true, ids, false);
     expect(host.textContent).toBe('');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('uses only configured models in the guest image menu and removes the entry when disabled', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (enabled: boolean) => {
+    vi.mocked(useSignupGrantOffer).mockReturnValue({
+      enabled, defaultImageModelId: 'seedream-5.5',
+      models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+    });
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <ImageMegaMenu destination={null} onNavigate={vi.fn()} />
+    </I18nProvider>));
+  };
+  try {
+    render(true);
+    const banner = host.querySelector('.om-image-mega-bonus')!;
+    expect(banner.textContent).toContain('Supports Seedream');
+    expect(banner.textContent).not.toContain('GPT Image');
+    expect(host.querySelectorAll('[data-tone="free"]')).toHaveLength(1);
+    act(() => banner.querySelector('button')!.click());
+    expect(startSignupGrantLogin).toHaveBeenCalledExactlyOnceWith('header_signin', 'explore');
+    render(false);
+    expect(host.querySelector('.om-image-mega-bonus')).toBeNull();
+    expect(host.querySelector('[data-tone="free"]')).toBeNull();
   } finally {
     act(() => root.unmount());
   }

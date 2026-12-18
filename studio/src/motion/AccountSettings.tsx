@@ -1092,34 +1092,36 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
       {subscription ? <>
         <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={<RemixIcon name={refreshing ? 'loader-4-line' : 'refresh-line'} size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />} /></Tooltip>}</div>
           {!(signedIn && account.billingUnavailable) && <div className="om-account-metrics" data-stacked={cloud || undefined}>
-            <div className="om-card" data-testid="subscription-current-plan">
-              <div className="om-account-metric-summary">
-                <div>
+            <div className={cloud ? "om-card om-account-plan-card" : "om-card"} data-testid="subscription-current-plan">
+              <div className={cloud ? "om-account-balance-main" : "om-account-metric-summary"}>
+                <div className={cloud ? "om-account-balance-meta" : undefined}>
                   <span className="om-muted">{t('Current plan')}</span>
                   <h3 className="om-title">{signedIn && account.plan ? account.plan === 'free' ? t('Free plan') : account.plan : '—'}</h3>
                   <p className="om-muted">{t(signedIn ? 'Managed by OpenDesign' : 'Sign in to view your plan')}</p>
                 </div>
-                {cloud && signedIn && account.signupGrantUsage?.enabled && <Button variant="plain" type="button" className="om-button" data-primary
-                  onClick={() => openBilling('plan')}>{t('Go to upgrade')}</Button>}
+                {cloud && signedIn && account.signupGrantUsage?.enabled && <Button variant="plain" type="button" className="om-button om-account-topup-btn"
+                  onClick={() => openBilling('plan')}>{t('Go to upgrade')}<RemixIcon name="external-link-line" size={14} /></Button>}
               </div>
             </div>
-            <div className="om-card" data-testid="subscription-available-balance">
-              <div className="om-account-metric-summary">
-                <div>
+            <div className={cloud ? "om-card om-account-balance-card" : "om-card"} data-testid="subscription-available-balance">
+              <div className={cloud ? "om-account-balance-main" : "om-account-metric-summary"}>
+                <div className={cloud ? "om-account-balance-meta" : undefined}>
                   <span className="om-muted">{t('Available balance')}</span>
-                  <h3 className="om-title">{signedIn && account.balance != null ? formatBalance(account.balance) : '—'}</h3>
+                  <h3 className="om-title om-account-balance-value">{signedIn && account.balance != null ? formatBalance(account.balance) : '—'}</h3>
                   <p className="om-muted">{t(signedIn ? 'Account credits in USD' : 'Sign in to view usage')}</p>
                 </div>
                 {cloud && signedIn && account.signupGrantUsage?.enabled && <Button variant="plain" type="button"
-                  className="om-button" data-primary onClick={() => openBilling('recharge')}>{t('Go to top up')}</Button>}
+                  className="om-button om-account-topup-btn" onClick={() => openBilling('recharge')}>{t('Go to top up')}<RemixIcon name="external-link-line" size={14} /></Button>}
               </div>
-              {signedIn && grantImageModel && openFreeImages && <div className="om-settings-row">
-                <span className="om-muted">{t('Sign-in trial credit granted,')} ${signupGrant?.balanceUsd}</span>
-                <Button variant="ghost" className="om-button h-auto" data-testid="subscription-login-bonus-cta"
-                  onClick={() => openFreeImages(grantImageModel.modelId ?? grantImageModel.publicModelId)}>
-                  {t('Generate images for free')}<RemixIcon name="arrow-right-line" size={15} />
-                </Button>
-              </div>}
+              {signedIn && grantImageModel && openFreeImages && <Button type="button" variant="plain"
+                className="om-account-bonus-strip" data-testid="subscription-login-bonus-cta"
+                onClick={() => openFreeImages(grantImageModel.modelId ?? grantImageModel.publicModelId)}>
+                <RemixIcon name="sparkling-fill" size={14} className="om-account-bonus-icon" />
+                <span className="om-account-bonus-copy">{t('Sign-in trial credit granted,')} ${signupGrant?.balanceUsd}</span>
+                <span className="om-account-bonus-link">{t('Generate images for free')}
+                  <RemixIcon name="arrow-right-line" size={14} className="om-account-bonus-arrow" />
+                </span>
+              </Button>}
             </div>
           </div>}
           {signedIn && account.billingUnavailable && <div className="om-settings-row"><p className="om-muted">{t(account.billingError?.status === 403 ? "The billing service declined this request. Open Manage subscription to check your plan in OpenDesign." : "Couldn't load your plan and balance. Account models are unaffected and can be used as usual.")}</p><Button variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()}><RemixIcon name={refreshing ? 'loader-4-line' : 'refresh-line'} size={15} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />{t('Refresh')}</Button></div>}

@@ -10,6 +10,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { startSignupGrantLogin } from './accountLogin';
 import { reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
+import { signupImageFamilies } from './guestMediaCatalog';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
@@ -42,12 +43,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
 
   if (!showCard) return null;
 
-  const imageIds = offer?.models.filter(rule => rule.requestKind === 'image_generations')
-    .map(rule => rule.modelId ?? rule.publicModelId) ?? [];
-  const families = [
-    imageIds.some(id => /^gpt-image-2\.6(?:-|$)/.test(id)) && 'GPT Image 2.6',
-    imageIds.some(id => /^seedream(?:-|$)/.test(id)) && 'Seedream',
-  ].filter(Boolean).join(' / ');
+  const families = signupImageFamilies(offer);
 
   const dismiss = () => {
     try {
@@ -64,7 +60,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
         icon={<RemixIcon name="close-line" size={16} />} />
       <div className={styles.body}>
         <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
-        {families && <span className={styles.models}>{t('Supports {models}', { models: families })}</span>}
+        {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
       </div>
       <Button variant="plain" type="button" className={styles.cta}
         onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
