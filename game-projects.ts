@@ -2227,6 +2227,8 @@ async function selectVisibleCaptureTarget(page: Page): Promise<{ target: Element
 export const GAME_DEFAULT_READY_TIMEOUT_MS = 10_000;
 export const GAME_3D_READY_TIMEOUT_MS = 15_000;
 export const GAME_RECORDING_READY_TIMEOUT_MS = 12_000;
+/** Trailer pauses (default mode): after the game is visibly playing before the first clip, and between clips. */
+const TRAILER_SETTLE_MS = 500, TRAILER_CLIP_GAP_MS = 1000;
 
 /** Resolve headless browser readiness timeouts, giving 3D/WebGL and trailer recording extra headroom under SwiftShader. */
 export function gameReadinessTimeouts(
@@ -6450,14 +6452,14 @@ server.listen(port, '127.0.0.1', () => {
       if((error as Error)?.name!=='TimeoutError')throw error;
       throw new GameError(`Game page rendered no visible canvas, #game, #app, #root, main, or svg element to record within ${selectorTimeoutMs}ms.`,422,'GAME_ROOT_NOT_FOUND',false);
     });
-    await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:2000));reportTrailerPhase(recording.onPhase,'recording_ready',readyStarted);
+    await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:TRAILER_SETTLE_MS));reportTrailerPhase(recording.onPhase,'recording_ready',readyStarted);
     const keys=['w','d','s','a'];
     const cx = Math.round(viewport.width / 2);
     const cy = Math.round(viewport.height / 2);
     const scaleFilter = `fps=30,scale=${viewport.width}:${viewport.height}:force_original_aspect_ratio=decrease,pad=${viewport.width}:${viewport.height}:(ow-iw)/2:(oh-ih)/2,tpad=stop_mode=clone:stop_duration=5`;
     const frameScaleFilter = `fps=30,scale=${viewport.width}:${viewport.height}`;
     for(let index=0;index<3;index++){const clipStarted=performance.now();
-      if(index)await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?900:2000+index*1000));
+      if(index)await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?900:TRAILER_CLIP_GAP_MS));
       const ended=await page.evaluate((terminalPhases: readonly string[])=>{const h=(window as any).__omGame;const s=typeof h?.getState==='function'?h.getState():typeof h?.state==='function'?h.state():undefined;return Boolean(s?.result||(typeof s?.phase==='string'&&terminalPhases.includes(s.phase)));},[...TERMINAL_GAME_PHASES]);
       if(ended && (recording.mode !== 'playable_fail_close' || index < 2)){const restart=await page.$('#restart:not([disabled]), #play-again:not([disabled])');if(restart)await restart.click();else await page.evaluate(()=>{const h=(window as any).__omGame;if(typeof h?.restart==='function'){h.restart();if(typeof h?.start==='function')h.start();}});}
       const isKit=await page.evaluate(()=>{const h=(window as any).__omGame;const s=typeof h?.getState==='function'?h.getState():typeof h?.state==='function'?h.state():undefined;return Boolean(s?.rules);});
