@@ -205,20 +205,10 @@ export interface V2ElementViewedProps {
   entry_id?: string;
 }
 
-export interface V2ElementClickedProps {
-  page: V2Page;
-  scene?: V2PageScene;
-  area: V2Area;
-  element: V2Element;
-  position?: number;
+export interface V2ElementClickedProps extends V2ElementViewedProps {
   nav_target?: V2NavTarget;
   chat_id?: string;
   option_value?: V2OptionValue;
-  work_id?: string;
-  template_id?: string;
-  share_id?: string;
-  hook_id?: V2HookId;
-  entry_id?: string;
 }
 
 export interface V2SigninFinishedProps {

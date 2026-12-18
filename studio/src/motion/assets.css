@@ -1552,8 +1552,8 @@
 @media (forced-colors: none) {
   .om-assets-page[data-create-video-layout] {
     --video-floor-reflection: radial-gradient(ellipse 41% 48% at 49% 48%,
-      color-mix(in srgb, var(--guide-reflection) calc(var(--guide-reflection-strength) * var(--video-floor-intensity)), transparent),
-      color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity)), transparent) 65%, transparent);
+      color-mix(in srgb, var(--guide-reflection) calc(var(--guide-reflection-strength) * var(--video-floor-intensity, var(--studio-light-intensity))), transparent),
+      color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity, var(--studio-light-intensity))), transparent) 65%, transparent);
   }
   .om-assets-page[data-create-video-layout] .om-assets-main {
     background-image:
@@ -3063,7 +3063,6 @@ video.om-step-output-art {
     --guide-blue: light-dark(var(--motion-creation-home-video-glow), color-mix(in srgb, var(--motion-attribution-link) 60%, var(--motion-game-hero-blue)));
     --guide-reflection-strength: 40%;
     --studio-light-intensity: .75;
-    --video-floor-intensity: var(--studio-light-intensity);
   }
 
   .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]):is([data-studio-tab="library"], [data-studio-tab="community"]) {

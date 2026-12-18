@@ -7,7 +7,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
-import type { GalleryTemplate } from '../../../shared/catalog';
+import { motionSkillToAttachment, motionTemplatePromptCard, type ShowcaseResource } from './motionShowcaseResources';
 import { designScenarios, isDesignScenario } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
@@ -34,12 +34,13 @@ import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
 import { DesignModuleDeck, type DesignDeckEntry } from './DesignModuleDeck';
+import { useMotionTemplateViews } from './useMotionTemplateViews';
 import type { MotionPick } from './useMotionComposerTracking';
 import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
 import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import {
   clearCommunityTabRequest,
   consumeCommunityTabRequest,
@@ -120,7 +121,7 @@ import campaignArt from '../scenario/stage-art/bf-social.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
-import { motionSkills, skillCategories, type MotionSkill, type SkillCategory } from '../motion/skillCatalog';
+import { motionSkills, skillCategories, type SkillCategory } from '../motion/skillCatalog';
 import { templateCollectionFacets, templatesInCollection, type TemplateCollection } from '../motion/templateCollections';
 import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
@@ -820,31 +821,6 @@ export function buildCinemaCardsByCategory(
   if (category === 'music') return dedupe(music);
   if (category === 'speech') return dedupe(speech);
   return dedupe([...cinema, ...seedance, ...videoScenes]);
-}
-
-type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string };
-
-function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
-  return {
-    id: tpl.id,
-    kind: 'motion-template',
-    title: tpl.title,
-    subtitle: tpl.brand || tpl.subtitle || tpl.collection || 'Motion',
-    previewUrl: tpl.posterUrl,
-    tags: tpl.tags,
-    prompt: [tpl.description?.trim(), tpl.styleDescription?.trim()].filter(Boolean).join('\n\n') || tpl.title,
-  };
-}
-
-function motionSkillToAttachment(skill: MotionSkill): SuperAgentResourceAttachment {
-  return {
-    id: skill.id,
-    kind: 'skill',
-    title: skill.title,
-    subtitle: `${skill.category} · ${skill.useWhen}`,
-    previewUrl: skill.cover?.poster || skill.cover?.gif,
-    tags: [skill.category],
-  };
 }
 
 function ShowcaseActionCue({ label, selected = false }: { label: string; selected?: boolean }) {
@@ -2191,38 +2167,8 @@ export function ModeResourceShowcase({
 
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 
-  useEffect(() => {
-    const root = showcaseSectionRef.current;
-    if (!root || !active || mode.id !== 'motion' || !isMotionGraphicsView || routeCtx.suppressed
-      || typeof IntersectionObserver === 'undefined') return;
-    let observer: IntersectionObserver | undefined;
-    const refresh = () => {
-      observer?.disconnect();
-      observer = undefined;
-      if (document.hidden) return;
-      observer = new IntersectionObserver((entries, source) => {
-        if (observer !== source || document.hidden) return;
-        for (const entry of entries) {
-          if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue;
-          const templateId = sanitizeV2EntityId(entry.target.getAttribute('data-motion-template'));
-          if (!templateId) continue;
-          trackV2ElementViewed({
-            page: routeCtx.page, scene: routeCtx.scene, area: 'motion_composer', element: 'template',
-            template_id: templateId, position: Number(entry.target.getAttribute('data-motion-position')),
-          }, { studio: routeCtx.studio });
-        }
-      }, { threshold: 0.5 });
-      for (const card of root.querySelectorAll('[data-motion-template]')) observer.observe(card);
-    };
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      document.removeEventListener('visibilitychange', refresh);
-      observer?.disconnect();
-      observer = undefined;
-    };
-  }, [active, mode.id, isMotionGraphicsView, resourceItems, visibleCount, isLoading,
-    routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
+  useMotionTemplateViews(showcaseSectionRef, routeCtx,
+    active && mode.id === 'motion' && isMotionGraphicsView && !isLoading, resourceItems, visibleCount);
 
   useEffect(() => {
     if (!active || mode.id === 'game' || mode.id === 'coding' || routeCtx.suppressed) return;

@@ -1,3 +1,5 @@
+import { selectPrimaryDeliverableArtifact } from './primaryDeliverable';
+import type { ComposerSendOptions } from './composerSend';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -29,7 +31,6 @@ import {
   type SuperAgentEngine,
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
-  type SuperAgentInteractionTrack,
   type SuperAgentMessage,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
@@ -205,33 +206,7 @@ type GuestSendDraft = {
   savedAt?: number;
 };
 
-const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
-  'game-project',
-  'design-project',
-  'motion-project',
-]);
-
-/**
- * Selects the primary deliverable for follow-up composer copy.
- * Prioritizes primary project deliverables over supporting generated media,
- * falling back to media/other deliverables when no primary project exists.
- */
-export function selectPrimaryDeliverableArtifact(
-  artifacts: readonly SuperAgentArtifact[],
-): SuperAgentArtifact | undefined {
-  for (let i = artifacts.length - 1; i >= 0; i -= 1) {
-    if (PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifacts[i].kind)) {
-      return artifacts[i];
-    }
-  }
-  for (let i = artifacts.length - 1; i >= 0; i -= 1) {
-    const kind = artifacts[i].kind;
-    if (kind !== 'workspace-file' && kind !== 'web' && kind !== 'model-catalog') {
-      return artifacts[i];
-    }
-  }
-  return undefined;
-}
+export { selectPrimaryDeliverableArtifact };
 
 export function resolveCreationModeEntry(
   mode: SuperAgentCreationModeId | null,
@@ -576,27 +551,7 @@ export function ConversationStream({
   onRenameChat: (title: string) => Promise<void> | void;
   onChangeSelection: (next: AgentSelection) => void;
   onChangePermissionMode: (next: SuperAgentPermissionMode) => void;
-  onSend: (
-    text: string,
-    meta?: {
-      segments?: SuperAgentPromptSegment[];
-      hiddenInstructions?: string;
-      contextTags?: SuperAgentContextTag[];
-      mode?: SuperAgentCreationModeId;
-      workingDir?: string;
-      overrideAttachments?: SuperAgentResourceAttachment[];
-      initialArtifact?: Partial<SuperAgentArtifact>;
-      followUpBehavior?: SuperAgentFollowUpMode;
-      /** One ID for creating the game, the conversation and the first turn, so a resend finds all three again. */
-      requestId?: string;
-      onTargetChat?: (chatId: string) => void;
-      keepDraftAttachments?: boolean;
-      engine?: SuperAgentEngine;
-      interactionTrack?: SuperAgentInteractionTrack;
-      supportsChoiceCard?: boolean;
-      choiceCardResponse?: SuperAgentChoiceCardResponse;
-    },
-  ) => Promise<boolean>;
+  onSend: (text: string, meta?: ComposerSendOptions) => Promise<boolean>;
   onUpdateQueued?: (
     queueId: string,
     patch: {
