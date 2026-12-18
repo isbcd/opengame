@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { Hono } from 'hono';
 import { InMemoryAuthStore, type AuthEnv } from '../../src/auth/index.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
-import { gatewayCallContextFromAuth } from '../../src/services/model-gateway.ts';
+import { gatewayCallContextFromAuth, normalizeGatewayErrorMessage } from '../../src/services/model-gateway.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { makeGatewayConfig } from './gateway-config.fixture.ts';
 import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
@@ -152,6 +152,7 @@ it('checks explicit image settings before applying signup defaults', async () =>
 });
 
 it('classifies queued signup payment failures as balance gates', () => {
+  assert.match(normalizeGatewayErrorMessage('signup_grant_insufficient', 402), /signup gift.*not enough.*pricing/i);
   for (const code of ['signup_grant_exhausted', 'signup_grant_expired', 'signup_grant_insufficient']) {
     assert.deepEqual(classifyMonetizationGateError({ code }, { provider: 'opendesign' }),
       { kind: 'balance', reason: 'insufficient_balance' });

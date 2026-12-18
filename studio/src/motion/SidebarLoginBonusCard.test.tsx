@@ -116,3 +116,15 @@ it('uses only configured models in the guest image menu and removes the entry wh
     act(() => root.unmount());
   }
 });
+
+it('uses shared campaign materials for both guest sign-in surfaces', () => {
+  for (const [file, material] of [
+    ['./SidebarLoginBonusCard.module.css', 'card'],
+    ['./signupGrant.css', 'compact'],
+  ]) {
+    const css = readFileSync(resolve(import.meta.dirname, file), 'utf8');
+    for (const token of [`${material}-background`, `${material}-box-shadow`, 'action', 'action-hover', 'action-active', 'focus-ring']) {
+      expect(css).toContain(`var(--motion-campaign-${token})`);
+    }
+  }
+});

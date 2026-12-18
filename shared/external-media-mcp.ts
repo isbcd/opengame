@@ -15,4 +15,9 @@ export const externalMediaTools = [
   },
 ];
 
-export const signupCreditInstruction = `Check ${externalMediaTools[0].name} action=inspect for an active grant and an eligible model. Generate one yellow flower via ${externalMediaTools[1].name} action=generate with requireSignupGrant=true and a unique requestId. Poll action=status with the same jobId. Show signupImageCredit if present. If credit runs out, show pricing and stop.`;
+function signupCreditFlow(request: string) {
+  return `Check ${externalMediaTools[0].name} action=inspect for an active grant and an eligible model. ${request} via ${externalMediaTools[1].name} action=generate with requireSignupGrant=true and a unique requestId. Poll action=status with the same jobId. Show signupImageCredit if present. If credit runs out, show pricing and stop.`;
+}
+
+export const signupCreditInstruction = signupCreditFlow('Generate one yellow flower');
+export const signupCreditPolicy = signupCreditFlow("Submit the user's requested image once");

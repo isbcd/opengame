@@ -420,6 +420,11 @@ test('cloud Streamable HTTP guidance describes cloud media import and deferred o
     tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
   });
   const cloudGuide = agentGuide(cloudInfo, 'codex');
+  const grantPolicy = cloudGuide.split('\n').find(line => line.includes('requireSignupGrant=true'))!;
+  assert.doesNotMatch(cloudGuide, /yellow flower/i);
+  for (const token of ['action=inspect', 'eligible model', 'user', 'once', 'unique requestId', 'same jobId', 'signupImageCredit', 'pricing']) {
+    assert.ok(grantPolicy.includes(token), token);
+  }
   assert.ok(cloudGuide.includes(reviewCommentsPrompt({ dataDirectory: cloudInfo.dataDirectory, previewUrl: cloudInfo.previewUrl })));
   for (const token of [
     'https://app.open-design.ai/mcp',
@@ -474,6 +479,7 @@ test('Design Studio handbook documents applying a catalog design system with exp
 
 test('signup credit instructions use the hosted grant-only option and cover recovery in every locale', () => {
   const scenario = mcpScenarios.find(item => item.id === 'signup-credit')!;
+  assert.match(scenario.prompt, /Generate one yellow flower/);
   const assets = cloudPhase1Tools('https://example.test').find(tool => tool.name === 'openmotion_assets_use')!;
   assert.ok(JSON.stringify(assets.inputSchema).includes('requireSignupGrant'));
   for (const values of Object.values(loadMcpUiTranslations())) {

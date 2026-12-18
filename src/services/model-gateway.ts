@@ -174,6 +174,7 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.',
   signup_grant_exhausted: 'No active signup gift remains.',
   signup_grant_expired: 'Your signup gift has expired.',
+  signup_grant_insufficient: 'Your remaining signup gift is not enough for this image. View pricing to continue.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   rate_limited:

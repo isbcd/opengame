@@ -68,8 +68,8 @@
     ) padding-box,
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--motion-raised) 88%, var(--motion-bg)) 0%,
-      color-mix(in srgb, var(--motion-raised) 76%, var(--motion-bg)) 100%
+      var(--motion-inset) 0%,
+      var(--motion-bg) 100%
     ) padding-box,
     linear-gradient(
       180deg,
@@ -82,6 +82,22 @@
     inset 0 -1px 8px color-mix(in srgb, var(--motion-brand) 34%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--motion-strong) 8%, transparent),
     var(--motion-shadow-md);
+  --motion-campaign-compact-background:
+    radial-gradient(
+      95% 80% at 50% 115%,
+      color-mix(in srgb, var(--motion-brand) 19%, transparent) 0%,
+      transparent 66%
+    ) padding-box,
+    linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--motion-brand) 11%, transparent) 0%,
+      color-mix(in srgb, var(--motion-brand) 20%, transparent) 55%,
+      color-mix(in srgb, var(--motion-brand) 34%, transparent) 100%
+    ) border-box;
+  --motion-campaign-compact-box-shadow:
+    inset 0 -4px 12px -4px color-mix(in srgb, var(--motion-brand) 19%, transparent),
+    inset 0 -1px 4px color-mix(in srgb, var(--motion-brand) 16%, transparent);
   --motion-campaign-action: color-mix(in srgb, var(--motion-brand) 78%, var(--motion-neutral-n2));
   --motion-campaign-action-hover: color-mix(in srgb, var(--motion-brand) 88%, var(--motion-neutral-n1));
   --motion-campaign-action-active: color-mix(in srgb, var(--motion-brand) 72%, var(--motion-neutral-n2));
