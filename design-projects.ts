@@ -29,7 +29,15 @@ import {
   buildDesignTemplateMcpDetail,
   designCatalog,
 } from './shared/design-catalog.ts';
-import { designMimeFor, designPreviewHeaders, injectThumbPerfGuard, serveDesignCatalog, thumbScrollY } from './shared/design-catalog-http.ts';
+import {
+  DESIGN_XML_PREVIEW_CSP,
+  designMimeFor,
+  designPreviewHeaders,
+  injectThumbPerfGuard,
+  isSandboxedXmlPreviewMime,
+  serveDesignCatalog,
+  thumbScrollY,
+} from './shared/design-catalog-http.ts';
 import {
   analyzeChangePreservation,
   PRESERVATION_SOURCE_FILE_RE,
@@ -2847,6 +2855,8 @@ export class DesignProjects {
             "form-action 'none'",
             "base-uri 'none'",
           ].join('; ');
+        } else if (isSandboxedXmlPreviewMime(mime)) {
+          headers['Content-Security-Policy'] = DESIGN_XML_PREVIEW_CSP;
         }
       }
       res.writeHead(200, headers);
