@@ -109,6 +109,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.get('/resolution-cap', async (c) => {
     const auth = getAuthContext(c);
     const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
+    // fail-open: return null cap when billing summary lookup fails
     const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => {
       deps.logger?.warn('Billing unavailable for account resolution cap');
       return null;

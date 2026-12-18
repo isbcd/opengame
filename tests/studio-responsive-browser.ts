@@ -13,8 +13,8 @@ import { editorProjectIdFromPath } from '../shared/spa-routes.ts';
 import { fixture } from './fixtures.ts';
 import { mediaBytes } from './media-fixtures.ts';
 
-async function useEnglishLocale(page: Page) {
-  await page.evaluateOnNewDocument(() => localStorage.setItem('motion.studio.locale', 'en'));
+async function setBrowserLocale(page: Page, locale: string) {
+  await page.evaluateOnNewDocument(value => localStorage.setItem('motion.studio.locale', value), locale);
 }
 
 async function checkCreator(page: Page, stacked: boolean) {
@@ -167,7 +167,7 @@ test('Game trials keep the Templates tab visible beside the random game action',
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: 1280, height: 800 });
-      await useEnglishLocale(page);
+      await setBrowserLocale(page, 'en');
       await page.goto(new URL('/studios/game?game=ball-match', (await running.info()).previewUrl).href);
       await page.waitForSelector('.om-gf-rail', { visible: true });
       await page.waitForSelector('.om-sa-game-bar-surprise', { visible: true });
@@ -634,7 +634,7 @@ test('Sound Studio home shows the banner and templates and plays a template with
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
     try {
       const page = await browser.newPage();
-      await useEnglishLocale(page);
+      await setBrowserLocale(page, 'en');
       const url = new URL('/sound', (await running.info()).previewUrl);
       for (const width of [1280, 390]) {
         await page.setViewport({ width, height: 800 });
@@ -701,7 +701,7 @@ test('legacy query bookmarks redirect in place to canonical semantic paths and p
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
     try {
       const page = await browser.newPage();
-      await useEnglishLocale(page);
+      await setBrowserLocale(page, 'en');
       const origin = (await running.info()).previewUrl;
       const cases = [
         ['/?page=cinema&scene=text-to-video&embed=1', '/cinema/text-to-video', 'embed=1'],

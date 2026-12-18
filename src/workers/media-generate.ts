@@ -279,15 +279,11 @@ function isHardNonQueueableErrorCode(code: string): boolean {
   );
 }
 
-function isCommandCancelled(error: unknown): boolean {
-  return error instanceof Error && error.message === 'COMMAND_CANCELLED';
-}
+const isCommandCancelledError = (error: unknown): boolean => error instanceof Error && error.message === 'COMMAND_CANCELLED';
 
 function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  if (isCommandCancelled(error) || (error instanceof Error && error.name === 'TimeoutError')) {
-    return { canRequeue: false };
-  }
+  if ((error instanceof Error && error.name === 'TimeoutError') || isCommandCancelledError(error)) return { canRequeue: false };
   const outcomeUnknown =
     error instanceof GatewayError
       ? error.outcomeUnknown
@@ -1033,8 +1029,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               }),
             )
             .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
-        } catch (rollbackError) {
-          deps.logger.warn('Failed to reclaim delayed media job', { jobId, error: rollbackError });
+        } catch (rollbackErr) {
+          deps.logger.warn('Failed to reclaim running state after delayed requeue failure', { jobId, error: rollbackErr });
         }
         deps.logger.warn('Failed to schedule delayed media requeue; falling back to terminal failure', {
           jobId,
@@ -1580,7 +1576,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
     if (claimedJob && !terminalHandled) {
-      const isCancelled = abortController.signal.aborted || isCommandCancelled(error);
+      const isCancelled = abortController.signal.aborted || isCommandCancelledError(error);
       const now = new Date();
       if (isCancelled) {
         try {

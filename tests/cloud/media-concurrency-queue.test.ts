@@ -63,10 +63,18 @@ function createStatefulJobDb(options: {
   let triggeredCancelRace = false;
 
   const makeSelect = () => {
-    const rows = options.refRows?.length && row.stage === 'uploading_refs'
-      ? options.refRows
-      : [{ state: row.state, claimToken: row.claimToken }];
-    const chain = Object.assign(Promise.resolve(rows), {
+    let resolved: unknown[] | null = null;
+    const resolve = () => {
+      if (resolved === null) {
+        if (options.refRows && options.refRows.length > 0 && row.stage === 'uploading_refs') {
+          resolved = options.refRows;
+        } else {
+          resolved = [{ state: row.state, claimToken: row.claimToken }];
+        }
+      }
+      return resolved;
+    };
+    const chain = Object.assign(Promise.resolve().then(resolve), {
       from: () => chain,
       innerJoin: () => chain,
       leftJoin: () => chain,
@@ -123,7 +131,12 @@ function createStatefulJobDb(options: {
           Object.assign(row, patch);
           return [{ ...row }];
         };
-        const result = Promise.resolve().then(apply);
+        let memo: unknown[] | null = null;
+        const run = () => {
+          if (memo === null) memo = apply();
+          return memo;
+        };
+        const result = Promise.resolve().then(run);
         const chain = Object.assign(result, {
           where: () => chain,
           returning: () => result,
