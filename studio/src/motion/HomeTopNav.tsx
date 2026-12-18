@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
@@ -31,7 +31,7 @@ import { useLocation } from 'react-router';
 
 import { Popover } from '../components/ui/Popover';
 import { useCloudWebMode } from './entitlementModalBus';
-import { ImageMegaMenu } from './ImageMegaMenu';
+import { ImageMegaMenu, preloadOnIntent, workspaceMenuImports } from './workspaceFeatureImports';
 import { useMediaCatalog } from './useMediaCatalog';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -372,12 +372,16 @@ export function HomeTopNav({
         {hostedAccount && defaultSignupGrantImageModel(signupOffer) ? (
           <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
             aria-label={t('Image')}
-            trigger={<Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined}>{t('Image')}</Button>}>
-            <ImageMegaMenu catalog={imageCatalog.catalog} destination={destination} onNavigate={next => {
-              click('nav_media', 'image');
-              setImageMenuOpen(false);
-              onNavigate(next);
-            }} />
+            trigger={<Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined}
+              onPointerEnter={() => preloadOnIntent(workspaceMenuImports.image)}
+              onFocus={() => preloadOnIntent(workspaceMenuImports.image)}>{t('Image')}</Button>}>
+            <Suspense fallback={null}>
+              <ImageMegaMenu catalog={imageCatalog.catalog} destination={destination} onNavigate={next => {
+                click('nav_media', 'image');
+                setImageMenuOpen(false);
+                onNavigate(next);
+              }} />
+            </Suspense>
           </Popover>
         ) : (
           <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined} onClick={() => { click('nav_media', 'image'); onNavigate(mediaNavDestination('image', destination)); }}>

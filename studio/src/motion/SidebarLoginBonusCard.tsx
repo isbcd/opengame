@@ -10,7 +10,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { startSignupGrantLogin } from './accountLogin';
 import { reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
-import { signupImageFamilies } from './guestMediaCatalog';
+import { signupImageFamilies } from './signupImageFamilies';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
