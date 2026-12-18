@@ -33,9 +33,10 @@ export const MERGED_SITE_BASE_ENV: Readonly<Record<string, string>> = {
 
 /** Deterministic OIDC start so login Set-Cookie and Location can be compared byte for byte. */
 const fixedOidc = {
-  async startLogin(returnTo: string) {
+  async startLogin(returnTo: string, options: { callbackUrl?: string } = {}) {
+    const callback = options.callbackUrl ? `&redirect_uri=${encodeURIComponent(options.callbackUrl)}` : '';
     return {
-      authorizationUrl: `https://idp.example.test/oauth/authorize?state=fixed-state&return=${encodeURIComponent(returnTo)}`,
+      authorizationUrl: `https://idp.example.test/oauth/authorize?state=fixed-state&return=${encodeURIComponent(returnTo)}${callback}`,
       txCookieValue: 'fixed-transaction',
       state: 'fixed-state',
     };
