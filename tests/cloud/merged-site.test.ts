@@ -25,6 +25,7 @@ import {
   captureResponse,
   createMergedSiteTestApp,
   createMergedSiteTestRuntime,
+  withoutServerProductLibraryMeta,
 } from './merged-site-harness.ts';
 
 // Built from segments so the fixtures do not read as API call sites.
@@ -154,8 +155,8 @@ describe('merged-host Studio documents', () => {
     const locations: Record<string, string | null> = {};
     let documents = 0;
     for (const request of SNAPSHOT_REQUESTS) {
-      const actual = await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
       const old = expected[`${request.name} (plain)`];
+      const actual = withoutServerProductLibraryMeta(await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN }), old, request.name);
       assert.equal(actual.status, old.status, request.name);
       assert.deepEqual(actual.setCookie, old.setCookie.map(cookie => publicSetCookie(cookie, base, '/studio')), request.name);
       locations[request.name] = actual.location;

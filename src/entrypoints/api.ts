@@ -75,10 +75,7 @@ import {
   readBrandCatalog,
 } from '../../gateway/brand-catalog.ts';
 import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/design-system/index.js';
-import {
-  buildBrowserObservabilityConfig,
-  injectRuntimeConfigIntoHtml,
-} from '../../packages/observability/config.ts';
+import { buildBrowserObservabilityConfig, injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
@@ -409,6 +406,7 @@ type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
+import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort } from '../routes/models.ts';
@@ -5695,6 +5693,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
+  mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',
@@ -6520,7 +6519,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
-      const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(studioHtml, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
+      const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(injectServerProductLibraryMeta(studioHtml, config), config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
       const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }

@@ -709,12 +709,25 @@ describe('legacy host hand-off page hooks', () => {
     }
   });
 
-  it('uses stubs by default, which carry nothing', async () => {
+  it('carries browser products with their owner even without drafts', async () => {
     const f = await fixture();
     const { userId, workspaceId } = await f.user();
     const original = await createBrowserSession(f.store, { userId, workspaceId });
     const { html } = await handOff(f, original.token);
-    assert.match(runPage(html, { 'motion.home.draft.v1': 'x' }), /^https:\/\/site\.example\.test\/studio\/_api\/game\/auth\/legacy-handoff\/complete\?code=[A-Za-z0-9_-]{43}$/);
+    const product = { id: 'mug', name: 'Mug', images: [] };
+    const scope = `${userId}:${workspaceId}`;
+    const navigated = new URL(runPage(html, {
+      'om:swr:v1:private-scope': scope,
+      'openmotion.studio.products.v1': JSON.stringify([product]),
+    }));
+    const payload = decodeDraftCarry(navigated.hash.slice('#og_carry='.length));
+    assert.deepEqual(payload?.products, [product]);
+    assert.equal(payload?.drafts['om:swr:v1:private-scope'], scope);
+    const stale = new URL(runPage(html, {
+      'om:swr:v1:private-scope': `${userId}:another-workspace`,
+      'openmotion.studio.products.v1': JSON.stringify([product]),
+    }));
+    assert.equal(stale.hash, '');
   });
 });
 

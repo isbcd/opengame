@@ -27,6 +27,12 @@
   "overrides": [
     { "files": ["studio/src/utils/safeStorage.ts"], "rules": { "od/no-raw-storage": "off" } },
     {
+      "files": ["shared/studio-products.ts"],
+      "rules": {
+        "od/no-product-token": ["error", { "allow": ["openmotion.studio.products.v1"] }]
+      }
+    },
+    {
       "files": ["gateway/**", "server.ts"],
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
     },
