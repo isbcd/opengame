@@ -36,19 +36,17 @@ export function PromptStarterCard({
   if (!preview) return card;
   if (film) {
     const portrait = preview.aspect === 'portrait';
-    const viewAll = <FilmPreviewActions kind="all" onClick={() => { setOpen(false); film.onViewAll(); }} />;
     return (
       <Popover trigger={card} openOnHover arrow side="top" aria-label={film.label}
         className={portrait ? 'om-sa-film-preview om-sa-film-portrait' : 'om-sa-film-preview'} initialFocus={false} finalFocus={false}
         open={open} onOpenChange={(next, details) => setOpen(next && details.reason !== 'trigger-press')}>
         <div className="om-sa-film-preview-media">
           <PromptPreviewMedia preview={{ ...preview, poster: coverUrl }} coverUrl={coverUrl} />
-          {!portrait && viewAll}
+          <FilmPreviewActions kind="all" onClick={() => { setOpen(false); film.onViewAll(); }} />
         </div>
         <div className="om-sa-film-preview-copy">
           <strong>{film.label}</strong>
           <p>{title}</p>
-          {portrait && viewAll}
           <FilmPreviewActions kind="use" onClick={() => { setOpen(false); props.onClick(); }} />
         </div>
       </Popover>
