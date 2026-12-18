@@ -26,8 +26,8 @@ jobs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
       full: ${{ steps.scope.outputs.full }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
-      # Only main and cloud/main have a third host for Studio tests.
-      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main') && '3' || '2' }}
+      # Pilot PRs use the Game runner for the third shard because they skip cloud.
+      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || '2' }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
     steps:
       - name: Record job start
@@ -158,9 +158,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository PRs into main, cloud/main, the OpenDesign 2.0 integration branch, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
+    # Same-repository PRs into main, cloud/main, the OpenDesign 2.0 integration branch, pilot/mfe, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
@@ -177,14 +177,22 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
-        shell: /usr/bin/python3 -I {0}
+        shell: bash
         working-directory: ${{ runner.temp }}
         env:
           OPENGAME_WARP_NPM_BASE_URL: ${{ vars.OPENGAME_WARP_NPM_BASE_URL }}
           OPENGAME_WARP_NPM_TOKEN: ${{ secrets.OPENGAME_WARP_NPM_TOKEN }}
         run: |
+          if [[ -x /usr/bin/python3 ]]; then
+            python_bin=/usr/bin/python3
+          elif command -v python3 >/dev/null 2>&1; then
+            python_bin=python3
+          else
+            python_bin=python
+          fi
+          "$python_bin" -I - <<'PY'
           import base64, hashlib, http.client, json, os, re
           from pathlib import Path
           from urllib.parse import urlsplit
@@ -226,6 +234,7 @@ jobs:
                   raise SystemExit('Warp SDK fetch failed') from None
               finally:
                   conn.close()
+          PY
       - name: Setup pinned Node
         uses: actions/setup-node@v6
         with:
@@ -282,7 +291,7 @@ jobs:
         if: needs.policy.outputs.full == 'true'
         run: |
           npm run models:test
-          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/cloud-models.test.ts) &
+          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts) &
           p1=$!
           npm run typecheck:studio &
           p2=$!
@@ -343,10 +352,54 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  game:
+    name: Game product contracts
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe' && 12 || 5 }}
+    environment: *ci-environment
+    steps:
+      - name: Record job start
+        id: timing
+        run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *warp-tarballs
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        shell: bash
+        env: *ci-install-env
+        run: *ci-install
+      - name: Studio regression on the shared install
+        if: github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'
+        env: *studio-env
+        run: npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}
+      - name: Install locked Game dependencies and verify the package
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix packages/game
+          npm run test:game
+          npm run build:game:hosted
+          node --test packages/game/hosted.test.mjs
+      - name: Report job timing and warn on PR budget overruns
+        if: always()
+        env:
+          JOB_LABEL: Game product contracts
+          JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
+          PR_BUDGET_SECONDS: '600'
+        run: node .github/scripts/ci-timing.mjs
+
   platform-reliability:
     name: Workspace reliability (${{ matrix.os }})
     needs: policy
     if: github.event_name != 'pull_request' && needs.policy.outputs.full == 'true'
+    environment: *ci-environment
     strategy:
       fail-fast: false
       matrix:
@@ -360,15 +413,15 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - *warp-tarballs
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
           package-manager-cache: false
       - name: Install locked dependencies
         shell: bash
-        env:
-          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
-        run: sh scripts/cloud-npm-ci.sh
+        env: *ci-install-env
+        run: *ci-install
       - name: Check ownership recovery, read verification and immutable snapshots
         run: node --experimental-strip-types --test tests/process-lock.test.ts tests/version-reads.test.ts tests/capture-retry.test.ts tests/hyperframes-startup.test.ts tests/command-lifecycle.test.ts tests/windows-install-recovery.test.ts
 
@@ -538,7 +591,7 @@ jobs:
         if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')
         run: |
           node --test --test-concurrency=4 \
-            tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/asset-library.test.ts tests/byok.test.ts \
+            tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/sec-game-runtime-sandbox.test.ts tests/asset-library.test.ts tests/byok.test.ts \
             tests/onboarding-selection.test.ts tests/mcp-template-recommendations.test.ts tests/template-cards-ui.test.ts \
             tests/install.test.ts tests/native-runtime.test.ts tests/source-install.test.ts tests/source-update.test.ts \
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \
@@ -816,7 +869,7 @@ jobs:
   standalone:
     # Run after skips and failures, but release the PR concurrency group on cancellation.
     if: ${{ github.event_name != 'pull_request' || !cancelled() }}
-    needs: [policy, checks, cloud, cloud-unit, platform-reliability, studio, distribution]
+    needs: [policy, checks, game, cloud, cloud-unit, platform-reliability, studio, distribution]
     permissions:
       contents: read
       actions: read
@@ -861,7 +914,7 @@ jobs:
           const cloudTarget =
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
-          for (const job of ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
+          for (const job of ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';

@@ -1,3 +1,5 @@
+import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
+import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
 import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -11,13 +13,7 @@ import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
-import {
-  AUTH_POPUP_CHANNEL_NAME,
-  AUTH_POPUP_MESSAGE_TYPE,
-  AUTH_POPUP_STORAGE_KEY,
-  sanitizeAuthPopupAttemptId,
-  type AuthPopupStatus,
-} from '../../shared/auth-popup.ts';
+import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
@@ -428,13 +424,15 @@ function renderUpgradeHandoffNoticeHtml(options: {
 </html>`;
 }
 
-function htmlNoticeResponse(status: number, html: string, headers?: Headers): Response {
+function htmlNoticeResponse(status: number, html: string, headers?: Headers, script?: string): Response {
   const responseHeaders = new Headers(headers);
   responseHeaders.set('content-type', 'text/html; charset=utf-8');
   responseHeaders.set('cache-control', 'no-store');
   responseHeaders.set('pragma', 'no-cache');
   responseHeaders.set('referrer-policy', 'no-referrer');
-  responseHeaders.set('content-security-policy', UPGRADE_NOTICE_CSP);
+  const nonce = script ? randomBase64Url(18) : null;
+  responseHeaders.set('content-security-policy', nonce ? `${UPGRADE_NOTICE_CSP}; script-src 'nonce-${nonce}'` : UPGRADE_NOTICE_CSP);
+  if (nonce) html = html.replace('<head>', () => `<head><script nonce="${nonce}">${script}</script>`);
   responseHeaders.set('x-content-type-options', 'nosniff');
   return new Response(html, { status, headers: responseHeaders });
 }
@@ -469,7 +467,9 @@ function renderSignInFailedHtml(options: {
 }): string {
   const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
   const params = new URLSearchParams();
-  if (!options.verified || kind === 'rejected') params.set('prompt', 'login');
+  // Only a rejected account forces the identity provider's sign-in page. An expired or unbound attempt restarts like
+  // an ordinary sign-in, so a still-valid OpenDesign session completes it without asking again.
+  if (kind === 'rejected') params.set('prompt', 'login');
   params.set('returnTo', assertSafeReturnTo(options.verified?.returnTo ?? options.restartDestination));
   // A restart bookmark proves a destination only. Never infer consent from it,
   // a device cookie, or any callback query parameter.
@@ -555,6 +555,7 @@ export async function readOAuthTokenRequest(c: Context): Promise<{
 }
 
 export interface AuthRoutesDeps extends AuthMiddlewareDeps {
+  motionLane?: boolean;
   amrPilotAuth?: AmrPilotAuthClient;
   authRateLimiter?: WindowedRateLimiter;
   oauth21?: OAuth21Config;
@@ -643,6 +644,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   const oauthCfg = deps.oauth21 ?? buildOAuth21Config(deps.config);
   const oauthLog = createLogger({ bindings: { component: 'oauth' } });
   const secureCookie = isHttpsOrigin(deps.config.APP_PUBLIC_ORIGIN);
+  const { motionLane } = deps;
+  function accountSwitchScript(state: string, action: AccountSwitchAction): string {
+    if (!motionLane || !state || isSilentSignInState(state)) return '';
+    // Derive an opaque attempt nonce without putting OIDC state in browser storage.
+    const id = sha256Hex('account-switch:' + state);
+    return `try { (${updateAccountSwitch.toString()})(window.localStorage, window, ${serializeScriptJson(id)}, ${serializeScriptJson(action)}); } catch {}`;
+  }
+
   const authMiddleware = createAuthMiddleware({ ...deps, oauth21: oauthCfg });
   const desktopOidcProvenanceStore = new DesktopOidcProvenanceStore(deps.cache);
   const trackingAttestationSecret = resolveTrackingAttestationSecret(deps.config);
@@ -820,118 +829,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return c.json(buildAuthorizationServerMetadata(oauthCfg), 200);
   });
 
-function escapeHtmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function serializeScriptJson(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c');
-}
-
-function renderAuthPopupCallbackResponse(options: {
-  readonly status: AuthPopupStatus;
-  readonly attemptId?: string;
-  readonly targetOrigin: string;
-  readonly returnTo: string;
-  readonly httpStatus?: number;
-  readonly headers?: Headers;
-}): Response {
-  const safeReturnTo = assertSafeReturnTo(options.returnTo);
-  const safeAttemptId = sanitizeAuthPopupAttemptId(options.attemptId);
-  const nonce = randomBase64Url(18);
-  const title =
-    options.status === 'success'
-      ? 'Sign-in complete'
-      : options.status === 'cancelled'
-        ? 'Sign-in cancelled'
-        : 'Sign-in failed';
-  const copy =
-    options.status === 'success'
-      ? 'You are signed in. This window will close automatically.'
-      : options.status === 'cancelled'
-        ? 'Sign-in was cancelled. You can close this window.'
-        : 'We could not complete sign-in. You can close this window and try again.';
-
-  const attemptField = safeAttemptId ? `, attemptId: ${serializeScriptJson(safeAttemptId)}` : '';
-  const scriptBody = `(() => {
-  const payload = { type: ${serializeScriptJson(AUTH_POPUP_MESSAGE_TYPE)}, status: ${serializeScriptJson(options.status)}${attemptField}, ts: Date.now() };
-  const targetOrigin = ${serializeScriptJson(options.targetOrigin)};
-  let deliveredToOpener = false;
-  try {
-    if (window.opener && !window.opener.closed) {
-      window.opener.postMessage(payload, targetOrigin);
-      deliveredToOpener = true;
-    }
-  } catch {}
-  try {
-    if (typeof BroadcastChannel === 'function') {
-      const channel = new BroadcastChannel(${serializeScriptJson(AUTH_POPUP_CHANNEL_NAME)});
-      channel.postMessage(payload);
-      channel.close();
-    }
-  } catch {}
-  try {
-    window.localStorage.setItem(${serializeScriptJson(AUTH_POPUP_STORAGE_KEY)}, JSON.stringify(payload));
-    window.localStorage.removeItem(${serializeScriptJson(AUTH_POPUP_STORAGE_KEY)});
-  } catch {}
-  try { window.close(); } catch {}
-  if (!deliveredToOpener && ${serializeScriptJson(options.status === 'success')}) {
-    window.setTimeout(() => {
-      if (!window.closed) {
-        const link = document.getElementById('om-popup-continue');
-        if (link) link.style.display = 'inline-block';
-      }
-    }, 350);
-  }
-})();`;
-
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>${escapeHtmlAttr(title)}</title>
-  <style>
-    :root { color-scheme: dark light; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #111214; color: #f3f4f6; }
-    main { max-width: 360px; text-align: center; }
-    h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
-    p { margin: 0 0 16px; font-size: 14px; opacity: 0.78; line-height: 1.5; }
-    a { display: none; padding: 8px 16px; border-radius: 999px; background: #f3f4f6; color: #111214; text-decoration: none; font-size: 13px; font-weight: 600; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>${escapeHtmlAttr(title)}</h1>
-    <p>${escapeHtmlAttr(copy)}</p>
-    <a id="om-popup-continue" href="${escapeHtmlAttr(safeReturnTo)}">Continue to OpenDesign</a>
-  </main>
-  <script nonce="${nonce}">${scriptBody}</script>
-</body>
-</html>`;
-
-  const headers = options.headers ?? new Headers();
-  headers.set('Content-Type', 'text/html; charset=utf-8');
-  headers.set('Cache-Control', 'no-store');
-  headers.set('Referrer-Policy', 'no-referrer');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('X-Frame-Options', 'DENY');
-  // Keep COOP unsafe-none on the callback page so returning from a cross-origin
-  // IdP with default COOP does not trigger a BCG switch that severs window.opener.
-  headers.set('Cross-Origin-Opener-Policy', 'unsafe-none');
-  headers.set(
-    'Content-Security-Policy',
-    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
-  );
-  return new Response(html, { status: options.httpStatus ?? 200, headers });
-}
-
   // -------------------------------------------------------------------------
   // Browser OIDC Login / Callback / Logout / Me
   // -------------------------------------------------------------------------
@@ -990,8 +887,12 @@ function renderAuthPopupCallbackResponse(options: {
       sanitizeV2Uuid(cookies[V2_COOKIE_NAMES.testRunId]);
     if (testRunId) v2Handoff.test_run_id = testRunId;
 
+    const rawSession = readBrowserSessionToken(cookies);
+    // An explicit switch revokes the original session before the callback can compare users.
+    const previous = motionLane && !silent && rawSession && deps.config.AUTH_MODE !== 'dev'
+      ? await resolveBrowserSession(deps.store, rawSession, { authMode: deps.config.AUTH_MODE, cache: deps.cache })
+      : null;
     if (switchAccount) {
-      const rawSession = readBrowserSessionToken(cookies);
       if (rawSession) {
         await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
         await deps.cache?.del(oidcIdTokenCacheKey(rawSession)).catch(() => {});
@@ -1029,16 +930,17 @@ function renderAuthPopupCallbackResponse(options: {
     try {
       login = await deps.oidc.startLogin(returnTo, {
         popup, popupAttemptId, trackingSuppressed: dntSuppressed,
+        ...(previous ? { previousUserId: previous.auth.userId } : {}),
         prompt: switchAccount ? 'login' : prompt,
         ...(silent ? { statePrefix: SILENT_SIGNIN_STATE_PREFIX } : { v2Handoff }),
       });
       if (silent) {
         await deps.oidc.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
       }
-    } catch {
+    } catch (error) {
+      // Record the stage only; the response stays exactly as before.
       new OidcAttempt(silent).failed('start_failed');
-      if (silent) return c.redirect(silentSignInMissLocation(SILENT_SIGNIN_COMPLETE_PATH), 302);
-      return c.json({ code: 'SERVICE_UNAVAILABLE', error: 'Could not start sign-in' }, 500);
+      throw error;
     }
     const { authorizationUrl, txCookieValue, state } = login;
     const headers = new Headers();
@@ -1103,6 +1005,11 @@ function renderAuthPopupCallbackResponse(options: {
     } else {
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     }
+    if (motionLane) {
+      return redirectWithAccountSwitch(headers, authorizationUrl, accountSwitchScript(state, {
+        phase: 'start', via: switchAccount ? 'switch' : 'login', popupAttemptId,
+      }));
+    }
     headers.set('Location', authorizationUrl);
     return new Response(null, { status: 302, headers });
   });
@@ -1150,6 +1057,7 @@ function renderAuthPopupCallbackResponse(options: {
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     };
     const canonicalAppOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
+    const clearSwitch = accountSwitchScript(state, { phase: 'clear' });
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
     const callback = {
       state, txCookieValue, iss, attempt,
@@ -1177,17 +1085,20 @@ function renderAuthPopupCallbackResponse(options: {
         if (verified && popup) {
           return renderAuthPopupCallbackResponse({
             status: 'cancelled',
+            switchScript: clearSwitch,
             attemptId: popupAttemptId,
             targetOrigin: canonicalAppOrigin,
             returnTo,
             headers,
           });
         }
-        headers.set('Location', flaggedReturnLocation(returnTo, 'auth_cancelled', '1'));
+        const location = flaggedReturnLocation(returnTo, 'auth_cancelled', '1');
+        if (clearSwitch) return redirectWithAccountSwitch(headers, location, clearSwitch);
+        headers.set('Location', location);
         return new Response(null, { status: 302, headers });
       }
 
-      const { membership, returnTo, popup, popupAttemptId, oneTapVerified, idToken, motionSessionProof, amrPilotIdentity } = await deps.oidc.completeCallback(deps.store, {
+      const { membership, returnTo, popup, popupAttemptId, sameAccount, oneTapVerified, idToken, motionSessionProof, amrPilotIdentity } = await deps.oidc.completeCallback(deps.store, {
         ...callback, code, amrIdentity: deps.amrIdentity, amrPilotAuth,
       });
 
@@ -1281,14 +1192,19 @@ function renderAuthPopupCallbackResponse(options: {
         );
       }
       if (!desktopTarget) headers.append('Set-Cookie', attempt.probeCookie(deps.config));
+      const switchScript = sameAccount ? clearSwitch : accountSwitchScript(state, { phase: 'callback' });
       if (popup && !desktopTarget) {
         return renderAuthPopupCallbackResponse({
           status: 'success',
+          switchScript,
           attemptId: popupAttemptId,
           targetOrigin: canonicalAppOrigin,
           returnTo,
           headers,
         });
+      }
+      if (switchScript) {
+        return redirectWithAccountSwitch(headers, assertSafeReturnTo(returnTo), switchScript);
       }
       headers.set('Location', returnTo);
       return new Response(null, { status: 302, headers });
@@ -1300,6 +1216,7 @@ function renderAuthPopupCallbackResponse(options: {
         clearAttemptCookies(clearHeaders);
         return renderAuthPopupCallbackResponse({
           status: 'error',
+          switchScript: clearSwitch,
           attemptId: verifiedPopup.popupAttemptId,
           targetOrigin: canonicalAppOrigin,
           returnTo: verifiedPopup.returnTo,
@@ -1329,6 +1246,7 @@ function renderAuthPopupCallbackResponse(options: {
             authMode: deps.config.AUTH_MODE, cache: deps.cache,
           }).catch(() => null);
           if (active) {
+            if (clearSwitch) return redirectWithAccountSwitch(headers, '/', clearSwitch);
             headers.set('Location', '/');
             return new Response(null, { status: 302, headers });
           }
@@ -1343,6 +1261,7 @@ function renderAuthPopupCallbackResponse(options: {
             trackingSuppressed: c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1',
           }),
           headers,
+          clearSwitch,
         );
       }
       if (isCloudError(error)) {
@@ -1354,7 +1273,7 @@ function renderAuthPopupCallbackResponse(options: {
         }
         return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 500 | 502 | 503);
       }
-      return c.json({ code: 'INTERNAL_ERROR', error: 'Sign-in did not finish' }, 500);
+      throw error;
     }
   });
 

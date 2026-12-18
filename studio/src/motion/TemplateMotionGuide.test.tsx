@@ -12,6 +12,10 @@ const source = '<html><head><link rel="stylesheet" href="guide.css"></head><body
 const url = 'https://example.com/guides/one.html';
 let host: HTMLDivElement, root: Root;
 let blobs: Blob[];
+const sendEscape = (sender: Window, origin: string) => window.dispatchEvent(new MessageEvent('message', {
+  source: sender, origin, data: 'openmotion:guide-escape',
+}));
+
 beforeEach(() => {
   window.happyDOM.settings.enableIframePageLoading = false;
   blobs = [];
@@ -75,7 +79,7 @@ it.each([false, true])('loads a published guide on the isolated preview host (ex
     frame.dispatchEvent(new Event('load'));
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'openmotion:guide-appearance', expanded }), '*');
     frame.focus();
-    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin: 'null', data: 'openmotion:guide-escape' }));
+    sendEscape(frame.contentWindow!, 'null');
     expect(onEscape).toHaveBeenCalledTimes(expanded ? 1 : 0);
   } finally {
     vi.unstubAllEnvs();
@@ -129,16 +133,13 @@ it('returns from the expanded guide only for Escape from its focused sandboxed f
   await act(async () => root.render(<TemplateMotionGuide expanded url={url} title="Walkthrough" onEscape={onEscape} />));
   const frame = host.querySelector('iframe')!;
   const guideWindow = frame.contentWindow!;
-  const escape = (sender: Window, origin: string) => window.dispatchEvent(new MessageEvent('message', {
-    source: sender, origin, data: 'openmotion:guide-escape',
-  }));
-  expect(frame.srcdoc).toContain("parent.postMessage('openmotion:guide-escape', '*')");
-  escape(guideWindow, 'null');
+  expect(frame.srcdoc).toContain(`parent.postMessage("openmotion:guide-escape", '*')`);
+  sendEscape(guideWindow, 'null');
   frame.focus();
-  escape(window, 'null');
-  escape(guideWindow, 'http://localhost:3000');
+  sendEscape(window, 'null');
+  sendEscape(guideWindow, 'http://localhost:3000');
   expect(onEscape).not.toHaveBeenCalled();
-  escape(guideWindow, 'null');
+  sendEscape(guideWindow, 'null');
   expect(onEscape).toHaveBeenCalledTimes(1);
 });
 

@@ -1,15 +1,18 @@
+import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
+import { assertCloudInternalSdks } from '../../gateway/cloud/internal-sdk.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  CREATOR_TRACERT_SPM_A,
   isClarityDisabledValue,
   parseClarityProjectId,
   parseTracertEndpoint,
@@ -17,6 +20,7 @@ import {
 } from '../../shared/tracking-runtime-config.ts';
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -41,6 +45,9 @@ const optionalUrl = z.preprocess((value) => {
   }
   return value;
 }, z.string().url().optional());
+
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -69,6 +76,8 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_MODEL_PREVIEW_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
@@ -183,6 +192,8 @@ const rawConfigSchema = z.object({
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
+  // Hand Game routes to the shell. On OpenGame this also enables the Motion mount and shared account flow.
+  APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
@@ -237,6 +248,7 @@ const rawConfigSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
@@ -320,6 +332,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       normalizedTrackingEnv === 'prod' ||
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
+  const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -456,6 +469,17 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must be a positive safe integer.',
       );
     }
+    // Player-runtime events (opengame-sdk) must stay on their own Tracert site. Reusing the creator
+    // site mixes player and creator traffic so neither can be counted by site.
+    const creatorSites = new Set<string>([String(CREATOR_TRACERT_SPM_A)]);
+    const configuredCreatorSite = config.APP_TRACERT_SPM_A ? parseTracertSpmA(config.APP_TRACERT_SPM_A) : null;
+    if (configuredCreatorSite !== null) creatorSites.add(String(configuredCreatorSite));
+    if (creatorSites.has(String(parsedGameSpmA))) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site '
+          + `(APP_TRACERT_SPM_A or the built-in creator site ${CREATOR_TRACERT_SPM_A}).`,
+      );
+    }
   }
 
   if (config.GAME_RUNTIME_TRACERT_ENDPOINT) {
@@ -467,11 +491,26 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const gameShelfConfigured = Boolean(shelfAddress(env));
+  assertCloudInternalSdks({
+    cloud: config.APP_DEPLOYMENT_MODE === 'cloud',
+    required: isProductionCloud || gameShelfConfigured || Boolean(config.PILOT_URLS?.split(',').some(entry => entry.trim())),
+  });
+
   return Object.freeze({
     ...config,
+    ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
-    gameShelfConfigured: Boolean(shelfAddress(env)),
+    gameShelfConfigured,
   });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */
