@@ -1095,6 +1095,22 @@ test('each captured frame keeps its real on-screen time, the last one until capt
   assert.equal(screencastVideoFilter({ width: 720, height: 1280 }, 'fps=30'), "crop='min(720,iw)':'min(1280,ih)':0:0,pad=720:1280:0:0,fps=30");
 });
 
+test('an audio encode that throws, times out or is killed leaves the clip without audio; a failed silent encode fails the clip', async () => {
+  const clip = { relative: 'c.mp4', target: '/tmp/c.mp4', dir: '/tmp', input: ['-i', 'x'], videoFilter: 'fps=30', audio: '/tmp/a.webm', timing: {} };
+  const calls: string[][] = [];
+  const outcomes: Array<() => Promise<{ code: number | null; stderr: string }>> = [];
+  const execute = async (_command: string, args: string[]) => { calls.push(args); return outcomes.shift()!(); };
+  outcomes.push(async () => { throw new Error('Command timed out after 60000ms'); }, async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), false, 'a thrown audio encode falls back to the silent one');
+  assert.equal(calls.at(-1)?.includes('-an'), true);
+  outcomes.push(async () => ({ code: null, stderr: 'killed' }), async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), false, 'a killed audio encode is not a clip with audio');
+  outcomes.push(async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), true);
+  outcomes.push(async () => ({ code: null, stderr: 'killed' }));
+  await assert.rejects(encodeTrailerClip({ ...clip, audio: null }, 'ffmpeg', '/tmp', execute), /Gameplay encoding failed \(killed\)/);
+});
+
 async function ffmpegAvailable() {
   // fail-open: a missing ffmpeg only means this machine cannot run the recording test.
   return runTool('ffmpeg', ['-version']).then(() => true, () => false);

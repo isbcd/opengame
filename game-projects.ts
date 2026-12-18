@@ -6514,13 +6514,14 @@ server.listen(port, '127.0.0.1', () => {
           await writeFile(audioPath, Buffer.from(b64, 'base64'));
           return audioPath;
         };
-        let input:string[],videoFilter:string,audio:string|null;
+        let input:string[],videoFilter:string,audio:string|null,driven=false;
         try{
           // JPEG screencast frames are kept as they are; the clip is encoded once, after the browser closed.
           timing.capture='screencast';clipTiming.restart();const capture=await startJpegFrameCapture(page,temp);
-          try{await drive(page,actions);lap('driveMs');}finally{const stopped=await capture.stop();input=stopped.input;timing.frames=stopped.captured;lap('screencastStopMs');}
+          driven=true;try{await drive(page,actions);lap('driveMs');}finally{const stopped=await capture.stop();input=stopped.input;timing.frames=stopped.captured;lap('screencastStopMs');}
           audio = await stopInPageAudio();videoFilter=screencastVideoFilter(viewport,scaleFilter);
-        }catch(error){timing.capture='frames';timing.screencastError=String((error as Error)?.message??error).slice(0,200);clipTiming.restart();
+        }catch(error){if(driven)throw error;// Once the inputs ran, a second playthrough would record a different game; only a capture that never started falls back.
+          timing.capture='frames';timing.screencastError=String((error as Error)?.message??error).slice(0,200);clipTiming.restart();
           // Browser builds without screencast support still use real page frames, never placeholder video.
           let frames=0;const start=performance.now();
           await Promise.all([drive(page,actions),(async()=>{while(performance.now()-start<5000){await page.screenshot({path:path.join(temp,`frame-${String(frames++).padStart(4,'0')}.jpg`) as `${string}.jpg`,type:'jpeg',quality:85});const wait=frames*100-(performance.now()-start);if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));}})()]);

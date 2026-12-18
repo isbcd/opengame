@@ -108,10 +108,13 @@ export function screencastVideoFilter(viewport: { width: number; height: number;
 export async function encodeTrailerClip(capture: TrailerClipCapture, ffmpeg: string, cwd: string, execute: Execute): Promise<boolean> {
   const video = ['-vf', capture.videoFilter, '-t', String(TRAILER_CLIP_SECONDS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
   if (capture.audio) {
-    const withAudio = await execute(ffmpeg, ['-y', ...capture.input, '-i', capture.audio, ...video, '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', capture.target], cwd, ENCODE_TIMEOUT_MS);
-    if (!withAudio.code) return true;
+    // Any failure of the audio encode, including a timeout, a spawn error or a killed process (code null), leaves the
+    // clip without audio: the silent encode below runs instead.
+    const withAudio = await execute(ffmpeg, ['-y', ...capture.input, '-i', capture.audio, ...video, '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', capture.target], cwd, ENCODE_TIMEOUT_MS)
+      .catch((error: unknown) => ({ code: null, stderr: error instanceof Error ? error.message : String(error) }));
+    if (withAudio.code === 0) return true;
   }
   const silent = await execute(ffmpeg, ['-y', ...capture.input, '-an', ...video, '-movflags', '+faststart', capture.target], cwd, ENCODE_TIMEOUT_MS);
-  if (silent.code) throw new Error(`Gameplay encoding failed: ${silent.stderr.slice(-800)}`);
+  if (silent.code !== 0) throw new Error(`Gameplay encoding failed (${silent.code ?? 'killed'}): ${silent.stderr.slice(-800)}`);
   return false;
 }
