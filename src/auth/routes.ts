@@ -16,7 +16,8 @@ import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
-import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
+import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
+import { createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
   DesktopOidcProvenanceStore,
@@ -503,18 +504,6 @@ function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   });
 }
 
-/**
- * AMR handoff-ticket rejections that retrying with the same Motion session cannot fix: the stored
- * session proof is invalid, expired or no longer matches the account (401 SESSION_PROOF_INVALID), or
- * the proof's account no longer exists (404 USER_NOT_FOUND).
- */
-function isTerminalSessionProofRejection(error: AmrOneTapError): boolean {
-  return (
-    (error.status === 401 && error.code === 'SESSION_PROOF_INVALID') ||
-    (error.status === 404 && error.code === 'USER_NOT_FOUND')
-  );
-}
-
 function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
   if (!header || !header.startsWith('Basic ')) return null;
   try {
@@ -710,6 +699,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   async function discardSilentSession(token: string) {
     await revokeBrowserSession(deps.store, { rawToken: token }, deps.cache);
     await deleteSessionProof(sha256Hex(token));
+    await revokeAmrSessionSyncQuota(deps.cache, sha256Hex(token));
     await deps.cache?.del(oidcIdTokenCacheKey(token));
   }
 
@@ -1301,6 +1291,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         cache: deps.cache,
       }).catch(() => null);
       await deleteSessionProof(tokenHash);
+      await revokeAmrSessionSyncQuota(deps.cache, tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {
         await deps.onBrowserLogout(tokenHash).catch(() => {
@@ -1405,6 +1396,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const amrIdentity = deps.amrIdentity;
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
     const explicitChallengeKey = (bindingHash: string) => `om:onetap:explicit:${bindingHash}`;
+
+    app.route('/', createAmrSessionSyncRoutes({
+      config: deps.config, store: deps.store, cache: deps.cache, amrIdentity, readSessionProof, deleteSessionProof,
+      isSafeHandoffUrl: (url) => isSafeOpenDesignHandoffUrl(url, deps.config), isOneTapBindingRevoked, hasUserLoggedOutSince, explicitChallengeKey,
+    }));
 
     app.post('/auth/one-tap/cancel', async (c) => {
       c.header('Cache-Control', 'no-store');
@@ -1850,6 +1846,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               409,
             );
           }
+          await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
         }
 
         const headers = new Headers({
