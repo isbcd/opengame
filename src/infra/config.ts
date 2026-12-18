@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
+import { assertCloudInternalSdks } from '../../gateway/cloud/internal-sdk.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
@@ -478,11 +479,17 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const gameShelfConfigured = Boolean(shelfAddress(env));
+  assertCloudInternalSdks({
+    cloud: config.APP_DEPLOYMENT_MODE === 'cloud',
+    required: isProductionCloud || gameShelfConfigured || Boolean(config.PILOT_URLS?.split(',').some(entry => entry.trim())),
+  });
+
   return Object.freeze({
     ...config,
     ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
-    gameShelfConfigured: Boolean(shelfAddress(env)),
+    gameShelfConfigured,
   });
 }
 
