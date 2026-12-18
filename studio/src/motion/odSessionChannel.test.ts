@@ -115,3 +115,18 @@ it('announces a sign-in and then a switch once each as the verified account chan
   for (const message of received) expect(Object.keys(message as object).sort()).toEqual(['reason', 'source', 'type']);
   page.close();
 });
+
+it('treats the next account after a sign-out on the OpenDesign site as a sign-in', async () => {
+  useMergedSite();
+  const unsubscribe = subscribeOdSessionChanges(() => {});
+  const { received, page } = otherPage();
+  noteOdSessionAccount('user-a');
+  await settle();
+  page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  await settle();
+  noteOdSessionAccount('user-a');
+  await settle();
+  expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'login']);
+  unsubscribe();
+  page.close();
+});

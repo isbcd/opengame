@@ -11,7 +11,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -624,7 +624,7 @@ function rereadHostedAccount(): void {
   publishHostedAccount(null);
 }
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-subscribeOdSessionChanges(rereadHostedAccount);
+subscribeOdSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
