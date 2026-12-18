@@ -1,12 +1,23 @@
-import type { SessionAccount } from '@opendesignai/contracts';
+import type { HostInvokeResult, SessionAccount, SignInRequest } from '@opendesignai/contracts';
 import type { AccountSummary } from '../../../../../shared/provider-directory.ts';
 import type { GameHost, Off } from '../types.ts';
 import { createSignIn } from './signIn.ts';
 import { createBilling } from '../billing/summary.ts';
 
 type Problem = 'billing' | 'sign-in';
+/**
+ * chrome@1 1.1 signs in through a window and resolves once the shell has the new session.
+ * The shell replays nothing: the caller resumes its own in-memory action.
+ */
+export type PopupSignIn = (
+  request: Pick<SignInRequest, 'mode' | 'returnTo' | 'hookId' | 'entryId'>,
+  signal: AbortSignal,
+) => Promise<HostInvokeResult<{ started: boolean }>>;
+
 type AccountHost = Pick<GameHost, 'session' | 'billing' | 'chrome' | 'basePath' | 'signal'> & {
   billingEnabled?: boolean;
+  /** Present only when the shell offers window sign-in. */
+  popupSignIn?: PopupSignIn;
   onUnavailable: (problem: Problem) => void;
 };
 
@@ -216,6 +227,7 @@ export async function createGameAccount(host: AccountHost) {
       return apply({ state: 'reauth-required' }, false);
     },
     billing, refresh, login: signIn.login, cancel: signIn.cancel, notify, unavailable,
+    popupSignIn: host.popupSignIn,
   } satisfies GameHost['account'] & Record<string, unknown>;
 }
 

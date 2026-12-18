@@ -11,7 +11,7 @@ export const signedIn = (workspace = 'first') => ({
   workspace: { id: workspace, name: workspace, role: 'editor' },
 });
 
-export async function mount(t, initial = { state: 'signed-out' }) {
+export async function mount(t, initial = { state: 'signed-out' }, options = {}) {
   const controller = new AbortController();
   const listeners = new Map();
   function on(event, listener) {
@@ -61,6 +61,7 @@ export async function mount(t, initial = { state: 'signed-out' }) {
     },
   };
   t.after(() => controller.abort());
+  Object.assign(host, options);
   host.account = await createGameAccount(host);
   bindGameHost(host);
   return { host, state, account: host.account, abort: () => controller.abort() };

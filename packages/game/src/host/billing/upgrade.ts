@@ -1,4 +1,5 @@
 import { captureDraft } from '../account/draft.ts';
+import { showGuestPrompt } from '../account/guestPrompt.ts';
 import { useCallback } from 'react';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import type { UpgradeRequest } from '@opendesignai/contracts';
@@ -30,8 +31,21 @@ export function openEntitlementModal(request: EntitlementModalRequest) {
   const returnTo = currentReturnToPath();
   const failed = account.failureHandler(mode === 'guest' ? 'sign-in' : 'billing');
   if (mode === 'guest') {
-    const intent = captureDraft(request.onBeforeAuthRedirect, returnTo);
-    void account.login({ hookId, entryId, mode, returnTo, intent, onAuthSuccess, onAuthCancel }).catch(failed);
+    // The draft is captured only when the guest commits to the full-page sign-in.
+    const login = (id = entryId) => {
+      const intent = captureDraft(request.onBeforeAuthRedirect, returnTo);
+      return account.login({ hookId, entryId: id, mode, returnTo, intent, onAuthSuccess, onAuthCancel });
+    };
+    const id = entryId ?? crypto.randomUUID();
+    const shown = showGuestPrompt({
+      hookId, entryId: id, attribution, draftPreserved: request.draftPreserved,
+      cancel: () => onAuthCancel?.(),
+      start({ redirecting }) {
+        redirecting();
+        return login(id).then(() => 'redirect' as const, () => 'failed' as const);
+      },
+    });
+    if (!shown) void login().catch(failed);
     return;
   }
   void account.billing.open({ hookId, entryId, mode, returnTo, attribution }).catch(failed);
