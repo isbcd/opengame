@@ -68,6 +68,24 @@ test('buildScenarioRunProgress distinguishes draft, saved, queued, running, part
     assert.equal(failedStep.retryable, true);
     assert.equal(failedStep.retryKind, 'job');
 
+    // 5b. Completed job with 0 saved deliverables while step status stays in-progress -> missing + retryable + failed
+    run.steps['product-images'].status = 'in-progress';
+    run.steps['product-images'].iterations[0].job = {
+      jobId: 'job-empty',
+      state: 'completed',
+      modality: 'image',
+      model: 'test-img',
+    };
+    run.steps['product-images'].iterations[0].outputs = [];
+    const emptyCompletedSnap = buildScenarioRunProgress(run, scenario);
+    assert.equal(emptyCompletedSnap.lifecycle, 'failed');
+    assert.equal(emptyCompletedSnap.hasActivity, true);
+    assert.equal(emptyCompletedSnap.counts.missingSteps, 1);
+    const emptyCompletedStep = emptyCompletedSnap.steps.find(s => s.stepId === 'product-images')!;
+    assert.equal(emptyCompletedStep.state, 'missing');
+    assert.equal(emptyCompletedStep.retryable, true);
+    assert.equal(emptyCompletedStep.retryKind, 'job');
+
     // 6. Partial: 1 step succeeded while another failed
     run.pool.push({
       id: 'pool-img-1',

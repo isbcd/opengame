@@ -9,6 +9,8 @@ import type { ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../sh
 import { findScenario, scenarioDefinitions, scenarioSkills } from '../../../shared/scenarios';
 import { studioScenes } from '../../../shared/studio-catalog';
 import { I18nProvider } from '../i18n/I18n';
+import { clearIntegrationInfoCache } from '../motion/useIntegrationInfo';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearAdsStudioSeed, peekAdsStudioSeed, saveRunVisualSeed, setAdsStudioSeed } from './adsStudioSeed';
 import { IterationHistory } from './IterationHistory';
 import { ScenarioHub } from './ScenarioHub';
@@ -1829,6 +1831,108 @@ describe('ScenarioWorkspace', () => {
       expect(fetcher.mock.calls.some(([url]) => url === apiUrl('games'))).toBe(false);
     } else {
       expect(container.querySelector('.om-ads-flow-primary-btn')).not.toBeNull();
+    }
+  });
+
+  it('fails closed on one-click Agent CTA when cloud runtime is detected synchronously or integration fetch fails', async () => {
+    const run = makeRun();
+    clearIntegrationInfoCache();
+    setCachedCloudDisklessMode(true);
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/integration')) {
+          return new Promise<Response>(() => {});
+        }
+        if (url === '/motion-api/phase1/call') {
+          return jsonResponse({ runs: [], run });
+        }
+        return jsonResponse({ models: [], status: { providers: [] } });
+      });
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <ScenarioWorkspace
+              scenarioId="black-friday"
+              runId={run.id}
+              stepId={null}
+              mode="studio"
+              active
+              onRoute={vi.fn()}
+              onExplore={vi.fn()}
+              onOpenHub={vi.fn()}
+              onOpenDesignProject={vi.fn()}
+              onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+              onOpenModelHub={vi.fn()}
+              onOpenBlackFriday={vi.fn()}
+              onOpenTemplateLibrary={vi.fn()}
+              onOpenStudioScene={vi.fn()}
+              onOpenProviders={vi.fn()}
+              onOpenMcp={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+        await new Promise(resolve => setTimeout(resolve, 20));
+      });
+
+      const blockedBanner = container.querySelector('[data-agent-blocked="true"]');
+      expect(blockedBanner?.textContent).toContain('coming to Cloud soon');
+      const skipBtn = container.querySelector('.om-ads-demo-link') as HTMLButtonElement | null;
+      expect(skipBtn?.disabled).toBe(true);
+    } finally {
+      setCachedCloudDisklessMode(null);
+      clearIntegrationInfoCache();
+    }
+
+    // Also fail closed when integration endpoint fails even without cloud-diskless meta.
+    vi.restoreAllMocks();
+    clearIntegrationInfoCache();
+    setCachedCloudDisklessMode(false);
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/integration')) {
+          return jsonResponse({ error: 'offline' }, 503);
+        }
+        if (url === '/motion-api/phase1/call') {
+          return jsonResponse({ runs: [], run });
+        }
+        return jsonResponse({ models: [], status: { providers: [] } });
+      });
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <ScenarioWorkspace
+              scenarioId="black-friday"
+              runId={run.id}
+              stepId={null}
+              mode="studio"
+              active
+              onRoute={vi.fn()}
+              onExplore={vi.fn()}
+              onOpenHub={vi.fn()}
+              onOpenDesignProject={vi.fn()}
+              onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+              onOpenModelHub={vi.fn()}
+              onOpenBlackFriday={vi.fn()}
+              onOpenTemplateLibrary={vi.fn()}
+              onOpenStudioScene={vi.fn()}
+              onOpenProviders={vi.fn()}
+              onOpenMcp={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+        await new Promise(resolve => setTimeout(resolve, 30));
+      });
+
+      expect(container.querySelector('[data-agent-blocked="true"]')).not.toBeNull();
+      const skipBtn = container.querySelector('.om-ads-demo-link') as HTMLButtonElement | null;
+      expect(skipBtn?.disabled).toBe(true);
+    } finally {
+      setCachedCloudDisklessMode(null);
+      clearIntegrationInfoCache();
     }
   });
 });

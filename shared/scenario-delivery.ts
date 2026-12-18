@@ -339,7 +339,11 @@ export function buildScenarioRunProgress(
       state = 'queued';
       queuedSteps += 1;
       phase = options?.agentState === 'waiting' ? 'waiting' : 'queued';
-    } else if (stepState?.status === 'done' || agentTerminal) {
+    } else if (
+      stepState?.status === 'done'
+      || agentTerminal
+      || (issue?.state === 'missing' && (job?.state === 'completed' || Boolean(activeOrLatest)))
+    ) {
       state = 'missing';
       missingSteps += 1;
     } else {
@@ -390,9 +394,7 @@ export function buildScenarioRunProgress(
     lifecycle = 'completed';
   } else if (hasAnyOutputs && (hasFailures || missingSteps > 0 || hasReviewIssues || issues.length > 0)) {
     lifecycle = 'partial';
-  } else if (!hasAnyOutputs && hasFailures) {
-    lifecycle = 'failed';
-  } else if (!hasAnyOutputs && missingSteps > 0 && agentTerminal) {
+  } else if (!hasAnyOutputs && (hasFailures || missingSteps > 0)) {
     lifecycle = 'failed';
   } else {
     lifecycle = 'saved';
