@@ -161,7 +161,7 @@ it('shows the Seedance 2.6 tab after Gemini 4 Neon with deduplicated templates a
   expect(learn.target).toBe('_blank');
   expect(learn.relList.contains('noopener')).toBe(true);
   const sd26Cards = [...host.querySelectorAll<HTMLElement>('[data-template-id]')];
-  expect(sd26Cards.length).toBe(107);
+  expect(sd26Cards.length).toBe(106);
   expect(sd26Cards[0].dataset.templateId).toBe('sd26-hfl-504');
   await act(async () => sd26Cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
   expect(onRemix.mock.lastCall?.[2]).toBe('seedance-2-6');

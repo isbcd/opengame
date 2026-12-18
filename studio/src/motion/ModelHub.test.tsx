@@ -211,10 +211,12 @@ it('provides self-contained text prompts for every Seedance 2.6 remix', () => {
   const cases = findModelHub('seedance-2-6')!.cases!;
   const wrappers = /seedance\s*2\.[05]\b|^prompt\s*[:：\n]|[⬇👇⤵]/iu;
   const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|(?:start(?:ing)?|initial|reference|uploaded|supplied|provided)[ -]+(?:images?|frames?)\b|参考图|参考帧|首帧/i;
+  const thirdPartyMarks = /\bhiggs(?:field|\s+soup)?\b|happy\s*wan|\b(?:libtv|tapnow|oiioii)\b/i;
   for (const { id, prompt } of cases) {
     expect(prompt?.trim(), id).toBeTruthy();
     expect(prompt, id).not.toMatch(wrappers);
     expect(prompt, id).not.toMatch(missingInputs);
+    expect(prompt, id).not.toMatch(thirdPartyMarks);
   }
 });
 
@@ -226,8 +228,9 @@ it('serves all curated Seedance and GPT Image showcase media exclusively from fi
   const studioCdn = /^https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
   const seedance26 = findModelHub('seedance-2-6')!;
   expect(seedance.cases).toHaveLength(70);
-  expect(seedance26.cases).toHaveLength(107);
-  expect(new Set(seedance26.cases!.map(item => item.video)).size).toBe(107);
+  expect(seedance26.cases).toHaveLength(106);
+  expect(new Set(seedance26.cases!.map(item => item.video)).size).toBe(106);
+  expect(seedance26.cases!.some(item => item.id === 'sd26-hfl-567')).toBe(false);
   expect(gptImage.cases).toHaveLength(35);
 
   for (const item of [...seedance.cases!, ...seedance26.cases!]) {
