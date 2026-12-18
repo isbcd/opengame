@@ -15,8 +15,8 @@
  * Browser safe: no Node built-ins and no imports.
  */
 
-export const DRAFT_CARRY_PARAM = 'og_carry';
-export const DRAFT_CARRY_VERSION = 1;
+const DRAFT_CARRY_PARAM = 'og_carry';
+const DRAFT_CARRY_VERSION = 1;
 /** Upper bound for the encoded fragment value (base64url characters). */
 export const DRAFT_CARRY_MAX_BYTES = 32 * 1024;
 
@@ -43,7 +43,7 @@ export const DRAFT_CARRY_EXPECTED_TTL_MS = 10 * 60_000;
 export type DraftCarryArea = 'sessionStorage' | 'localStorage';
 
 /** Storage area of every carried key; the merged host writes each value back to the same area. */
-export const DRAFT_CARRY_AREAS: Readonly<Record<string, DraftCarryArea>> = Object.freeze({
+const DRAFT_CARRY_AREAS: Readonly<Record<string, DraftCarryArea>> = Object.freeze({
   [CARRY_PENDING_DRAFT_KEY]: 'sessionStorage',
   [CARRY_GUEST_SEND_DRAFT_KEY]: 'sessionStorage',
   [CARRY_STUDIO_DRAFTS_KEY]: 'sessionStorage',
