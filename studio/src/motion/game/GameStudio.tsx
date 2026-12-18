@@ -56,6 +56,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
+import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import {
   canPromptGameInteractionSignIn,
@@ -899,7 +900,7 @@ export function GameStudio({
     const orderedMatches = sort === 'plays'
       ? [...result.matches].sort((a, b) => b.plays - a.plays)
       : sort === 'newest'
-        ? [...result.matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        ? gamesByDate(result.matches, 'createdAt')
         : needle ? [...result.matches] : interleavePortrait(result.matches);
     return {
       matches: orderedMatches,
@@ -910,7 +911,7 @@ export function GameStudio({
   const visible = searchOutcome.matches;
   const popularSearchTopics = useMemo(() => popularGameSearchTopics(locale), [locale]);
   // The user's own games, newest first, live in the side list like projects in the Motion editor.
-  const mine = useMemo(() => games.filter(game => game.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [games]);
+  const mine = useMemo(() => gamesByDate(games.filter(game => game.source === 'mine'), 'updatedAt'), [games]);
   const lastSearchKey = useRef('');
   const searchTimerRef = useRef<number | null>(null);
   const clearSearchTimer = () => {

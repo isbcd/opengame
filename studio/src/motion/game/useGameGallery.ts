@@ -56,6 +56,9 @@ export function useGameGallery(enabled: boolean, category: string, query: string
       const added = normalizeGameSummaries(result.games).filter(game => !seen.has(game.id)).map(game => game.source === 'community'
         ? { ...game, cover: covers.get(game.id) ?? null } : game);
       const games = [...previous, ...added];
+      // Keep the server's ranking within each group, including search relevance across pages.
+      const dateField = category === 'mine' ? 'updatedAt' : sort === 'newest' ? 'createdAt' : null;
+      if (dateField) games.sort((a, b) => Number(!a[dateField]) - Number(!b[dateField]));
       const total = Number.isSafeInteger(result.total) ? result.total : games.length;
       const nextOffset = result.nextOffset != null && Number.isSafeInteger(result.nextOffset) && result.nextOffset > offset
         ? result.nextOffset : null;
@@ -67,7 +70,7 @@ export function useGameGallery(enabled: boolean, category: string, query: string
     } finally {
       session.busy = false;
     }
-  }, [key]);
+  }, [key, category, sort]);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();

@@ -232,3 +232,34 @@ it('filters withdrawn templates without hiding community games with the same ID'
   globalThis.fetch = vi.fn(async () => Response.json({ games: [template, community] }));
   expect((await gameApi.catalog()).games).toEqual([community]);
 });
+
+it.each([
+  ['all', 'newest', 'createdAt'],
+  ['mine', 'relevance', 'updatedAt'],
+] as const)('keeps valid %s games ahead of undated games across pages sorted by %s', async (category, sort, field) => {
+  vi.useFakeTimers();
+  const source = category === 'mine' ? 'mine' : 'community';
+  const card = { ...sampleGalleryPage().games[0], source, description: 'Race', controls: 'Steer' };
+  const invalid = { ...card, id: 'bad', createdAt: 'not-a-date', updatedAt: 'invalid-date' };
+  const empty = { ...card, id: 'empty', createdAt: '', updatedAt: '' };
+  const dated = { ...empty, id: 'dated', [field]: card.updatedAt };
+  const pages = [
+    { games: [invalid, empty], nextOffset: 2 },
+    { games: [dated], nextOffset: null },
+  ];
+  globalThis.fetch = vi.fn(async () => Response.json(pages.shift()));
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, category, '', sort, 'en');
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  await act(async () => gallery.fetchPage());
+  expect(gallery!.page.games).toMatchObject([
+    { id: 'dated', createdAt: dated.createdAt, updatedAt: dated.updatedAt },
+    { id: 'bad', createdAt: '', updatedAt: '' },
+    { id: 'empty', createdAt: '', updatedAt: '' },
+  ]);
+});
