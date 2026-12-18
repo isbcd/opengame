@@ -1,11 +1,12 @@
 import { BILLING_RETURN_MARKER } from '../../../shared/billing-return-page';
 import { currentProductId } from '../../../shared/product-identity';
 import { cancelAuthPendingIntent } from './authRecoveryStore';
+import { studioPathname } from '../utils/publicBase';
 
 export function appendStudioReturnPage(params: URLSearchParams) {
   if (typeof window === 'undefined' || currentProductId() !== 'opengame') return;
   // The server sanitizes this hint and owns the fallback page.
-  params.set('studioReturnPage', window.location.pathname + window.location.search);
+  params.set('studioReturnPage', studioPathname() + window.location.search);
 }
 
 // A returning document has no in-memory task cache, so only the shared account summary needs a forced read.

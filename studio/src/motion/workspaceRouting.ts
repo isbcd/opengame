@@ -1,6 +1,7 @@
 import { artifactViewers, type SessionArtifact } from '../../../shared/session';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
+import { studioPathname } from '../utils/publicBase';
 import { sessionPath } from '../../../shared/workspace-url';
 
 export const projectHref = (id: string) => {
@@ -12,7 +13,7 @@ export const validWorkspaceProject = (id: string) => /^(?:project|[a-f0-9]{8}-[a
 
 /** Semantic `/editor/:id`, hash links from MCP, and legacy query links all address the same project. */
 export function requestedProject(search: string, hash: string, pathname = ''): string | null {
-  const pathId = pathname ? editorProjectIdFromPath(pathname) : null;
+  const pathId = pathname ? editorProjectIdFromPath(studioPathname(pathname)) : null;
   if (pathId !== null) return pathId;
   const query = new URLSearchParams(search).get('project');
   return query ?? parseProjectIdFromHash(hash) ?? (hash.startsWith('#project/') ? '' : null);
