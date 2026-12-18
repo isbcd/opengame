@@ -878,8 +878,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  // When the plan excludes hosted media, the upgrade card replaces the picker on every media surface;
-  // hiding it would leave an empty model slot in the Cinema sidebar and the Design Studio image dock.
+  // A plan without hosted media swaps the picker for the upgrade card; hiding it empties the model slot.
   const showInlineSubscriptionNotice = !mediaWorkspace || cloudUpgradeNeeded;
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(

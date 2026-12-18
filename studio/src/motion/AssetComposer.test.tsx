@@ -873,17 +873,9 @@ it.each(['included', 'not-included'] as const)('handles an empty cloud catalog w
 });
 
 it.each([
-  ['image-edit', 'empty', 'image'],
-  ['image-edit', 'cached', 'image'],
-  ['text-to-image', 'empty', 'image'],
-  ['text-to-image', 'cached', 'image'],
-  ['remove-background', 'empty', 'image'],
-  ['image-blend', 'empty', 'image'],
-  ['relight', 'empty', 'image'],
-  ['text-to-video', 'empty', 'video'],
-  ['image-to-video', 'empty', 'video'],
-  ['video-camera-control', 'empty', 'video'],
-  ['video-multi-shot', 'empty', 'video'],
+  ['image-edit', 'empty', 'image'], ['image-edit', 'cached', 'image'], ['text-to-image', 'empty', 'image'], ['text-to-image', 'cached', 'image'],
+  ['remove-background', 'empty', 'image'], ['image-blend', 'empty', 'image'], ['relight', 'empty', 'image'],
+  ['text-to-video', 'empty', 'video'], ['image-to-video', 'empty', 'video'], ['video-camera-control', 'empty', 'video'], ['video-multi-shot', 'empty', 'video'],
 ] as const)('locks submission and shows one upgrade link in place of the model picker for %s when the catalog is %s', async (scene, catalogState, modality) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const provider = { ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included' as const };
@@ -914,50 +906,23 @@ it.each([
   expect(generate).not.toHaveBeenCalled();
 });
 
-it('replaces the Cinema upgrade link with video controls when the same catalog becomes runnable', async () => {
-  const { mediaEditorDestination } = await import('./creativeStudios');
-  const video = cloudVideo();
-  const renderPlan = async (plan: 'free' | 'plus') => {
-    const provider: ProviderState = { ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'free' ? 'not-included' : 'included' };
-    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'video', prompt: 'Ocean sunset', references: [] }} studio={{
-      catalog: { catalog: { models: [video], mode: 'opendesign', status: { routes: { video: video.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-video'),
-    }} />));
-  };
-  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T00:00:00Z'));
-  try {
-    await renderPlan('free');
-    expect(container.querySelector('.om-creation-model [role="status"]')?.textContent).toContain('video');
-    expect(container.querySelector('.om-creation-model a[href*="pricing"]')).not.toBeNull();
-  } finally {
-    now.mockRestore();
-  }
-  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
-  await renderPlan('plus');
-  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
-  expect(container.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
-  expect(container.querySelector('.om-video-param-strip')).not.toBeNull();
-  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
-});
-
-it.each(['text-to-image', 'image-edit'] as const)('replaces the %s upgrade link with the image picker when the same catalog becomes runnable', async scene => {
+it.each(['text-to-video', 'text-to-image', 'image-edit'] as const)('replaces the %s upgrade link with model controls when the same catalog becomes runnable', async scene => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { generationOptions } = await import('../../../shared/generation-options');
-  const flare = featureModels().flare;
-  const model = { ...flare, generationOptions: generationOptions(flare) };
-  const references = scene === 'image-edit' ? [reference('source')] : [];
+  const video = scene === 'text-to-video', flare = featureModels().flare;
+  const model = video ? cloudVideo() : { ...flare, generationOptions: generationOptions(flare) };
   const renderPlan = async (plan: 'free' | 'plus') => {
-    const provider: ProviderState = { ...unifiedCloudProvider, plan, available: plan === 'plus', mediaEntitlement: plan === 'free' ? 'not-included' : 'included' };
-    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Ocean sunset', references }} studio={{
-      catalog: { catalog: { models: [model], mode: 'opendesign', status: { routes: { image: model.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    const provider: ProviderState = { ...unifiedCloudProvider, plan, available: video || plan === 'plus', mediaEntitlement: plan === 'free' ? 'not-included' : 'included' };
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: model.modality, prompt: 'Ocean sunset', references: scene === 'image-edit' ? [reference('source')] : [] }} studio={{
+      catalog: { catalog: { models: [model], mode: 'opendesign', status: { routes: { [model.modality]: model.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
       chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination(scene),
     }} />));
   };
   const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T00:00:00Z'));
   try {
     await renderPlan('free');
-    const gate = container.querySelector('.om-dock-model-slot [data-testid="studio-free-gate"]');
-    expect(gate?.textContent).toContain('Unlock AI image, audio & 3D generation with Plus');
+    const gate = container.querySelector('.om-creation-model [data-testid="studio-free-gate"]');
+    expect(gate?.textContent).toContain(video ? 'video' : 'Unlock AI image, audio & 3D generation with Plus');
     expect(gate?.querySelector('a[href*="pricing"]')).not.toBeNull();
   } finally {
     now.mockRestore();
@@ -967,6 +932,7 @@ it.each(['text-to-image', 'image-edit'] as const)('replaces the %s upgrade link 
   await renderPlan('plus');
   expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   expect(container.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
+  if (video) expect(container.querySelector('.om-video-param-strip')).not.toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
 });
 
