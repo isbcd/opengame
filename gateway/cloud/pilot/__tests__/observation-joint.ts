@@ -1,8 +1,8 @@
 /**
- * From AMR, build @powerformer-internal/pilot-sdk and @vela/pilot. Export PILOT_DATABASE_URL for a
+ * From AMR, build @vela/pilot. Export PILOT_DATABASE_URL for a
  * migrated local test database. From OpenGame run
  * AMR_ROOT=/path/to/amr node --test gateway/cloud/pilot/__tests__/observation-joint.ts
- * The SDK override lasts only for client creation. No package files or installed dependencies change.
+ * This uses the Pilot SDK installed by npm ci in OpenGame.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -30,32 +30,11 @@ type Span = {
 const field = (span: Span, name: string) => span.attributes.find(a => a.key === name)?.value.stringValue;
 const revision = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
 
-function candidateClient(entry: string, address: string, ticket: string) {
-  const sdk = '@powerformer-internal/pilot-sdk';
-  const installed = import.meta.resolve(sdk);
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === sdk) return { url: pathToFileURL(entry).href, shortCircuit: true };
-      return next(specifier, context);
-    },
-  });
-  try {
-    const client = createPilotClient({ PILOT_URLS: address, PILOT_TICKET: ticket });
-    assert.ok(client instanceof createRequire(import.meta.url)(entry).PilotClient);
-    console.info('Resolved SDK', import.meta.resolve(sdk));
-    return client!;
-  } finally {
-    hook.deregister();
-    assert.equal(import.meta.resolve(sdk), installed);
-    console.info('Restored SDK', installed);
-  }
-}
-
-test('Gateway and local SDK send ordinary and controlled turns through Pilot HTTP, PG and worker to OTLP', async t => {
+test('Gateway and installed SDK send ordinary and controlled turns through Pilot HTTP, PG and worker to OTLP', async t => {
   assert.ok(process.env.AMR_ROOT, 'Set AMR_ROOT to the built AMR checkout');
   const amr = resolve(process.env.AMR_ROOT);
   const pilot = join(amr, 'services/pilot');
-  const entry = join(amr, 'packages/pilot-sdk/dist/index.js');
+  const entry = new URL(import.meta.resolve('@powerformer-internal/pilot-sdk'));
   console.info('OpenGame', revision(process.cwd()), 'AMR', revision(amr));
   console.info('SDK SHA256', createHash('sha256').update(await readFile(entry)).digest('hex'));
 
@@ -123,7 +102,8 @@ test('Gateway and local SDK send ordinary and controlled turns through Pilot HTT
   api.server.listen(0, '127.0.0.1');
   await once(api.server, 'listening');
   const address = 'http://127.0.0.1:' + api.server.address().port;
-  const client = candidateClient(entry, address, grant.token);
+  const client = createPilotClient({ PILOT_URLS: address, PILOT_TICKET: grant.token });
+  assert.ok(client);
   // The HA worker uses local files and a scripted model. HTTP admission uses the actual grant coordinator.
   const worker = rig.worker('observation', false, 1, {
     ...env, PILOT_LOCAL_AUTH: '1', PILOT_PROJECT_DATA_DIR: dir, PILOT_PROJECT_EXEC_MODE: 'simulate',

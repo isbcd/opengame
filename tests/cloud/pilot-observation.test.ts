@@ -2,9 +2,28 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { PilotClient } from '@powerformer-internal/pilot-sdk';
-import type { SuperAgentChat } from '../../../shared/super-agent.ts';
-import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
-import { pilotInputRequestId, runPilotTurn, type PilotSession, type PilotTurnDeps } from './run.ts';
+import type { SuperAgentChat } from '../../shared/super-agent.ts';
+import { canonicalV2TurnId } from '../../tracking/v2/contract.ts';
+import { createPilotClient } from '../../gateway/cloud/pilot/client.ts';
+import { pilotInputRequestId, runPilotTurn, type PilotSession, type PilotTurnDeps } from '../../gateway/cloud/pilot/run.ts';
+
+test('The installed Pilot SDK serializes observation IDs for ordinary and controlled inputs', async t => {
+  const client = createPilotClient({ PILOT_URLS: 'http://127.0.0.1:1', PILOT_TICKET: 'test' });
+  assert.ok(client);
+  const observationContext = { chatId: 'chat', workId: 'work', turnId: 'turn', userId: 'user', workspaceId: 'ws' };
+  const requests: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push([body.requestId, body.observationContext]);
+    return Response.json({ commandId: 'command', requestId: body.requestId });
+  });
+  await client.sendInput('session', 'Hello', 'ordinary', { observationContext }).execute();
+  await client.sendControlledInput('session', 'Hello', 'controlled', {
+    observationContext,
+    mediaPolicy: { version: 1, mode: 'ask', failFastOnApproval: false, approvalTimeoutMs: 300_000 },
+  }).execute();
+  assert.deepEqual(requests, [['ordinary', observationContext], ['controlled', observationContext]]);
+});
 
 type Send = {
   sessionId: string;
