@@ -51,8 +51,8 @@ export function useRequestedGameDeepLink({ active, gameId, publicationId, owner,
     } else {
       const fallback = () => !pin && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === gameId) : undefined;
       const lookup = () => void gameApi.lookup(gameId, pin, Boolean(pin)).then(
-        found => open(found ?? fallback()),
-        () => open(fallback()),
+        found => { if (!cancelled) open(found ?? fallback()); },
+        () => { if (!cancelled) open(fallback()); },
       );
       if (!pin && owner.startsWith('cloud:|') && !guest && getCloudAuthHint() === 'unknown') {
         const timer = window.setTimeout(lookup, DEEP_LINK_OWNER_WAIT_MS);
