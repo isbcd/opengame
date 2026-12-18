@@ -305,16 +305,24 @@ describe('legacy host hand-off', () => {
       alterStateCookie: value => value.replace(/^[^.]+/, 'B'.repeat(43)),
     });
     assert.equal(otherState.session, null, 'a different state cookie creates no session');
-    assert.equal(otherState.complete.headers.get('location'), '/studio/editor/p1?tab=2');
+    assert.equal(otherState.complete.headers.get('location'), '/studio/editor/p1?tab=2#', 'failures drop the carried fragment');
 
     const noState = await handOff(f, original.token, { alterStateCookie: () => null });
     assert.equal(noState.session, null, 'a code redeemed in another browser (no state cookie) creates no session');
-    assert.equal(noState.complete.headers.get('location'), '/studio');
+    assert.equal(noState.complete.headers.get('location'), '/studio#');
 
     const otherReturn = await handOff(f, original.token, {
       alterStateCookie: value => legacyHandoffStateCookieValue(value.split('.')[0]!, '/studio/other'),
     });
     assert.equal(otherReturn.session, null, 'a code bound to another returnTo creates no session');
+
+    const unused = await handOff(f, original.token, { alterCode: () => 'D'.repeat(43) });
+    assert.ok(await f.cache.get(legacyHandoffCodeKey(sha256Hex(unused.code!))));
+    const withError = await f.app.request(`/auth/legacy-handoff/complete?code=${unused.code}&error=no_session`, {
+      headers: { ...GATEWAY, ...NAV, cookie: `${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(unused.state.value)}` },
+    });
+    assert.equal(cookieValue(withError, SESSION_COOKIE_NAME), null);
+    assert.equal(await f.cache.get(legacyHandoffCodeKey(sha256Hex(unused.code!))), null, 'a code sent with error is still consumed');
 
     const forged = await handOff(f, original.token, { alterCode: () => 'C'.repeat(43) });
     assert.equal(forged.session, null);
@@ -361,7 +369,7 @@ describe('legacy host hand-off', () => {
     const original = await createBrowserSession(f.store, { userId, workspaceId });
     const outside = await handOff(f, original.token, { returnTo: 'https://evil.example.test/studio' });
     assert.equal(outside.pageUrl.searchParams.get('returnTo'), '/studio');
-    assert.equal(outside.complete.headers.get('location'), '/studio');
+    assert.equal(outside.complete.headers.get('location'), '/studio', 'a successful hand-off keeps the fragment');
     // The application-host page re-validates its own returnTo parameter.
     const tampered = await f.app.request(`/auth/legacy-handoff?sh=${'a'.repeat(64)}&returnTo=${encodeURIComponent('//evil.example.test')}`, {
       headers: { ...NAV, cookie: `${SESSION_COOKIE_NAME}=${original.token}` },
@@ -382,9 +390,10 @@ describe('legacy host hand-off', () => {
 
     const same = await handOff(f, original.token, { mergedCookies: [`${SESSION_COOKIE_NAME}=${aliceMerged.token}`] });
     assert.equal(same.session, null);
-    assert.equal(same.complete.headers.get('location'), '/studio/editor/p1?tab=2');
+    assert.equal(same.complete.headers.get('location'), '/studio/editor/p1?tab=2', 'the same person keeps the carried drafts');
     const other = await handOff(f, original.token, { mergedCookies: [`${SESSION_COOKIE_NAME}=${bobMerged.token}`] });
     assert.equal(other.session, null);
+    assert.equal(other.complete.headers.get('location'), '/studio/editor/p1?tab=2#', "another person's page never inherits the fragment");
     assert.equal(await signedIn(f, bobMerged.token), bob.userId, 'the other person stays signed in on the merged host');
     assert.equal(sessionLineageRoot((await f.store.findActiveSessionByTokenHash(original.tokenHash))!), null, 'nothing linked');
   });
@@ -394,7 +403,7 @@ describe('legacy host hand-off', () => {
     const none = await handOff(f, null);
     assert.equal(none.page.status, 302);
     assert.equal(none.page.headers.get('location'), `${COMPLETE}?error=no_session`);
-    assert.equal(none.complete.headers.get('location'), '/studio/editor/p1?tab=2');
+    assert.equal(none.complete.headers.get('location'), '/studio/editor/p1?tab=2#');
     assert.equal(none.session, null);
 
     const { userId, workspaceId } = await f.user();
@@ -530,6 +539,21 @@ describe('legacy host hand-off', () => {
     assert.equal(await f.store.sessionLineage.countActive(original.sessionId), MAX_SESSION_LINEAGE_MEMBERS);
   });
 
+  it('enforces the cap when several joins race', async () => {
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: 'ba_usr_race', appUserId: 'app_race', email: null, displayName: 'Race', avatarUrl: null,
+      externalWorkspaceId: 'ws_race', workspaceName: 'Personal', role: 'owner',
+    });
+    const ids = { userId: user.id, workspaceId: workspace.id };
+    const root = await createBrowserSession(store, ids);
+    await store.sessionLineage.markRoot(root.sessionId);
+    const joiners = await Promise.all(Array.from({ length: 5 }, () => createBrowserSession(store, ids)));
+    const results = await Promise.all(joiners.map(s => store.sessionLineage.link(s.sessionId, root.sessionId, 3)));
+    assert.equal(results.filter(Boolean).length, 2);
+    assert.equal(await store.sessionLineage.countActive(root.sessionId), 3);
+  });
+
   it('does not write the code to the access log', async () => {
     const f = await fixture();
     const { userId, workspaceId } = await f.user();
@@ -558,7 +582,7 @@ describe('sign-out hook for Pilot turns', () => {
     });
     const root = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
     const child = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
-    await store.sessionLineage.link(child.sessionId, (await store.sessionLineage.markRoot(root.sessionId))!);
+    await store.sessionLineage.link(child.sessionId, (await store.sessionLineage.markRoot(root.sessionId))!, 16);
     const stopped: string[] = [];
     const bridge = () => Promise.resolve({ stopPilotSession: async (key: string) => { stopped.push(key); } });
     await stopPilotSessionsOnLogout(bridge)(child.tokenHash);
@@ -568,10 +592,19 @@ describe('sign-out hook for Pilot turns', () => {
     assert.deepEqual(stopped, [child.tokenHash, root.tokenHash]);
     stopped.length = 0;
     await stopPilotSessionsOnLogout(() => null, store)(child.tokenHash);
+    await stopPilotSessionsOnLogout(() => Promise.resolve(null), store)(child.tokenHash);
     assert.equal(stopped.length, 0);
+    // The signed-out session's own stop failing still stops the linked sessions, then reports the failure.
+    const failingOwn = () => Promise.resolve({ stopPilotSession: async (key: string) => {
+      stopped.push(key);
+      if (key === child.tokenHash) throw new Error('bridge down');
+    } });
+    await assert.rejects(stopPilotSessionsOnLogout(failingOwn, store)(child.tokenHash), /bridge down/);
+    assert.deepEqual(stopped, [child.tokenHash, root.tokenHash]);
+    stopped.length = 0;
     // One failing stop does not skip the others.
     const third = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
-    await store.sessionLineage.link(third.sessionId, root.sessionId);
+    await store.sessionLineage.link(third.sessionId, root.sessionId, 16);
     const partners = await stopLineagePilotSessions(store, root.tokenHash, async key => {
       stopped.push(key);
       if (key === child.tokenHash) throw new Error('bridge down');

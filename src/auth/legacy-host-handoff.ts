@@ -47,7 +47,7 @@ import {
   serializeCookie,
   SESSION_COOKIE_NAME,
 } from './session.ts';
-import { claimSessionLineage, copySessionCapabilities } from './session-lineage.ts';
+import { claimSessionLineage, copySessionCapabilities, MAX_SESSION_LINEAGE_MEMBERS } from './session-lineage.ts';
 import {
   assertSafeReturnTo,
   randomBase64Url,
@@ -307,18 +307,22 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const pending = parseStateCookie(cookies[LEGACY_HANDOFF_STATE_COOKIE], base);
     const headers = protectiveHeaders(new Headers());
     headers.append('Set-Cookie', clearCookie(LEGACY_HANDOFF_STATE_COOKIE, secureMergedCookie, STATE_COOKIE_PATH));
-    const finish = (location: string, outcome: string) => {
+    // The page's local data rides in the URL fragment, which a redirect without one keeps. Only a hand-off that ends
+    // with this person signed in keeps it; every other outcome replaces it with an empty fragment, so another account
+    // signed in on the merged host never receives it.
+    const finish = (location: string, outcome: string, keepCarry = false) => {
       log.info('Legacy sign-in hand-off finished', { outcome });
-      headers.set('Location', location);
+      headers.set('Location', keepCarry ? location : `${location}#`);
       return new Response(null, { status: 302, headers });
     };
     const fallback = pending?.returnTo ?? base.pagePrefix;
     const code = c.req.query('code') ?? '';
+    // Consume first: a code works at most once, whatever happens next (including an `error` sent along with it).
+    // fail-open: an unreadable code counts as invalid and ends in normal sign-in.
+    const raw = RANDOM_32_BYTES.test(code) ? await getdel(legacyHandoffCodeKey(sha256Hex(code))).catch(() => null) : null;
     if (c.req.query('error')) return finish(fallback, 'no_session');
     if (!RANDOM_32_BYTES.test(code)) return finish(fallback, 'missing_code');
-    // Consume first: a code works at most once, whatever happens next.
-    // fail-open: an unreadable code counts as invalid and ends in normal sign-in.
-    const record = parseCodeRecord(await getdel(legacyHandoffCodeKey(sha256Hex(code))).catch(() => null));
+    const record = parseCodeRecord(raw);
     if (!record || record.expiresAt <= now()) return finish(fallback, 'invalid_code');
     if (navigation !== 'navigation') return finish(fallback, 'no_fetch_metadata');
     if (!pending || !timingSafeStringEqual(sha256Hex(pending.state), record.stateHash) || pending.returnTo !== record.returnTo) {
@@ -330,7 +334,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const existingToken = readBrowserSessionToken(cookies);
     // fail-open: an unresolvable merged-host cookie counts as signed out, as everywhere else.
     const existing = existingToken ? await resolveBrowserSession(deps.store, existingToken, sessionOptions).catch(() => null) : null;
-    if (existing) return finish(returnTo, existing.auth.userId === record.userId ? 'already_signed_in' : 'account_mismatch');
+    if (existing) {
+      const samePerson = existing.auth.userId === record.userId;
+      return finish(returnTo, samePerson ? 'already_signed_in' : 'account_mismatch', samePerson);
+    }
 
     // fail-open: an application-host session that cannot be re-checked counts as ended; no session is created.
     const original = await resolveBrowserSessionByTokenHash(deps.store, record.tokenHash, sessionOptions).catch(() => null);
@@ -345,20 +352,20 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (!lineageRoot) return finish(returnTo, 'lineage_unavailable');
 
     const session = await createBrowserSession(deps.store, { userId: record.userId, workspaceId: original.auth.workspaceId, ttlSec });
-    // Link before the final check, so a sign-out on the application host at any point either is seen here or ends
-    // this session through the lineage.
+    // Link (with the member cap, serialized on the root) before the final check, so a sign-out on the application
+    // host at any point either is seen here or ends this session through the lineage.
     // fail-open: a session that could not be linked is revoked below instead of being handed out.
-    const linked = await deps.store.sessionLineage?.link(session.sessionId, lineageRoot).catch(() => false);
+    const linked = await deps.store.sessionLineage?.link(session.sessionId, lineageRoot, MAX_SESSION_LINEAGE_MEMBERS).catch(() => false);
     const stillActive = linked ? await deps.store.findActiveSessionByTokenHash(record.tokenHash) : null;
     if (!stillActive || await deps.store.sessionLineage?.isRevoked(lineageRoot)) {
       await revokeBrowserSession(deps.store, { tokenHash: session.tokenHash }, cache);
-      return finish(returnTo, 'session_ended');
+      return finish(returnTo, linked ? 'session_ended' : 'lineage_unavailable');
     }
     await copySessionCapabilities(cache, record.tokenHash, session.tokenHash, ttlSec, now());
     headers.append('Set-Cookie', serializeCookie(SESSION_COOKIE_NAME, session.token, {
       httpOnly: true, secure: secureMergedCookie, sameSite: 'Lax', path: '/', maxAgeSec: ttlSec,
     }));
-    return finish(returnTo, 'signed_in');
+    return finish(returnTo, 'signed_in', true);
   });
 
   return app;

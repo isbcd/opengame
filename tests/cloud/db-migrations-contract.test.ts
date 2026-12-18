@@ -161,7 +161,7 @@ describe('Database migrations contract', () => {
 describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
   it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
     await runMigrations({ connectionString: ONLINE_DB_URL! });
-    const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 2 });
+    const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 6 });
     try {
       const store = createPgAuthStore(handle.db);
       const lineage = store.sessionLineage!;
@@ -180,12 +180,19 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
       assert.equal(await lineage.markRoot(root.sessionId), root.sessionId);
       assert.equal(await lineage.markRoot(root.sessionId), root.sessionId, 'idempotent');
       const child = await createBrowserSession(store, { ...ids, ttlSec: 60 });
-      assert.equal(await lineage.link(child.sessionId, root.sessionId), true);
-      assert.equal(await lineage.link(child.sessionId, root.sessionId), false, 'a linked session is not relinked');
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), true);
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), false, 'a linked session is not relinked');
       assert.equal(sessionLineageRoot((await store.findActiveSessionByTokenHash(child.tokenHash))!), root.sessionId);
       assert.equal(await lineage.countActive(root.sessionId), 2);
       assert.equal(await lineage.isRevoked(root.sessionId), false);
       assert.deepEqual(await lineage.listPartners(child.tokenHash), [root.tokenHash]);
+
+      // Concurrent joins are serialized on the root row: with a cap of 4, only two of five racing joins succeed.
+      const racers = await Promise.all(Array.from({ length: 5 }, () => createBrowserSession(store, ids)));
+      const joined = await Promise.all(racers.map(racer => lineage.link(racer.sessionId, root.sessionId, 4)));
+      assert.equal(joined.filter(Boolean).length, 2);
+      assert.equal(await lineage.countActive(root.sessionId), 4);
+      for (const racer of racers) await handle.pool.query('UPDATE auth_sessions SET lineage_root = NULL WHERE id = $1', [racer.sessionId]);
 
       // Signing the child out ends the root; an unrelated session of the same person stays.
       const other = await createBrowserSession(store, ids);
@@ -198,7 +205,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
       // A member revoked directly in the database ends the other at its next authoritative lookup.
       const root2 = await createBrowserSession(store, ids);
       const child2 = await createBrowserSession(store, ids);
-      await lineage.link(child2.sessionId, (await lineage.markRoot(root2.sessionId))!);
+      await lineage.link(child2.sessionId, (await lineage.markRoot(root2.sessionId))!, 16);
       await handle.pool.query('UPDATE auth_sessions SET revoked_at = now() WHERE id = $1', [root2.sessionId]);
       assert.equal(await resolveBrowserSession(store, child2.token, { authMode: 'oidc', cache }), null);
       assert.equal(await store.findActiveSessionByTokenHash(child2.tokenHash), null);

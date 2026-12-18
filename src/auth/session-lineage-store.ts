@@ -14,8 +14,12 @@ export interface SessionLineageStore {
   revokeByTokenHash(tokenHash: string): Promise<{ revoked: boolean; lineageRoot: string | null }>;
   /** Makes an active, unexpired session a lineage root (keeping an existing root); null when it is not active. */
   markRoot(sessionId: string): Promise<string | null>;
-  /** Adds an active session without a lineage to the lineage; false when it is not active or already linked. */
-  link(sessionId: string, lineageRoot: string): Promise<boolean>;
+  /**
+   * Adds an active session without a lineage to the lineage while it has fewer than `maxMembers` active members,
+   * serialized per root so concurrent joins cannot exceed the cap; false when it is full, the root or the session is
+   * not active, or the session is already linked.
+   */
+  link(sessionId: string, lineageRoot: string, maxMembers: number): Promise<boolean>;
   /** Active, unexpired members, the root included. */
   countActive(lineageRoot: string): Promise<number>;
   /** True when any member was revoked; natural expiry does not count. */
@@ -50,13 +54,27 @@ export function pgSessionLineageStore(db: Database): SessionLineageStore {
         .returning({ lineageRoot: authSessions.lineageRoot });
       return row?.lineageRoot ?? null;
     },
-    async link(sessionId, lineageRoot) {
-      const rows = await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { lineageRoot }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.lineageRoot), active()))
-        .returning({ id: authSessions.id });
-      return rows.length > 0;
+    async link(sessionId, lineageRoot, maxMembers) {
+      return await db.transaction(async (tx) => {
+        // Locking the active root row serializes joins of one lineage, so the count below cannot go stale.
+        const [root] = await tx
+          .select({ id: authSessions.id })
+          .from(authSessions)
+          .where(and(eq(authSessions.id, lineageRoot), eq(authSessions.lineageRoot, lineageRoot), active()))
+          .for('update');
+        if (!root) return false;
+        const [members] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(authSessions)
+          .where(and(eq(authSessions.lineageRoot, lineageRoot), active()));
+        if (Number(members?.count ?? 0) >= maxMembers) return false;
+        const rows = await tx
+          .update(authSessions)
+          .set(asUpdate(authSessions, { lineageRoot }))
+          .where(and(eq(authSessions.id, sessionId), isNull(authSessions.lineageRoot), active()))
+          .returning({ id: authSessions.id });
+        return rows.length > 0;
+      });
     },
     async countActive(lineageRoot) {
       const [row] = await db
@@ -121,9 +139,12 @@ export function inMemorySessionLineageStore(
       row.lineageRoot ??= row.id;
       return row.lineageRoot;
     },
-    async link(sessionId, lineageRoot) {
+    async link(sessionId, lineageRoot, maxMembers) {
+      // No await between the checks and the write: one synchronous step, like the locked PG transaction.
       const row = sessions.get(sessionId) as Row | undefined;
-      if (!row || !isActive(row) || row.lineageRoot) return false;
+      const root = sessions.get(lineageRoot) as Row | undefined;
+      if (!row || !isActive(row) || row.lineageRoot || !root || !isActive(root) || root.lineageRoot !== lineageRoot) return false;
+      if (members(lineageRoot).filter(isActive).length >= maxMembers) return false;
       row.lineageRoot = lineageRoot;
       return true;
     },

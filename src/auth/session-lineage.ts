@@ -20,14 +20,11 @@ export { revokeSessionLineage } from './session.ts';
 export const MAX_SESSION_LINEAGE_MEMBERS = 16;
 
 /**
- * Makes the application-host session a lineage root and checks there is room for one more member. Returns the root,
- * or null when the session is no longer active, the lineage is full or the store cannot link sessions.
+ * Makes the application-host session a lineage root. Returns the root, or null when the session is no longer active or
+ * the store cannot link sessions. The member cap is enforced when a session joins (`SessionLineageStore.link`).
  */
 export async function claimSessionLineage(store: AuthStore, rootSessionId: string): Promise<string | null> {
-  const lineage = store.sessionLineage;
-  const root = lineage ? await lineage.markRoot(rootSessionId) : null;
-  if (!lineage || !root) return null;
-  return await lineage.countActive(root) < MAX_SESSION_LINEAGE_MEMBERS ? root : null;
+  return (await store.sessionLineage?.markRoot(rootSessionId)) ?? null;
 }
 
 export type SessionCapability = 'session_proof' | 'id_token' | 'end_session_on_logout' | 'pilot_identity' | 'one_tap_binding';
@@ -111,14 +108,20 @@ export async function stopLineagePilotSessions(
  * time; none skips everything) and, given a lineage store, those of the linked sessions the sign-out revoked with it.
  */
 export function stopPilotSessionsOnLogout(
-  bridge: () => Promise<{ stopPilotSession(sessionKey: string): Promise<void> }> | null | undefined,
+  bridge: () => Promise<{ stopPilotSession(sessionKey: string): Promise<void> } | null | undefined> | null | undefined,
   lineageStore?: Pick<AuthStore, 'sessionLineage'>,
 ): (sessionKey: string) => Promise<void> {
   return async sessionKey => {
-    const pending = bridge();
-    if (!pending) return;
-    const resolved = await pending;
-    await resolved.stopPilotSession(sessionKey);
-    if (lineageStore) await stopLineagePilotSessions(lineageStore, sessionKey, key => resolved.stopPilotSession(key));
+    const resolved = await bridge();
+    if (!resolved) return;
+    if (!lineageStore) {
+      await resolved.stopPilotSession(sessionKey);
+      return;
+    }
+    // With linked sessions, a failing stop of this session must not skip theirs; it is still reported afterwards.
+    let ownError: unknown = null;
+    await resolved.stopPilotSession(sessionKey).catch((error: unknown) => { ownError = error; });
+    await stopLineagePilotSessions(lineageStore, sessionKey, key => resolved.stopPilotSession(key));
+    if (ownError) throw ownError;
   };
 }
