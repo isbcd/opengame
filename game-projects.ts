@@ -5793,7 +5793,7 @@ server.listen(port, '127.0.0.1', () => {
       warnings.push('Gameplay still equals the starter kit (fewer than 20 approximate changed lines); implement and playtest the requested mechanics.');
     }
     if (logic !== null && !isUnusedStarterLogic) try {
-      const runtime = new GameRuntime(logic, 'validation');
+      const runtime = new GameRuntime(logic, 'validation', { totalBudgetMs: 1000 });
       try {
         const players = game.multiplayer ? ['one','two'] : Array.from({ length: Math.max(1, runtime.meta.minPlayers) }, (_, i) => 'player-' + (i + 1));
         runtime.setup(players);
@@ -5948,7 +5948,7 @@ server.listen(port, '127.0.0.1', () => {
     const warnings: string[] = [...validation.warnings];
     const prompt = game.rawPrompt ?? game.description;
     if (game.title === prompt || game.title === prompt.slice(0,80)) warnings.push('The title still matches the raw prompt; set a concise title with openmotion_game_update_meta.');
-    if (game.multiplayer) { const pubRuntime = new GameRuntime((await content.read(id,'logic.js')).content, 'publication'); try { game.maxPlayers = pubRuntime.meta.maxPlayers; } finally { pubRuntime.dispose(); } }
+    if (game.multiplayer) { const pubRuntime = new GameRuntime((await content.read(id,'logic.js')).content, 'publication', { totalBudgetMs: 1000 }); try { game.maxPlayers = pubRuntime.meta.maxPlayers; } finally { pubRuntime.dispose(); } }
     game.status = 'published'; game.updatedAt = new Date().toISOString(); await this.save(id, game);
     let plan='';try{plan=(await content.read(id,'design/plan.md')).content;}catch{/* Optional planning input; missing artifacts already have validation reminders. */}
     const nextSteps=gameNextSteps(plan);nextSteps[2]='Make a gameplay trailer for this game with openmotion_game_trailer.';
@@ -5994,7 +5994,7 @@ server.listen(port, '127.0.0.1', () => {
     }
     let runtime: GameRuntime | undefined;
     try {
-      runtime = new GameRuntime(logicSource,'game-simulation');
+      runtime = new GameRuntime(logicSource, 'game-simulation', { totalBudgetMs: 3000 });
       if(players<runtime.meta.minPlayers||players>runtime.meta.maxPlayers)throw new GameError('Player count is outside the logic meta limits', 400, 'GAME_SCRIPT_INVALID', false);
       const ids=Array.from({length:players},(_,i)=>'player-'+(i+1));runtime.setup(ids);
       const choices=typeof scripts==='string'?Array(players).fill(scripts):scripts;
@@ -8212,7 +8212,7 @@ function peer(socket: Duplex, onMessage: (data: any) => void, onClose: () => voi
   return { send, socket };
 }
 type Peer = ReturnType<typeof peer> & { id: string; name: string; joined: boolean; token: string };
-type Room = { runtime: GameRuntime; clients: Set<Peer>; started: boolean; ended: boolean; tick: number; queue: { player: string; action: unknown }[]; timer?: ReturnType<typeof setInterval>; maxPlayers: number; identities: Map<string, { id: string; name: string; expires: number; peer?: Peer }>; cleanup?: ReturnType<typeof setTimeout> };
+type Room = { runtime: GameRuntime; clients: Set<Peer>; started: boolean; ended: boolean; failed?: boolean; tick: number; queue: { player: string; action: unknown }[]; timer?: ReturnType<typeof setInterval>; maxPlayers: number; identities: Map<string, { id: string; name: string; expires: number; peer?: Peer }>; cleanup?: ReturnType<typeof setTimeout> };
 export function attachGameRooms(server: Server, workspace: string) {
   const rooms = new Map<string,Room>(), sockets = new Set<Duplex>();
   let closed = false;
@@ -8239,7 +8239,7 @@ export function attachGameRooms(server: Server, workspace: string) {
       if (room.clients.size >= room.maxPlayers + 8) throw new GameError('Too many pending room connections');
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + createHash('sha1').update(wsKey+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')+'\r\n\r\n');
       const active = room;
-      const prune = () => { for (const [token, identity] of active.identities) if (!identity.peer && identity.expires <= Date.now()) { active.identities.delete(token); if(active.started) active.runtime.membership(identity.id,false,true); } };
+      const prune = () => { for (const [token, identity] of active.identities) if (!identity.peer && identity.expires <= Date.now()) { active.identities.delete(token); if(active.started && !active.failed) active.runtime.membership(identity.id,false,true); } };
       // An unjoined connection must not keep an abandoned room alive indefinitely.
       const joinTimeout = setTimeout(() => { if (!client.joined) socket.destroy(); }, 10000); joinTimeout.unref();
       const roster = () => [...active.clients].filter(p=>p.joined).map(p=>({ id:p.id,name:p.name }));
@@ -8247,6 +8247,7 @@ export function attachGameRooms(server: Server, workspace: string) {
       const client: Peer = Object.assign(peer(socket, message => {
         try {
           if (!message || typeof message !== 'object') throw new GameError('Invalid room message');
+          if (active.failed) throw new GameError('Room simulation failed');
           if (message.type === 'join') {
             if (client.joined) throw new GameError('Already joined');
             prune();
@@ -8277,7 +8278,7 @@ export function attachGameRooms(server: Server, workspace: string) {
                 for(const input of active.queue.splice(0)) active.runtime.apply(input.player,input.action);
                 for(const p of active.clients) if(p.joined) p.send({ type:'state',view:active.runtime.view(p.id),tick:active.tick });
                 const over=active.runtime.over(); if(over.over && !active.ended) for(const p of active.clients) if(p.joined) p.send({type:'over',winners:over.winners}); active.ended=over.over;
-              } catch(e) { clearInterval(active.timer); active.ended=true; for(const p of active.clients) p.send({type:'error',message:e instanceof GameError ? e.message : 'Room simulation failed'}); }
+              } catch(e) { clearInterval(active.timer); active.ended=true; active.failed=true; active.runtime.dispose(); for(const p of active.clients) p.send({type:'error',message:e instanceof GameError ? e.message : 'Room simulation failed'}); }
             },1000/active.runtime.meta.tickRate); active.timer.unref();
           } else if(message.type==='input') {
             if(!active.started || (active.ended && message.action?.type !== 'restart')) throw new GameError('Room is not running');
@@ -8292,7 +8293,7 @@ export function attachGameRooms(server: Server, workspace: string) {
         if(identity?.peer===client) {
           identity.peer=undefined; identity.expires=Date.now()+30000;
           active.queue=active.queue.filter(input=>input.player!==client.id);
-          if(active.started) try { active.runtime.membership(client.id,false); } catch { /* simulation error is reported by the room loop */ }
+          if(active.started && !active.failed) try { active.runtime.membership(client.id,false); } catch { /* simulation error is reported by the room loop */ }
         }
         if(![...active.clients].some(p=>p.joined) && !active.cleanup) {
           active.cleanup=setTimeout(()=>{clearInterval(active.timer); for(const p of active.clients) p.socket.destroy(); active.runtime.dispose(); rooms.delete(key);},30000); active.cleanup.unref();

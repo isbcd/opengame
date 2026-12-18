@@ -202,6 +202,8 @@ RUN node --experimental-strip-types --input-type=module -e " \
   await import('./src/entrypoints/api.ts'); \
   await import('./gateway/cloud-bridge.ts'); \
   await import('./server.ts'); \
+  const { GameRuntime } = await import('./gateway/game-vm-runtime.ts'); \
+  new GameRuntime('export const meta={minPlayers:1,maxPlayers:1,tickRate:20};export function setup(){return{};}export function validateAction(){return true;}export function applyAction(s){return s;}export function isGameOver(){return{over:false};}export function viewFor(s){return s;}', 'docker-smoke').dispose(); \
   await import('./scripts/init-s3.ts'); \
   await import('./src/db/migrate.ts'); \
   const { readMigrationFiles } = await import('drizzle-orm/migrator'); \
