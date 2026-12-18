@@ -1,13 +1,13 @@
+import { ACCOUNT_SCOPE_STORAGE_KEY, IMPORTED_PRODUCTS_MARKER_PREFIX } from '../../../shared/studio-products';
+
 // LocalStorage entries that contain account-owned task, project or workspace
 // identifiers outside the private SWR namespace. Keep device-wide preferences
 // and public caches out of this allowlist.
 export const READ_TASK_RESULT_PREFIX = 'motion.super-agent.read-result.';
 /** The verified `userId:workspaceId` scope of the signed-in account in this browser; absent for guests. */
-export const PRIVATE_SCOPE_STORAGE_KEY = 'om:swr:v1:private-scope';
+export const PRIVATE_SCOPE_STORAGE_KEY = ACCOUNT_SCOPE_STORAGE_KEY;
 /** Products carried from the legacy host; kept until imported into the product library or the account is left. */
 export const HANDOFF_PRODUCTS_STORAGE_KEY = 'om.studio.products.handoff.v1';
-/** Followed by an account scope: that account's browser-kept products were imported into the product library. */
-export const IMPORTED_PRODUCTS_MARKER_PREFIX = 'om.studio.products.imported.v1:';
 
 const PRIVATE_PREFIXES = [
   READ_TASK_RESULT_PREFIX,

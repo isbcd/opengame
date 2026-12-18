@@ -3,22 +3,21 @@
  * product studio. Photos are real workspace assets. This module keeps the list in this
  * browser; while the merged-site switch is on, `productStore` keeps a signed-in user's list
  * in the product library API instead and imports the browser list once.
- *
- * The legacy host's hand-off page also loads this module on its own, so it stays free of
- * React, network and account-cache modules.
  */
-import { normalizeStudioProduct, STUDIO_PRODUCT_LIMITS, type StudioProduct } from '../../../shared/studio-products';
 import {
-  HANDOFF_PRODUCTS_STORAGE_KEY,
   IMPORTED_PRODUCTS_MARKER_PREFIX,
-  PRIVATE_SCOPE_STORAGE_KEY,
-} from '../motion/privateAccountStorage';
+  normalizeStudioProduct,
+  STUDIO_PRODUCT_LIMITS,
+  STUDIO_PRODUCTS_STORAGE_KEY,
+  type StudioProduct,
+} from '../../../shared/studio-products';
+import { HANDOFF_PRODUCTS_STORAGE_KEY } from '../motion/privateAccountStorage';
 import { safeLocalStorage } from '../utils/safeStorage';
 
 export type { StudioProduct, StudioProductImage } from '../../../shared/studio-products';
 
 export const MAX_PRODUCT_IMAGES = STUDIO_PRODUCT_LIMITS.images;
-const STORAGE_KEY = 'openmotion.studio.products.v1';
+const STORAGE_KEY = STUDIO_PRODUCTS_STORAGE_KEY;
 
 function isProduct(value: unknown): value is StudioProduct {
   const item = value as StudioProduct;
@@ -72,12 +71,6 @@ export const studioUsesProduct = (fieldIds: ReadonlySet<string>) => fieldIds.has
 
 // --- Moving the browser list into the product library -------------------------------------------------------------
 
-/** A product carried from the legacy host, with the user id of the account it belongs to. */
-export type HandoffProduct = StudioProduct & { owner: string };
-
-/** The user id part of a `userId:workspaceId` account scope. */
-const scopeUserId = (scope: string) => scope.split(':', 1)[0] ?? '';
-
 const importedMarkerKey = (scope: string) => `${IMPORTED_PRODUCTS_MARKER_PREFIX}${scope}`;
 
 function readStoredList(key: string): unknown[] {
@@ -99,64 +92,51 @@ function writeStoredList(key: string, items: readonly unknown[]): void {
   }
 }
 
-function normalizeHandoffProduct(value: unknown): HandoffProduct | null {
-  const owner = (value as { owner?: unknown } | null)?.owner;
-  if (typeof owner !== 'string' || !owner || owner.length > 128) return null;
-  const product = normalizeStudioProduct(value);
-  return product ? { ...product, owner } : null;
+/** Products carried from the legacy host, waiting per account scope (`#og_carry` with its `om:swr:v1:private-scope`). */
+type CarriedProducts = { scope: string; products: StudioProduct[] };
+
+function readCarried(): CarriedProducts[] {
+  return readStoredList(HANDOFF_PRODUCTS_STORAGE_KEY).flatMap((entry) => {
+    const { scope, products } = (entry ?? {}) as { scope?: unknown; products?: unknown };
+    if (typeof scope !== 'string' || !scope || !Array.isArray(products)) return [];
+    return [{ scope, products: products.map(item => normalizeStudioProduct(item)).filter((item): item is StudioProduct => item !== null) }];
+  });
 }
 
 /**
- * Legacy host hand-off page: the signed-in account's browser-kept products, newest first, for the `products` field
- * of `#og_carry`. Empty for guests and once the list was imported into the product library (the server has it then).
+ * Merged host, before any route renders: keeps the carried `products` of `#og_carry` until the product library
+ * imports them for the account scope carried with them. Products without a carried scope are dropped (they cannot be
+ * attributed to an account); invalid entries are dropped and a product already waiting keeps its copy. Returns how
+ * many products wait for that scope.
  */
-export function collectHandoffProducts(): HandoffProduct[] {
-  const scope = safeLocalStorage()?.getItem(PRIVATE_SCOPE_STORAGE_KEY)?.trim();
-  const owner = scope ? scopeUserId(scope) : '';
-  if (!scope || !owner || isProductListImported(scope)) return [];
-  return readStoredList(STORAGE_KEY)
-    .map(item => normalizeStudioProduct(item))
-    .filter((item): item is StudioProduct => item !== null)
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map(item => ({ ...item, owner }));
-}
-
-/**
- * Merged host, before any route renders: keeps the carried `products` until the product library imports them for
- * the same account. Invalid entries are dropped and a product already waiting keeps its copy. Returns how many
- * products are waiting.
- */
-export function restoreHandoffProducts(value: unknown): number {
-  const waiting = readHandoffProducts();
-  if (!Array.isArray(value)) return waiting.length;
-  const known = new Set(waiting.map(item => `${item.owner}/${item.id}`));
-  for (const item of value) {
-    const product = normalizeHandoffProduct(item);
-    if (!product || known.has(`${product.owner}/${product.id}`)) continue;
-    known.add(`${product.owner}/${product.id}`);
-    waiting.push(product);
+export function restoreHandoffProducts(products: unknown, carriedScope: unknown): number {
+  const scope = typeof carriedScope === 'string' ? carriedScope.trim() : '';
+  if (!scope || scope.length > 256) return 0;
+  const carried = readCarried();
+  let entry = carried.find(item => item.scope === scope);
+  if (!entry) {
+    entry = { scope, products: [] };
+    carried.push(entry);
   }
-  writeStoredList(HANDOFF_PRODUCTS_STORAGE_KEY, waiting);
-  return waiting.length;
-}
-
-function readHandoffProducts(): HandoffProduct[] {
-  return readStoredList(HANDOFF_PRODUCTS_STORAGE_KEY)
-    .map(normalizeHandoffProduct)
-    .filter((item): item is HandoffProduct => item !== null);
+  const known = new Set(entry.products.map(item => item.id));
+  for (const item of Array.isArray(products) ? products : []) {
+    const product = normalizeStudioProduct(item);
+    if (!product || known.has(product.id)) continue;
+    known.add(product.id);
+    entry.products.push(product);
+  }
+  writeStoredList(HANDOFF_PRODUCTS_STORAGE_KEY, carried.filter(item => item.products.length));
+  return entry.products.length;
 }
 
 const isProductListImported = (scope: string) => Boolean(safeLocalStorage()?.getItem(importedMarkerKey(scope)));
 
 /**
- * Products of the account `scope` still to be imported: carried ones of the same user, then the browser list unless
+ * Products of the account `scope` still to be imported: carried ones of the same scope, then the browser list unless
  * it was imported before. Deduplicated by id; the server keeps its own copy of a product it already has.
  */
 export function productsToImport(scope: string): StudioProduct[] {
-  const owner = scopeUserId(scope);
-  const carried = readHandoffProducts()
-    .filter(item => item.owner === owner)
-    .map(({ owner: _owner, ...product }) => product);
+  const carried = readCarried().find(item => item.scope === scope)?.products ?? [];
   const local = isProductListImported(scope) ? [] : readProducts().map(item => normalizeStudioProduct(item)).filter((item): item is StudioProduct => item !== null);
   return [...new Map([...local, ...carried].map(item => [item.id, item])).values()];
 }
@@ -168,6 +148,5 @@ export function markProductsImported(scope: string): void {
   } catch {
     // fail-open: without the marker the next import repeats; it is keyed by product id and changes nothing.
   }
-  const owner = scopeUserId(scope);
-  writeStoredList(HANDOFF_PRODUCTS_STORAGE_KEY, readHandoffProducts().filter(item => item.owner !== owner));
+  writeStoredList(HANDOFF_PRODUCTS_STORAGE_KEY, readCarried().filter(item => item.scope !== scope));
 }

@@ -90,3 +90,38 @@ export function studioProductsApiPath(child?: string): string {
   const root = `/${STUDIO_PRODUCTS_API_SEGMENTS.join('/')}`;
   return child === undefined ? root : `${root}/${encodeURIComponent(child)}`;
 }
+
+// --- Legacy host hand-off ------------------------------------------------------------------------------------------
+
+/** Browser list key on both hosts (compatibility data: the existing key name is kept). */
+export const STUDIO_PRODUCTS_STORAGE_KEY = 'openmotion.studio.products.v1';
+/** Verified `<userId>:<workspaceId>` scope of the signed-in account in this browser; absent for guests. */
+export const ACCOUNT_SCOPE_STORAGE_KEY = 'om:swr:v1:private-scope';
+/** Followed by an account scope: that account's browser list was imported into the product library. */
+export const IMPORTED_PRODUCTS_MARKER_PREFIX = 'om.studio.products.imported.v1:';
+
+/**
+ * Collector run by the legacy host's hand-off page for the `products` field of `#og_carry`. Plain ES2017 with no
+ * outer references, so it can be inlined under the page's nonce CSP next to the draft collector:
+ * `(${DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: (${PRODUCT_CARRY_COLLECTOR_SOURCE})(window) })`.
+ *
+ * Returns the signed-in account's browser list, newest first, or an empty list for guests and once the list was
+ * imported into the product library (the server already has it then). The products belong to the account scope the
+ * draft collector carries (`om:swr:v1:private-scope`); the merged host imports them only for that same scope.
+ */
+export const PRODUCT_CARRY_COLLECTOR_SOURCE = `function collectOgCarryProducts(win) {
+  function read(key) {
+    try { var value = win.localStorage.getItem(key); return typeof value === 'string' ? value : null; } catch (e) { return null; }
+  }
+  var scope = (read(${JSON.stringify(ACCOUNT_SCOPE_STORAGE_KEY)}) || '').trim();
+  if (!scope || read(${JSON.stringify(IMPORTED_PRODUCTS_MARKER_PREFIX)} + scope)) return [];
+  var list;
+  try { list = JSON.parse(read(${JSON.stringify(STUDIO_PRODUCTS_STORAGE_KEY)}) || '[]'); } catch (e) { return []; }
+  if (!Array.isArray(list)) return [];
+  var products = list.filter(function (item) {
+    return item && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string' && Array.isArray(item.images);
+  });
+  products.sort(function (a, b) { return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0); });
+  return products;
+}`;
+

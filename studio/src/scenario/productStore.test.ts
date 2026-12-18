@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SERVER_PRODUCT_LIBRARY_META, studioProductsApiPath, type StudioProduct } from '../../../shared/studio-products';
+import { PRODUCT_CARRY_COLLECTOR_SOURCE, SERVER_PRODUCT_LIBRARY_META, studioProductsApiPath, type StudioProduct } from '../../../shared/studio-products';
 import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { collectHandoffProducts, readProducts, restoreHandoffProducts, saveProduct } from './productLibrary';
+import { readProducts, restoreHandoffProducts, saveProduct } from './productLibrary';
 import { currentStudioProducts, refreshStudioProducts, saveStudioProduct, subscribeStudioProducts } from './productStore';
 
 const LOCAL_KEY = 'openmotion.studio.products.v1';
@@ -162,14 +162,20 @@ describe('My products in the legacy host hand-off', () => {
     document.head.innerHTML = '';
   });
 
-  it('collects the signed-in account’s list with its owner, and nothing for guests', () => {
-    expect(collectHandoffProducts()).toEqual([]);
+  const SCOPE_A = 'user-a:workspace-a';
+  // Evaluated exactly as the hand-off page inlines it.
+  const collect = () => (new Function(`return (${PRODUCT_CARRY_COLLECTOR_SOURCE});`)() as (win: Window) => StudioProduct[])(window);
+
+  it('collects the signed-in account’s list, newest first, and nothing for guests', () => {
+    expect(collect()).toEqual([]);
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
     saveProduct(product('one', 1));
     saveProduct(product('two', 2));
     const storage = safeLocalStorage()!;
     storage.setItem(LOCAL_KEY, JSON.stringify([...JSON.parse(storage.getItem(LOCAL_KEY)!), { id: 'broken' }]));
-    expect(collectHandoffProducts().map(item => [item.id, item.owner])).toEqual([['two', 'user-a'], ['one', 'user-a']]);
+    expect(collect().map(item => item.id)).toEqual(['two', 'one']);
+    storage.setItem(LOCAL_KEY, '{not json');
+    expect(collect()).toEqual([]);
   });
 
   it('collects nothing once the list was imported into the library', async () => {
@@ -178,32 +184,34 @@ describe('My products in the legacy host hand-off', () => {
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
     saveProduct(product('one'));
     await refreshStudioProducts();
-    expect(collectHandoffProducts()).toEqual([]);
+    expect(collect()).toEqual([]);
   });
 
-  it('imports carried products for the same user on the merged host and drops them afterwards', async () => {
-    const { calls, rows } = stubLibrary();
+  it('imports carried products for the carried account scope and drops them afterwards', async () => {
+    const { calls } = stubLibrary();
     enableServerLibrary();
-    const carried = [{ ...product('carried-1'), owner: 'user-a' }, { ...product('other'), owner: 'user-b' }, { id: 'broken', owner: 'user-a' }];
-    expect(restoreHandoffProducts(carried)).toBe(2);
-    expect(restoreHandoffProducts('not a list')).toBe(2);
+    expect(restoreHandoffProducts([product('carried-1'), { id: 'broken' }], SCOPE_A)).toBe(1);
+    expect(restoreHandoffProducts('not a list', SCOPE_A)).toBe(1);
+    expect(restoreHandoffProducts([product('other')], 'user-b:workspace-b')).toBe(1);
+    // Products without an account scope cannot be attributed and are not kept.
+    expect(restoreHandoffProducts([product('orphan')], null)).toBe(0);
     // The first sign-in on the new host does not discard what was carried.
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
     expect((await refreshStudioProducts()).map(item => item.id)).toEqual(['carried-1']);
     expect((calls[0].body as { products: StudioProduct[] }).products.map(item => item.id)).toEqual(['carried-1']);
-    expect(rows.has('other')).toBe(false);
-    // Another user's carried products stay until that account signs out.
-    expect(restoreHandoffProducts([])).toBe(1);
+    expect(restoreHandoffProducts([], SCOPE_A)).toBe(0);
+    // Another account's carried products stay until this account signs out.
+    expect(restoreHandoffProducts([], 'user-b:workspace-b')).toBe(1);
     setPrivateSwrIdentity(null);
     dispatchPrivateAccountChanged(true);
-    expect(restoreHandoffProducts([])).toBe(0);
+    expect(restoreHandoffProducts([], 'user-b:workspace-b')).toBe(0);
   });
 
-  it('never imports carried products into a different account', async () => {
+  it('never imports carried products into a different account or workspace', async () => {
     const { calls } = stubLibrary();
     enableServerLibrary();
-    restoreHandoffProducts([{ ...product('carried-1'), owner: 'user-a' }]);
-    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    restoreHandoffProducts([product('carried-1')], SCOPE_A);
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
     expect(await refreshStudioProducts()).toEqual([]);
     expect(calls.map(call => call.method)).toEqual(['GET']);
   });
