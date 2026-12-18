@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { Hono } from 'hono';
 import sharp from 'sharp';
+import { apiUrl } from '../../shared/api-paths.ts';
 import { mediaType } from '../../gateway/network.ts';
 import {
   InMemoryAuthStore,
@@ -1591,7 +1592,7 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     app.use('/motion-api/*', createAuthMiddleware({ config, store: authStore }));
     app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
 
-    const path = '/motion-api/account/resolution-cap';
+    const path = apiUrl('account/resolution-cap');
     assert.equal((await app.request(path)).status, 401);
     for (const [plan, modelId, cap, unavailable] of [
       ['plus', 'nano-banana-2-lite', '1K', false],

@@ -63,18 +63,10 @@ function createStatefulJobDb(options: {
   let triggeredCancelRace = false;
 
   const makeSelect = () => {
-    let resolved: unknown[] | null = null;
-    const resolve = () => {
-      if (resolved === null) {
-        if (options.refRows && options.refRows.length > 0 && row.stage === 'uploading_refs') {
-          resolved = options.refRows;
-        } else {
-          resolved = [{ state: row.state, claimToken: row.claimToken }];
-        }
-      }
-      return Promise.resolve(resolved);
-    };
-    const chain: Record<string, unknown> = {
+    const rows = options.refRows?.length && row.stage === 'uploading_refs'
+      ? options.refRows
+      : [{ state: row.state, claimToken: row.claimToken }];
+    const chain = Object.assign(Promise.resolve(rows), {
       from: () => chain,
       innerJoin: () => chain,
       leftJoin: () => chain,
@@ -82,8 +74,7 @@ function createStatefulJobDb(options: {
       orderBy: () => chain,
       limit: () => chain,
       for: () => chain,
-      then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => resolve().then(ok, err),
-    };
+    });
     return chain;
   };
 
@@ -92,11 +83,11 @@ function createStatefulJobDb(options: {
     execute: async () => [],
     insert: () => ({
       values(values: unknown) {
-        const chain: Record<string, unknown> = {
+        const result = Promise.resolve([values]);
+        const chain = Object.assign(result, {
           onConflictDoUpdate: () => chain,
-          returning: () => Promise.resolve([values]),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([values]).then(ok, err),
-        };
+          returning: () => result,
+        });
         return chain;
       },
     }),
@@ -132,16 +123,11 @@ function createStatefulJobDb(options: {
           Object.assign(row, patch);
           return [{ ...row }];
         };
-        let memo: unknown[] | null = null;
-        const run = () => {
-          if (memo === null) memo = apply();
-          return Promise.resolve(memo);
-        };
-        const chain: Record<string, unknown> = {
+        const result = Promise.resolve().then(apply);
+        const chain = Object.assign(result, {
           where: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
+          returning: () => result,
+        });
         return chain;
       },
     }),

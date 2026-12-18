@@ -1213,7 +1213,7 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         assert.equal(hardBlocked.canRequeue, false, `${nonQueueableCode} must not queue`);
       }
 
-      const reportedCap = (jobPlan?: string) =>
+      const reportedCap = () =>
         (gw as unknown as {
           reportedAccountConcurrencyLimit: (job?: { accountPlan?: string }) => number | undefined;
           defaultLaneConcurrency: (provider: string, job?: { accountPlan?: string }) => number;

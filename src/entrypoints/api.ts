@@ -5665,6 +5665,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route(
     '/motion-api/account',
     createAccountRoutes({
+      logger,
       config,
       authStore,
       gateway,

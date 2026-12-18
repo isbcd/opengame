@@ -83,6 +83,7 @@ export interface GatewayUploadedInput {
 }
 
 export interface GatewaySubmitInput {
+  readonly requireSignupGrant?: boolean;
   readonly jobId: string;
   readonly modality: AssetModality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -278,9 +279,13 @@ function isHardNonQueueableErrorCode(code: string): boolean {
   );
 }
 
+function isCommandCancelled(error: unknown): boolean {
+  return error instanceof Error && error.message === 'COMMAND_CANCELLED';
+}
+
 function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  if (error instanceof Error && (error.name === 'TimeoutError' || error.message === 'COMMAND_CANCELLED')) {
+  if (isCommandCancelled(error) || (error instanceof Error && error.name === 'TimeoutError')) {
     return { canRequeue: false };
   }
   const outcomeUnknown =
@@ -1028,8 +1033,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               }),
             )
             .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
-        } catch {
-          // Best-effort rollback; outer error path still surfaces failure.
+        } catch (rollbackError) {
+          deps.logger.warn('Failed to reclaim delayed media job', { jobId, error: rollbackError });
         }
         deps.logger.warn('Failed to schedule delayed media requeue; falling back to terminal failure', {
           jobId,
@@ -1575,8 +1580,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
     if (claimedJob && !terminalHandled) {
-      const isCancelled =
-        abortController.signal.aborted || (error instanceof Error && error.message === 'COMMAND_CANCELLED');
+      const isCancelled = abortController.signal.aborted || isCommandCancelled(error);
       const now = new Date();
       if (isCancelled) {
         try {

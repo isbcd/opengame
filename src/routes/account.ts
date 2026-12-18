@@ -8,6 +8,7 @@ import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
+import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import { gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
@@ -17,6 +18,7 @@ export interface AccountRoutesDeps {
   authStore: AuthStore;
   gateway: PlatformModelGateway;
   cache?: AuthKeyValueCache;
+  logger?: Logger;
   upgradeHandoffEnabled?: boolean;
 }
 
@@ -107,7 +109,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.get('/resolution-cap', async (c) => {
     const auth = getAuthContext(c);
     const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
-    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => null);
+    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => {
+      deps.logger?.warn('Billing unavailable for account resolution cap');
+      return null;
+    });
     const cap = billing && !billing.unavailable
       ? imageResolutionCapForPlan(billing.plan, c.req.query('modelId'))
       : undefined;
