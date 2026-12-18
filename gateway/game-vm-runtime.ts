@@ -11,9 +11,6 @@ const REQUIRED_LOGIC_EXPORTS = ['meta', 'setup', 'validateAction', 'applyAction'
 
 const MAX_LOGIC_SOURCE_CHARS = 512 * 1024;
 const SANDBOX_MEMORY_LIMIT_BYTES = 8 * 1024 * 1024;
-// Single-allocation C cap enforced by QuickJS; allows legitimate 1 MiB view JSON while
-// rejecting multi-megabyte single allocations immediately in C.
-const SANDBOX_SINGLE_ALLOC_LIMIT_BYTES = 2 * 1024 * 1024;
 // Keep QuickJS stack cap well below Node's WebAssembly host stack so deep recursion
 // is always caught cleanly inside QuickJS without overflowing the WASM call stack.
 const SANDBOX_STACK_LIMIT_BYTES = 128 * 1024;
@@ -451,7 +448,7 @@ export class GameRuntime {
     const runtime = cachedQuickJs.newRuntime();
     let context: QuickJSContext;
     try {
-      runtime.setMemoryLimit(SANDBOX_SINGLE_ALLOC_LIMIT_BYTES);
+      runtime.setMemoryLimit(SANDBOX_MEMORY_LIMIT_BYTES);
       runtime.setMaxStackSize(SANDBOX_STACK_LIMIT_BYTES);
       context = runtime.newContext({ intrinsics: SANDBOX_INTRINSICS });
     } catch (error) {

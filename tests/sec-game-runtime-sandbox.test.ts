@@ -467,6 +467,25 @@ test('QuickJS WASM sandbox blocks sandbox escapes, host access, prototype pollut
   }
   assert.ok(Date.now() - budgetStart < 1000, 'Aggregate runtime budget must abort multi-tick spin promptly');
 
+  // 12b. Legitimate large-state game near the 2 MiB state JSON bound fits cleanly inside the 8 MiB runtime budget.
+  const largeStateLogic = [
+    'export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };',
+    'export function setup() { return { chunks: Array.from({ length: 1500 }, (_, i) => "x".repeat(1000) + i), count: 0 }; }',
+    'export function validateAction() { return true; }',
+    'export function applyAction(state) { state.count += 1; return state; }',
+    'export function isGameOver(state) { return { over: state.count >= 1, winners: state.count >= 1 ? ["p1"] : [] }; }',
+    'export function viewFor(state) { return { count: state.count, chunks: state.chunks.length }; }',
+  ].join('\n');
+  const largeRt = new GameRuntime(largeStateLogic, 'large-state-boundary', { totalBudgetMs: 1000 });
+  try {
+    largeRt.setup(['p1']);
+    largeRt.apply('p1', { type: 'step' });
+    assert.deepEqual(largeRt.view('p1'), { count: 1, chunks: 1500 });
+    assert.deepEqual(largeRt.over(), { over: true, winners: ['p1'] });
+  } finally {
+    largeRt.dispose();
+  }
+
   // 13. Repeated instantiation and disposal stays healthy without leaking WASM memory.
   for (let i = 0; i < 50; i++) {
     const rt = new GameRuntime(starterLogic, `stress-${i}`);
