@@ -4268,7 +4268,7 @@ export function ConversationStream({
                 }}
               >
                 <RemixIcon name={uploading ? 'loader-4-line' : 'image-line'} size={20} />
-                {locale.startsWith('zh') ? '添加图片' : t('Upload image')}
+                {locale.startsWith('zh') ? '上传你的logo' : t('Upload image')}
               </Button>
             )}
             <div className="om-sa-prompt-row">
