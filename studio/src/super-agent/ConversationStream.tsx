@@ -1016,6 +1016,7 @@ export function ConversationStream({
   }, [attachments, previewingChipKey]);
   const listRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
+  const logoImageInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const mentionMenuRef = useRef<ComposerMentionMenuHandle>(null);
@@ -3057,6 +3058,7 @@ export function ConversationStream({
   );
   const hasModeLanding = hasCreationLanding && Boolean(activeMode);
   const composerPlacement = <div className="om-sa-composer-placement" ref={mountComposer} />;
+  const showLogoImagePicker = hasModeLanding && activeScene === 'logo';
   const hasGameLanding = activeMode?.id === 'game' && hasModeLanding;
   const hasStudioLandingWithoutHeader = (activeMode?.id === 'design' || activeMode?.id === 'motion') && hasModeLanding;
   const hideGameLandingHeader = (hasGameLanding && (playingGameId !== null || (sidebarOpen && !chat && !viewerOpen)))
@@ -4253,93 +4255,110 @@ export function ConversationStream({
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
           )}
-          <div className="om-sa-prompt-row">
-            {starterTemplateLabel && templateChip}
-            <ConversationPromptEditor
-              ref={composerRef}
-              ariaLabel={t('Message Super Agent')}
-              placeholder={(() => {
-                if (hasPendingApproval) return t('Confirm or decline the pending action above to continue…');
-                if (editingQueuedId) return t('Edit queued message…');
-                if (starterTemplate) return t('Describe what to change…');
-                if (modeOptions.gameTemplate || remixBorderGlow) return t('Describe what to change, or send as is.');
-                if (isRunning) {
-                  return followUpBehavior === 'queue'
-                    ? t('Queue a follow-up message…')
-                    : t('Send a follow-up to steer the current run…');
-                }
-                if (!activeMode && chat && chat.messages.length > 0) {
-                  const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
-                  if (primaryDeliverable) {
-                    const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
-                    const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
-                    if (shortTitle) {
-                      return primaryDeliverable.kind === 'game-project'
-                        ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
-                        : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
+          <div className="om-sa-prompt-layout" data-logo-picker={showLogoImagePicker || undefined}>
+            {showLogoImagePicker && (
+              <Button
+                type="button"
+                variant="plain"
+                className="om-sa-logo-image-picker"
+                disabled={uploading || loading || sending || hasPendingApproval}
+                onClick={() => {
+                  setMentionMenuOpen(false);
+                  logoImageInputRef.current?.click();
+                }}
+              >
+                <RemixIcon name={uploading ? 'loader-4-line' : 'image-line'} size={20} />
+                {locale.startsWith('zh') ? '添加图片' : t('Upload image')}
+              </Button>
+            )}
+            <div className="om-sa-prompt-row">
+              {starterTemplateLabel && templateChip}
+              <ConversationPromptEditor
+                ref={composerRef}
+                ariaLabel={t('Message Super Agent')}
+                placeholder={(() => {
+                  if (hasPendingApproval) return t('Confirm or decline the pending action above to continue…');
+                  if (editingQueuedId) return t('Edit queued message…');
+                  if (starterTemplate) return t('Describe what to change…');
+                  if (modeOptions.gameTemplate || remixBorderGlow) return t('Describe what to change, or send as is.');
+                  if (isRunning) {
+                    return followUpBehavior === 'queue'
+                      ? t('Queue a follow-up message…')
+                      : t('Send a follow-up to steer the current run…');
+                  }
+                  if (!activeMode && chat && chat.messages.length > 0) {
+                    const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
+                    if (primaryDeliverable) {
+                      const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
+                      const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+                      if (shortTitle) {
+                        return primaryDeliverable.kind === 'game-project'
+                          ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
+                          : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
+                      }
                     }
                   }
-                }
-                return isHomeComposer ? '' : getModeComposerPlaceholder(activeMode, modeOptions, t);
-              })()}
-              example={examplePrompt ? {
-                text: examplePrompt,
-                hint: t('Press Tab to fill in'),
-                onAccept: () => {
-                  const placeholderIdx = starterPlaceholderIndex % placeholderPrompts.length;
-                  const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
-                  const optionValue = isHomeComposer
-                    ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
-                    : `${studioKey}_${placeholderIdx + 1}`;
-                  trackV2ElementClicked(
-                    {
-                      page: isHomeComposer ? 'home' : routeCtx.page,
-                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                      area: 'composer',
-                      element: 'starter_prompt',
-                      option_value: optionValue,
-                      position: placeholderIdx + 1,
-                    },
-                    { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
-                  );
-                  setStarterHandDismissed(true);
-                  setSelectedStarterId(null);
-                  lastRandomPromptRef.current = examplePrompt;
-                  if (isHomeComposer) clearExampleContext();
-                },
-              } : undefined}
-              disabled={loading || hasPendingApproval}
-              mentionMenuOpen={mentionMenuOpen}
-              onMenuKey={handleMenuKey}
-              onChange={handleComposerSnapshotChange}
-              onTriggerChange={handleComposerTriggerChange}
-              onSubmit={oppositeMeta => {
-                if (signInToSend) {
-                  if (!startingSignIn) void startSignInToSend();
-                  return;
-                }
-                const oppositeBehavior =
-                  oppositeMeta && isRunning && !editingQueuedId
-                    ? (followUpBehavior === 'queue' ? 'steer' : 'queue')
-                    : undefined;
-                void handleSubmit(oppositeBehavior);
-              }}
-              onCancelEdit={editingQueuedId ? handleCancelEditQueued : undefined}
-              onPasteFiles={files => {
-                if (!loading && !hasPendingApproval) void runUploads({ files });
-              }}
-              onRestoreMentions={restored => {
-                clearStarterForTemplate(restored);
-                const next = [...attachmentsRef.current];
-                for (const item of restored) {
-                  if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
-                    next.push(item);
+                  return isHomeComposer ? '' : getModeComposerPlaceholder(activeMode, modeOptions, t);
+                })()}
+                example={examplePrompt ? {
+                  text: examplePrompt,
+                  hint: t('Press Tab to fill in'),
+                  onAccept: () => {
+                    const placeholderIdx = starterPlaceholderIndex % placeholderPrompts.length;
+                    const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
+                    const optionValue = isHomeComposer
+                      ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
+                      : `${studioKey}_${placeholderIdx + 1}`;
+                    trackV2ElementClicked(
+                      {
+                        page: isHomeComposer ? 'home' : routeCtx.page,
+                        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                        area: 'composer',
+                        element: 'starter_prompt',
+                        option_value: optionValue,
+                        position: placeholderIdx + 1,
+                      },
+                      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+                    );
+                    setStarterHandDismissed(true);
+                    setSelectedStarterId(null);
+                    lastRandomPromptRef.current = examplePrompt;
+                    if (isHomeComposer) clearExampleContext();
+                  },
+                } : undefined}
+                disabled={loading || hasPendingApproval}
+                mentionMenuOpen={mentionMenuOpen}
+                onMenuKey={handleMenuKey}
+                onChange={handleComposerSnapshotChange}
+                onTriggerChange={handleComposerTriggerChange}
+                onSubmit={oppositeMeta => {
+                  if (signInToSend) {
+                    if (!startingSignIn) void startSignInToSend();
+                    return;
                   }
-                }
-                updatePickedResources(next);
-              }}
-              onOpenMention={item => onPreviewAttachment(item)}
-            />
+                  const oppositeBehavior =
+                    oppositeMeta && isRunning && !editingQueuedId
+                      ? (followUpBehavior === 'queue' ? 'steer' : 'queue')
+                      : undefined;
+                  void handleSubmit(oppositeBehavior);
+                }}
+                onCancelEdit={editingQueuedId ? handleCancelEditQueued : undefined}
+                onPasteFiles={files => {
+                  if (!loading && !hasPendingApproval) void runUploads({ files });
+                }}
+                onRestoreMentions={restored => {
+                  clearStarterForTemplate(restored);
+                  const next = [...attachmentsRef.current];
+                  for (const item of restored) {
+                    if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
+                      next.push(item);
+                    }
+                  }
+                  updatePickedResources(next);
+                }}
+                onOpenMention={item => onPreviewAttachment(item)}
+              />
+            </div>
           </div>
 
           <input
@@ -4356,6 +4375,20 @@ export function ConversationStream({
             hidden
             onChange={event => void runUploads({ files: event.target.files })}
           />
+
+          {showLogoImagePicker && (
+            <input
+              ref={logoImageInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={event => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = '';
+                if (files.length) void runUploads({ files });
+              }}
+            />
+          )}
 
           <div className="om-sa-composer-bar">
             <div className="om-sa-composer-tools">

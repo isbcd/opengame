@@ -14551,8 +14551,54 @@
 }
 
 /* Lexical inline mention composer, inline chips, categorized menu, and workspace file viewer */
+.om-sa-prompt-layout,
 .om-sa-prompt-row {
   display: contents;
+}
+
+.om-sa-prompt-layout[data-logo-picker] {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--motion-space-16);
+  margin-block: var(--motion-space-4);
+}
+
+.om-sa-prompt-layout[data-logo-picker] .om-sa-logo-image-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-6);
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  align-self: start;
+  padding: var(--motion-space-4);
+  border-radius: var(--motion-radius-lg);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-sm);
+  white-space: normal;
+}
+
+.om-sa-logo-image-picker:hover:not(:disabled) {
+  background: var(--motion-hover);
+  color: var(--motion-strong);
+}
+
+.om-sa-prompt-layout[data-logo-picker] .om-sa-prompt-row {
+  display: block;
+  min-width: 0;
+  padding: var(--motion-space-10) var(--motion-space-12);
+  background: var(--motion-inset);
+  border-radius: var(--motion-radius-lg);
+}
+
+@container sa-stream (max-width: 520px) {
+  .om-sa-prompt-layout[data-logo-picker] {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: var(--motion-space-8);
+  }
 }
 
 /* Float the template beside the first line only. Keep it outside Lexical so
