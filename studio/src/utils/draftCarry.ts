@@ -64,10 +64,11 @@ export interface ApplyDraftCarryOptions {
   readonly now?: number;
 }
 
-let carriedProducts: readonly unknown[] | null = null;
+type ProductCarry = { scope: string; products: readonly unknown[] };
+let carriedProducts: ProductCarry | null = null;
 
 /** The "My products" entries carried with the drafts, handed to their owner once. */
-export function takeCarriedProducts(): readonly unknown[] | null {
+export function takeCarriedProducts(): ProductCarry | null {
   const products = carriedProducts;
   carriedProducts = null;
   return products;
@@ -261,7 +262,8 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
         skipped.push(key);
       }
     }
-    carriedProducts = payload.products ?? null;
+    const owner = payload.drafts[CARRY_PRIVATE_SCOPE_KEY]?.trim();
+    carriedProducts = owner && payload.products?.length ? { scope: owner, products: payload.products } : null;
     return { status: 'applied', written, skipped };
   } finally {
     // Clear right after the write-back, including for a discarded value, so a reload or a copied URL never re-applies it.

@@ -388,12 +388,23 @@ describe('draft carry write-back on the merged host', () => {
     expect(readAuthPendingDraft(NOW)!.autoResume).toBeUndefined();
   });
 
-  it('hands carried products to their owner once', () => {
+  it('never attributes unscoped products to the destination account', () => {
     addMeta();
+    local().setItem(SCOPE, ACCOUNT);
     const products = [{ id: 'p1', name: 'Mug' }];
     land(`/studio/explore#og_carry=${collectDraftCarry(oldHost(), { products }).value}`);
     expect(applyDraftCarry({ now: NOW }).status).toBe('applied');
-    expect(takeCarriedProducts()).toEqual(products);
+    expect(takeCarriedProducts()).toBeNull();
+  });
+
+  it('hands carried products to their owner once', () => {
+    addMeta();
+    const products = [{ id: 'p1', name: 'Mug' }];
+    const host = oldHost();
+    host.localStorage.setItem(SCOPE, ACCOUNT);
+    land(`/studio/explore#og_carry=${collectDraftCarry(host, { products }).value}`);
+    expect(applyDraftCarry({ now: NOW }).status).toBe('applied');
+    expect(takeCarriedProducts()).toEqual({ scope: ACCOUNT, products });
     expect(takeCarriedProducts()).toBeNull();
   });
 
