@@ -1,5 +1,4 @@
 import { embeddedEditors } from '../gameHostBoundary/editor';
-import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { useTemplatePlaybackActive, useTemplatePlaybackStore, type TemplatePlaybackStore } from '../motion/useTemplatePlayback';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -862,11 +861,55 @@ function ShowcaseActionCue({ label, selected = false }: { label: string; selecte
 
 type FilterOption = { id: string; label: string; count?: number };
 
-function MotionHoverPreview({ item, playback }: { item: ShowcaseResource; playback: TemplatePlaybackStore }) {
-  const playing = useTemplatePlaybackActive(playback, item.id);
-  return playing && item.hoverVideoUrl
-    ? <AssetHoverVideo src={item.hoverVideoUrl} className="pointer-events-none absolute inset-0 size-full object-cover" />
-    : null;
+function MotionHoverPreview({ item, playback, preloader }: { item: ShowcaseResource; playback: TemplatePlaybackStore; preloader: TemplatePlaybackStore }) {
+  const requested = useTemplatePlaybackActive(playback, item.id);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const nearby = useTemplatePlaybackActive(preloader, item.id);
+  const busy = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().size > 0);
+  const [warmed, setWarmed] = useState(false);
+
+  // Avoid competing with the hovered video or fetching previews during a quick scroll.
+  useEffect(() => {
+    if (!nearby || busy || requested) {
+      setWarmed(nearby && (requested || Boolean(video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)));
+      return;
+    }
+    const timer = window.setTimeout(() => setWarmed(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [nearby, busy, requested, video]);
+
+  const src = requested || warmed ? item.hoverVideoUrl : undefined;
+  useEffect(() => {
+    // Removing the src attribute alone does not cancel an in-flight media request.
+    if (video && !src && video.currentSrc) video.load();
+  }, [video, src]);
+
+  // Keep the same player when hover starts so metadata requests can finish in advance.
+  useEffect(() => {
+    if (!video || !requested) return;
+    let cancelled = false;
+    setFailed(false);
+    video.muted = true;
+    if (video.error) video.load();
+    void video.play().catch(() => { if (!cancelled) setFailed(true); });
+    return () => {
+      cancelled = true;
+      video.pause();
+      setPlaying(false);
+    };
+  }, [video, requested]);
+
+  return <>
+    <video ref={setVideo} src={src}
+      muted loop playsInline preload="metadata" aria-hidden="true"
+      className="pointer-events-none absolute inset-0 size-full object-cover"
+      style={{ opacity: requested && playing ? 1 : 0 }}
+      onPlaying={() => setPlaying(true)} onError={() => setFailed(true)} />
+    {requested && !playing && !failed && <span aria-hidden="true"
+      className="pointer-events-none absolute right-2 top-2 size-4 animate-spin rounded-full border-2 border-white border-t-transparent shadow-sm" />}
+  </>;
 }
 
 function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperAgentResourceAttachment; active?: boolean; children?: ReactNode }) {
@@ -2180,12 +2223,22 @@ export function ModeResourceShowcase({
     ? assetPage ? resourceItems : resourceItems.slice(0, visibleCount)
     : [];
 
-  const motionPlayback = useTemplatePlaybackStore(
-    showcaseSectionRef,
-    visibleResources.filter(item => item.hoverVideoUrl).map(item => item.id).join(','),
-    active && isMotionGraphicsView && visibleResources.some(item => item.hoverVideoUrl),
-    true, true, 1,
+  const motionVideoIds = visibleResources.filter(item => item.hoverVideoUrl).map(item => item.id).join(',');
+  const motionEnabled = active && isMotionGraphicsView && Boolean(motionVideoIds);
+  const motionViewport = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    motionViewport.current = showcaseSectionRef.current?.closest<HTMLElement>('.om-sa-messages') ?? null;
+  }, [motionEnabled]);
+  const motionPlayback = useTemplatePlaybackStore(showcaseSectionRef, motionVideoIds, motionEnabled, true, true, 1);
+  const motionPreloader = useTemplatePlaybackStore(
+    motionViewport, motionVideoIds, motionEnabled && window.matchMedia?.('(hover: hover)').matches, true, false, 2,
   );
+
+  function prioritizeMotionPreview(id: string | null) {
+    // Retain the last hovered card in the two-player cache while it remains visible.
+    motionPreloader.setPriority(id);
+    motionPlayback.setPriority(id);
+  }
 
   function prefillGameBrief(prompt: string) {
     onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true });
@@ -2918,13 +2971,13 @@ export function ModeResourceShowcase({
                   key={resourceKey(item)}
                   data-playback-id={item.hoverVideoUrl ? item.id : undefined}
                   onPointerEnter={item.hoverVideoUrl ? event => {
-                    if (event.pointerType !== 'touch') motionPlayback.setPriority(item.id);
+                    if (event.pointerType !== 'touch') prioritizeMotionPreview(item.id);
                   } : undefined}
-                  onPointerLeave={item.hoverVideoUrl ? () => motionPlayback.setPriority(null) : undefined}
+                  onPointerLeave={item.hoverVideoUrl ? () => prioritizeMotionPreview(null) : undefined}
                   onFocus={item.hoverVideoUrl ? event => {
-                    if (event.currentTarget.matches(':focus-visible')) motionPlayback.setPriority(item.id);
+                    if (event.currentTarget.matches(':focus-visible')) prioritizeMotionPreview(item.id);
                   } : undefined}
-                  onBlur={item.hoverVideoUrl ? () => motionPlayback.setPriority(null) : undefined}
+                  onBlur={item.hoverVideoUrl ? () => prioritizeMotionPreview(null) : undefined}
                   variant="plain"
                   type="button"
                   className="om-sa-showcase-card"
@@ -2943,7 +2996,7 @@ export function ModeResourceShowcase({
                   }}
                 >
                   <ResourceShowcaseThumb item={item} active={active}>
-                    {item.hoverVideoUrl && <MotionHoverPreview item={item} playback={motionPlayback} />}
+                    {item.hoverVideoUrl && <MotionHoverPreview key={item.hoverVideoUrl} item={item} playback={motionPlayback} preloader={motionPreloader} />}
                     {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
                   </ResourceShowcaseThumb>
                   {!mediaTemplate && (
