@@ -125,6 +125,11 @@ test('the release serves every active and rollback package digest alongside the 
       source: '1ad67ef3a217678f57beb6a795aa33c48212cd1d',
       fingerprint: '2d05f7eeaa271886d8225acff26b76d402f57e73b975920fe5f856766c6b9ca1',
     },
+    {
+      version: '055220de841527cc4c71373382d3614665cdd5926f7cdfaeb7a8e0ff4ada2f7d',
+      source: '951eac53713952f706deb477875e30549df3c2ae',
+      fingerprint: 'dd119b85b4dc3796c6d51658ffcb0b69972b1223a193c4e789756356d18c5705',
+    },
   ]);
   const { versions, assets } = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
   const router = createGameExternalRoutes(root);

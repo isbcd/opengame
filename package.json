@@ -96,8 +96,6 @@
     "@hyperframes/studio-server": "0.9.7",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "@powerformer-internal/pilot-sdk": "0.8.1",
-    "@powerformer-internal/shelf-sdk": "0.1.0",
     "@powerformer/lens": "0.1.7",
     "@powerformer/vela-cli": "0.1.13",
     "@zumer/snapdom": "3.8.1",
@@ -122,6 +120,10 @@
     "sharp": "0.35.5",
     "three": "0.183.2",
     "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@powerformer-internal/pilot-sdk": "0.8.1",
+    "@powerformer-internal/shelf-sdk": "0.1.0"
   },
   "overrides": {
     "undici": "7.30.1",
