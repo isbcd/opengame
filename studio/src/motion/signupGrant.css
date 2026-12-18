@@ -329,7 +329,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--motion-space-4);
-  margin-inline-start: calc(-1 * var(--motion-space-6));
   color: var(--motion-accent);
   font-weight: var(--motion-weight-medium);
 }
