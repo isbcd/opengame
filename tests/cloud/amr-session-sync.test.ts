@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, it, mock } from 'node:test';
 import { Hono } from 'hono';
 import {
@@ -22,7 +25,11 @@ import {
 } from '../../src/auth/amr-session-sync.ts';
 import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import { buildStudioDocumentSecurityHeaders } from '../../src/entrypoints/studio-document-headers.ts';
+import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import type { StoragePort } from '../../src/contracts/storage.ts';
+import type { Database } from '../../src/db/client.ts';
 
 const PUBLIC_ORIGIN = 'https://app.open-design.ai';
 const AMR_API_URL = 'https://amr-api.open-design.ai';
@@ -198,11 +205,15 @@ function createHarness(overrides: Record<string, string | undefined> = {}) {
   return { app, config, store, cache, state, challenge, signInWithOneTap, sync };
 }
 
-function assertSyncHeaders(res: Response): void {
-  assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
-  assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
-  assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+/** Same-origin embeddable: exactly `frame-ancestors 'self'`, never `'none'` or `DENY`. */
+function assertSyncHeaders(res: Response, label = ''): void {
+  assert.equal(res.headers.get('cache-control'), 'no-store', label);
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer', label);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /frame-ancestors 'self'(;|$)/, label);
+  assert.doesNotMatch(csp, /frame-ancestors 'none'/, label);
+  assert.equal(res.headers.get('content-security-policy-report-only'), null, label);
+  assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN', label);
 }
 
 function assertCompleted(res: Response, result: string): void {
@@ -408,5 +419,51 @@ describe('AMR browser session sync after One Tap sign-in', () => {
     const base = frameSrc(buildStudioDocumentSecurityHeaders({ enforce: true })['Content-Security-Policy']!);
     const withSync = frameSrc(buildStudioDocumentSecurityHeaders({ enforce: true, amrSessionSyncOrigin: enabled })['Content-Security-Policy']!);
     assert.equal(withSync, `${base} ${AMR_API_URL}`);
+  });
+
+  it('keeps every /auth/amr-session/* response same-origin embeddable through the full API app', async () => {
+    const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), 'amr-session-sync-'));
+    try {
+      for (const configured of [true, false]) {
+        const config = makeConfig(configured ? {} : { OPENDESIGN_ONE_TAP_INTERNAL_URL: undefined, OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: undefined });
+        const store = new InMemoryAuthStore();
+        const cache = new InMemoryAuthCache();
+        const amrIdentity = new AmrIdentityClient({
+          apiUrl: AMR_API_URL, internalToken: INTERNAL_TOKEN, cache,
+          ...(configured ? { oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL, oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN } : {}),
+          fetcher: (async () => new Response('Not Found', { status: 404 })) as typeof fetch,
+        });
+        const { app } = createApiApp({
+          config, db: {} as Database, storage: {} as StoragePort, queues: {} as ApiQueuesPort, eventBus: {} as ApiEventBusPort,
+          authStore: store, authCache: cache, amrIdentity, gateway: new MockModelGateway(), runtimeRoot,
+        });
+        const label = (what: string) => `${configured ? 'configured' : 'unconfigured'}: ${what}`;
+        // The shell navigates the sync path without any query string.
+        const sync = await app.request(AMR_SESSION_SYNC_PATH, { headers: IFRAME_HEADERS });
+        assert.equal(sync.status, 302, label('sync'));
+        assert.equal(sync.headers.get('location'), `${AMR_SESSION_COMPLETE_PATH}?result=skipped`, label('sync'));
+        assertSyncHeaders(sync, label('sync'));
+        for (const result of ['ok', 'skipped', 'rejected', 'unavailable', 'bogus']) {
+          const res = await app.request(`${AMR_SESSION_COMPLETE_PATH}?result=${result}`, { headers: IFRAME_HEADERS });
+          assert.equal(res.status, 200, label(result));
+          assertSyncHeaders(res, label(`complete ${result}`));
+        }
+        const cases: Array<[string, string, number]> = [
+          ['GET', '/auth/amr-session/unknown', 404],
+          ['GET', '/auth/amr-session', 404],
+          ['GET', '/auth/amr-session/sync/extra', 404],
+          ['POST', AMR_SESSION_SYNC_PATH, 405],
+          ['PUT', AMR_SESSION_COMPLETE_PATH, 405],
+          ['DELETE', '/auth/amr-session/unknown', 404],
+        ];
+        for (const [method, url, status] of cases) {
+          const res = await app.request(url, { method, headers: { ...IFRAME_HEADERS, Origin: PUBLIC_ORIGIN } });
+          assert.equal(res.status, status, label(`${method} ${url}`));
+          assertSyncHeaders(res, label(`${method} ${url}`));
+        }
+      }
+    } finally {
+      await rm(runtimeRoot, { recursive: true, force: true });
+    }
   });
 });

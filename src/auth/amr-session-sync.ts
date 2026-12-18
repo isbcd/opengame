@@ -17,6 +17,7 @@ import { sha256Hex, type AuthKeyValueCache, type AuthStore } from './store.ts';
  */
 export const AMR_SESSION_SYNC_PATH = '/auth/amr-session/sync';
 export const AMR_SESSION_COMPLETE_PATH = '/auth/amr-session/complete';
+const AMR_SESSION_PREFIX = '/auth/amr-session';
 
 /** One Tap proofs have no revocation epoch, so syncing is only allowed shortly after sign-in. */
 export const AMR_SESSION_SYNC_WINDOW_SEC = 10 * 60;
@@ -110,6 +111,10 @@ async function isSessionSyncBlocked(deps: AmrSessionSyncRouteDeps, cache: AuthKe
   );
 }
 
+/**
+ * Every `/auth/amr-session/*` response stays embeddable by the same origin: the platform shell treats an
+ * unreadable iframe `load` as "reached AMR", so a same-origin page must never be blocked from framing.
+ */
 function noStoreHeaders(c: Context<AuthEnv>): void {
   c.header('Cache-Control', 'no-store');
   c.header('Pragma', 'no-cache');
@@ -218,6 +223,20 @@ export function createAmrSessionSyncRoutes(deps: AmrSessionSyncRouteDeps): Hono<
     }
   });
 
+  return app;
+}
+
+/**
+ * Deployment-independent `/auth/amr-session/*` routes, mounted after the sync route: the completion page,
+ * a silent `skipped` sync where One Tap is not configured, and frameable 404/405 responses.
+ */
+export function createAmrSessionFallbackRoutes(): Hono<AuthEnv> {
+  const app = new Hono<AuthEnv>();
+  app.get(AMR_SESSION_SYNC_PATH, (c) => {
+    noStoreHeaders(c);
+    syncLog.info('AMR session sync finished without a ticket', { result: 'skipped', reason: 'not_configured' });
+    return c.redirect(`${AMR_SESSION_COMPLETE_PATH}?result=skipped`, 302);
+  });
   app.get(AMR_SESSION_COMPLETE_PATH, (c) => {
     noStoreHeaders(c);
     const result = c.req.query('result');
@@ -225,6 +244,13 @@ export function createAmrSessionSyncRoutes(deps: AmrSessionSyncRouteDeps): Hono<
     const safe = result && COMPLETE_RESULTS.has(result) ? result : 'skipped';
     return c.html(`<!doctype html><meta charset="utf-8"><title></title><body data-result="${safe}"></body>`);
   });
-
+  const fallback = (c: Context<AuthEnv>) => {
+    noStoreHeaders(c);
+    const knownPath = c.req.path === AMR_SESSION_SYNC_PATH || c.req.path === AMR_SESSION_COMPLETE_PATH;
+    if (knownPath) c.header('Allow', 'GET, HEAD');
+    return c.text(knownPath ? 'Method Not Allowed' : 'Not Found', knownPath ? 405 : 404);
+  };
+  app.all(AMR_SESSION_PREFIX, fallback);
+  app.all(`${AMR_SESSION_PREFIX}/*`, fallback);
   return app;
 }

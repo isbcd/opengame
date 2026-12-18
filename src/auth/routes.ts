@@ -17,7 +17,7 @@ import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
-import { createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
+import { createAmrSessionFallbackRoutes, createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
   DesktopOidcProvenanceStore,
@@ -2878,5 +2878,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return c.json({ ok: true, clientId, revokedTokens }, 200);
   });
 
+  app.route('/', createAmrSessionFallbackRoutes());
   return app;
 }
