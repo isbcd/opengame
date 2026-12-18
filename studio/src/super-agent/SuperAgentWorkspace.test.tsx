@@ -5556,6 +5556,12 @@ it('renders persistent live progress dock, ticking step timers, and Continue rec
 });
 
 it('auto-enters Game mode when opened from Game Studio, plays games in Artifact Viewer without creating empty chats, and supports remix selection', async () => {
+  // The trial pool includes an extra playable title that is absent from All games.
+  const trials = await import('../motion/game/externalPlayableGames');
+  const external = vi.spyOn(trials, 'getExternalPlayableGamesSnapshot').mockReturnValue([
+    { ...communityGames[0], id: 'external-trial-only' },
+  ]);
+  onTestFinished(() => external.mockRestore());
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   const checkHero = watchGameHeroCovers();
   onTestFinished(() => vi.unstubAllGlobals());
@@ -5730,7 +5736,12 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(credit?.getAttribute('href')).toBe(sampleCommunity.external!.postUrl);
   expect(credit?.getAttribute('target')).toBe('_blank');
   expect(menu.lastElementChild).toBe(credit);
-  await act(async () => moreActions.click());
+  const allGames = [...container.querySelectorAll('.om-sa-showcase-tabs button')].find(tab => tab.textContent?.includes('All games'))!;
+  const count = allGames.querySelector('.om-sa-tab-count')!.textContent;
+  const info = menuItems.find(item => item.textContent === 'Game info') as HTMLButtonElement;
+  await act(async () => info.click());
+  expect(viewer!.querySelector('.om-gf-info-card')?.textContent).toContain(`${count} games in library`);
+  await act(async () => viewer!.querySelector<HTMLButtonElement>('.om-gf-info-close')!.click());
   await flush();
 
   await act(async () => communityCover.click());

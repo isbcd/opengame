@@ -14,6 +14,7 @@ import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/reque
 import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
+import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
@@ -467,7 +468,9 @@ function renderSignInFailedHtml(options: {
 }): string {
   const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
   const params = new URLSearchParams();
-  if (!options.verified || kind === 'rejected') params.set('prompt', 'login');
+  // Only a rejected account forces the identity provider's sign-in page. An expired or unbound attempt restarts like
+  // an ordinary sign-in, so a still-valid OpenDesign session completes it without asking again.
+  if (kind === 'rejected') params.set('prompt', 'login');
   params.set('returnTo', assertSafeReturnTo(options.verified?.returnTo ?? options.restartDestination));
   // A restart bookmark proves a destination only. Never infer consent from it,
   // a device cookie, or any callback query parameter.
@@ -935,10 +938,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (silent) {
         await deps.oidc.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
       }
-    } catch {
+    } catch (error) {
+      // Record the stage only; the response stays exactly as before.
       new OidcAttempt(silent).failed('start_failed');
-      if (silent) return c.redirect(silentSignInMissLocation(SILENT_SIGNIN_COMPLETE_PATH), 302);
-      return c.json({ code: 'SERVICE_UNAVAILABLE', error: 'Could not start sign-in' }, 500);
+      throw error;
     }
     const { authorizationUrl, txCookieValue, state } = login;
     const headers = new Headers();
@@ -1271,7 +1274,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 500 | 502 | 503);
       }
-      return c.json({ code: 'INTERNAL_ERROR', error: 'Sign-in did not finish' }, 500);
+      throw error;
     }
   });
 
@@ -2522,15 +2525,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     const userWorkspaces = await deps.store.listUserWorkspaces(userId);
 
-    // Bind consent submission to a single-use CSRF token stored in cache.
+    // Bind consent submission to a single-use CSRF token + exact authorize parameters stored in cache.
     const consentToken = randomBase64Url(24);
-    if (deps.cache) {
-      await deps.cache.set(
-        `om:oauth:consent:${sha256Hex(consentToken)}`,
-        JSON.stringify({ userId, workspaceId, clientId: validated.client.clientId }),
-        OAUTH_CONSENT_TTL_SEC,
-      );
-    }
+    if (deps.cache) await storeOAuthConsentToken(deps.cache, consentToken, userId, workspaceId, validated, OAUTH_CONSENT_TTL_SEC);
 
     const html = renderOAuthConsentHtml({
       productName: deps.config.APP_PRODUCT === 'opengame' ? 'OpenGame' : 'OpenMotion',
@@ -2558,6 +2555,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...(validated.resource ? { resource: validated.resource } : {}),
       },
     });
+    applyOAuthConsentSecurityHeaders(c);
     return c.html(html, 200);
   });
 
@@ -2629,26 +2627,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return c.json({ error: 'access_denied', error_description: 'Authentication required' }, 401);
     }
 
-    // Require and verify single-use consent token whenever cache is available.
-    if (deps.cache) {
-      if (!fields.consent_token) {
-        return c.json({ error: 'invalid_request', error_description: 'Missing consent_token' }, 400);
-      }
-      const key = `om:oauth:consent:${sha256Hex(fields.consent_token)}`;
-      const stored = await deps.cache.get(key);
-      await deps.cache.del(key);
-      if (!stored) {
-        return c.json(
-          { error: 'invalid_request', error_description: 'Consent token expired or already used' },
-          400,
-        );
-      }
-      const parsed = JSON.parse(stored) as { userId: string; clientId: string };
-      if (!timingSafeStringEqual(parsed.userId, auth.userId) || parsed.clientId !== fields.client_id) {
-        return c.json({ error: 'access_denied', error_description: 'Consent token mismatch' }, 403);
-      }
-    }
-
     let validated;
     try {
       validated = await validateAuthorizeRequest(deps.store, oauthCfg, {
@@ -2668,6 +2646,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       throw error;
     }
 
+    // Require and verify single-use consent token atomically whenever cache is available.
+    if (deps.cache) {
+      const checkErr = await verifyAndConsumeOAuthConsentToken(deps.cache, fields.consent_token, auth.userId, validated);
+      if (checkErr) return c.json({ error: checkErr.error, error_description: checkErr.description }, checkErr.status);
+    }
+
+    applyOAuthRedirectSecurityHeaders(c);
     if (fields.decision === 'deny') {
       const denyUrl = new URL(validated.redirectUri);
       denyUrl.searchParams.set('error', 'access_denied');
