@@ -75,7 +75,7 @@ function createStatefulJobDb(options: {
       return Promise.resolve(resolved);
     };
     // A real Promise keeps the Drizzle-style builder awaitable without a hand-written thenable.
-    const chain: Promise<unknown[]> & Record<string, unknown> = Object.assign(Promise.resolve().then(resolve), {
+    const chain: Promise<unknown[]> = Object.assign(Promise.resolve().then(resolve), {
       from: () => chain,
       innerJoin: () => chain,
       leftJoin: () => chain,
@@ -92,7 +92,7 @@ function createStatefulJobDb(options: {
     execute: async () => [],
     insert: () => ({
       values(values: unknown) {
-        const chain: Promise<unknown[]> & Record<string, unknown> = Object.assign(Promise.resolve([values]), {
+        const chain: Promise<unknown[]> = Object.assign(Promise.resolve([values]), {
           onConflictDoUpdate: () => chain,
           returning: () => Promise.resolve([values]),
         });
@@ -136,7 +136,7 @@ function createStatefulJobDb(options: {
           if (memo === null) memo = apply();
           return Promise.resolve(memo);
         };
-        const chain: Promise<unknown[]> & Record<string, unknown> = Object.assign(Promise.resolve().then(run), {
+        const chain: Promise<unknown[]> = Object.assign(Promise.resolve().then(run), {
           where: () => chain,
           returning: () => run(),
         });
