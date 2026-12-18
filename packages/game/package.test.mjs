@@ -1101,3 +1101,23 @@ test("the Game graph rejects legacy assets inlined from import.meta.url", async 
   writeFileSync(probe, `export const url = new URL("./${asset}", import.meta.url);`);
   await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*legacy-shell\/forbidden\.svg/s);
 });
+
+test("a refused legacy shell navigation renders the existing Game home instead of a blank mount", async t => {
+  const basePath = "/custom/game";
+  const window = browser(t, basePath + "/explore");
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({
+    product: manifest.name, basePath, state: { account: { state: "signed-out" } },
+    handlers: { "chrome@1": { navigate: () => hostErr("POLICY_DENIED", "Unavailable") } },
+  });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    await act(async () => { await delay(100); });
+    assert.ok(element.querySelector(".om-super-agent"));
+    assert.equal(window.location.pathname, basePath + "/explore");
+  } finally {
+    await act(async () => handle.unmount());
+  }
+});

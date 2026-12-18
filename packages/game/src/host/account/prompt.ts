@@ -2,9 +2,10 @@ import type { PendingIntent } from '@opendesignai/contracts';
 import type { GameInteractionSignInOptions } from '../../../../../studio/src/motion/game/gameAuthPrompt.ts';
 import type { gameApi } from '../../../../../studio/src/motion/game/gameCatalogRuntime.ts';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
+import type { PopupSignIn } from './session.ts';
 import { SIGN_IN_TIMEOUT_MS } from './signIn.ts';
 import { currentReturnToPath, gameAccount, matchesAuthReturnPath } from './index.ts';
-import { showGuestPrompt, type GuestSignInOutcome } from './guestPrompt.ts';
+import { showGuestPrompt, startGuestRedirect, type GuestSignInOutcome } from './guestPrompt.ts';
 
 export const isConfirmedCloudGuest = () => gameAccount().read().state === 'signed-out';
 export const canPromptGameInteractionSignIn = () => gameAccount().read().state !== 'unavailable';
@@ -14,7 +15,7 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
   const { action, gameId, gameSource, reactionValue, favoriteValue, onAuthSuccess, onAuthCancel } = options;
   const account = gameAccount();
   const failed = account.failureHandler('sign-in');
-  function fullPage(hookId: string, entryId?: string) {
+  function fullPage(hookId: string, entryId?: string, signal?: AbortSignal) {
     const returnTo = currentReturnToPath();
     const owner = account.owner();
     const intent: PendingIntent = {
@@ -27,7 +28,7 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
       },
     };
     return account.login({
-      mode: 'guest', hookId, entryId, returnTo, intent, onAuthSuccess, onAuthCancel,
+      mode: 'guest', hookId, entryId, returnTo, intent, onAuthSuccess, signal, onAuthCancel: signal ? undefined : onAuthCancel,
     });
   }
   const hookId = 'community_signin';
@@ -36,17 +37,15 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
     hookId, entryId,
     attribution: { studioId: 'game', gateReason: 'guest_signin' },
     cancel: () => onAuthCancel?.(),
-    start({ signal, redirecting }) {
-      const redirect = () => {
-        redirecting();
-        return fullPage(hookId, entryId).then(() => 'redirect' as const, () => 'failed' as const);
-      };
+    async start(options) {
+      const { signal } = options;
+      const redirect = () => startGuestRedirect(options, () => fullPage(hookId, entryId, signal));
       // Production signs in through a window so the running game stays in place.
       // Older shells only offer the full-page sign-in with a saved intent.
       const popup = account.popupSignIn;
       if (!popup) return redirect();
-      const pending = popup({ mode: 'guest', hookId, entryId, returnTo: currentReturnToPath() }, signal);
-      return resumeAfterPopup(pending, onAuthSuccess, redirect);
+      const pending = () => popup({ mode: 'guest', hookId, entryId, returnTo: currentReturnToPath() }, signal);
+      return resumeAfterPopup(pending, onAuthSuccess, redirect, signal);
     },
   });
   if (!shown) void fullPage('header_signin').catch(failed);
@@ -54,14 +53,23 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions) 
 }
 
 async function resumeAfterPopup(
-  pending: ReturnType<NonNullable<ReturnType<typeof gameAccount>['popupSignIn']>>,
+  pending: () => ReturnType<PopupSignIn>,
   resume: () => void | Promise<void>,
   redirect: () => Promise<GuestSignInOutcome>,
+  signal: AbortSignal,
 ): Promise<GuestSignInOutcome> {
   const host = getGameHost();
   const account = gameAccount();
-  const result = await pending;
-  if (!isCurrentGameHost(host)) return 'retry';
+  const lifetime = account.lifetime();
+  const active = () => !signal.aborted && isCurrentGameHost(host) && !lifetime.aborted;
+  if (!active()) return 'retry';
+  let result;
+  try {
+    result = await pending();
+  } catch {
+    return active() ? 'failed' : 'retry';
+  }
+  if (!active()) return 'retry';
   if (!result.ok) {
     switch (result.error.code) {
       // Production falls back to the full-page sign-in when the browser blocks the window.
@@ -81,10 +89,10 @@ async function resumeAfterPopup(
   try {
     await account.refresh();
   } catch {
-    // fail-open: Another account change superseded this sign-in. Drop the action.
-    return 'success';
+    // fail-open: accountChanged may already have published the owner. Check that scope below.
   }
-  if (!isCurrentGameHost(host) || !account.owner()) return 'failed';
+  if (!active()) return 'retry';
+  if (!account.owner()) return 'failed';
   try {
     await resume();
   } catch {

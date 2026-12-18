@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { closeGuestPrompt, readGuestPrompt, subscribeGuestPrompt } from './guestPrompt.ts';
+import { writeDraft } from './draft.ts';
 import { offersPopupSignIn } from './popup.ts';
 import { requestInteractionSignIn } from './prompt.ts';
 import { openEntitlementModal } from '../billing/upgrade.ts';
@@ -14,11 +15,11 @@ function dialog(host) {
   return {
     off,
     current: () => readGuestPrompt(host),
-    accept() {
+    accept(signal = new AbortController().signal) {
       const prompt = readGuestPrompt(host);
       assert.ok(prompt, 'the dialog is open');
       const seen = [];
-      const outcome = prompt.start({ signal: new AbortController().signal, redirecting: () => seen.push('redirecting') });
+      const outcome = prompt.start({ signal, redirecting: () => seen.push('redirecting') });
       return { outcome, seen, prompt };
     },
     dismiss() {
@@ -156,4 +157,136 @@ test('without the dialog layer, guests sign in directly as before', async t => {
   requestInteractionSignIn({ action: 'game_reaction', gameId: 'abc', reactionValue: 1, onAuthSuccess: () => {} });
   await settle();
   assert.deepEqual(state.calls.map(([method, params]) => [method, params.hookId]), [['login', 'studio_generate']]);
+});
+
+function reaction(host) {
+  const view = dialog(host);
+  const replay = [];
+  requestInteractionSignIn({
+    action: 'game_reaction', gameId: 'abc', reactionValue: 1,
+    onAuthSuccess: () => replay.push(host.account.owner()),
+  });
+  const controller = new AbortController();
+  return { ...view.accept(controller.signal), replay, controller };
+}
+
+test('accountChanged can confirm the popup while an older refresh is in flight', async t => {
+  const { host, state } = await mount(t, undefined, { popupSignIn: async () => ok({ started: true }) });
+  const read = Promise.withResolvers();
+  host.session.getAccount = () => read.promise;
+  const click = reaction(host);
+  await settle();
+  state.change(signedIn());
+  read.resolve(ok({ state: 'signed-out' }));
+  assert.equal(await click.outcome, 'success');
+  assert.ok(host.account.owner());
+  assert.deepEqual(click.replay, [host.account.owner()]);
+});
+
+test('a transport rejection is retryable and an aborted window never refreshes or replays', async t => {
+  const popup = Promise.withResolvers();
+  let first = true;
+  const { host } = await mount(t, undefined, { popupSignIn: async () => {
+    if (!first) return popup.promise;
+    first = false;
+    throw new Error('Unavailable');
+  } });
+  host.session.getAccount = t.mock.fn(async () => ok(signedIn()));
+  assert.equal(await reaction(host).outcome, 'failed');
+  const click = reaction(host);
+  click.controller.abort();
+  popup.resolve(ok({ started: true }));
+  assert.equal(await click.outcome, 'retry');
+  assert.equal(host.session.getAccount.mock.callCount(), 0);
+  assert.deepEqual(click.replay, []);
+});
+
+test('aborting during refresh or switching signed-in owners never replays', async t => {
+  for (const switchOwner of [false, true]) {
+    const { host, state, abort } = await mount(t, undefined, { popupSignIn: async () => ok({ started: true }) });
+    const read = Promise.withResolvers();
+    host.session.getAccount = () => read.promise;
+    const click = reaction(host);
+    await settle();
+    if (switchOwner) {
+      state.change(signedIn());
+      state.change(signedIn('other'));
+    } else click.controller.abort();
+    read.resolve(ok(signedIn()));
+    assert.equal(await click.outcome, 'retry');
+    assert.deepEqual(click.replay, []);
+    abort();
+  }
+});
+
+test('a failed attempt retains the composer intent for retry and only dismissal cancels it', async t => {
+  const { host, state } = await mount(t);
+  const view = dialog(host);
+  let cancelled = 0;
+  openEntitlementModal({
+    mode: 'guest', hookId: 'studio_generate',
+    onBeforeAuthRedirect() { if (!cancelled) writeDraft('saved'); },
+    onAuthCancel() { cancelled++; },
+  });
+  host.chrome.requestSignIn = async () => failure('TIMEOUT');
+  assert.equal(await view.accept().outcome, 'failed');
+  assert.equal(cancelled, 0);
+  assert.equal(state.intent, null);
+  host.chrome.requestSignIn = async () => ok({ started: true });
+  assert.equal(await view.accept().outcome, 'redirect');
+  assert.equal(state.intent.data.draft, 'saved');
+  view.dismiss();
+  assert.equal(cancelled, 1);
+});
+
+test('Escape during a full-page login cancels before shell navigation and allows retry', async t => {
+  const { host, state } = await mount(t);
+  const view = dialog(host);
+  const flush = Promise.withResolvers();
+  host.storage.flush = () => flush.promise;
+  openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+  const controller = new AbortController();
+  const click = view.accept(controller.signal);
+  controller.abort();
+  flush.resolve();
+  assert.equal(await click.outcome, 'retry');
+  assert.deepEqual(state.calls, []);
+  assert.equal(await view.accept().outcome, 'redirect');
+  assert.equal(state.calls.length, 1);
+});
+
+test('replacing a prompt invalidates its popup before React unmounts the old dialog', async t => {
+  const popup = Promise.withResolvers();
+  const { host, state } = await mount(t, undefined, { popupSignIn: () => popup.promise });
+  const click = reaction(host);
+  openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+  state.account = signedIn();
+  popup.resolve(ok({ started: true }));
+  assert.equal(await click.outcome, 'retry');
+  assert.deepEqual(click.replay, []);
+});
+
+test('redirect cancellation waits for a late save and discards the saved interaction', async t => {
+  const { host, state } = await mount(t);
+  const view = dialog(host);
+  const saved = Promise.withResolvers();
+  const save = host.session.savePendingIntent;
+  host.session.savePendingIntent = async request => { await saved.promise; return save(request); };
+  requestInteractionSignIn({ action: 'game_reaction', gameId: 'abc', reactionValue: 1, onAuthSuccess: assert.fail });
+  let cancelled;
+  const controller = new AbortController();
+  const outcome = view.current().start({
+    signal: controller.signal, redirecting: callback => { cancelled = callback; },
+  });
+  await settle();
+  controller.abort();
+  let ready = false;
+  const done = cancelled().then(() => { ready = true; });
+  await settle();
+  assert.equal(ready, false);
+  saved.resolve();
+  await done;
+  assert.equal(await outcome, 'retry');
+  assert.equal(state.intent, null);
+  assert.deepEqual(state.calls, []);
 });

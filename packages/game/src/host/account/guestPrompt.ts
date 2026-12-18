@@ -1,5 +1,6 @@
 import type { EntitlementAttributionContext } from '../../../../../studio/src/motion/entitlementModalBus.ts';
 import { getGameHost } from '../binding.ts';
+import { gameAccount } from './index.ts';
 import type { BoundGameHost } from '../types.ts';
 
 /**
@@ -15,7 +16,31 @@ export type GuestSignInOutcome = 'success' | 'redirect' | 'retry' | 'failed';
 export interface GuestSignInStart {
   readonly signal: AbortSignal;
   /** Shows the production "Connecting…" state before a full-page sign-in. */
-  readonly redirecting: () => void;
+  readonly redirecting: (cancelled: () => Promise<void>) => void;
+}
+
+// Escape aborts only this login. Wait for its saved intent to be cleared before enabling retry.
+export async function startGuestRedirect(
+  { signal, redirecting }: GuestSignInStart, login: () => Promise<unknown>,
+): Promise<GuestSignInOutcome> {
+  if (signal.aborted) return 'retry';
+  const account = gameAccount();
+  let cancellation = Promise.resolve();
+  signal.addEventListener('abort', () => {
+    cancellation = account.cancel(signal).catch(() => console.warn('Could not clear cancelled Game sign-in'));
+  }, { once: true });
+  let pending: Promise<unknown> | undefined;
+  redirecting(async () => {
+    // A save already in flight can finish after cancellation and must clear its own intent.
+    await Promise.allSettled([pending, cancellation]);
+  });
+  try {
+    pending = login();
+    await pending;
+    return signal.aborted ? 'retry' : 'redirect';
+  } catch {
+    return signal.aborted ? 'retry' : 'failed';
+  }
 }
 
 export interface GuestPrompt {
@@ -57,7 +82,18 @@ export function showGuestPrompt(prompt: GuestPrompt): boolean {
   const state = slot();
   if (!state.listeners.size) return false;
   const previous = state.current;
-  state.current = { ...prompt, id: ++state.next };
+  const lifetime = new AbortController();
+  state.current = {
+    ...prompt, id: ++state.next,
+    start: options => prompt.start({
+      ...options, signal: AbortSignal.any([options.signal, lifetime.signal]),
+    }),
+    cancel() {
+      if (lifetime.signal.aborted) return;
+      lifetime.abort();
+      prompt.cancel();
+    },
+  };
   // Like production, a newer request replaces the open dialog and cancels its intent.
   previous?.cancel();
   publish(state);

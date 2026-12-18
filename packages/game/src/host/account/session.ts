@@ -16,6 +16,7 @@ export type PopupSignIn = (
 
 type AccountHost = Pick<GameHost, 'session' | 'billing' | 'chrome' | 'basePath' | 'signal'> & {
   billingEnabled?: boolean;
+  signInChrome?: (signal: AbortSignal) => GameHost['chrome'];
   /** Present only when the shell offers window sign-in. */
   popupSignIn?: PopupSignIn;
   onUnavailable: (problem: Problem) => void;

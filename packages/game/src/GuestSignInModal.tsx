@@ -20,6 +20,7 @@ export function GuestSignInModal({ prompt, onClose }: { prompt: ActiveGuestPromp
   const [redirecting, setRedirecting] = useState(false);
   const mounted = useRef(true);
   const attempt = useRef<AbortController | null>(null);
+  const cancellation = useRef<(() => Promise<void>) | null>(null);
   const { hookId, entryId, attribution } = prompt;
   const fields = {
     ...(attribution?.gateReason && { gate_reason: attribution.gateReason }),
@@ -71,12 +72,17 @@ export function GuestSignInModal({ prompt, onClose }: { prompt: ActiveGuestPromp
     attempt.current?.abort();
     const controller = new AbortController();
     attempt.current = controller;
-    const current = () => mounted.current && attempt.current === controller;
+    cancellation.current = null;
+    const current = () => mounted.current && attempt.current === controller && !controller.signal.aborted;
     // Call synchronously: a sign-in window needs this click's user gesture.
     void prompt.start({
       signal: controller.signal,
-      redirecting: () => { if (current()) flushSync(() => setRedirecting(true)); },
-    }).then(outcome => {
+      redirecting: cancelled => {
+        if (!current()) return;
+        cancellation.current = cancelled;
+        flushSync(() => setRedirecting(true));
+      },
+    }).catch(() => "failed" as const).then(outcome => {
       if (!current()) return;
       if (outcome === "redirect") return;
       attempt.current = null;
@@ -103,7 +109,13 @@ export function GuestSignInModal({ prompt, onClose }: { prompt: ActiveGuestPromp
         media={promoMedia}
         onPrimary={signIn}
         onDismiss={dismiss}
-        onCancelRedirect={() => {
+        onCancelRedirect={async () => {
+          const controller = attempt.current;
+          if (!controller || controller.signal.aborted) return;
+          controller.abort();
+          await cancellation.current?.();
+          if (!mounted.current || attempt.current !== controller) return;
+          attempt.current = null;
           setRedirecting(false);
           setBusy(false);
         }}

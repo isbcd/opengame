@@ -5,7 +5,7 @@ import { connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createBrowserRouter, Link, useLocation } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { bindGameHost } from "./host/binding";
@@ -38,13 +38,18 @@ function LegacyRedirect({ fallback }: { fallback: ReactNode }) {
   const target = legacyGameRedirect(pathname, search, hash);
   const route = target && "route" in target ? target.route : null;
   const shell = target && "shell" in target ? target.shell : null;
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
+    let active = true;
+    setFailed(false);
     const leave = route !== null ? host.route.go(route, { replace: true })
       : shell !== null ? navigateShell(host, shell, { replace: true }) : null;
-    // fail-open: a closing mount keeps its current page.
-    void leave?.catch(() => undefined);
+    void leave?.catch(() => {
+      if (active && !host.signal.aborted) setFailed(true);
+    });
+    return () => { active = false; };
   }, [host, route, shell]);
-  return target ? null : fallback;
+  return target && !failed ? null : fallback;
 }
 
 let mounting = false;
@@ -136,6 +141,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const popupSignIn = await createPopupSignIn(ctx.bridge, sdk, signal);
     const account = await createGameAccount({
       session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"), popupSignIn,
+      signInChrome: attempt => withInvokeOptions(sdk, { signal: AbortSignal.any([signal, attempt]) }).chrome,
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);
         else feedback.pending = kind;
