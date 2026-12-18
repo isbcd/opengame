@@ -27,7 +27,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
@@ -213,27 +214,6 @@ export type PilotTurnInput = {
   approvalTimeoutMs?: number;
   approvalUiEnabled?: true;
 };
-
-type PilotTurnFailure = {
-  state: 'failed';
-  error: string;
-  pilotFailure?: SuperAgentPilotFailure;
-  /** Internal only. Several Pilot reasons share the same user-facing message. */
-  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR';
-};
-
-/** Keeps the raw Pilot/session failure reason off enumerable fields compared by deepStrictEqual tests. */
-const pilotFailureReasons = new WeakMap<PilotTurnFailure, string>();
-
-function withPilotFailureReason(failure: PilotTurnFailure, code?: string | null): PilotTurnFailure {
-  const reason = code?.trim();
-  if (reason) pilotFailureReasons.set(failure, reason);
-  return failure;
-}
-
-export function pilotFailureReason(outcome: PilotTurnOutcome | undefined): string | undefined {
-  return outcome?.state === 'failed' ? pilotFailureReasons.get(outcome) : undefined;
-}
 
 export type PilotTurnOutcome =
   /**
