@@ -6,8 +6,9 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
 
 - **Decoupled from `@openmotion/tracking`**: `tracking/` remains a zero-dependency, closed-schema product analytics package; `@openmotion/observability` owns engineering stability and APM signals.
 - **Default-off & zero-cost when unconfigured**:
-  - OpenGame service images use the `OPENGAME_SENTRY_DSN` build argument. The default, `managed`, selects the public cloud DSN. Both the default and an explicit public DSN require `APP_DEPLOYMENT_MODE=cloud` and a managed HTTPS origin in `APP_PUBLIC_ORIGIN` matching the deployment environment. Self-hosted, local and desktop builds do not initialize this browser reporter. To change the cloud endpoint, pass a public DSN at build time. Pass `--build-arg OPENGAME_SENTRY_DSN=` to disable it.
-  - OpenGame requires a detached checkout or a full `APP_COMMIT` build argument. It uses `OPENGAME_SENTRY_ENVIRONMENT` or the deployment's `SENTRY_ENVIRONMENT` (production, test or lane) and reports `opengame@<first 12 SHA characters>`. It ignores the runtime web DSN and release.
+  - Self-hosted and local API deployments remain off unless the operator opts in. Set `SENTRY_WEB_DSN` at runtime to use your own project, with the existing `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` defaults. This also works without image metadata. An explicit public `OPENGAME_SENTRY_DSN` build argument can supply your own endpoint when the runtime DSN is unset. Leave both empty to disable reporting.
+  - OpenGame service images default to `OPENGAME_SENTRY_DSN=managed`. The bundled endpoint requires `APP_DEPLOYMENT_MODE=cloud` and a managed HTTPS site in `APP_PUBLIC_ORIGIN` matching the deployment environment. Managed deployments ignore the legacy runtime DSN and release, including when the image configuration is missing. Pass an explicit public DSN at build time to change the endpoint, or `--build-arg OPENGAME_SENTRY_DSN=` to disable it.
+  - Managed deployments require a detached checkout or a full `APP_COMMIT` build argument. They use `OPENGAME_SENTRY_ENVIRONMENT` or the deployment's `SENTRY_ENVIRONMENT` (production, test or lane) and report `opengame@<first 12 SHA characters>`.
   - For OpenMotion, when `SENTRY_WEB_DSN` is unset, `api` injects no bootstrap script into Studio HTML and `@openmotion/observability/browser` never dynamically imports `@sentry/react` (zero extra JS downloaded, zero outbound requests).
 - **Pure OSI dependency tree**:
   - Only `@sentry/react` (MIT) is in root `devDependencies` (never installed into `prod-base` Node containers via `npm ci --omit=dev`).
@@ -38,13 +39,13 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
 
 ## 3. Runtime Configuration (Web Reporting)
 
-Studio is built once into a container image and configured at runtime via environment variables on the `api` service (never baked as `VITE_*` variables). All keys are validated by [`src/infra/config.ts`](../src/infra/config.ts):
+For self-hosted and local API deployments, the following runtime settings are validated by [`src/infra/config.ts`](../src/infra/config.ts):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SENTRY_WEB_DSN` | *(empty — disabled)* | Public Sentry DSN (`https://...`, or loopback `http://127.0.0.1:...` for local ingestion mocks). |
 | `SENTRY_ENVIRONMENT` | `NODE_ENV` | Sentry environment tag (`production`, `staging`, `development`, etc.). |
-| `SENTRY_RELEASE` | `openmotion@<version>` | Release tag attached to events. Should match the release passed when uploading SourceMaps. |
+| `SENTRY_RELEASE` | `<product>@<version>` | Release tag attached to events. Should match the release passed when uploading SourceMaps. |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Browser performance trace sample rate (`0` to `1`). Set `0` to disable performance tracing while keeping error reporting. |
 
 ### Local Development (`npm run dev`)

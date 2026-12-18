@@ -401,7 +401,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     );
   });
 
-  it('injects only the OpenGame image DSN and commit, resolving promoted images per deployment', async t => {
+  it('isolates the managed image DSN while preserving operator reporting on other deployments', async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'og-web-sentry-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(path.join(root, 'studio/build'), { recursive: true });
@@ -414,17 +414,16 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     await writeFile(path.join(root, '.git/HEAD'), 'AABBCC112233445566778899aabbccddeeff0011\n');
     const build = (dsn: string, commit = '', environment = '') => execFileSync(process.execPath,
       [script, dsn, environment, commit, TEST_DSN], { cwd: root });
-    const render = async (deployment?: string, hostname = 'apps.open-design.ai', mode = 'cloud') => {
+    const render = async (deployment?: string, hostname = 'apps.open-design.ai', mode = 'cloud', runtimeDsn?: string) => {
       const api = createStubApiDeps(root, {
         APP_PRODUCT: 'opengame', APP_DEPLOYMENT_MODE: mode, APP_PUBLIC_ORIGIN: 'https://' + hostname,
-        SENTRY_WEB_DSN: LOOPBACK_DSN, SENTRY_RELEASE: 'legacy@version', SENTRY_ENVIRONMENT: deployment,
+        SENTRY_WEB_DSN: runtimeDsn, SENTRY_RELEASE: runtimeDsn ? 'operator@version' : undefined, SENTRY_ENVIRONMENT: deployment,
       });
       const html = await (await api.app.request('/')).text();
       assert.equal(api.sentryWebEnabled, html.includes(RUNTIME_CONFIG_GLOBAL_KEY));
-      assert.ok(!html.includes(LOOPBACK_DSN) && !html.includes('legacy@version'));
       return html;
     };
-    assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    assert.ok(!(await render('production', 'apps.open-design.ai', 'cloud', LOOPBACK_DSN)).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build('', 'abcdef123456');
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build('managed');
@@ -437,7 +436,21 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
       assert.ok(!(await render(env, 'opengame-topic.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     }
     assert.ok(!(await render('production', 'apps.open-design.ai.example.com')).includes(TEST_DSN));
-    assert.ok((await render('production', 'apps.open-design.ai')).includes(TEST_DSN));
+    assert.ok(!(await render('test', 'apps.example.com', 'cloud', TEST_DSN)).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    const hosted = await render('production', 'apps.open-design.ai', 'cloud', LOOPBACK_DSN);
+    assert.ok(hosted.includes(TEST_DSN) && !hosted.includes(LOOPBACK_DSN) && !hosted.includes('operator@version'));
+    for (const mode of ['cloud', 'local', 'hybrid']) {
+      const own = await render('staging', 'apps.example.com', mode, LOOPBACK_DSN);
+      assert.ok(own.includes(LOOPBACK_DSN) && !own.includes(TEST_DSN));
+      assert.ok(own.includes('"environment":"staging"') && own.includes('"release":"operator@version"'));
+    }
+    build('https://operator@sentry.example.invalid/99');
+    const preferred = await render('staging', 'apps.example.com', 'cloud', LOOPBACK_DSN);
+    assert.ok(preferred.includes(LOOPBACK_DSN) && !preferred.includes('sentry.example.invalid/99'));
+    build(LOOPBACK_DSN);
+    const custom = await render('staging', 'apps.example.com', 'local');
+    assert.ok(custom.includes(LOOPBACK_DSN) && custom.includes('"environment":"staging"'));
+    build('managed');
     assert.ok((await render('test', 'apps.open-design.' + testDomain)).includes(TEST_DSN));
     assert.ok((await render('test', 'opengame-topic.' + testDomain)).includes(TEST_DSN));
     assert.ok((await render('test', 'opengame-topic.open-design.' + testDomain)).includes(TEST_DSN));
@@ -565,7 +578,8 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
       SENTRY_WEB_DSN: TEST_DSN,
     });
     const ogHtml = await (await ogApi.app.request('/')).text();
-    assert.ok(!ogHtml.includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    assert.ok(ogHtml.includes(TEST_DSN));
+    assert.ok(ogHtml.includes(`"release":"opengame@${VERSION}"`), 'expected dynamic opengame Sentry release');
     assert.ok(ogHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
   });
 

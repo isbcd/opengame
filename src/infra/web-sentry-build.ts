@@ -12,15 +12,14 @@ interface StudioOrigins {
 }
 
 export function studioWebObservability(config: AppConfig, root: string, { isGame, origin, previewOrigin }: StudioOrigins) {
-  if (isGame && config.APP_DEPLOYMENT_MODE !== 'cloud') return null;
   const product = config.APP_PRODUCT;
-  const input = isGame ? readWebSentryBuild(root, product, config.SENTRY_ENVIRONMENT, origin) : {
+  const runtime = {
     dsn: config.SENTRY_WEB_DSN,
     environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
     release: config.SENTRY_RELEASE ?? `${product}@${VERSION}`,
   };
   return buildBrowserObservabilityConfig({
-    ...input,
+    ...(isGame ? gameWebSentry(config, root, origin, runtime) : runtime),
     tracesSampleRate: config.SENTRY_TRACES_SAMPLE_RATE,
     previewOrigin,
     appVersion: VERSION,
@@ -42,17 +41,41 @@ function isManagedOrigin(origin: URL, product: string, environment: string): boo
   return site.startsWith(`${product}-`) && (parent === suffix || parent === `open-design.${suffix}`);
 }
 
-/** OpenGame images must never fall back to the shared runtime's Web DSN or version. */
-function readWebSentryBuild(root: string, product: string, deployment: string | undefined, origin: URL): BrowserObservabilityInput {
+interface WebSentryBuild {
+  managed?: boolean;
+  dsn?: string;
+  environment?: string;
+  commit?: string;
+}
+
+function gameWebSentry(config: AppConfig, root: string, origin: URL, runtime: BrowserObservabilityInput): BrowserObservabilityInput {
+  const product = config.APP_PRODUCT;
+  const build = readWebSentryBuild(root);
+  const site = ['production', 'test', 'lane'].find(env => isManagedOrigin(origin, product, env));
+  const release = typeof build.commit === 'string' && /^[a-f0-9]{12}$/.test(build.commit)
+    ? `${product}@${build.commit}` : undefined;
+  if (!site || config.APP_DEPLOYMENT_MODE !== 'cloud') {
+    // Preserve the operator's runtime opt-in, including source installs without an image.
+    // Older images lack the marker and must never export the managed endpoint here.
+    if (build.managed !== false && runtime.dsn && runtime.dsn === build.dsn) return {};
+    if (runtime.dsn || build.managed !== false) return runtime;
+    return {
+      dsn: build.dsn,
+      environment: build.environment || runtime.environment,
+      release: config.SENTRY_RELEASE ?? release ?? runtime.release,
+    };
+  }
+
+  // Managed sites still receive the old shared runtime DSN. Never fall back to it.
+  const deployment = config.SENTRY_ENVIRONMENT;
+  const environment = build.environment || (deployment === 'test' && site === 'lane' ? 'lane' : deployment);
+  if (!release || environment !== site) return {};
+  return { dsn: build.dsn, environment, release };
+}
+
+function readWebSentryBuild(root: string): WebSentryBuild {
   try {
-    const build = JSON.parse(readFileSync(path.join(root, 'shared/web-sentry.json'), 'utf8'));
-    if (typeof build.dsn !== 'string' || typeof build.commit !== 'string' || !/^[a-f0-9]{12}$/.test(build.commit)) return {};
-    // Test and lanes promote the same image and both declare "test". Only lanes
-    // have an opengame-<lane> host in the deployment's configured public origin.
-    const environment = build.environment || (deployment === 'test' && origin.hostname.startsWith(`${product}-`) ? 'lane' : deployment);
-    if (environment !== 'production' && environment !== 'test' && environment !== 'lane') return {};
-    if (!isManagedOrigin(origin, product, environment)) return {};
-    return { dsn: build.dsn, environment, release: `${product}@${build.commit}` };
+    return JSON.parse(readFileSync(path.join(root, 'shared/web-sentry.json'), 'utf8')) ?? {};
   } catch (error) {
     // Local and source installs have no image metadata.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
