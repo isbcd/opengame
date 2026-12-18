@@ -18,7 +18,7 @@ import {
   gameProjectsFor,
   starterLogic,
 } from '../game-projects.ts';
-import { GameLogicExecutionLimiter } from '../gateway/game-runtime-limiter.ts';
+import { GameLogicExecutionLimiter, setGameLogicExecutionRateLimiter } from '../gateway/game-runtime-limiter.ts';
 import { classifyUnexpectedGameHttpError } from '../gateway/game-vm-runtime.ts';
 import { remixSelectionInput } from '../gateway/game-remix-selection.ts';
 import { Phase1Service } from '../phase1.ts';
@@ -764,7 +764,7 @@ test('attachGameRooms marks room failed and disposes runtime when setup() throws
   });
 });
 
-test('GameLogicExecutionLimiter enforces per-tenant and global concurrency and rolling-window rate limits', async t => {
+test('GameLogicExecutionLimiter enforces per-tenant and global concurrency, rolling-window, and shared cross-replica rate limits', async t => {
   // 1. Deterministic unit tests for concurrency, rolling-window, tenant isolation, and bounded map eviction.
   let clock = 10_000;
   const limiter = new GameLogicExecutionLimiter({
@@ -777,50 +777,118 @@ test('GameLogicExecutionLimiter enforces per-tenant and global concurrency and r
     now: () => clock,
   });
 
+  // Helper to hold a concurrency slot inside `limiter.run` until released.
+  const holdSlot = (targetLimiter: GameLogicExecutionLimiter, tenant: string) => {
+    let entered!: () => void;
+    let release!: () => void;
+    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+    const donePromise = targetLimiter.run(tenant, async () => {
+      entered();
+      await new Promise<void>(resolve => { release = resolve; });
+    });
+    return { enteredPromise, release: () => release(), donePromise };
+  };
+
   // Per-tenant concurrency limit (2 allowed, 3rd returns 429).
-  const relA1 = limiter.acquire('tenant-a');
-  const relA2 = limiter.acquire('tenant-a');
-  assert.throws(
-    () => limiter.acquire('tenant-a'),
+  const holdA1 = holdSlot(limiter, 'tenant-a');
+  const holdA2 = holdSlot(limiter, 'tenant-a');
+  await Promise.all([holdA1.enteredPromise, holdA2.enteredPromise]);
+  await assert.rejects(
+    () => limiter.run('tenant-a', async () => 'blocked'),
     (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
   );
   // Global concurrency limit (3 total across tenants; 4th returns 429).
-  const relB1 = limiter.acquire('tenant-b');
-  assert.throws(
-    () => limiter.acquire('tenant-c'),
+  const holdB1 = holdSlot(limiter, 'tenant-b');
+  await holdB1.enteredPromise;
+  await assert.rejects(
+    () => limiter.run('tenant-c', async () => 'blocked'),
     (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
   );
-  relA1();
-  relA2();
-  relB1();
+  holdA1.release();
+  holdA2.release();
+  holdB1.release();
+  await Promise.all([holdA1.donePromise, holdA2.donePromise, holdB1.donePromise]);
 
-  // Per-tenant rolling window: tenant-a has 2 timestamps; 3rd succeeds, 4th returns 429, tenant-b still succeeds.
-  const relA3 = limiter.acquire('tenant-a');
-  relA3();
-  assert.throws(
-    () => limiter.acquire('tenant-a'),
+  // Per-tenant rolling window: tenant-a has 2 timestamps; 3rd succeeds, 4th returns 429 without spending global quota, tenant-b still succeeds.
+  await limiter.run('tenant-a', async () => 'ok-3');
+  await assert.rejects(
+    () => limiter.run('tenant-a', async () => 'rate-limited'),
     (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
   );
-  const relB2 = limiter.acquire('tenant-b');
-  relB2();
+  await limiter.run('tenant-b', async () => 'ok-b2');
 
   // Global rolling window is now at 5 calls (3 from A + 2 from B); tenant-c hits global rate cap.
-  assert.throws(
-    () => limiter.acquire('tenant-c'),
+  await assert.rejects(
+    () => limiter.run('tenant-c', async () => 'global-limited'),
     (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
   );
 
   // Advancing past the rolling window resets both per-tenant and global buckets.
   clock += 1_001;
-  const relAfterReset = limiter.acquire('tenant-a');
-  relAfterReset();
+  await limiter.run('tenant-a', async () => 'after-reset');
 
   // Bounded tenant map handles many distinct tenants cleanly after window rollover.
   for (let i = 0; i < 10; i++) {
     clock += 1_001;
-    const rel = limiter.acquire(`ephemeral-${i}`);
-    rel();
+    await limiter.run(`ephemeral-${i}`, async () => 'ok');
   }
+
+  // 1b. Shared distributed store (cloud multi-replica): two separate limiter instances share one quota.
+  const sharedBuckets = new Map<string, number[]>();
+  let sharedFail = false;
+  const sharedStore = {
+    async consume(key: string, limit: number, windowMs: number) {
+      if (sharedFail) throw new Error('Redis briefly unavailable');
+      const cutoff = clock - windowMs;
+      const entries = (sharedBuckets.get(key) ?? []).filter(ts => ts > cutoff);
+      if (entries.length >= limit) {
+        sharedBuckets.set(key, entries);
+        return { allowed: false };
+      }
+      entries.push(clock);
+      sharedBuckets.set(key, entries);
+      return { allowed: true };
+    },
+  };
+  const replica1 = new GameLogicExecutionLimiter({
+    windowMs: 1_000,
+    maxPerTenantPerWindow: 3,
+    maxGlobalPerWindow: 5,
+    rateLimiter: sharedStore,
+    now: () => clock,
+  });
+  const replica2 = new GameLogicExecutionLimiter({
+    windowMs: 1_000,
+    maxPerTenantPerWindow: 3,
+    maxGlobalPerWindow: 5,
+    rateLimiter: sharedStore,
+    now: () => clock,
+  });
+  await replica1.run('ws-1:user-1', async () => 'r1-1');
+  await replica2.run('ws-1:user-1', async () => 'r2-2');
+  await replica1.run('ws-1:user-1', async () => 'r1-3');
+  // 4th call on replica2 sees the shared quota exhausted by replica1 + replica2.
+  await assert.rejects(
+    () => replica2.run('ws-1:user-1', async () => 'r2-4'),
+    (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
+  );
+  // Repeated blocked calls from ws-1:user-1 do NOT spend the shared global budget for ws-2:user-2.
+  await assert.rejects(
+    () => replica1.run('ws-1:user-1', async () => 'r1-5'),
+    (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
+  );
+  await replica2.run('ws-2:user-2', async () => 'r2-other-1');
+  await replica1.run('ws-2:user-2', async () => 'r1-other-2');
+  // Shared global quota is now at 5 (3 + 2); a third tenant on replica2 hits the shared global cap.
+  await assert.rejects(
+    () => replica2.run('ws-3:user-3', async () => 'r2-global-cap'),
+    (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
+  );
+  // Transient shared-store outage falls back cleanly to local windowing without crashing.
+  clock += 1_001;
+  sharedFail = true;
+  await replica1.run('ws-1:user-1', async () => 'fallback-ok');
+  sharedFail = false;
 
   // 2. End-to-end HTTP + MCP simulate/validate burst guard on isolated tenant workspaces.
   await withWorkspace(t, async ({ dir: dirA, service: serviceA }) => {
@@ -896,6 +964,28 @@ test('GameLogicExecutionLimiter enforces per-tenant and global concurrency and r
       // After concurrent burst completes, normal calls on tenant B succeed again.
       const recovered = await serviceB.simulate(gameB.game.id, { players: 1, scripts: 'reference', maxTicks: 2 });
       assert.equal(recovered.result.over, true);
+
+      // promoteIfValid must rethrow transient 429 limiter rejections instead of swallowing them as invalid files.
+      const draftGame = await serviceB.create({ prompt: 'Promote 429 rethrow check', multiplayer: false });
+      await serviceB.write(draftGame.game.id, [
+        {
+          path: 'index.html',
+          content: '<!doctype html><html><body><canvas id="c"></canvas><script type="module">import { meta } from "./logic.js"; document.body.dataset.game = String(meta.tickRate);</script></body></html>',
+        },
+        { path: 'logic.js', content: WORKING_LOGIC },
+      ]);
+      setGameLogicExecutionRateLimiter({ async consume() { return { allowed: false }; } });
+      try {
+        await assert.rejects(
+          () => serviceB.promoteIfValid(draftGame.game.id),
+          (error: unknown) => error instanceof GameError && error.status === 429 && error.code === 'GAME_LOGIC_RATE_LIMITED',
+        );
+        assert.equal((await serviceB.get(draftGame.game.id)).status, 'draft');
+      } finally {
+        setGameLogicExecutionRateLimiter(undefined);
+      }
+      // Once the rate limit clears, retrying promoteIfValid promotes the valid draft cleanly.
+      assert.equal((await serviceB.promoteIfValid(draftGame.game.id)).status, 'ready');
     });
   });
 });

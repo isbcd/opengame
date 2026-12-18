@@ -5684,7 +5684,7 @@ server.listen(port, '127.0.0.1', () => {
     // Files that fail, are invalid in Shelf, or a revision that is too large or gone keep the game unready; any other
     // error (Shelf being unavailable) is rethrown.
     const validation = await this.validate(id, revision ? { revision } : {}).catch(error => {
-      if (error instanceof GameError && ((error.status >= 400 && error.status < 500) || error.code === 'SHELF_FILES_INVALID')) return null;
+      if (error instanceof GameError && error.status !== 429 && error.code !== 'GAME_LOGIC_RATE_LIMITED' && ((error.status >= 400 && error.status < 500) || error.code === 'SHELF_FILES_INVALID')) return null;
       throw error;
     });
     const untouched = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
