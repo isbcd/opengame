@@ -244,3 +244,61 @@ test('review: bounded cleanup crosses sparse pages and skips active and cleaned 
       await handle.close();
     }
   });
+
+test('PostgreSQL trailer store: deleting a game cancels its running trailer instead of dropping it',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const { finishGameTrailerRecording, readGameTrailerRun, gameTrailerStillRecording, GAME_DELETED_TRAILER_ERROR } = await import('../../src/services/game-trailer-store.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const info = console.info;
+    const logged: unknown[][] = [];
+    console.info = (...args: unknown[]) => { logged.push(args); };
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const store = createPgGameTrailerStores(handle.db).forOwner(owner);
+      const newRun = () => ({ runId: randomUUID(), status: 'recording' as const, progress: 0, clips: [], updatedAt: new Date().toISOString() });
+      const at = (runId: string) => ({ workspaceId: owner.workspaceId, runId });
+
+      // A finished run and a run still recording on worker-render, for one game.
+      const gameId = randomUUID();
+      const done = newRun();
+      await store.begin(gameId, done);
+      await store.save(gameId, { ...done, status: 'ready', progress: 1, videoUrl: '/v.mp4' });
+      const live = newRun();
+      await store.begin(gameId, live);
+      assert.equal(gameTrailerStillRecording(await readGameTrailerRun(handle.db, at(live.runId))), true);
+
+      await store.remove(gameId);
+      assert.equal(await store.read(gameId), null, 'the deleted game shows no trailer');
+      assert.equal(await readGameTrailerRun(handle.db, at(done.runId)), null, 'a finished run goes with its game, as before');
+      // The running run has a definite end the server can still find, with the reason, instead of vanishing.
+      const cancelled = await readGameTrailerRun(handle.db, at(live.runId));
+      assert.deepEqual(cancelled, { state: 'cancelled', status: 'recording', deleted: true, error: GAME_DELETED_TRAILER_ERROR });
+      assert.equal(gameTrailerStillRecording(cancelled), false, 'worker-render stops recording it');
+      const [row] = (await handle.pool.query(
+        `SELECT stage, terminal_at IS NOT NULL AS terminal, deleted_at IS NOT NULL AS deleted FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.deepEqual(row, { stage: 'recording', terminal: true, deleted: true });
+      assert.deepEqual(logged.map(args => args[0]), ['[game-trailers] Cancelled a running trailer because its game was deleted']);
+      assert.deepEqual(logged[0][1], { workspaceId: owner.workspaceId, gameId, runId: live.runId, stage: 'recording' });
+
+      // The recording that finishes afterwards does not revive it, and nothing else reads it as the game's trailer.
+      assert.equal(await finishGameTrailerRecording(handle.db, at(live.runId), {}), false);
+      assert.equal((await readGameTrailerRun(handle.db, at(live.runId)))?.state, 'cancelled');
+      const again = newRun();
+      assert.equal((await store.begin(gameId, again)).runId, again.runId, 'a game recreated under the same ID starts afresh');
+      await store.remove(gameId);
+      assert.equal(logged.length, 2);
+      const { rows: [{ count }] } = await handle.pool.query(
+        `SELECT count(*)::int AS count FROM jobs WHERE workspace_id=$1 AND state='cancelled' AND deleted_at IS NOT NULL`, [owner.workspaceId]);
+      assert.equal(count, 2, 'removing the game again leaves earlier cancelled runs alone');
+    } finally {
+      console.info = info;
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]).catch(() => {});
+      await handle.close();
+    }
+  });

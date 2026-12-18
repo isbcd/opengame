@@ -14,6 +14,8 @@ export const TRAILER_HEARTBEAT_MS = 30_000;
 export const TRAILER_STALE_MS = 4 * TRAILER_HEARTBEAT_MS;
 
 const KIND = 'game_trailer';
+/** Why a run that was still going stopped when its game was deleted; kept on the cancelled row. */
+export const GAME_DELETED_TRAILER_ERROR = 'Cancelled: the game was deleted while its trailer was running.';
 const jsonb = (value: unknown): SQL => sql`${jsonbText(value)}::jsonb`;
 // Times are the database's, so replicas whose clocks differ agree on whether a run is still renewed.
 const dbNow = sql`now()`;
@@ -124,20 +126,61 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
           return () => clearInterval(timer);
         },
         async remove(gameId) {
-          await db.transaction(async tx => {
+          const cancelled = await db.transaction(async tx => {
             // Serialize with begin and lock rows before deciding which cleanup journals to retain.
             await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`game-trailer:${owner.workspaceId}:${owner.userId}:${gameId}`}, 0))`);
             await tx.select({ id: jobs.id }).from(jobs).where(gameRows(gameId)).for('update');
-            await tx.update(jobs).set(asUpdate(jobs, {
+            const ended = { runId: jobs.requestId, stage: jobs.stage };
+            const scoped = await tx.update(jobs).set(asUpdate(jobs, {
               deletedAt: dbNow, terminalAt: dbNow, state: 'cancelled',
-            })).where(and(gameRows(gameId), sql`${jobs.inputPayload}->'trailerStage'->>'phase' <> 'cleaned'`));
+            })).where(and(gameRows(gameId), sql`${jobs.inputPayload}->'trailerStage'->>'phase' <> 'cleaned'`)).returning(ended);
+            // A run still going ends as cancelled instead of vanishing, so worker-render and operators can tell why it
+            // never finished. The row is hidden like the game's other trailer rows; nothing composes or renews it.
+            const running = await tx.update(jobs).set(asUpdate(jobs, {
+              deletedAt: dbNow, terminalAt: dbNow, updatedAt: dbNow, state: 'cancelled', errorMessage: GAME_DELETED_TRAILER_ERROR,
+            })).where(and(gameRows(gameId), sql`${jobs.inputPayload}->'trailerStage' is null`, eq(jobs.state, 'running'))).returning(ended);
             await tx.delete(jobs).where(and(gameRows(gameId),
               sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', 'cleaned') = 'cleaned'`));
+            // `stage` keeps the step a run was on; only runs that were still going are worth a line.
+            return [...scoped, ...running].filter(row => row.stage === 'recording' || row.stage === 'composing' || row.stage === 'rendering');
           });
+          for (const run of cancelled) {
+            console.info('[game-trailers] Cancelled a running trailer because its game was deleted', {
+              workspaceId: owner.workspaceId, gameId, runId: run.runId, stage: run.stage,
+            });
+          }
         },
       };
     },
   };
+}
+
+/** What worker-render needs to know about a run it is recording: whether it is still recording, and if not, why. */
+export interface GameTrailerRunState {
+  readonly state: JobState;
+  readonly status: string | null;
+  readonly deleted: boolean;
+  readonly error: string | null;
+}
+
+/** Reads a run's row by run ID, including a cancelled row hidden with its deleted game; null when there is none. */
+export async function readGameTrailerRun(db: Database, run: { workspaceId: string; runId: string }): Promise<GameTrailerRunState | null> {
+  const [row] = await db
+    .select({
+      state: jobs.state,
+      status: sql<string | null>`${jobs.resultJson}->>'status'`,
+      deleted: sql<boolean>`${jobs.deletedAt} is not null`,
+      error: jobs.errorMessage,
+    })
+    .from(jobs)
+    .where(and(eq(jobs.workspaceId, run.workspaceId), eq(jobs.kind, KIND), eq(jobs.requestId, run.runId)))
+    .limit(1);
+  return row ? { state: row.state, status: row.status ?? null, deleted: Boolean(row.deleted), error: row.error ?? null } : null;
+}
+
+/** Whether a run is still waiting for its recording; a run that is not is never composed. */
+export function gameTrailerStillRecording(run: GameTrailerRunState | null): boolean {
+  return Boolean(run && !run.deleted && run.state === 'running' && run.status === 'recording');
 }
 
 /**
