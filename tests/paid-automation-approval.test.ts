@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+// These tests exercise the HTTP protocol of a locally started server directly. undici's fetch is the
+// implementation behind Node's global fetch.
+import { fetch } from 'undici';
 import { createAutomationHost } from '../gateway/automation-host.ts';
 import { contentBatchesFor } from '../gateway/content-batch.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -14,7 +17,16 @@ import { Phase1Service } from '../phase1.ts';
 import { startServer } from '../server.ts';
 import type { GenerationJob } from '../shared/gateway.ts';
 import type { TranscriptionJob } from '../shared/transcript.ts';
+import { getKernelTool } from '../shared/opendesign-kernel-tools.ts';
+import { normalizeToolInput, phase1Tools } from '../shared/phase1-tools.ts';
+import { publicToolName } from '../shared/public-names.mjs';
+import { parseDryRunFlag } from '../shared/tool-input-error.ts';
+import { paidMediaAction } from '../gateway/paid-media-action.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { fixture } from './fixtures.ts';
+
+/** The live process environment, through the runtime environment module. */
+const processEnv = runtimeEnv.source;
 
 type ToolCall = { name: string; args: Record<string, unknown> };
 
@@ -31,8 +43,8 @@ function automationCall(kernel: boolean, kind: string, input: Record<string, unk
 for (const kernel of [false, true]) {
   for (const mode of ['forbid', 'decline', 'auto', 'approve', 'fail-fast', 'turn-forbid'] as const) {
     test(`Paid automation submissions: ${kernel ? 'Kernel v2' : 'Phase 1'}, ${mode}`, async t => fixture(async store => {
-      const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
-      process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+      const priorAutomation = processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+      processEnv.OPENDESIGN_ENABLE_AUTOMATION = '1';
       const origin = () => 'http://127.0.0.1:4173';
       const phase1 = new Phase1Service(store, pluginRoot, {
         origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
@@ -172,8 +184,8 @@ for (const kernel of [false, true]) {
         assert.equal(mediaSubmit.mock.callCount(), mode === 'auto' ? 7 : mode === 'approve' ? 5 : 0);
         assert.equal(transcriptSubmit.mock.callCount(), approved ? 1 : 0);
       } finally {
-        if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
-        else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+        if (priorAutomation === undefined) delete processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+        else processEnv.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
         await manager.close();
         await batches.close();
         await triggers.close();
@@ -318,8 +330,8 @@ test('Scheduled runs need the auto workspace policy because nobody approved them
 }));
 
 test('Webhook runs refuse paid sub-actions and pipelines even under the auto policy', async t => fixture(async store => {
-  const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
-  process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+  const priorAutomation = processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+  processEnv.OPENDESIGN_ENABLE_AUTOMATION = '1';
   const origin = () => 'http://127.0.0.1:4173';
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
@@ -367,7 +379,97 @@ test('Webhook runs refuse paid sub-actions and pipelines even under the auto pol
       assert.equal(submissions, 0, label);
     }
   } finally {
-    if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
-    else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+    if (priorAutomation === undefined) delete processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+    else processEnv.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
   }
 }));
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function automationActionAt1200(kind: unknown, input: Record<string, unknown>): string | undefined {
+  const command = typeof input.command === 'string' ? input.command.trim() : undefined;
+  if (kind === 'scenario' && command === 'generate') return 'scenario';
+  if (kind === 'transcript' && command === 'submit') return 'transcript';
+  if (kind === 'batch' && (command === 'start' || command === 'retry_failed'
+    || (command === 'create' && Boolean(input.autoStart)))) return 'batch';
+  if (kind === 'trigger' && (command === 'fire'
+    || (command === 'create' && input.enabled !== false)
+    || (command === 'update' && input.enabled !== false
+      && (input.enabled !== undefined || input.target !== undefined || input.intervalSeconds !== undefined)))) return 'trigger';
+}
+
+/** The classifier as merged in #1200, which compared the public tool names directly. */
+function paidMediaActionAt1200(tool: string, rawArgs: Record<string, unknown>): string | undefined {
+  const name = publicToolName(tool);
+  const definition = getKernelTool(name) ?? phase1Tools.find(entry => entry.name === name);
+  const args = normalizeToolInput(definition?.inputSchema, rawArgs);
+  if (name === 'opendesign_capability_run'
+    || (name === 'openmotion_capability_run' && (args.action === undefined || args.action === 'run'))) {
+    return parseDryRunFlag(args.dryRun) ? undefined : 'capability';
+  }
+  if (name === 'openmotion_media_use' && args.action === 'generate') return 'generation';
+  if (name === 'openmotion_assets_use' || name === 'openmotion_assets') {
+    if (args.action === 'generate') return 'generation';
+    if (typeof args.action === 'string') return automationActionAt1200(args.action, recordOf(args[args.action]));
+  }
+  if (name === 'opendesign_automation') {
+    return automationActionAt1200(args.kind, { ...recordOf(args.params), command: args.command });
+  }
+  if (name === 'opendesign_studio_action' && args.studio === 'motion' && args.action === 'captions') {
+    return automationActionAt1200('transcript', recordOf(args.params));
+  }
+}
+
+/** The result or the thrown error, so invalid input is compared too. */
+function outcome(run: () => unknown): unknown {
+  try {
+    return { value: run() };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+test('paid media classification is unchanged after moving product tool names to the public-name registry', () => {
+  const tools = [
+    'openmotion_capability_run', 'motion_capability_run', 'opendesign_capability_run',
+    'openmotion_media_use', 'motion_media_use',
+    'openmotion_assets_use', 'motion_assets_use', 'openmotion_assets', 'motion_assets',
+    'openmotion_get_session', 'design_get_session', 'openmotion_render', 'motion_render',
+    'opendesign_automation', 'opendesign_studio_action', 'opendesign_project_write',
+    'openmotion_', 'motion_', 'openmotion', 'capability_run', 'media_use', 'assets', '',
+  ];
+  const argsList: Record<string, unknown>[] = [
+    {},
+    { action: 'run' }, { action: 'run', dryRun: true }, { action: 'run', dryRun: 'false' }, { action: 'list' },
+    { action: 'generate' }, { action: 'generate', model: 'fixture:image', modality: 'image', prompt: 'x' },
+    { action: 'scenario', scenario: { command: 'generate' } },
+    { action: 'transcript', transcript: { command: 'submit' } },
+    { action: 'batch', batch: { command: 'create', autoStart: true } },
+    { action: 'batch', batch: { command: 'create' } },
+    { action: 'trigger', trigger: { command: 'update', enabled: false } },
+    { action: 'trigger', trigger: { command: 'update', target: 'x' } },
+    { kind: 'trigger', command: 'fire', params: {} },
+    { kind: 'batch', command: 'retry_failed' },
+    { studio: 'motion', action: 'captions', params: { command: 'submit' } },
+    { studio: 'design', action: 'captions', params: { command: 'submit' } },
+  ];
+  let compared = 0;
+  for (const tool of tools) {
+    for (const args of argsList) {
+      assert.deepEqual(
+        outcome(() => paidMediaAction(tool, args)),
+        outcome(() => paidMediaActionAt1200(tool, args)),
+        `${tool} ${JSON.stringify(args)}`,
+      );
+      compared += 1;
+    }
+  }
+  assert.equal(compared, tools.length * argsList.length);
+  // The product-named tools still classify as before.
+  assert.equal(paidMediaAction('openmotion_capability_run', {}), 'capability');
+  assert.equal(paidMediaAction('openmotion_media_use', { action: 'generate' }), 'generation');
+  assert.equal(paidMediaAction('openmotion_assets', { action: 'generate' }), 'generation');
+  assert.equal(paidMediaAction('motion_assets_use', { action: 'batch', batch: { command: 'start' } }), 'batch');
+});
