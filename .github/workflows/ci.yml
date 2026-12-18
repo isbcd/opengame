@@ -179,12 +179,20 @@ jobs:
         id: warp
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
-        shell: /usr/bin/python3 -I {0}
+        shell: bash
         working-directory: ${{ runner.temp }}
         env:
           OPENGAME_WARP_NPM_BASE_URL: ${{ vars.OPENGAME_WARP_NPM_BASE_URL }}
           OPENGAME_WARP_NPM_TOKEN: ${{ secrets.OPENGAME_WARP_NPM_TOKEN }}
         run: |
+          if [[ -x /usr/bin/python3 ]]; then
+            python_bin=/usr/bin/python3
+          elif command -v python3 >/dev/null 2>&1; then
+            python_bin=python3
+          else
+            python_bin=python
+          fi
+          "$python_bin" -I - <<'PY'
           import base64, hashlib, http.client, json, os, re
           from pathlib import Path
           from urllib.parse import urlsplit
@@ -226,6 +234,7 @@ jobs:
                   raise SystemExit('Warp SDK fetch failed') from None
               finally:
                   conn.close()
+          PY
       - name: Setup pinned Node
         uses: actions/setup-node@v6
         with:
@@ -390,6 +399,7 @@ jobs:
     name: Workspace reliability (${{ matrix.os }})
     needs: policy
     if: github.event_name != 'pull_request' && needs.policy.outputs.full == 'true'
+    environment: *ci-environment
     strategy:
       fail-fast: false
       matrix:
@@ -403,15 +413,15 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - *warp-tarballs
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
           package-manager-cache: false
       - name: Install locked dependencies
         shell: bash
-        env:
-          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
-        run: sh scripts/cloud-npm-ci.sh
+        env: *ci-install-env
+        run: *ci-install
       - name: Check ownership recovery, read verification and immutable snapshots
         run: node --experimental-strip-types --test tests/process-lock.test.ts tests/version-reads.test.ts tests/capture-retry.test.ts tests/hyperframes-startup.test.ts tests/command-lifecycle.test.ts tests/windows-install-recovery.test.ts
 

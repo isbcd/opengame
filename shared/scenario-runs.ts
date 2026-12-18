@@ -64,6 +64,8 @@ export type StepIteration = {
     jobId: string;
     state: ScenarioJobState;
     phase?: string;
+    queueReason?: 'concurrency_limit' | 'server_busy';
+    concurrencyLimit?: number;
     modality: 'image' | 'video' | 'audio';
     model: string;
     error?: string;

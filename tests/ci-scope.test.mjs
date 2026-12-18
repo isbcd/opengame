@@ -290,7 +290,7 @@ test('CI computes scope once without credentials and gates each full job before 
       assert.equal(access.runInNewContext({ github }), full_name === repository);
     }
   }
-  for (const job of ['game', 'cloud', 'cloud-unit', 'studio', 'distribution']) {
+  for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
   }

@@ -1282,6 +1282,12 @@ export class ScenarioRuns {
             jobId: job.id,
             state: job.state,
             ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+            ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+              ? { queueReason: job.queueReason }
+              : {}),
+            ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+              ? { concurrencyLimit: job.concurrencyLimit }
+              : {}),
             modality: input.modality,
             model: input.model,
             ...(job.error ? { error: job.error } : {}),
@@ -1323,6 +1329,8 @@ export class ScenarioRuns {
       iterationId: string;
       state: ScenarioJobState;
       phase?: string;
+      queueReason?: 'concurrency_limit' | 'server_busy';
+      concurrencyLimit?: number;
       error?: string;
       resolvedAssets: { assetId: string; versionId: string; label: string; kind: PoolKind }[];
     };
@@ -1367,6 +1375,12 @@ export class ScenarioRuns {
         iterationId: item.iterationId,
         state: job.state,
         ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+        ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+          ? { queueReason: job.queueReason }
+          : {}),
+        ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+          ? { concurrencyLimit: job.concurrencyLimit }
+          : {}),
         ...(job.error ? { error: job.error } : {}),
         resolvedAssets,
       });
@@ -1382,10 +1396,20 @@ export class ScenarioRuns {
         const iter = step?.iterations.find(candidate => candidate.id === update.iterationId);
         if (!step || !iter || !iter.job) continue;
 
-        if (iter.job.state !== update.state || iter.job.phase !== update.phase || iter.job.error !== update.error) {
+        if (
+          iter.job.state !== update.state
+          || iter.job.phase !== update.phase
+          || iter.job.queueReason !== update.queueReason
+          || iter.job.concurrencyLimit !== update.concurrencyLimit
+          || iter.job.error !== update.error
+        ) {
           iter.job.state = update.state;
           if (update.phase !== undefined) iter.job.phase = update.phase;
           else delete iter.job.phase;
+          if (update.queueReason !== undefined) iter.job.queueReason = update.queueReason;
+          else delete iter.job.queueReason;
+          if (update.concurrencyLimit !== undefined) iter.job.concurrencyLimit = update.concurrencyLimit;
+          else delete iter.job.concurrencyLimit;
           if (update.error !== undefined) iter.job.error = update.error;
           else delete iter.job.error;
           changed = true;

@@ -6,6 +6,7 @@ import { FieldInput } from '../components/ui/FormField';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { BriefVersionComparison } from './BriefVersionComparison';
 import { briefSnapshot } from './briefVersion';
 
@@ -215,7 +216,13 @@ export function IterationHistory({
       )}
 
       {expanded && !comparingBrief && (
-        <div className="om-scenario-history-strip">
+        <>
+          <ConcurrencyQueueUpgradeBar
+            jobs={ordered.flatMap(it => (it.job ? [it.job] : []))}
+            pageName="creative_studio"
+            studioId="motion"
+          />
+          <div className="om-scenario-history-strip">
         {ordered.map(iteration => {
           const isActive = state.activeIterationId === iteration.id;
           const isComparing = compareIds.includes(iteration.id);
@@ -269,7 +276,11 @@ export function IterationHistory({
                           {job.state === 'cancelling'
                             ? t('Cancelling…')
                             : job.state === 'queued'
-                              ? (job.phase === 'queued_busy' ? t('Service busy · retrying automatically…') : t('Queued…'))
+                              ? (job.queueReason === 'concurrency_limit'
+                                ? t('Queued · waiting for slot…')
+                                : job.phase === 'queued_busy'
+                                  ? t('Service busy · retrying automatically…')
+                                  : t('Queued…'))
                               : t('Generating…')}
                         </span>
                       </span>
@@ -409,7 +420,8 @@ export function IterationHistory({
             </article>
           );
         })}
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

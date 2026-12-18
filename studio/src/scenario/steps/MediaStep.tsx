@@ -20,6 +20,7 @@ import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
+import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -497,9 +498,11 @@ export function MediaStep(props: StepProps) {
   const activeJobPhaseTitle = activeIteration?.job?.state === 'cancelling'
     ? t('Cancelling…')
     : activeIteration?.job?.state === 'queued'
-    ? (activeIteration.job.phase === 'queued_busy'
-      ? t('Service busy · retrying automatically…')
-      : t('Waiting in queue…'))
+    ? (activeIteration.job.queueReason === 'concurrency_limit'
+      ? t('Queued · waiting for slot…')
+      : activeIteration.job.phase === 'queued_busy'
+        ? t('Service busy · retrying automatically…')
+        : t('Waiting in queue…'))
     : modality === 'image'
       ? t('Creating image…')
       : modality === 'video'
@@ -879,6 +882,11 @@ export function MediaStep(props: StepProps) {
 
           {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling') ? (
             <div className="om-step-job-progress" role="status" aria-live="polite">
+              <ConcurrencyQueueUpgradeBar
+                jobs={state.iterations.flatMap(it => (it.job ? [it.job] : []))}
+                pageName="creative_studio"
+                studioId="motion"
+              />
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
                   <RemixIcon name="loader-4-line" size={22} className="om-scenario-spin" />
