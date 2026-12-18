@@ -99,6 +99,33 @@ describe('HomeTopNav external product links', () => {
     }
     setCloudFeatureOverridesForTest(null);
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('moves secondary links into More when the account actions leave too little room and restores them on resize', () => {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(target: Element) { if (target.matches('.om-home-topnav-links')) callbacks.add(this.callback); }
+      disconnect() { callbacks.delete(this.callback); }
+    });
+    const el = renderTopNav();
+    const nav = el.querySelector<HTMLElement>('.om-home-topnav-links')!;
+    let width = 650;
+    Object.defineProperties(nav, {
+      clientWidth: { get: () => width },
+      scrollWidth: { get: () => nav.querySelector('.om-home-topnav-more') ? width : Math.max(width, 980) },
+    });
+    const resize = () => act(() => { for (const update of callbacks) update(); });
+    resize();
+    resize();
+    expect(nav.querySelector('[data-external-product]')).toBeNull();
+    act(() => { nav.querySelector<HTMLButtonElement>('.om-home-topnav-more')!.click(); });
+    expect(document.querySelectorAll('.om-home-topnav-more-links [data-external-product]')).toHaveLength(2);
+    width = 1100;
+    resize();
+    expect(nav.querySelector('.om-home-topnav-more')).toBeNull();
+    expect(nav.querySelectorAll('[data-external-product]')).toHaveLength(2);
   });
 
   it('places Nano Banana 3 and HappyWan right after Plugins with accessible hints and English URLs', () => {
