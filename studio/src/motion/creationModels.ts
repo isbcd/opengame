@@ -125,12 +125,15 @@ export function creationModels(
     return isModelRunnableOnProvider(model, providers);
   });
 
-  // Guest menu shortcuts can carry the desktop account prefix. Match the exact
-  // hosted preview, without changing the variant or enabling a paid route.
-  const previewId = gateway?.mode === 'opendesign' && !providers.length && modelId?.startsWith('account:')
+  // Older hosted links carry the desktop account prefix through sign-in.
+  // Keep the exact variant and use the same eligibility checks as the picker.
+  const hostedId = usesLiveOpenDesignCatalog && modelId?.startsWith('account:')
     ? 'opendesign:' + modelId.slice('account:'.length) : undefined;
-  const pinned = modelId ? compatible.find(model => model.id === modelId)
-    ?? (previewId ? compatible.find(model => model.id === previewId && model.source === 'builtin') : undefined) : undefined;
+  const pinned = modelId ? compatible.find(model => model.id === modelId) ?? compatible.find(model => {
+    if (!hostedId || model.id !== hostedId || model.provider !== 'opendesign') return false;
+    if (!providers.length && model.source === 'builtin') return true;
+    return scene?.id === 'text-to-image' && model.source === 'live' && available.includes(model);
+  }) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
     ? activeCap.executor.recommendedModel
     : undefined;
