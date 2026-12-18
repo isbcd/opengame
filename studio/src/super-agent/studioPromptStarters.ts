@@ -235,7 +235,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
         prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
       },
       zh: {
-        label: '社媒短片',
+        label: '社媒推广',
         hint: '用 12 秒竖屏短片展示活动亮点。跟着节拍切换场景，让活动卡片逐张弹出，结尾引导观众预约。',
         prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
       },

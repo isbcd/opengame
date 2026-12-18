@@ -6571,7 +6571,7 @@
   overflow: clip;
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
-  background: var(--design-card);
+  background: light-dark(var(--design-card), var(--motion-gallery-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -6606,7 +6606,7 @@
 }
 
 .om-sa-home .om-sa-dock-slot[data-position='compact'] .om-sa-dock-frame,
-.om-sa-home .om-sa-dock-slot[data-position='expanded'] .om-sa-dock-frame:focus-within {
+.om-sa-dock-slot[data-position='expanded'] .om-sa-dock-frame:focus-within {
   border-color: var(--motion-border-strong);
 }
 
@@ -12856,14 +12856,25 @@
   border-radius: 16px;
   padding: 12px 14px 10px;
   gap: 8px;
-  border: 1px solid color-mix(in srgb, var(--motion-border) 95%, transparent);
+  &:not(:focus-within) {
+    border-color: color-mix(in srgb, var(--motion-border) 95%, transparent);
+  }
   box-shadow:
     0 14px 38px color-mix(in srgb, black 32%, transparent),
     inset 0 1px 0 color-mix(in srgb, white 5%, transparent);
 }
 
-.om-sa-composer[data-motion-integrated] {
-  background-color: light-dark(var(--design-card), var(--motion-gallery-surface));
+/* The Design tabs and the inline editor share one outline. */
+.om-sa-design-deck:has(+ .om-sa-dock-slot[data-position='inline'] .om-sa-composer:focus-within) {
+  border-color: light-dark(var(--motion-neutral-n11), var(--motion-border-strong));
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root:not([data-theme='paper'], [data-theme='light']) {
+  .om-sa-design-deck + .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-design-integrated],
+  .om-sa-design-deck-card[aria-pressed='true']::before {
+    background: var(--motion-gallery-surface);
+  }
 }
 
 :where([data-motion-studio][data-theme='paper']) .om-sa-composer[data-design-integrated],

@@ -104,9 +104,6 @@
   width: auto;
 }
 @media (forced-colors: none) {
-  .om-sa-home .om-sa-composer {
-    background-color: light-dark(var(--design-card), var(--motion-creation-home-secondary-surface));
-  }
   /* The overhead light travels with the hero, leaving a flat canvas for the gallery. */
   .om-sa-messages:has(.om-sa-home) {
     background-image:
