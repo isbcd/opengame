@@ -13,8 +13,15 @@ function promptLocale(locale: string): string {
     ?? 'en';
 }
 
+function promptFieldSeparator(language: string): string {
+  return language === 'zh-CN' || language === 'ja' ? '：' : language === 'fr' ? '\u00a0: ' : ': ';
+}
+
 export function appendScenarioCreativeContext(prompt: string, scenario: ScenarioDefinition, brief: Brief, locale: string): string {
-  const terms = scenarioPromptLocales[promptLocale(locale)].terms;
+  const language = promptLocale(locale);
+  const terms = scenarioPromptLocales[language].terms;
+  const separator = promptFieldSeparator(language);
+  const normalizedPrompt = prompt.replaceAll('\u00a0', ' ');
   const extra: string[] = [];
   for (const id of ['idea', 'tone', 'visualStyle', 'brandTone', 'commerceGoal', 'aspect', ...(brief.commerceGoal === 'review-shorts' ? ['buyerReviews', 'reviewSourceUrl'] : [])]) {
     const field = scenario.briefFields.find(item => item.id === id);
@@ -24,8 +31,16 @@ export function appendScenarioCreativeContext(prompt: string, scenario: Scenario
     const option = field.options?.find(item => item.id === value);
     const label = terms[field.label] ?? field.label;
     const shown = option ? terms[option.label] ?? option.label : value;
-    const line = `${label}: ${shown}`;
-    if (!prompt.includes(line) && !prompt.includes(`${label}：${shown}`)) extra.push(line);
+    const line = `${label}${separator}${shown}`;
+    const normalizedLine = line.replaceAll('\u00a0', ' ');
+    if (
+      !prompt.includes(line)
+      && !normalizedPrompt.includes(normalizedLine)
+      && !normalizedPrompt.includes(`${label}: ${shown}`)
+      && !prompt.includes(`${label}：${shown}`)
+    ) {
+      extra.push(line);
+    }
   }
   return [prompt, ...extra].filter(Boolean).join('\n');
 }
@@ -43,7 +58,7 @@ export function scenarioStepPrompt(
   if (!instruction) return fillScenarioTemplate(step.promptTemplate, brief);
 
   const list = new Intl.ListFormat(language, { style: 'short', type: 'unit' });
-  const separator = language === 'zh-CN' || language === 'ja' ? '：' : language === 'fr' ? '\u00a0: ' : ': ';
+  const separator = promptFieldSeparator(language);
   const fieldIds = [...new Set(Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]))];
   const lines = [instruction];
   for (const id of fieldIds) {

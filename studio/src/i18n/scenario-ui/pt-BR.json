@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "Algumas etapas do fluxo não foram concluídas",
   "missing": "Sem saída",
   "Needs verification": "Precisa revisar",
-  "Paste copy": "Colar texto"
+  "Paste copy": "Colar texto",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "Nenhum campo de produto reconhecível encontrado. Cole o nome, os benefícios ou o JSON do produto.",
+  "Paste product text or JSON": "Colar texto ou JSON do produto",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "Cole o texto do produto, avaliações de compradores ou JSON do produto para preencher automaticamente…",
+  "Parse & fill": "Analisar e preencher"
 }

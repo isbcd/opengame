@@ -41,13 +41,13 @@ const addPool = vi.fn(async () => [] as string[]);
 const remove = vi.fn();
 const make = vi.fn();
 let registeredFlush: (() => Promise<boolean>) | null;
-function paint() {
-  root.render(<I18nProvider initialLocale="en"><ScenarioStudioView scenario={scenario} run={run} api={api} toast={toast}
+function paint(locale: 'en' | 'fr' = 'en') {
+  root.render(<I18nProvider initialLocale={locale}><ScenarioStudioView scenario={scenario} run={run} api={api} toast={toast}
     poolItems={run?.pool ?? []} onAddPoolItems={addPool} onRemovePoolItem={remove}
     onRegisterFlush={flush => { registeredFlush = flush; }} onCreateProductDraft={createDraft} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn(async () => true)}
     onCopyAgentPrompt={vi.fn(async () => true)} onRunInSuperAgent={make} onExportBundle={vi.fn(async () => null)} exportingBundle={false} onOpenMcp={vi.fn()} /></I18nProvider>);
 }
-async function render() { await act(async () => paint()); }
+async function render(locale: 'en' | 'fr' = 'en') { await act(async () => paint(locale)); }
 async function click(text: string) {
   const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text || item.textContent?.startsWith(text));
   expect(button, text).toBeTruthy();
@@ -299,5 +299,26 @@ describe('Studio source and style persistence', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(800); });
     expect(run!.brief.productName).toBe('Ceramide Cream');
     expect(run!.brief.idea).toBe('Deep barrier hydration');
+  });
+
+  it('localizes the Paste copy panel labels and button in non-English locales', async () => {
+    run = fixture('run-paste-fr', {});
+    await render('fr');
+    await click('Coller le texte');
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Coller le texte produit ou JSON"]')!;
+    expect(textarea).toBeTruthy();
+    expect(textarea.placeholder).toContain('Collez le texte produit');
+    const parseBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Analyser et remplir');
+    expect(parseBtn).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        textarea,
+        JSON.stringify({ productName: 'Sérum Éclat' }),
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Analyser et remplir');
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(run!.brief.productName).toBe('Sérum Éclat');
   });
 });

@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "Некоторые шаги процесса завершились с ошибкой",
   "missing": "Нет результата",
   "Needs verification": "Требует проверки",
-  "Paste copy": "Вставить текст"
+  "Paste copy": "Вставить текст",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "Не удалось распознать поля товара. Вставьте название, преимущества или JSON товара.",
+  "Paste product text or JSON": "Вставьте текст товара или JSON",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "Вставьте описание товара, отзывы покупателей или JSON товара для автозаполнения…",
+  "Parse & fill": "Распознать и заполнить"
 }

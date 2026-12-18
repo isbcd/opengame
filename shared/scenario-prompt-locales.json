@@ -67,7 +67,14 @@
       "16:9 Landscape": "16:9 横屏",
       "9:16 Vertical": "9:16 竖屏",
       "1:1 Square": "1:1 方形",
-      "Core idea": "核心创意"
+      "Core idea": "核心创意",
+      "Creative palette direction": "创作配色方向",
+      "Commerce deliverable": "电商成品目标",
+      "Usage demonstration Shorts": "用途展示 Shorts",
+      "Buyer review Shorts": "买家评测 Shorts",
+      "Product explainer carousel": "一图看懂商品轮播图",
+      "Buyer review evidence": "买家评论依据",
+      "Review source URL": "评论来源链接"
     }
   },
   "ja": {
@@ -119,7 +126,14 @@
       "16:9 Landscape": "16:9 横長",
       "9:16 Vertical": "9:16 縦長",
       "1:1 Square": "1:1 正方形",
-      "Core idea": "コアアイデア"
+      "Core idea": "コアアイデア",
+      "Creative palette direction": "制作の配色方針",
+      "Commerce deliverable": "EC向け成果物",
+      "Usage demonstration Shorts": "用途紹介ショート動画",
+      "Buyer review Shorts": "購入者レビューのショート動画",
+      "Product explainer carousel": "商品解説カルーセル",
+      "Buyer review evidence": "購入者レビューの根拠",
+      "Review source URL": "レビュー出典URL"
     }
   },
   "ko": {
@@ -171,7 +185,14 @@
       "16:9 Landscape": "16:9 가로",
       "9:16 Vertical": "9:16 세로",
       "1:1 Square": "1:1 정사각형",
-      "Core idea": "핵심 아이디어"
+      "Core idea": "핵심 아이디어",
+      "Creative palette direction": "제작 색상 방향",
+      "Commerce deliverable": "커머스 소재",
+      "Usage demonstration Shorts": "사용법 쇼츠",
+      "Buyer review Shorts": "리뷰 쇼츠",
+      "Product explainer carousel": "카드뉴스 캐러셀",
+      "Buyer review evidence": "구매자 리뷰 근거",
+      "Review source URL": "리뷰 출처 URL"
     }
   },
   "de": {
@@ -223,7 +244,14 @@
       "16:9 Landscape": "16:9 Querformat",
       "9:16 Vertical": "9:16 Hochformat",
       "1:1 Square": "1:1 Quadrat",
-      "Core idea": "Kernidee"
+      "Core idea": "Kernidee",
+      "Creative palette direction": "Farbrichtung für die Gestaltung",
+      "Commerce deliverable": "E-Commerce-Ergebnis",
+      "Usage demonstration Shorts": "Shorts zur Anwendung",
+      "Buyer review Shorts": "Shorts mit Käuferbewertungen",
+      "Product explainer carousel": "Produkt-Erklärkarussell",
+      "Buyer review evidence": "Belege für Käuferbewertungen",
+      "Review source URL": "Quell-URL der Bewertung"
     }
   },
   "fr": {
@@ -275,7 +303,14 @@
       "16:9 Landscape": "16:9 Paysage",
       "9:16 Vertical": "9:16 Vertical",
       "1:1 Square": "1:1 Carré",
-      "Core idea": "Idée principale"
+      "Core idea": "Idée principale",
+      "Creative palette direction": "Orientation de la palette créative",
+      "Commerce deliverable": "Livrable e-commerce",
+      "Usage demonstration Shorts": "Shorts de démonstration d’utilisation",
+      "Buyer review Shorts": "Shorts d’avis acheteurs",
+      "Product explainer carousel": "Carrousel explicatif du produit",
+      "Buyer review evidence": "Éléments justifiant les avis acheteurs",
+      "Review source URL": "URL source des avis"
     }
   },
   "ru": {
@@ -327,7 +362,14 @@
       "16:9 Landscape": "16:9 Горизонтальный",
       "9:16 Vertical": "9:16 Вертикальный",
       "1:1 Square": "1:1 Квадратный",
-      "Core idea": "Основная идея"
+      "Core idea": "Основная идея",
+      "Creative palette direction": "Цветовое направление оформления",
+      "Commerce deliverable": "Результат для электронной торговли",
+      "Usage demonstration Shorts": "Shorts с демонстрацией применения",
+      "Buyer review Shorts": "Shorts с отзывами покупателей",
+      "Product explainer carousel": "Карусель с описанием товара",
+      "Buyer review evidence": "Подтверждение отзывов покупателей",
+      "Review source URL": "Ссылка на источник отзывов"
     }
   },
   "es": {
@@ -379,7 +421,14 @@
       "16:9 Landscape": "16:9 Horizontal",
       "9:16 Vertical": "9:16 Vertical",
       "1:1 Square": "1:1 Cuadrado",
-      "Core idea": "Idea principal"
+      "Core idea": "Idea principal",
+      "Creative palette direction": "Dirección de la paleta creativa",
+      "Commerce deliverable": "Entregable de comercio electrónico",
+      "Usage demonstration Shorts": "Shorts de demostración de uso",
+      "Buyer review Shorts": "Shorts de reseñas de compradores",
+      "Product explainer carousel": "Carrusel explicativo del producto",
+      "Buyer review evidence": "Evidencia de reseñas de compradores",
+      "Review source URL": "URL de origen de las reseñas"
     }
   },
   "pt-BR": {
@@ -431,7 +480,14 @@
       "16:9 Landscape": "16:9 Paisagem",
       "9:16 Vertical": "9:16 Vertical",
       "1:1 Square": "1:1 Quadrado",
-      "Core idea": "Ideia principal"
+      "Core idea": "Ideia principal",
+      "Creative palette direction": "Direção da paleta criativa",
+      "Commerce deliverable": "Entrega de comércio eletrônico",
+      "Usage demonstration Shorts": "Shorts de demonstração de uso",
+      "Buyer review Shorts": "Shorts de avaliações de compradores",
+      "Product explainer carousel": "Carrossel explicativo do produto",
+      "Buyer review evidence": "Evidências de avaliações de compradores",
+      "Review source URL": "URL de origem das avaliações"
     }
   },
   "it": {
@@ -483,7 +539,14 @@
       "16:9 Landscape": "16:9 Orizzontale",
       "9:16 Vertical": "9:16 Verticale",
       "1:1 Square": "1:1 Quadrato",
-      "Core idea": "Idea principale"
+      "Core idea": "Idea principale",
+      "Creative palette direction": "Direzione della palette creativa",
+      "Commerce deliverable": "Risultato per l’e-commerce",
+      "Usage demonstration Shorts": "Shorts dimostrativi dell’utilizzo",
+      "Buyer review Shorts": "Shorts con recensioni degli acquirenti",
+      "Product explainer carousel": "Carosello esplicativo del prodotto",
+      "Buyer review evidence": "Prove delle recensioni degli acquirenti",
+      "Review source URL": "URL della fonte delle recensioni"
     }
   },
   "tr": {
@@ -535,7 +598,14 @@
       "16:9 Landscape": "16:9 Yatay",
       "9:16 Vertical": "9:16 Dikey",
       "1:1 Square": "1:1 Kare",
-      "Core idea": "Ana fikir"
+      "Core idea": "Ana fikir",
+      "Creative palette direction": "Yaratıcı renk paleti yönü",
+      "Commerce deliverable": "E-ticaret çıktısı",
+      "Usage demonstration Shorts": "Kullanım gösterimi Shorts videoları",
+      "Buyer review Shorts": "Alıcı yorumu Shorts videoları",
+      "Product explainer carousel": "Ürün açıklama karuseli",
+      "Buyer review evidence": "Alıcı yorumlarına ilişkin kanıt",
+      "Review source URL": "Yorum kaynağı URL’si"
     }
   }
 }

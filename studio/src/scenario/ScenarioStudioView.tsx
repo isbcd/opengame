@@ -660,7 +660,7 @@ export function ScenarioStudioView({
   const handleApplyPastedStoreData = () => {
     const patch = parsePastedStoreData(pastedStoreRaw);
     if (!Object.keys(patch).length) {
-      toast.showToast(isZh ? '未识别到有效商品信息，请粘贴商品名称、卖点或商品 JSON' : 'No recognizable product fields found.', 'error', 'feedback');
+      toast.showToast(t('No recognizable product fields found. Paste product name, benefits, or product JSON.'), 'error', 'feedback');
       return;
     }
     pendingProduct.current = null;
@@ -2619,8 +2619,8 @@ export function ScenarioStudioView({
                         <textarea
                           className="om-ads-clean-textarea om-ads-clean-textarea--compact"
                           rows={2}
-                          aria-label={isZh ? '粘贴商品文本或商品 JSON' : 'Paste product text or JSON'}
-                          placeholder={isZh ? '直接粘贴商品页文案、评价片段或商品 JSON，一键结构化填入…' : 'Paste product copy, buyer reviews, or product JSON to auto-fill…'}
+                          aria-label={t('Paste product text or JSON')}
+                          placeholder={t('Paste product copy, buyer reviews, or product JSON to auto-fill…')}
                           value={pastedStoreRaw}
                           onChange={event => setPastedStoreRaw(event.target.value)}
                         />
@@ -2635,7 +2635,7 @@ export function ScenarioStudioView({
                               setImportTab('url');
                             }}
                           >
-                            {isZh ? '一键解析填入' : 'Parse & fill'}
+                            {t('Parse & fill')}
                           </Button>
                         </div>
                       </div>

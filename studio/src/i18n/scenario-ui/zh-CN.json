@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "部分步骤未成功，请查看错误",
   "missing": "缺少结果",
   "Needs verification": "待核对",
-  "Paste copy": "粘贴文案"
+  "Paste copy": "粘贴文案",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "未识别到有效商品信息，请粘贴商品名称、卖点或商品 JSON。",
+  "Paste product text or JSON": "粘贴商品文本或商品 JSON",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "直接粘贴商品页文案、评价片段或商品 JSON，一键结构化填入…",
+  "Parse & fill": "一键解析填入"
 }

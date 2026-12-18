@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "Certaines étapes du workflow ont échoué",
   "missing": "Sortie manquante",
   "Needs verification": "À vérifier",
-  "Paste copy": "Coller le texte"
+  "Paste copy": "Coller le texte",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "Aucun champ produit reconnu. Collez le nom du produit, ses avantages ou le JSON produit.",
+  "Paste product text or JSON": "Coller le texte produit ou JSON",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "Collez le texte produit, les avis acheteurs ou le JSON produit pour préremplir…",
+  "Parse & fill": "Analyser et remplir"
 }

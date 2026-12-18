@@ -47,12 +47,20 @@ test('starter and social copy never infer prices, promotions, brands or localhos
 
 test('all commerce media and page instructions carry the selected style and current benefit', () => {
   const scenario = findScenario('black-friday')!;
-  const brief = { productName: 'Item', idea: 'A unique manual benefit', tone: 'premium', aspect: '9:16' };
+  const brief = { productName: 'Item', idea: 'A unique manual benefit', tone: 'premium', aspect: '9:16', commerceGoal: 'review-shorts', brandTone: 'Warm terracotta', buyerReviews: 'Battery lasts 2 days', reviewSourceUrl: 'https://shop.example.com/reviews' };
   for (const id of ['product-images', 'sales-film']) {
     const prompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'en');
     assert.match(prompt, /A unique manual benefit/); assert.match(prompt, /Premium/); assert.match(prompt, /9:16/);
     assert.doesNotMatch(prompt, /30.second|30s|\$79|BF2026/);
     assert.equal(appendScenarioCreativeContext(prompt, scenario, brief, 'en'), prompt);
+
+    const frPrompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'fr');
+    const frIdeaLines = frPrompt.split('\n').filter(line => line.startsWith('Idée principale'));
+    assert.equal(frIdeaLines.length, 1, `French ${id} prompt must not duplicate Idée principale`);
+    assert.match(frPrompt, /Idée principale\u00a0: A unique manual benefit/);
+    assert.match(frPrompt, /Livrable e-commerce\u00a0: Shorts d’avis acheteurs/);
+    assert.match(frPrompt, /Orientation de la palette créative\u00a0: Warm terracotta/);
+    assert.equal(appendScenarioCreativeContext(frPrompt, scenario, brief, 'fr'), frPrompt);
   }
 });
 

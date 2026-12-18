@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "一部のステップが失敗しました。エラーを確認してください",
   "missing": "出力なし",
   "Needs verification": "要確認",
-  "Paste copy": "テキストを貼り付け"
+  "Paste copy": "テキストを貼り付け",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "認識できる商品項目が見つかりません。商品名、訴求ポイント、または商品JSONを貼り付けてください。",
+  "Paste product text or JSON": "商品テキストまたはJSONを貼り付け",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "商品コピー、購入者レビュー、または商品JSONを貼り付けて自動入力…",
+  "Parse & fill": "解析して入力"
 }

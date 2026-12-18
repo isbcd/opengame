@@ -31,11 +31,15 @@ describe('scenario workflow i18n resources', () => {
 
   it('localizes every automatically seeded media prompt and its brief terms', () => {
     expect(Object.keys(scenarioPromptLocales).sort()).toEqual(languages.map(({ locale }) => locale).sort());
+    const appendedContextFieldIds = ['idea', 'tone', 'visualStyle', 'brandTone', 'commerceGoal', 'aspect', 'buyerReviews', 'reviewSourceUrl'];
     for (const scenario of scenarioDefinitions) {
       for (const step of scenario.steps) {
         if (!('promptTemplate' in step)) continue;
-        const fieldIds = Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]);
-        const fields = scenario.briefFields.filter(field => fieldIds.includes(field.id));
+        const fieldIds = new Set([
+          ...Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]),
+          ...(scenario.id === 'black-friday' ? appendedContextFieldIds : []),
+        ]);
+        const fields = scenario.briefFields.filter(field => fieldIds.has(field.id));
         for (const { locale } of languages) {
           const { actions, terms } = scenarioPromptLocales[locale];
           expect(actions[step.id]?.trim(), `${locale}: ${step.id}`).toBeTruthy();

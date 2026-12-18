@@ -1263,5 +1263,9 @@
   "Some workflow steps did not succeed": "Bazı iş akışı adımları tamamlanamadı",
   "missing": "Çıktı eksik",
   "Needs verification": "İnceleme gerekli",
-  "Paste copy": "Metin yapıştır"
+  "Paste copy": "Metin yapıştır",
+  "No recognizable product fields found. Paste product name, benefits, or product JSON.": "Tanınabilir ürün alanı bulunamadı. Ürün adını, avantajlarını veya ürün JSON’unu yapıştırın.",
+  "Paste product text or JSON": "Ürün metni veya JSON yapıştır",
+  "Paste product copy, buyer reviews, or product JSON to auto-fill…": "Otomatik doldurmak için ürün metni, alıcı yorumları veya ürün JSON’u yapıştırın…",
+  "Parse & fill": "Ayrıştır ve doldur"
 }
