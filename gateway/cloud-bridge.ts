@@ -352,6 +352,7 @@ export async function createCloudBridge(
     let store = stores.get(key);
     if (!store) {
       store = new workspace.WorkspaceStore(cloudDataDir(dataDir, owner));
+      games.gameProjectsFor(store.directory).setExecutionTenantKey(key);
       if (options.turns) superAgent.setPilotTurnStore(store.directory, options.turns.forOwner(owner));
       if (options.conversations) superAgent.setConversationStores(store.directory, options.conversations.forOwner(owner));
       if (options.projects) setChatProjectStore(store.directory, options.projects.forOwner(owner));
