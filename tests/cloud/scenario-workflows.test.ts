@@ -503,10 +503,11 @@ test('cloud scenario bundle download-link caps JSON body at 64 KB and rejects ma
       c.set('auth', {
         workspaceId: owner.workspaceId,
         userId: owner.userId,
+        role: 'owner',
         scopes: ['assets:read', 'projects:read'],
         authMode: 'oidc',
-        authMethod: 'session',
-        entry: 'http',
+        authMethod: 'session_cookie',
+        entry: 'web',
       });
       await next();
     },
