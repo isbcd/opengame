@@ -79,17 +79,12 @@ import {
   verifyCsrfOrigin,
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
+import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
 
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const UPGRADE_ALLOWED_TARGET_PREFIXES = [
-  '/dashboard',
-  '/cloud/dashboard',
-  '/pricing',
-  '/plans',
-  '/zh/pricing',
-] as const;
+const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', '/zh/pricing'] as const;
 const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', '/zh/pricing'] as const;
 // Attribution the upgrade handoff may forward to the console. Studio's cloud subscription and plan links emit
 // `od_placement_id`, so the allowlist must carry it or placement attribution survives the direct console URL only.
@@ -834,7 +829,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   // -------------------------------------------------------------------------
 
   app.get('/auth/login', async (c) => {
-    const returnTo = assertSafeReturnTo(c.req.query('returnTo'));
+    const returnTo = assertSafeReturnTo(internalReturnTo(deps.config, c.req.raw, c.req.query('returnTo')));
     const cookies = parseCookies(c.req.header('cookie'));
     const dntSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1' || c.req.query('tracking') === 'off';
     // A query entry must not borrow the other half of a pair from a different source.
@@ -929,7 +924,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     let login;
     try {
       login = await deps.oidc.startLogin(returnTo, {
-        popup, popupAttemptId, trackingSuppressed: dntSuppressed,
+        popup, popupAttemptId, trackingSuppressed: dntSuppressed, callbackUrl: mergedSiteCallbackUrl(deps.config, c.req.raw),
         ...(previous ? { previousUserId: previous.auth.userId } : {}),
         prompt: switchAccount ? 'login' : prompt,
         ...(silent ? { statePrefix: SILENT_SIGNIN_STATE_PREFIX } : { v2Handoff }),
@@ -1056,8 +1051,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     };
-    const canonicalAppOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
+    const canonicalAppOrigin = requestAppOrigin(deps.config, c.req.raw);
     const clearSwitch = accountSwitchScript(state, { phase: 'clear' });
+    // Script hand-offs navigate the browser directly, so they carry the public page path.
+    const publicPage = publicPageFor(deps.config, c.req.raw);
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
     const callback = {
       state, txCookieValue, iss, attempt,
@@ -1093,7 +1090,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           });
         }
         const location = flaggedReturnLocation(returnTo, 'auth_cancelled', '1');
-        if (clearSwitch) return redirectWithAccountSwitch(headers, location, clearSwitch);
+        if (clearSwitch) return redirectWithAccountSwitch(headers, publicPage(location), clearSwitch);
         headers.set('Location', location);
         return new Response(null, { status: 302, headers });
       }
@@ -1204,7 +1201,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
       }
       if (switchScript) {
-        return redirectWithAccountSwitch(headers, assertSafeReturnTo(returnTo), switchScript);
+        return redirectWithAccountSwitch(headers, publicPage(assertSafeReturnTo(returnTo)), switchScript);
       }
       headers.set('Location', returnTo);
       return new Response(null, { status: 302, headers });
@@ -1246,7 +1243,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             authMode: deps.config.AUTH_MODE, cache: deps.cache,
           }).catch(() => null);
           if (active) {
-            if (clearSwitch) return redirectWithAccountSwitch(headers, '/', clearSwitch);
+            if (clearSwitch) return redirectWithAccountSwitch(headers, publicPage('/'), clearSwitch);
             headers.set('Location', '/');
             return new Response(null, { status: 302, headers });
           }
@@ -2255,7 +2252,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
-        ? billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, returnPage)
+        ? publicAppUrl(deps.config, c.req.raw, billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, returnPage))
         : undefined;
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({

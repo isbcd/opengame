@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
+import { after, before, describe, it } from 'node:test';
+import { Hono } from 'hono';
+import { InMemoryAuthCache, OidcService, verifyCsrfOrigin } from '../../src/auth/index.ts';
+import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from '../../src/auth/merged-site-auth.ts';
+import { OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import {
+  MERGED_SITE_ORIGIN_HEADER,
+  publicSetCookie,
+  resolveMergedSiteBase,
+  rewriteMergedSitePage,
+  type MergedSiteConfig,
+} from '../../src/infra/merged-site.ts';
+import {
+  MERGED_ORIGIN,
+  PUBLIC_ORIGIN,
+  createMergedSiteTestApp,
+  createMergedSiteTestRuntime,
+} from './merged-site-harness.ts';
+
+const CALLBACK = `${MERGED_ORIGIN}/studio/_api/game/auth/callback`;
+const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN };
+
+const config: MergedSiteConfig = {
+  APP_PUBLIC_ORIGIN: PUBLIC_ORIGIN,
+  APP_COMMIT: 'abcdef0',
+  TRUST_PROXY_HOPS: 1,
+  APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN,
+  APP_MERGED_SITE_PAGE_PREFIX: '/studio',
+  APP_MERGED_SITE_API_PREFIX: '/studio/_api/site',
+  APP_MERGED_SITE_AUTH_PREFIX: '/studio/_api/game',
+  APP_MERGED_SITE_ASSET_PREFIX: '/studio-assets/game',
+  APP_MERGED_SITE_SESSION_PATH: '/studio',
+};
+const off: MergedSiteConfig = { ...config, APP_MERGED_SITE_ORIGIN: undefined };
+const merged = (headers: Record<string, string> = {}) => new Request('http://internal.test/auth/login', { headers: { ...GATEWAY, ...headers } });
+const plain = new Request('http://internal.test/auth/login');
+const base = resolveMergedSiteBase(config, merged())!;
+
+describe('merged-site sign-in values', () => {
+  it('use the merged host only for its own requests', () => {
+    assert.equal(mergedSiteCallbackUrl(config, merged()), CALLBACK);
+    assert.equal(mergedSiteCallbackUrl(config, plain), undefined);
+    assert.equal(mergedSiteCallbackUrl(off, merged()), undefined);
+    assert.equal(requestAppOrigin(config, merged()), MERGED_ORIGIN);
+    assert.equal(requestAppOrigin(config, plain), PUBLIC_ORIGIN);
+    assert.equal(publicPageFor(config, merged())('/agent?x=1'), '/studio/agent?x=1');
+    assert.equal(publicPageFor(config, plain)('/agent?x=1'), '/agent?x=1');
+    assert.equal(publicAppUrl(config, merged(), `${PUBLIC_ORIGIN}/settings/subscription?b=1`), `${MERGED_ORIGIN}/studio/settings/subscription?b=1`);
+    assert.equal(publicAppUrl(config, plain, `${PUBLIC_ORIGIN}/settings/subscription?b=1`), `${PUBLIC_ORIGIN}/settings/subscription?b=1`);
+    assert.equal(publicAppUrl(config, merged(), undefined), undefined);
+  });
+
+  it('read public return paths as internal ones on the merged host only', () => {
+    assert.equal(internalReturnTo(config, merged(), '/studio/agent?x=1#y'), '/agent?x=1#y');
+    assert.equal(internalReturnTo(config, merged(), '/studio'), '/');
+    assert.equal(internalReturnTo(config, merged(), `${MERGED_ORIGIN}/studio/editor/p1`), '/editor/p1');
+    assert.equal(internalReturnTo(config, merged(), '/agent'), '/agent');
+    assert.equal(internalReturnTo(config, merged(), undefined), undefined);
+    assert.equal(internalReturnTo(config, plain, '/studio/agent'), '/studio/agent');
+    assert.equal(internalReturnTo(config, merged(), 'https://evil.example.test/studio/x'), 'https://evil.example.test/studio/x');
+  });
+
+  it('scope cookies to the public paths', () => {
+    for (const [cookie, expected] of [
+      ['om_session=x; Path=/; Max-Age=60; HttpOnly; SameSite=Lax; Secure', 'om_session=x; Path=/studio; Max-Age=60; HttpOnly; SameSite=Lax; Secure'],
+      ['om_oidc_tx=x; Path=/auth; Max-Age=600; HttpOnly', 'om_oidc_tx=x; Path=/studio/_api/game/auth; Max-Age=600; HttpOnly'],
+      ['om_onetap_ctx=; Path=/auth/one-tap; Max-Age=0', 'om_onetap_ctx=; Path=/studio/_api/game/auth/one-tap; Max-Age=0'],
+      ['a=b; path=/motion-api/x', 'a=b; path=/studio/_api/site/motion-api/x'],
+      ['a=b; HttpOnly', 'a=b; HttpOnly'],
+    ] as const) assert.equal(publicSetCookie(cookie, base, '/studio'), expected);
+  });
+
+  it('rewrite links, files and refresh targets of server pages', () => {
+    const page = '<link rel="stylesheet" href="/design-system/ui.css"><a href="/agent">Back</a><a href="/auth/login?returnTo=%2F">Sign in</a>' +
+      '<a href="https://idp.example.test/x">IdP</a><meta http-equiv="refresh" content="0;url=/editor/p1"><a href="/studio/agent">Same</a>';
+    assert.equal(rewriteMergedSitePage(page, base),
+      '<link rel="stylesheet" href="/studio-assets/game/abcdef0/design-system/ui.css"><a href="/studio/agent">Back</a>' +
+      '<a href="/studio/_api/game/auth/login?returnTo=%2F">Sign in</a><a href="https://idp.example.test/x">IdP</a>' +
+      '<meta http-equiv="refresh" content="0;url=/studio/editor/p1"><a href="/studio/agent">Same</a>');
+  });
+});
+
+describe('merged-host requests through the translation middleware', () => {
+  function app() {
+    const hono = new Hono();
+    installMergedSite(hono, config);
+    hono.post('/write-check', async c => c.json({
+      csrf: verifyCsrfOrigin(c.req.raw, PUBLIC_ORIGIN),
+      origin: c.req.header('origin') ?? null,
+      referer: c.req.header('referer') ?? null,
+      body: await c.req.json(),
+    }));
+    hono.get('/auth/notice', c => c.html('<a href="/agent">Back</a>'));
+    hono.get('/agent', c => c.html('<a href="/agent">Back</a>'));
+    return hono;
+  }
+  const post = async (headers: Record<string, string>) => {
+    const response = await app().request('/write-check', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ n: 1 }),
+    });
+    return await response.json() as { csrf: boolean; origin: string | null; referer: string | null; body: unknown };
+  };
+
+  it('present a same-origin merged-host request as the application origin and keep its body', async () => {
+    assert.deepEqual(await post({ ...GATEWAY, origin: MERGED_ORIGIN, referer: `${MERGED_ORIGIN}/studio/editor/p1?x=1` }), {
+      csrf: true, origin: PUBLIC_ORIGIN, referer: `${PUBLIC_ORIGIN}/editor/p1?x=1`, body: { n: 1 },
+    });
+    assert.equal((await post({ ...GATEWAY, referer: `${MERGED_ORIGIN}/studio/agent` })).csrf, true);
+  });
+
+  it('leave every other origin for the same-origin checks to reject', async () => {
+    for (const headers of [
+      { origin: MERGED_ORIGIN },
+      { ...GATEWAY, origin: 'https://other.example.test' },
+      { ...GATEWAY, origin: 'null' },
+      { [MERGED_SITE_ORIGIN_HEADER]: 'https://other.example.test', origin: 'https://other.example.test' },
+      { referer: `${MERGED_ORIGIN}/studio/agent` },
+    ] as Record<string, string>[]) {
+      const result = await post(headers);
+      assert.equal(result.csrf, false, JSON.stringify(headers));
+      assert.equal(result.origin, headers.origin ?? null);
+    }
+    assert.equal((await post({ ...GATEWAY, origin: PUBLIC_ORIGIN })).csrf, true, 'the application origin is still itself');
+  });
+
+  it('rewrite only sign-in pages for the merged host', async () => {
+    const notice = await app().request('/auth/notice', { headers: GATEWAY });
+    const body = await notice.text();
+    assert.equal(body, '<a href="/studio/agent">Back</a>');
+    assert.equal(notice.headers.get('content-length'), String(Buffer.byteLength(body)));
+    assert.equal(await (await app().request('/auth/notice')).text(), '<a href="/agent">Back</a>');
+    assert.equal(await (await app().request('/agent', { headers: GATEWAY })).text(), '<a href="/agent">Back</a>');
+  });
+});
+
+describe('merged-host sign-in routes', () => {
+  let runtimeRoot = '';
+  before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
+  after(() => rm(runtimeRoot, { recursive: true, force: true }));
+
+  it('start sign-in with the merged callback, public cookie paths and an internal return path', async () => {
+    const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    const login = await api.request('/auth/login?returnTo=%2Fstudio%2Feditor%2Fp1', { headers: GATEWAY });
+    assert.equal(login.status, 302);
+    const location = new URL(login.headers.get('location')!);
+    assert.equal(location.searchParams.get('redirect_uri'), CALLBACK);
+    assert.equal(location.searchParams.get('return'), '/editor/p1');
+    const cookies = login.headers.getSetCookie();
+    assert.ok(cookies.some(cookie => cookie.startsWith('om_oidc_tx=fixed-transaction; Path=/studio/_api/game/auth;')), cookies.join('\n'));
+    assert.ok(cookies.every(cookie => /; Path=\/studio(?:;|\/_api\/game\/auth)/.test(cookie)), cookies.join('\n'));
+
+    const old = await api.request('/auth/login?returnTo=%2Feditor%2Fp1');
+    assert.equal(new URL(old.headers.get('location')!).searchParams.get('redirect_uri'), null);
+    assert.ok(old.headers.getSetCookie().some(cookie => cookie.startsWith('om_oidc_tx=fixed-transaction; Path=/auth;')));
+  });
+
+  it('accept merged-host logout and clear its session path; refuse it without the gateway', async () => {
+    const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    const viaGateway = await api.request('/auth/logout', { method: 'POST', headers: { ...GATEWAY, origin: MERGED_ORIGIN } });
+    assert.equal(viaGateway.status, 200);
+    assert.ok(viaGateway.headers.getSetCookie().includes('om_session=; Path=/studio; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax; Secure'));
+    const direct = await api.request('/auth/logout', { method: 'POST', headers: { origin: MERGED_ORIGIN } });
+    assert.equal(direct.status, 403);
+  });
+});
+
+describe('OIDC transactions started on the merged host', () => {
+  const discovery = {
+    issuer: 'https://idp.example.test',
+    authorization_endpoint: 'https://idp.example.test/authorize',
+    token_endpoint: 'https://idp.example.test/token',
+    jwks_uri: 'https://idp.example.test/jwks',
+  };
+  function service(exchanges: URLSearchParams[]) {
+    return new OidcService({
+      issuer: discovery.issuer,
+      clientId: 'client',
+      callbackUrl: `${PUBLIC_ORIGIN}/auth/callback`,
+      scopes: 'openid',
+      claimSub: 'sub',
+      claimEmail: 'email',
+      claimName: 'name',
+      discovery,
+      fetcher: (async (_url: string, init?: RequestInit) => {
+        exchanges.push(new URLSearchParams(String(init?.body)));
+        return new Response('{"error":"invalid_grant"}', { status: 400, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch,
+    }, new InMemoryAuthCache());
+  }
+
+  for (const [setting, callbackUrl, expected] of [
+    ['the merged host', CALLBACK, CALLBACK],
+    ['the application host', undefined, `${PUBLIC_ORIGIN}/auth/callback`],
+    ['an explicit default', `${PUBLIC_ORIGIN}/auth/callback`, `${PUBLIC_ORIGIN}/auth/callback`],
+  ] as const) {
+    it(`send and exchange with the redirect URI of ${setting}`, async () => {
+      const exchanges: URLSearchParams[] = [];
+      const oidc = service(exchanges);
+      const login = await oidc.startLogin('/agent', callbackUrl ? { callbackUrl } : {});
+      assert.equal(new URL(login.authorizationUrl).searchParams.get('redirect_uri'), expected);
+      await assert.rejects(oidc.completeCallback({} as never, {
+        code: 'code', state: login.state, txCookieValue: login.txCookieValue, iss: null, attempt: new OidcAttempt(false),
+      }));
+      assert.equal(exchanges.length, 1);
+      assert.equal(exchanges[0].get('redirect_uri'), expected);
+    });
+  }
+});
