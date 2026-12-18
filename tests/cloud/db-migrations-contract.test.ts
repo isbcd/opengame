@@ -275,6 +275,19 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
       await assert.rejects(store.create(b, product('one-more')), (error: CloudError) => error.status === 400);
       assert.deepEqual(await store.importMany(b, [product('m5')]), { imported: 0, skipped: 1, overLimit: 0 });
 
+      // Concurrent writers near the cap never push a library past it.
+      const limit = STUDIO_PRODUCT_LIMITS.perOwner;
+      const spare = Array.from({ length: limit - 3 - (await store.list(aElsewhere)).length }, (_, i) => product(`f${i}`));
+      await store.importMany(aElsewhere, spare);
+      const racers = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => store.create(aElsewhere, product(`race-${i}`))));
+      assert.equal(racers.filter(result => result.status === 'fulfilled').length, 3);
+      const batches = await Promise.all(Array.from({ length: 4 }, (_, i) => store.importMany(aElsewhere, [product(`batch-${i}-a`), product(`batch-${i}-b`)])));
+      assert.equal(batches.reduce((sum, result) => sum + result.imported, 0), 0);
+      const [{ owned }] = (await handle.pool.query<{ owned: string }>(
+        'SELECT count(*) AS owned FROM studio_products WHERE workspace_id = $1 AND user_id = $2', [workspaceB, userA],
+      )).rows;
+      assert.equal(Number(owned), limit);
+
       await handle.pool.query('DELETE FROM users WHERE id = $1', [userB]);
       assert.deepEqual(await store.list(b), []);
     } finally {

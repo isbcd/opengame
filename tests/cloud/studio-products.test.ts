@@ -15,6 +15,8 @@ import { CloudError } from '../../src/contracts/errors.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createMergedSiteTestApp, createMergedSiteTestRuntime } from './merged-site-harness.ts';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../../src/routes/studio-products.ts';
 import type { StudioProductStore } from '../../src/services/studio-products.ts';
 
@@ -89,6 +91,8 @@ async function setup() {
   const authStore = new InMemoryAuthStore();
   const store = memoryStore();
   const app = new Hono<AuthEnv>();
+  // As in the API application: the merged-site translation runs ahead of every other middleware.
+  installMergedSite(app, cfg);
   mountStudioProductRoutes(app, {
     config: cfg,
     authenticate: createAuthMiddleware({ config: cfg, store: authStore }),
@@ -143,6 +147,26 @@ describe('studio product routes', () => {
     assert.equal((await call('/import', { method: 'POST', body: { products: [product('a')] }, headers: withoutOrigin })).status, 403);
     assert.equal((await call('/a', { method: 'DELETE', headers: { ...a.headers, Origin: 'https://evil.example.test' } })).status, 403);
     assert.equal(store.rows.size, 0);
+  });
+
+  it('accept writes from the merged host only when its gateway marked the request', async () => {
+    const { call, member, store } = await setup();
+    const a = await member();
+    const merged = { ...a.headers, Origin: MERGED_ORIGIN, [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN };
+    assert.equal((await call('', { method: 'POST', body: product('m1'), headers: merged })).status, 201);
+    const imported = await call('/import', { method: 'POST', body: { products: [product('m2')] }, headers: merged });
+    assert.equal(imported.status, 200);
+    assert.equal((await call('/m1', { method: 'DELETE', headers: merged })).status, 204);
+    assert.deepEqual([...store.rows.values()].map(item => item.id), ['m2']);
+    // A spoofed gateway header with another origin, or the merged origin without the header, is still rejected.
+    for (const headers of [
+      { ...a.headers, Origin: 'https://evil.example.test', [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN },
+      { ...a.headers, Origin: MERGED_ORIGIN, [MERGED_SITE_ORIGIN_HEADER]: 'https://evil.example.test' },
+      { ...a.headers, Origin: MERGED_ORIGIN },
+    ]) {
+      assert.equal((await call('', { method: 'POST', body: product('m3'), headers })).status, 403, JSON.stringify(headers));
+    }
+    assert.equal(store.rows.has('m3'), false);
   });
 
   it('keep each user and workspace in its own library', async () => {

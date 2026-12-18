@@ -14,6 +14,7 @@ import { studioApiFetch } from '../utils/studioApiFetch';
 import { markProductsImported, productsToImport, readProducts, saveProduct } from './productLibrary';
 
 type ProductList = { products: StudioProduct[] };
+type ImportResult = ProductList & { overLimit?: number };
 
 function serverProductLibraryEnabled(): boolean {
   return Boolean(globalThis.document?.head?.querySelector(`meta[name="${SERVER_PRODUCT_LIBRARY_META_NAME}"][content="server"]`));
@@ -54,11 +55,16 @@ async function importBrowserProducts(scope: string): Promise<StudioProduct[] | n
   const pending = productsToImport(scope);
   if (!pending.length) return null;
   let list: StudioProduct[] | null = null;
+  let rejected = 0;
   for (let start = 0; start < pending.length; start += STUDIO_PRODUCT_LIMITS.importBatch) {
     const products = pending.slice(start, start + STUDIO_PRODUCT_LIMITS.importBatch);
-    list = (await requestLibrary<ProductList>('import', { method: 'POST', body: JSON.stringify({ products }) })).products;
+    const result = await requestLibrary<ImportResult>('import', { method: 'POST', body: JSON.stringify({ products }) });
+    list = result.products;
+    rejected += Number(result.overLimit) || 0;
   }
-  if (libraryScope() === scope) markProductsImported(scope);
+  // A full library leaves products behind; keep them pending so a later load imports them once there is room.
+  // Invalid products can never be imported and do not hold the marker back.
+  if (!rejected && libraryScope() === scope) markProductsImported(scope);
   return list;
 }
 

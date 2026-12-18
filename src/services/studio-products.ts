@@ -62,11 +62,19 @@ function limitExceeded(): CloudError {
   });
 }
 
+type Executor = Pick<Database, 'select' | 'insert'>;
+
 export function createPgStudioProductStore(db: Database): StudioProductStore {
-  const ownedCount = async (owner: CloudDataOwner): Promise<number> => {
-    const [row] = await db.select({ value: count() }).from(studioProducts).where(ownedBy(owner));
+  const ownedCount = async (tx: Executor, owner: CloudDataOwner): Promise<number> => {
+    const [row] = await tx.select({ value: count() }).from(studioProducts).where(ownedBy(owner));
     return Number(row?.value ?? 0);
   };
+
+  /** Serializes the limit check and the insert per owner, so concurrent requests cannot pass the cap together. */
+  const withOwnerLock = <T>(owner: CloudDataOwner, run: (tx: Executor) => Promise<T>): Promise<T> => db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`studio-products:${owner.workspaceId}:${owner.userId}`}, 0))`);
+    return run(tx);
+  });
 
   const insertRow = (owner: CloudDataOwner, product: StudioProduct) => asInsert(studioProducts, {
     workspaceId: owner.workspaceId,
@@ -90,10 +98,12 @@ export function createPgStudioProductStore(db: Database): StudioProductStore {
     },
 
     async create(owner, product) {
-      if (await ownedCount(owner) >= STUDIO_PRODUCT_LIMITS.perOwner) throw limitExceeded();
-      const inserted = await db.insert(studioProducts).values(insertRow(owner, product))
-        .onConflictDoNothing()
-        .returning({ productId: studioProducts.productId });
+      const inserted = await withOwnerLock(owner, async (tx) => {
+        if (await ownedCount(tx, owner) >= STUDIO_PRODUCT_LIMITS.perOwner) throw limitExceeded();
+        return tx.insert(studioProducts).values(insertRow(owner, product))
+          .onConflictDoNothing()
+          .returning({ productId: studioProducts.productId });
+      });
       if (!inserted.length) {
         throw new CloudError('VERSION_CONFLICT', 'A product with this id already exists', { status: 409 });
       }
@@ -125,25 +135,26 @@ export function createPgStudioProductStore(db: Database): StudioProductStore {
     async importMany(owner, products) {
       const unique = [...new Map(products.map(product => [product.id, product])).values()];
       if (!unique.length) return { imported: 0, skipped: 0, overLimit: 0 };
-      const existing = new Set((await db.select({ productId: studioProducts.productId })
-        .from(studioProducts)
-        .where(and(ownedBy(owner), inArray(studioProducts.productId, unique.map(product => product.id)))))
-        .map(row => row.productId));
-      // Newest first, so a full library keeps the products the user added most recently.
-      const fresh = unique.filter(product => !existing.has(product.id)).sort((a, b) => b.createdAt - a.createdAt);
-      const room = fresh.length ? Math.max(0, STUDIO_PRODUCT_LIMITS.perOwner - await ownedCount(owner)) : 0;
-      const accepted = fresh.slice(0, room);
-      const inserted = accepted.length
-        ? await db.insert(studioProducts).values(accepted.map(product => insertRow(owner, product)))
-          .onConflictDoNothing()
-          .returning({ productId: studioProducts.productId })
-        : [];
-      return {
-        imported: inserted.length,
-        // A concurrent import of the same product counts as already present.
-        skipped: existing.size + accepted.length - inserted.length,
-        overLimit: fresh.length - accepted.length,
-      };
+      return withOwnerLock(owner, async (tx) => {
+        const existing = new Set((await tx.select({ productId: studioProducts.productId })
+          .from(studioProducts)
+          .where(and(ownedBy(owner), inArray(studioProducts.productId, unique.map(product => product.id)))))
+          .map(row => row.productId));
+        // Newest first, so a full library keeps the products the user added most recently.
+        const fresh = unique.filter(product => !existing.has(product.id)).sort((a, b) => b.createdAt - a.createdAt);
+        const room = fresh.length ? Math.max(0, STUDIO_PRODUCT_LIMITS.perOwner - await ownedCount(tx, owner)) : 0;
+        const accepted = fresh.slice(0, room);
+        const inserted = accepted.length
+          ? await tx.insert(studioProducts).values(accepted.map(product => insertRow(owner, product)))
+            .onConflictDoNothing()
+            .returning({ productId: studioProducts.productId })
+          : [];
+        return {
+          imported: inserted.length,
+          skipped: existing.size + accepted.length - inserted.length,
+          overLimit: fresh.length - accepted.length,
+        };
+      });
     },
   };
 }

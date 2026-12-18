@@ -21,7 +21,7 @@ const product = (id: string, createdAt = 1): StudioProduct => ({
 type Call = { path: string; method: string; body: unknown };
 
 /** A product library behind `fetch`, keyed by account scope through the `scope` closure. */
-function stubLibrary(options: { failImport?: boolean } = {}) {
+function stubLibrary(options: { failImport?: boolean; capacity?: number } = {}) {
   const rows = new Map<string, StudioProduct>();
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -32,8 +32,13 @@ function stubLibrary(options: { failImport?: boolean } = {}) {
     const list = () => [...rows.values()].sort((a, b) => b.createdAt - a.createdAt);
     if (path === studioProductsApiPath('import') && method === 'POST') {
       if (options.failImport) return new Response('{}', { status: 503 });
-      for (const item of (body as { products: StudioProduct[] }).products) if (!rows.has(item.id)) rows.set(item.id, item);
-      return Response.json({ imported: 0, skipped: 0, invalid: 0, products: list() });
+      let overLimit = 0;
+      for (const item of (body as { products: StudioProduct[] }).products) {
+        if (rows.has(item.id)) continue;
+        if (rows.size >= (options.capacity ?? Infinity)) overLimit += 1;
+        else rows.set(item.id, item);
+      }
+      return Response.json({ imported: 0, skipped: 0, invalid: 0, overLimit, products: list() });
     }
     if (path === studioProductsApiPath() && method === 'POST') {
       rows.set((body as StudioProduct).id, body as StudioProduct);
@@ -123,6 +128,20 @@ describe('My products storage', () => {
     expect(await refreshStudioProducts()).toEqual([]);
     await refreshStudioProducts();
     expect(calls.map(call => call.method)).toEqual(['POST', 'GET', 'POST', 'GET']);
+  });
+
+  it('keeps products a full library rejected pending until there is room', async () => {
+    const library = stubLibrary({ capacity: 1 });
+    enableServerLibrary();
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    saveProduct(product('old-1', 1));
+    saveProduct(product('old-2', 2));
+    expect((await refreshStudioProducts()).map(item => item.id)).toEqual(['old-2']);
+    // Not marked as imported: the browser list is still collected and offered again.
+    expect(library.calls.map(call => call.method)).toEqual(['POST']);
+    library.rows.clear();
+    await refreshStudioProducts();
+    expect(library.calls.map(call => call.method)).toEqual(['POST', 'POST']);
   });
 
   it('switches between the library and the browser list as the visitor signs in and out', async () => {
