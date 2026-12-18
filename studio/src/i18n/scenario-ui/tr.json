@@ -1262,5 +1262,6 @@
   "Partial export: this is not a complete kit": "Kısmi dışa aktarma: eksiksiz paket değildir",
   "Some workflow steps did not succeed": "Bazı iş akışı adımları tamamlanamadı",
   "missing": "Çıktı eksik",
-  "Needs verification": "İnceleme gerekli"
+  "Needs verification": "İnceleme gerekli",
+  "Paste copy": "Metin yapıştır"
 }

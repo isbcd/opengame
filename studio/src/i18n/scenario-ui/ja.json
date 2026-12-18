@@ -1262,5 +1262,6 @@
   "Partial export: this is not a complete kit": "部分書き出し：完全なセットではありません",
   "Some workflow steps did not succeed": "一部のステップが失敗しました。エラーを確認してください",
   "missing": "出力なし",
-  "Needs verification": "要確認"
+  "Needs verification": "要確認",
+  "Paste copy": "テキストを貼り付け"
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ScenarioRuns } from '../gateway/scenario-runs.ts';
+import { ScenarioRuns, type ScenarioHost } from '../gateway/scenario-runs.ts';
 import { fixture } from './fixtures.ts';
 import { findScenario, scenarioConcisePrompt } from '../shared/scenarios.ts';
 
@@ -22,6 +22,38 @@ test('product source contracts persist links and style without copying the previ
   assert.match(prompt, /pageUrl=https:\/\/shopping\.naver\.com\/window-products\/beauty\/6816501251/);
   assert.match(prompt, /commerceGoal=usage-shorts/);
   assert.match(prompt, /aspect=9:16/);
+}));
+
+test('uploaded product and persona photos with role tags bind automatically to default image references', () => fixture(async store => {
+  const runs = new ScenarioRuns(store.directory, store);
+  const assetId = '11111111-1111-4111-8111-111111111111';
+  const versionId = '22222222-2222-4222-8222-222222222222';
+  const host = {
+    origin: () => 'http://localhost',
+    resolveAsset: async () => ({
+      asset: { id: assetId, name: 'angle-1.png', modality: 'image' },
+      version: { id: versionId, name: 'v1', sha256: 'deadbeef' },
+      filename: 'angle-1.png',
+    }),
+  } as unknown as ScenarioHost;
+
+  const { run: commerce } = await runs.create({ requestId: 'upload-bind-commerce', scenarioId: 'black-friday', brief: { productName: 'Cica Serum' } });
+  const addedCommerce = await runs.addPool({
+    runId: commerce.id,
+    expectedRevision: commerce.revision,
+    requestId: 'upload-bind-commerce-pool',
+    items: [{ ref: { type: 'asset', assetId, versionId }, label: 'angle-1.png', tags: ['product', 'manual-upload'], stepId: null, source: 'upload' }],
+  }, host);
+  assert.deepEqual(addedCommerce.run.steps['product-images'].bindings.references, addedCommerce.poolItemIds);
+
+  const { run: creator } = await runs.create({ requestId: 'upload-bind-persona', scenarioId: 'ai-influencer', brief: { personaName: 'Luna' } });
+  const addedCreator = await runs.addPool({
+    runId: creator.id,
+    expectedRevision: creator.revision,
+    requestId: 'upload-bind-persona-pool',
+    items: [{ ref: { type: 'asset', assetId, versionId }, label: 'luna.png', tags: ['persona', 'manual-upload'], stepId: null, source: 'upload' }],
+  }, host);
+  assert.deepEqual(addedCreator.run.steps.persona.bindings.references, addedCreator.poolItemIds);
 }));
 
 test('all source fields are declared exactly once in the workflow schema', () => {

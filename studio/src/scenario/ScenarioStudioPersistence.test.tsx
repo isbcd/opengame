@@ -15,6 +15,14 @@ import { scenarioStudio } from './scenarioStudios';
 
 vi.mock('./adsTracking', () => ({ reportAdsClick: vi.fn(), reportAdsReferenceUpload: vi.fn() }));
 vi.mock('./PoolItemPreview', () => ({ PoolItemPreviewDialog: () => null, PoolThumb: () => null }));
+const uploadLibraryAssetMock = vi.fn(async (file: File) => ({
+  id: '33333333-3333-4333-8333-333333333333',
+  currentVersionId: '44444444-4444-4444-8444-444444444444',
+  name: file.name,
+}));
+vi.mock('../motion/assetClient', () => ({
+  uploadLibraryAsset: (...args: [File]) => uploadLibraryAssetMock(...args),
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const scenario = findScenario('black-friday')!;
 const naverUrl = 'https://shopping.naver.com/window-products/beauty/6816501251';
@@ -29,12 +37,13 @@ let run: ScenarioRun | null;
 let api: ScenarioRunApi;
 const toast = { showToast: vi.fn() };
 const createDraft = vi.fn();
+const addPool = vi.fn(async () => [] as string[]);
 const remove = vi.fn();
 const make = vi.fn();
 let registeredFlush: (() => Promise<boolean>) | null;
 function paint() {
   root.render(<I18nProvider initialLocale="en"><ScenarioStudioView scenario={scenario} run={run} api={api} toast={toast}
-    poolItems={run?.pool ?? []} onAddPoolItems={vi.fn(async () => [])} onRemovePoolItem={remove}
+    poolItems={run?.pool ?? []} onAddPoolItems={addPool} onRemovePoolItem={remove}
     onRegisterFlush={flush => { registeredFlush = flush; }} onCreateProductDraft={createDraft} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn(async () => true)}
     onCopyAgentPrompt={vi.fn(async () => true)} onRunInSuperAgent={make} onExportBundle={vi.fn(async () => null)} exportingBundle={false} onOpenMcp={vi.fn()} /></I18nProvider>);
 }
@@ -57,7 +66,7 @@ beforeEach(() => {
   safeLocalStorage()?.clear(); safeSessionStorage()?.clear(); clearAdsStudioSeed();
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   run = fixture();
-  toast.showToast.mockReset(); remove.mockReset(); make.mockReset(); createDraft.mockReset();
+  toast.showToast.mockReset(); addPool.mockClear(); remove.mockReset(); make.mockReset(); createDraft.mockReset(); uploadLibraryAssetMock.mockClear();
   api = { ensureRun: async () => run!, refresh: async () => {}, busy: new Set(),
     mutate: vi.fn(async (_intent, command, args) => {
       if (command === 'update_brief') { run = { ...run!, brief: { ...run!.brief, ...(args.brief as Record<string, string>) }, revision: run!.revision + 1 }; paint(); }
@@ -230,5 +239,65 @@ describe('Studio source and style persistence', () => {
   it('does not map custom parameters to the first preset and rejects unsafe URL schemes', () => {
     expect(restoredStudioStyle(scenarioStudio('black-friday').styleOptions, { tone: 'custom' })).toBeNull();
     for (const url of ['javascript:alert(1)', 'https://user:password@example.com', 'ftp://example.com', 'https://example.com/' + 'a'.repeat(2000)]) expect(parseQuickProductUrl(url, 'black-friday', false)).toBeNull();
+  });
+
+  it('tags directly uploaded product photos with product + manual-upload and shows them in the photo preview slot', async () => {
+    run = fixture('run-upload', {});
+    addPool.mockImplementationOnce(async items => {
+      run = {
+        ...run!,
+        pool: items.map((item, idx) => ({
+          id: `pool-${idx + 1}`,
+          kind: 'image',
+          ref: item.ref,
+          label: item.label ?? 'photo.png',
+          source: item.source,
+          stepId: item.stepId ?? null,
+          tags: item.tags ?? [],
+          pinned: false,
+          addedAt: 1,
+        })),
+      };
+      paint();
+      return ['pool-1'];
+    });
+    await render();
+    await click('Upload photos');
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(fileInput).toBeTruthy();
+    const photo = new File(['png'], 'cica-bottle.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { value: [photo], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(uploadLibraryAssetMock).toHaveBeenCalledWith(photo);
+    expect(addPool).toHaveBeenCalledWith([
+      expect.objectContaining({
+        label: 'cica-bottle.png',
+        source: 'upload',
+        stepId: null,
+        tags: ['product', 'manual-upload'],
+      }),
+    ]);
+    expect(host.querySelector('.om-ads-photo-slot-img')).toBeTruthy();
+  });
+
+  it('exposes the Paste copy tab so users can open the paste textarea and auto-fill structured product JSON', async () => {
+    run = fixture('run-paste', {});
+    await render();
+    await click('Paste copy');
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Paste product text or JSON"]')!;
+    expect(textarea).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        textarea,
+        JSON.stringify({ productName: 'Ceramide Cream', idea: 'Deep barrier hydration' }),
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Parse & fill');
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(run!.brief.productName).toBe('Ceramide Cream');
+    expect(run!.brief.idea).toBe('Deep barrier hydration');
   });
 });

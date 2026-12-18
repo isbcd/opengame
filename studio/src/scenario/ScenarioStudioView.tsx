@@ -633,7 +633,7 @@ export function ScenarioStudioView({
         ...iteration.outputs.flatMap(output => output.type === 'pool' ? [output.poolItemId] : output.type === 'social' ? output.posts.flatMap(post => post.mediaPoolItemIds) : []),
         ...iteration.inputs,
       ])));
-    const stale = poolItems.filter(item => item.tags.includes('product') && item.stepId === null && !usedAsOutput.has(item.id)
+    const stale = poolItems.filter(item => item.tags.includes('product') && !item.tags.includes('manual-upload') && item.stepId === null && !usedAsOutput.has(item.id)
       && !(item.ref.type === 'asset' && keep.has(item.ref.assetId + '/' + item.ref.versionId)));
     const items = next.images
       .filter(image => !known.has(image.assetId + '/' + image.versionId))
@@ -742,9 +742,18 @@ export function ScenarioStudioView({
 
   // Build live Ads Studio Campaign Board cards
   const customBrandLabel = values.productName?.trim() || values.brandName?.trim() || values.personaName?.trim() || visualSeed?.brand || '';
+  const directUploadedThumb = useMemo(() => {
+    const item = poolItems.find(
+      entry => entry.stepId === null
+        && entry.source === 'upload'
+        && (entry.tags.includes('product') || entry.tags.includes('persona'))
+        && entry.ref.type === 'asset',
+    );
+    return item && item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
+  }, [poolItems]);
   const uploadedProductPhoto = product?.images[0]
     ? assetMediaUrl(product.images[0].assetId, product.images[0].versionId)
-    : null;
+    : directUploadedThumb;
   const uploadedProductPhotosCount = poolItems.filter(
     item => item.kind === 'image' && (item.source === 'upload' || item.tags.includes('product')),
   ).length || (product?.images.length ?? 0);
@@ -1057,11 +1066,18 @@ export function ScenarioStudioView({
     setUploading(true);
     try {
       await api.ensureRun();
-      const items: { ref: PoolRef; label: string; stepId: null; source: 'upload' }[] = [];
+      const uploadRoleTag = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
+      const items: { ref: PoolRef; label: string; tags: string[]; stepId: null; source: 'upload' }[] = [];
       for (const file of files) {
         try {
           const asset = await uploadLibraryAsset(file);
-          items.push({ ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId }, label: asset.name || file.name, stepId: null, source: 'upload' });
+          items.push({
+            ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
+            label: asset.name || file.name,
+            tags: [uploadRoleTag, 'manual-upload'],
+            stepId: null,
+            source: 'upload',
+          });
         } catch {
           toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
         }
@@ -1087,12 +1103,14 @@ export function ScenarioStudioView({
     if (firstRef && firstRef.ref.type === 'asset') {
       return assetMediaUrl(firstRef.ref.assetId, firstRef.ref.versionId);
     }
+    if (directUploadedThumb) return directUploadedThumb;
     const firstProductImg = product?.images?.[0];
     if (firstProductImg) {
       return assetMediaUrl(firstProductImg.assetId, firstProductImg.versionId);
     }
     return null;
-  }, [references, product]);
+  }, [references, directUploadedThumb, product]);
+  const previewPhotoCount = Math.max(references.length, uploadedProductPhotosCount);
 
   const formatCampaignLabel = (summary: ScenarioRunSummary): string => {
     if (run && summary.id === run.id && values.productName?.trim()) {
@@ -2525,6 +2543,21 @@ export function ScenarioStudioView({
                           <span>{t('Upload photos')}</span>
                         </Button>
                       </div>
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-rail-link"
+                        aria-expanded={importTab === 'paste' || showPasteHelper}
+                        onClick={() => {
+                          const nextOpen = !(importTab === 'paste' || showPasteHelper);
+                          setSourceMode('url');
+                          setImportTab(nextOpen ? 'paste' : 'url');
+                          setShowPasteHelper(nextOpen);
+                        }}
+                      >
+                        <RemixIcon name="file-text-line" size={12} />
+                        <span>{t('Paste copy')}</span>
+                      </Button>
                       {(urlSamples[0] || presets.length > 0) && (
                         <Button
                           variant="plain"
@@ -2707,8 +2740,8 @@ export function ScenarioStudioView({
                                 <span>
                                   {uploading
                                     ? t('Uploading…')
-                                    : references.length > 1
-                                      ? t('{count} photos', { count: references.length })
+                                    : previewPhotoCount > 1
+                                      ? t('{count} photos', { count: previewPhotoCount })
                                       : t('Replace')}
                                 </span>
                               </span>
@@ -2718,8 +2751,8 @@ export function ScenarioStudioView({
                               <img src={productPreviewThumb} alt="" className="om-ads-photo-row-thumb" />
                               <span className="om-ads-photo-row-copy">
                                 <strong>
-                                  {references.length > 1
-                                    ? t('{count} product photos', { count: references.length })
+                                  {previewPhotoCount > 1
+                                    ? t('{count} product photos', { count: previewPhotoCount })
                                     : t('Product photo added')}
                                 </strong>
                                 <small>{t('Click or drop to replace or add')}</small>

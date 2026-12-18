@@ -1262,5 +1262,6 @@
   "Partial export: this is not a complete kit": "Частичный экспорт: это не полный комплект",
   "Some workflow steps did not succeed": "Некоторые шаги процесса завершились с ошибкой",
   "missing": "Нет результата",
-  "Needs verification": "Требует проверки"
+  "Needs verification": "Требует проверки",
+  "Paste copy": "Вставить текст"
 }

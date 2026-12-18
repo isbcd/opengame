@@ -1262,5 +1262,6 @@
   "Partial export: this is not a complete kit": "Exportação parcial: este não é um kit completo",
   "Some workflow steps did not succeed": "Algumas etapas do fluxo não foram concluídas",
   "missing": "Sem saída",
-  "Needs verification": "Precisa revisar"
+  "Needs verification": "Precisa revisar",
+  "Paste copy": "Colar texto"
 }

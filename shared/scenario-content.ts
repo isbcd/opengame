@@ -230,11 +230,11 @@ export function scenarioStarterPage(
 ): { path: string; content: string }[] {
   const zh = isZh(locale);
   const lang = zh ? 'zh-CN' : 'en';
-  const brand = escapeHtml(briefString(brief, 'brandName', zh ? 'OpenMotion 创意工作室' : 'OpenMotion Studio'));
+  const brand = escapeHtml(briefString(brief, 'brandName'));
   const idea = escapeHtml(briefString(brief, 'idea', zh ? '把你的核心想法变成可分享的交互式页面。' : 'Turn your core idea into a focused, shareable web experience.'));
   const audience = escapeHtml(briefString(brief, 'audience', zh ? '创作者与团队' : 'Creators and teams'));
   const cta = escapeHtml(briefString(brief, 'cta', zh ? '立即体验' : 'Get started'));
-  const href = escapeHtml(safeHttpUrl(brief.pageUrl) ?? '#cta');
+  const href = escapeHtml(publicProductUrl(brief.pageUrl) ?? '#cta');
 
   if (recipe === 'sale') {
     const brand = escapeHtml(briefString(brief, 'brandName'));
@@ -346,7 +346,7 @@ ${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
     </section>
     <footer class="om-footer">
       <span>${persona}</span>
-      <span>${brand}</span>
+      ${brand ? `<span>${brand}</span>` : ''}
     </footer>
   </main>
 </body>
@@ -367,7 +367,7 @@ ${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${concept} — ${brand}</title>
+  <title>${concept}${brand ? ` — ${brand}` : ''}</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -394,7 +394,7 @@ ${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
         </div>
       </section>
       <footer class="om-footer">
-        <span>${brand}</span>
+        ${brand ? `<span>${brand}</span>` : ''}
         <span>${audience}</span>
       </footer>
     </div>
@@ -458,7 +458,7 @@ ${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
   }
 
   // Default: 'landing'
-  const product = escapeHtml(briefString(brief, 'productName', brand));
+  const product = escapeHtml(briefString(brief, 'productName', brand || (zh ? '产品发布页' : 'Product launch')));
   const valueProps = briefList(brief, 'valueProps');
   const propsToRender = valueProps.length
     ? valueProps.slice(0, 5)
@@ -475,19 +475,19 @@ ${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${product} — ${brand}</title>
+  <title>${product}${brand && brand !== product ? ` — ${brand}` : ''}</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="om-container">
     <header class="om-header">
-      <div class="om-brand">${brand}</div>
+      ${brand ? `<div class="om-brand">${brand}</div>` : ''}
       <span class="om-pill">${audience}</span>
     </header>
     <main>
       <section class="om-hero">
         <div>
-          <span class="om-pill">${brand}</span>
+          ${brand ? `<span class="om-pill">${brand}</span>` : ''}
           <h1>${product}</h1>
           <p class="om-lead">${idea}</p>
           <div class="om-cta-row" id="cta">
@@ -513,7 +513,7 @@ ${propCards}
     </main>
     <footer class="om-footer">
       <span>${product}</span>
-      <span>${brand}</span>
+      ${brand ? `<span>${brand}</span>` : ''}
     </footer>
   </div>
 </body>

@@ -1262,5 +1262,6 @@
   "Partial export: this is not a complete kit": "部分导出：不是完整成品套件",
   "Some workflow steps did not succeed": "部分步骤未成功，请查看错误",
   "missing": "缺少结果",
-  "Needs verification": "待核对"
+  "Needs verification": "待核对",
+  "Paste copy": "粘贴文案"
 }

@@ -14,20 +14,35 @@ import { readProjectZip } from '../shared/project-zip.ts';
 import { readFile } from 'node:fs/promises';
 
 test('starter and social copy never infer prices, promotions, brands or localhost publishing links', () => {
+  const recipes = ['sale', 'landing', 'link-in-bio', 'code-animation'] as const;
   for (const locale of ['en', 'zh-CN']) {
-    const brief = { productName: 'Verified name', idea: 'User-supplied benefit', tone: 'premium', pageUrl: 'http://localhost:5173/preview' };
-    const html = scenarioStarterPage('sale', brief, locale)[0].content;
-    assert.match(html, /Verified name/);
-    assert.match(html, /User-supplied benefit/);
-    assert.doesNotMatch(html, /\$79|\$129|BF2026|OpenMotion Studio|创意工作室|Nov 27|限时|LIMITED OFFER|localhost/);
+    const brief = {
+      productName: 'Verified name',
+      personaName: 'Verified creator',
+      concept: 'Verified concept',
+      idea: 'User-supplied benefit',
+      tone: 'premium',
+      pageUrl: 'http://localhost:5173/preview',
+    };
+    for (const recipe of recipes) {
+      const html = scenarioStarterPage(recipe, brief, locale)[0].content;
+      assert.match(html, /User-supplied benefit/, `${recipe} (${locale}) keeps user benefit`);
+      assert.doesNotMatch(
+        html,
+        /\$79|\$129|BF2026|OpenMotion Studio|创意工作室|Nov 27|限时|LIMITED OFFER|localhost|127\.0\.0\.1/,
+        `${recipe} (${locale}) never fabricates brand/promo or embeds localhost links`,
+      );
+    }
     const posts = draftSocialPosts(findScenario('black-friday')!, brief, ['linkedin', 'xiaohongshu'], { locale });
     for (const post of posts) {
       assert.doesNotMatch(JSON.stringify(post), /localhost|HolidayDeals|PromoDeals|LimitedOffer|限时特惠|年度必买|优惠攻略/);
       assert.equal(post.link, undefined);
     }
   }
-  const withFacts = scenarioStarterPage('sale', { productName: 'Item', salePrice: '₩123', promoCode: 'MYCODE', brandName: 'My brand' })[0].content;
-  assert.match(withFacts, /₩123/); assert.match(withFacts, /MYCODE/); assert.match(withFacts, /My brand/);
+  const withFacts = scenarioStarterPage('sale', { productName: 'Item', salePrice: '₩123', promoCode: 'MYCODE', brandName: 'My brand', pageUrl: 'https://shop.example.com/item' })[0].content;
+  assert.match(withFacts, /₩123/); assert.match(withFacts, /MYCODE/); assert.match(withFacts, /My brand/); assert.match(withFacts, /https:\/\/shop\.example\.com\/item/);
+  const landingWithFacts = scenarioStarterPage('landing', { productName: 'Item', brandName: 'My brand', pageUrl: 'https://shop.example.com/launch' })[0].content;
+  assert.match(landingWithFacts, /My brand/); assert.match(landingWithFacts, /https:\/\/shop\.example\.com\/launch/);
 });
 
 test('all commerce media and page instructions carry the selected style and current benefit', () => {
