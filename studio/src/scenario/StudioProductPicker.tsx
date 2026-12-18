@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { readPublicBase } from '../../../shared/public-base';
 import { MAX_PRODUCT_IMAGES, readProducts, saveProduct, type StudioProduct, type StudioProductImage } from './productLibrary';
 
 type Draft = { key: string; name: string; url: string; description: string; images: StudioProductImage[] };
@@ -209,6 +210,9 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                 </div>
               </div>
             ) : (
+              <>
+              {/* The list lives in browser storage, so a list saved on the original host is not visible on the merged host. */}
+              {readPublicBase() && <p className="om-muted" data-product-site-note>{t('Products saved on the previous site stay in that browser and are not listed here.')}</p>}
               <div className="om-studio-product-grid">
                 <Button variant="plain" className="om-studio-product-card om-studio-product-card-add" data-product-add onClick={() => setDraft(newDraft())}>
                   <span className="om-studio-product-card-art"><span className="om-studio-product-entry-icon"><RemixIcon name="add-line" size={18} /></span></span>
@@ -231,6 +235,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                   </div>
                 )}
               </div>
+              </>
             )}
           </Dialog.Popup>
         </Dialog.Portal>
