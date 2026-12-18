@@ -2903,7 +2903,7 @@ export function ModeResourceShowcase({
             visibleResources.map(item => {
               const isSelected = !item.prompt && selectedKeys.has(resourceKey(item));
               const mediaTemplate = showPromptCue && (item.kind === 'motion-template' || item.kind === 'design-template');
-              const actionLabel = item.prompt ? t('Use this prompt') : isSelected ? t('Selected') : t('Attach');
+              const actionLabel = item.motionTemplate ? t('Remix') : item.prompt ? t('Use this prompt') : isSelected ? t('Selected') : t('Attach');
               const subtitle = resourceDisplaySubtitle(item, t);
               return (
                 <Button
@@ -2950,7 +2950,9 @@ export function ModeResourceShowcase({
                           <span>{subtitle}</span>
                         </small>}
                       </div>
-                      {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
+                      {mediaTemplate && (
+                        <span className="om-sa-showcase-action-cue" aria-hidden="true">{actionLabel}</span>
+                      )}
                     </div>
                   ) : (
                     <div className="om-sa-showcase-meta">

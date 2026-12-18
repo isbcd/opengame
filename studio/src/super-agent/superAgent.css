@@ -14010,8 +14010,7 @@
   font-size: 10px;
 }
 
-.om-sa-motion-card-footer small > span:last-child,
-.om-sa-motion-card-footer .om-sa-showcase-action-cue > span {
+.om-sa-motion-card-footer small > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -14022,6 +14021,9 @@
   position: static;
   flex-shrink: 0;
   max-width: 58%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 30px;
   margin-inline-end: 2px;
   background: var(--motion-neutral-n0);
   color: var(--motion-neutral-n11);
@@ -14029,17 +14031,13 @@
 }
 
 .om-sa-showcase-card:is(:hover, :focus-visible) .om-sa-motion-card-footer .om-sa-showcase-action-cue {
-  display: inline-flex;
+  display: block;
   transform: none;
 }
 
 @container (max-width: 190px) {
   .om-sa-motion-card-footer .om-sa-showcase-action-cue {
     padding-inline: var(--motion-space-8);
-  }
-
-  .om-sa-motion-card-footer .om-sa-showcase-action-cue > svg {
-    display: none;
   }
 }
 
