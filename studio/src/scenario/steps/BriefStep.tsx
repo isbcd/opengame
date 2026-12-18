@@ -386,18 +386,21 @@ export function BriefStep({
     </>
   );
 
+  const hasSourceUrl = typeof values.pageUrl === 'string' && values.pageUrl.trim().length > 0;
+
   const renderField = (field: ScenarioBriefField) => {
     const raw = values[field.id];
     const stringVal = typeof raw === 'string' ? raw : '';
     const arrayVal = Array.isArray(raw) ? raw : [];
-    const missingRequired = Boolean(field.required && (field.kind === 'list' || field.kind === 'multi' ? arrayVal.length === 0 : !stringVal.trim()));
+    const effectiveRequired = Boolean(field.required && !hasSourceUrl);
+    const missingRequired = Boolean(effectiveRequired && (field.kind === 'list' || field.kind === 'multi' ? arrayVal.length === 0 : !stringVal.trim()));
 
     return (
       <div key={field.id} className="om-step-field" data-brief-field={field.id}>
         <div className="om-step-field-label-row">
           <label className="om-step-field-label" htmlFor={`brief-${scenario.id}-${field.id}`}>
             {t(field.label)}
-            {field.required && <span className="om-step-required" aria-hidden="true">*</span>}
+            {effectiveRequired && <span className="om-step-required" aria-hidden="true">*</span>}
           </label>
           {missingRequired && <span className="om-step-field-hint">{t('Required')}</span>}
         </div>
@@ -410,7 +413,7 @@ export function BriefStep({
             value={stringVal}
             maxLength={field.maxLength}
             placeholder={field.placeholder ? t(field.placeholder) : undefined}
-            required={field.required}
+            required={effectiveRequired}
             onFocus={() => { activeFieldRef.current = field.id; }}
             onBlur={() => {
               activeFieldRef.current = null;
@@ -428,7 +431,7 @@ export function BriefStep({
             value={stringVal}
             maxLength={field.maxLength}
             placeholder={field.placeholder ? t(field.placeholder) : undefined}
-            required={field.required}
+            required={effectiveRequired}
             onFocus={() => { activeFieldRef.current = field.id; }}
             onBlur={() => {
               activeFieldRef.current = null;

@@ -31,6 +31,7 @@ import type {
 import type { ConversationStoresByOwner } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts';
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
+import type { ScenarioStoresByOwner } from '../src/contracts/scenario-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
 import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
 import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
@@ -59,6 +60,7 @@ import {
   type CloudMotionProjectScope,
   type CloudMotionProjectSummary,
 } from './cloud/motion-projects.ts';
+import { setScenarioAccess, type ResolvedCloudScenarioAsset } from './cloud/scenario-runs.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices } from './cloud/game-trailer.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
@@ -145,7 +147,10 @@ export type CloudBridgeOptions = {
     index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
     queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
     versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
+    resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<ResolvedCloudScenarioAsset | null>;
   };
+  /** Saved OpenAds / Scenario workflow runs in PostgreSQL; enables Cloud Pilot workflow context and writeback. */
+  scenarios?: ScenarioStoresByOwner;
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
   /**
@@ -410,6 +415,17 @@ export async function createCloudBridge(
           index: input => library.index(owner.workspaceId, input),
           queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId),
           versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+        });
+      }
+      const scenarios = options.scenarios;
+      if (scenarios) {
+        setScenarioAccess(store.directory, {
+          records: scenarios.forOwner(owner),
+          designStudioEnabled: Boolean(designStores),
+          publicOrigin: publicOrigin.origin,
+          ...(library?.resolveAsset
+            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref) }
+            : {}),
         });
       }
       stores.set(key, store);

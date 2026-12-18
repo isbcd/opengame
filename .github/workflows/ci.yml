@@ -806,7 +806,7 @@ jobs:
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
             tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
-            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/template-attribution.test.ts tests/tracking.test.ts \
+            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/pilot-workflow-loop.test.ts tests/template-attribution.test.ts tests/tracking.test.ts \
             tests/mcp-tracking-host.test.ts tests/strategy-tracking-enrichment.test.ts
       - name: Report job timing and warn on PR budget overruns
         if: always()

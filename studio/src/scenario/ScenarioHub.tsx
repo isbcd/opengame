@@ -1340,7 +1340,6 @@ export function ScenarioHub({
 
   const handleHeroStart = (overrideBrief?: string) => {
     const trimmed = (overrideBrief ?? heroUrl).trim();
-    const isUrl = /(https?:\/\/|www\.)/i.test(trimmed);
     const isGameIntent =
       isPureGameTrack ||
       /(steam|taptap|itch\.io|opengame|game|playable|trailer|游戏|试玩|预告片|商店封面|礼包)/i.test(trimmed);
@@ -1348,9 +1347,7 @@ export function ScenarioHub({
       ? /(trailer|video|预告|短片|买量)/i.test(trimmed)
         ? 'motion-full-chain'
         : 'design-full-chain'
-      : trimmed && isUrl && !/(shop|amazon|taobao|tmall|product|item|dp\/)/i.test(trimmed)
-        ? 'design-full-chain'
-        : 'black-friday';
+      : 'black-friday';
 
     if (trimmed || isGameIntent) {
       const urlMatch = trimmed.match(/https?:\/\/\S+|www\.\S+/i);

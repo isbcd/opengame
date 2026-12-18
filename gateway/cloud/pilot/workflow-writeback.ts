@@ -1,0 +1,589 @@
+/**
+ * Deterministic server-side harness writeback for Cloud Pilot OpenAds / Scenario turns.
+ *
+ * Syncs verified assets, Design projects, Motion projects, and optional extracted brief/social
+ * summaries produced during a bound Cloud Pilot turn back into the user's PostgreSQL ScenarioRun
+ * without adding LLM-managed workflow tools or modifying L1/L2 system prompts.
+ */
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DesignProjects } from '../../../design-projects.ts';
+import { isUuid } from '../../../shared/project-validation.ts';
+import type { PoolItem, PoolRef, ScenarioRun } from '../../../shared/scenario-runs.ts';
+import { findScenario, type ScenarioDefinition, type ScenarioStepDefinition } from '../../../shared/scenarios.ts';
+import type { SuperAgentArtifact, SuperAgentChat, SuperAgentMessage } from '../../../shared/super-agent.ts';
+import { ScenarioError, ScenarioRuns, type ScenarioHost } from '../../scenario-runs.ts';
+import type { CloudScenarioAccess } from '../scenario-runs.ts';
+import type { LibraryAccess, ShelfIndexReceipt } from '../shelf/library-index.ts';
+import { extractBoundWorkflowAttachment, parseWorkflowSummaryBlock } from './workflow-context.ts';
+
+export type PilotWorkflowWritebackInput = {
+  chat: Pick<SuperAgentChat, 'id' | 'messages' | 'artifacts'>;
+  directory: string;
+  turnStartedAt: number;
+  turnUserMessageId?: string;
+  turnArtifactIds?: ReadonlySet<string>;
+  pilotRequestId?: string;
+  outcomeState: 'idle' | 'failed' | 'cancelled' | 'stopped';
+  indexedReceipts?: readonly ShelfIndexReceipt[];
+  outputsProjectId?: string;
+  outputsCommittedRevision?: string;
+  libraryAccess?: LibraryAccess;
+  scenarioAccess: CloudScenarioAccess;
+  designProjects?: Pick<DesignProjects, 'get'>;
+  motionLookup?: (projectId: string) => Promise<{ title: string } | null>;
+  log?: (message: string, detail?: Record<string, unknown>) => void;
+  /** Override poll delay in tests. */
+  pollDelayMs?: number;
+};
+
+export type PilotWorkflowWritebackResult = {
+  written: boolean;
+  runId?: string;
+  briefUpdated?: boolean;
+  addedPoolCount?: number;
+  linkedDesignProjectId?: string;
+  linkedMotionProjectId?: string;
+  socialPostsCount?: number;
+};
+
+type DiscoveredAssetRef = {
+  assetId: string;
+  versionId: string;
+  label?: string;
+  modalityHint?: 'image' | 'video' | 'audio';
+};
+
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
+const VIDEO_EXT_RE = /\.(?:mp4|mov|m4v|webm|mkv)$/i;
+const AUDIO_EXT_RE = /\.(?:mp3|wav|m4a|aac|ogg|opus|flac)$/i;
+
+function inferModalityFromPath(filePath: string | undefined): 'image' | 'video' | 'audio' | undefined {
+  if (!filePath) return undefined;
+  if (IMAGE_EXT_RE.test(filePath)) return 'image';
+  if (VIDEO_EXT_RE.test(filePath)) return 'video';
+  if (AUDIO_EXT_RE.test(filePath)) return 'audio';
+  return undefined;
+}
+
+function labelFromPath(filePath: string): string {
+  const base = filePath.split('/').pop()?.trim() || filePath;
+  return base.slice(0, 120);
+}
+
+function turnMessagesSinceUser(
+  messages: readonly SuperAgentMessage[],
+  turnUserMessageId?: string,
+  turnStartedAt?: number,
+): SuperAgentMessage[] {
+  if (turnUserMessageId) {
+    const idx = messages.findIndex(item => item.role === 'user' && item.id === turnUserMessageId);
+    if (idx >= 0) return messages.slice(idx + 1);
+  }
+  if (typeof turnStartedAt === 'number' && turnStartedAt > 0) {
+    return messages.filter(item => item.createdAt >= turnStartedAt);
+  }
+  return [];
+}
+
+function collectTurnAssetRefsFromMessagesAndArtifacts(
+  turnMessages: readonly SuperAgentMessage[],
+  artifacts: readonly SuperAgentArtifact[],
+  turnArtifactIds?: ReadonlySet<string>,
+  turnStartedAt?: number,
+): DiscoveredAssetRef[] {
+  const found: DiscoveredAssetRef[] = [];
+  const seen = new Set<string>();
+  const add = (assetId: unknown, versionId: unknown, label?: unknown, modalityHint?: 'image' | 'video' | 'audio') => {
+    if (typeof assetId !== 'string' || typeof versionId !== 'string') return;
+    if (!isUuid(assetId) || !isUuid(versionId)) return;
+    const key = `${assetId}:${versionId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({
+      assetId,
+      versionId,
+      ...(typeof label === 'string' && label.trim() ? { label: label.trim().slice(0, 120) } : {}),
+      ...(modalityHint ? { modalityHint } : {}),
+    });
+  };
+
+  for (const artifact of artifacts) {
+    const touchedThisTurn = Boolean(
+      (turnArtifactIds && turnArtifactIds.has(artifact.id))
+      || (typeof turnStartedAt === 'number' && turnStartedAt > 0 && artifact.updatedAt >= turnStartedAt),
+    );
+    if (!touchedThisTurn) continue;
+    if (artifact.assetId && artifact.versionId) {
+      const modalityHint = artifact.kind === 'asset-image'
+        ? 'image'
+        : artifact.kind === 'asset-video'
+          ? 'video'
+          : artifact.kind === 'asset-audio'
+            ? 'audio'
+            : undefined;
+      add(artifact.assetId, artifact.versionId, artifact.title, modalityHint);
+    }
+  }
+
+  for (const msg of turnMessages) {
+    if (msg.role !== 'tool' || !msg.toolEvent || msg.toolEvent.status !== 'completed') continue;
+    const rawOutput = msg.toolEvent.outputPreview;
+    if (typeof rawOutput !== 'string' || (!rawOutput.includes('assetId') && !rawOutput.includes('currentVersionId'))) continue;
+    try {
+      const parsed = JSON.parse(rawOutput) as Record<string, unknown>;
+      const nestedAsset = parsed.asset && typeof parsed.asset === 'object' ? (parsed.asset as Record<string, unknown>) : undefined;
+      const nestedVersion = parsed.version && typeof parsed.version === 'object' ? (parsed.version as Record<string, unknown>) : undefined;
+      const assetId = parsed.assetId ?? nestedAsset?.id;
+      const versionId = parsed.versionId ?? nestedVersion?.id ?? nestedAsset?.currentVersionId;
+      const label = parsed.name ?? nestedAsset?.name;
+      const rawModality = parsed.modality ?? nestedAsset?.modality;
+      const modalityHint = rawModality === 'image' || rawModality === 'video' || rawModality === 'audio'
+        ? rawModality
+        : undefined;
+      add(assetId, versionId, label, modalityHint);
+    } catch {
+      // Truncated preview JSON is ignored; indexed Shelf receipts cover generated files authoritatively.
+    }
+  }
+
+  return found;
+}
+
+async function resolveConfirmedReceipts(
+  initialReceipts: readonly ShelfIndexReceipt[] | undefined,
+  options: {
+    outputsProjectId?: string;
+    outputsCommittedRevision?: string;
+    libraryAccess?: LibraryAccess;
+    pollDelayMs: number;
+  },
+): Promise<DiscoveredAssetRef[]> {
+  if (!initialReceipts?.length) return [];
+  const confirmed: DiscoveredAssetRef[] = [];
+  const seen = new Set<string>();
+  const pending: Array<{ path: string; jobId: string }> = [];
+
+  const record = (receipt: ShelfIndexReceipt) => {
+    if (receipt.status !== 'confirmed') return;
+    const key = `${receipt.assetId}:${receipt.versionId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    confirmed.push({
+      assetId: receipt.assetId,
+      versionId: receipt.versionId,
+      label: labelFromPath(receipt.path),
+      modalityHint: inferModalityFromPath(receipt.path),
+    });
+  };
+
+  for (const receipt of initialReceipts) {
+    if (receipt.status === 'confirmed') record(receipt);
+    else if (receipt.status === 'pending') pending.push({ path: receipt.path, jobId: receipt.jobId });
+  }
+
+  if (pending.length && options.outputsProjectId && options.outputsCommittedRevision && options.libraryAccess) {
+    let remaining = [...pending];
+    const maxAttempts = 4;
+    for (let attempt = 0; attempt < maxAttempts && remaining.length > 0; attempt += 1) {
+      if (options.pollDelayMs > 0) await delay(options.pollDelayMs);
+      const nextRemaining: Array<{ path: string; jobId: string }> = [];
+      for (const item of remaining) {
+        try {
+          const res = await options.libraryAccess.index({
+            projectId: options.outputsProjectId,
+            revision: options.outputsCommittedRevision,
+            files: [],
+            checkJobId: item.jobId,
+            checkPath: item.path,
+            source: 'generated',
+          }) as { receipts?: ShelfIndexReceipt[] } | undefined;
+          const latest = res?.receipts?.[0];
+          if (latest?.status === 'confirmed') {
+            record(latest);
+          } else if (!latest || latest.status === 'pending') {
+            nextRemaining.push(item);
+          }
+        } catch {
+          nextRemaining.push(item);
+        }
+      }
+      remaining = nextRemaining;
+    }
+  }
+
+  return confirmed;
+}
+
+function findActiveStepForType(
+  scenario: ScenarioDefinition,
+  run: ScenarioRun,
+  stepType: ScenarioStepDefinition['type'],
+): ScenarioStepDefinition | undefined {
+  return scenario.steps.find(step => step.type === stepType && run.steps[step.id]?.status !== 'skipped');
+}
+
+function wbRequestId(turnKey: string, suffix: string): string {
+  return `pilot-wb-${createHash('sha256').update(`${turnKey}:${suffix}`).digest('hex').slice(0, 32)}`;
+}
+
+function buildCloudScenarioHost(
+  scenarioAccess: CloudScenarioAccess,
+  designProjects?: Pick<DesignProjects, 'get'>,
+  motionLookup?: (projectId: string) => Promise<{ title: string } | null>,
+): ScenarioHost {
+  return {
+    origin: () => scenarioAccess.publicOrigin,
+    assets: async () => { throw new Error('Direct asset generation is handled by Pilot'); },
+    createMotionProject: async () => { throw new Error('Motion creation is handled by Pilot'); },
+    exportMotionArchive: async () => { throw new Error('Motion export is handled separately'); },
+    resolveAsset: async (ref) => {
+      if (!scenarioAccess.resolveAsset) {
+        throw new Error('ASSET_NOT_FOUND: Cloud asset resolution is unavailable');
+      }
+      const resolved = await scenarioAccess.resolveAsset(ref);
+      if (!resolved) {
+        throw new Error(`ASSET_NOT_FOUND: Asset ${ref.assetId} not found`);
+      }
+      return {
+        asset: resolved.asset,
+        version: resolved.version,
+        filename: resolved.version.filename,
+      };
+    },
+    ...(designProjects ? { design: designProjects as DesignProjects } : {}),
+    ...(motionLookup
+      ? {
+          readMotionCatalog: async () => ({ projects: [], sessions: [] }),
+        }
+      : {}),
+  };
+}
+
+async function withRevisionRetry<T>(
+  readRun: () => Promise<ScenarioRun>,
+  mutate: (revision: number) => Promise<T>,
+): Promise<T> {
+  const first = await readRun();
+  try {
+    return await mutate(first.revision);
+  } catch (error) {
+    if (error instanceof ScenarioError && error.code === 'SCENARIO_CONFLICT') {
+      const refreshed = await readRun();
+      return mutate(refreshed.revision);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Deterministically writes verified deliverables from a completed Cloud Pilot turn back to its
+ * bound ScenarioRun. Safe against retries, revision conflicts, and failed/cancelled turns.
+ */
+export async function writeBackPilotWorkflowTurn(
+  input: PilotWorkflowWritebackInput,
+): Promise<PilotWorkflowWritebackResult> {
+  const binding = extractBoundWorkflowAttachment(input.chat.messages, input.turnUserMessageId);
+  if (!binding) return { written: false };
+  const scenario = findScenario(binding.scenarioId);
+  if (!scenario) return { written: false };
+
+  const turnKey = (input.pilotRequestId || input.turnUserMessageId || String(input.turnStartedAt)).slice(0, 96);
+  const runs = new ScenarioRuns(input.directory, undefined, undefined, input.scenarioAccess.records);
+  const log = input.log ?? (() => {});
+
+  const readRun = async (): Promise<ScenarioRun> => (await runs.get(binding.runId)).run;
+
+  let currentRun: ScenarioRun;
+  try {
+    currentRun = await readRun();
+  } catch (error) {
+    log('Cloud workflow writeback skipped: bound run could not be read', {
+      chatId: input.chat.id,
+      runId: binding.runId,
+      error: (error as Error)?.message,
+    });
+    return { written: false, runId: binding.runId };
+  }
+
+  if (currentRun.scenarioId !== binding.scenarioId) {
+    log('Cloud workflow writeback aborted: scenario mismatch', {
+      chatId: input.chat.id,
+      runId: binding.runId,
+      expected: binding.scenarioId,
+      actual: currentRun.scenarioId,
+    });
+    return { written: false, runId: binding.runId };
+  }
+
+  const turnMessages = turnMessagesSinceUser(input.chat.messages, input.turnUserMessageId, input.turnStartedAt);
+  const pollDelayMs = input.pollDelayMs ?? 500;
+
+  let briefUpdated = false;
+  let addedPoolCount = 0;
+  let linkedDesignProjectId: string | undefined;
+  let linkedMotionProjectId: string | undefined;
+  let socialPostsCount = 0;
+
+  // 1. Collect verified workspace library assets created or imported during this turn.
+  const receiptAssets = await resolveConfirmedReceipts(input.indexedReceipts, {
+    outputsProjectId: input.outputsProjectId,
+    outputsCommittedRevision: input.outputsCommittedRevision,
+    libraryAccess: input.libraryAccess,
+    pollDelayMs,
+  });
+  const artifactAssets = collectTurnAssetRefsFromMessagesAndArtifacts(
+    turnMessages,
+    input.chat.artifacts,
+    input.turnArtifactIds,
+    input.turnStartedAt,
+  );
+
+  const existingAssetKeys = new Set(
+    currentRun.pool
+      .filter((item): item is PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> } => item.ref.type === 'asset')
+      .map(item => `${item.ref.assetId}:${item.ref.versionId}`),
+  );
+
+  const mergedAssets: DiscoveredAssetRef[] = [];
+  const candidateSeen = new Set<string>();
+  for (const item of [...receiptAssets, ...artifactAssets]) {
+    const key = `${item.assetId}:${item.versionId}`;
+    if (existingAssetKeys.has(key) || candidateSeen.has(key)) continue;
+    candidateSeen.add(key);
+    mergedAssets.push(item);
+  }
+
+  const host = buildCloudScenarioHost(input.scenarioAccess, input.designProjects, input.motionLookup);
+
+  if (mergedAssets.length > 0 && input.scenarioAccess.resolveAsset) {
+    const poolEntries: Array<{
+      ref: PoolRef;
+      label?: string;
+      stepId: string | null;
+      source: PoolItem['source'];
+    }> = [];
+
+    for (const candidate of mergedAssets.slice(0, 30)) {
+      let modality = candidate.modalityHint;
+      let label = candidate.label;
+      try {
+        const resolved = await input.scenarioAccess.resolveAsset({
+          assetId: candidate.assetId,
+          versionId: candidate.versionId,
+        });
+        if (!resolved) continue;
+        if (resolved.asset.modality === 'image' || resolved.asset.modality === 'video' || resolved.asset.modality === 'audio') {
+          modality = resolved.asset.modality;
+        }
+        label = label || resolved.asset.name;
+      } catch {
+        continue;
+      }
+      if (!modality) continue;
+      const targetStep = findActiveStepForType(scenario, currentRun, modality);
+      poolEntries.push({
+        ref: { type: 'asset', assetId: candidate.assetId, versionId: candidate.versionId },
+        ...(label ? { label } : {}),
+        stepId: targetStep?.id ?? null,
+        source: 'agent',
+      });
+    }
+
+    if (poolEntries.length > 0) {
+      try {
+        const added = await withRevisionRetry(readRun, revision =>
+          runs.addPool(
+            {
+              runId: binding.runId,
+              expectedRevision: revision,
+              requestId: wbRequestId(turnKey, 'pool'),
+              items: poolEntries,
+              recordIteration: true,
+            },
+            host,
+          ),
+        );
+        currentRun = added.run;
+        addedPoolCount = added.poolItemIds.length;
+      } catch (error) {
+        log('Cloud workflow writeback failed to add pool items', {
+          chatId: input.chat.id,
+          runId: binding.runId,
+          error: (error as Error)?.message,
+        });
+      }
+    }
+  }
+
+  // Only completed turns can link projects or record extracted brief/social summaries.
+  if (input.outcomeState !== 'idle') {
+    return {
+      written: addedPoolCount > 0,
+      runId: binding.runId,
+      addedPoolCount,
+    };
+  }
+
+  // 2. Link Design project created or updated in this turn to the active web-page step.
+  const webPageStep = findActiveStepForType(scenario, currentRun, 'web-page');
+  if (webPageStep && input.designProjects && input.scenarioAccess.designStudioEnabled) {
+    const designArtifact = [...input.chat.artifacts]
+      .reverse()
+      .find(artifact =>
+        artifact.kind === 'design-project'
+        && typeof artifact.projectId === 'string'
+        && artifact.projectId.trim().length > 0
+        && ((input.turnArtifactIds && input.turnArtifactIds.has(artifact.id)) || artifact.updatedAt >= input.turnStartedAt),
+      );
+    if (designArtifact?.projectId && currentRun.steps[webPageStep.id]?.links.designProjectId !== designArtifact.projectId) {
+      try {
+        const linked = await withRevisionRetry(readRun, revision =>
+          runs.linkDesign(
+            {
+              runId: binding.runId,
+              expectedRevision: revision,
+              requestId: wbRequestId(turnKey, `design:${designArtifact.projectId}`),
+              stepId: webPageStep.id,
+              designProjectId: designArtifact.projectId!,
+            },
+            host,
+          ),
+        );
+        currentRun = linked.run;
+        linkedDesignProjectId = designArtifact.projectId;
+      } catch (error) {
+        log('Cloud workflow writeback failed to link design project', {
+          chatId: input.chat.id,
+          runId: binding.runId,
+          designProjectId: designArtifact.projectId,
+          error: (error as Error)?.message,
+        });
+      }
+    }
+  }
+
+  // 3. Link Motion project created or updated in this turn to the active video step.
+  const videoStep = findActiveStepForType(scenario, currentRun, 'video');
+  if (videoStep && input.motionLookup) {
+    const motionArtifact = [...input.chat.artifacts]
+      .reverse()
+      .find(artifact =>
+        artifact.kind === 'motion-project'
+        && typeof artifact.projectId === 'string'
+        && artifact.projectId.trim().length > 0
+        && ((input.turnArtifactIds && input.turnArtifactIds.has(artifact.id)) || artifact.updatedAt >= input.turnStartedAt),
+      );
+    if (motionArtifact?.projectId && currentRun.steps[videoStep.id]?.links.motionProjectId !== motionArtifact.projectId) {
+      try {
+        const foundMotion = await input.motionLookup(motionArtifact.projectId);
+        if (foundMotion) {
+          const motionHost: ScenarioHost = {
+            ...host,
+            readMotionCatalog: async () => ({
+              projects: [{ id: motionArtifact.projectId!, title: foundMotion.title }],
+              sessions: [],
+            }),
+          };
+          const linked = await withRevisionRetry(readRun, revision =>
+            runs.linkMotion(
+              {
+                runId: binding.runId,
+                expectedRevision: revision,
+                requestId: wbRequestId(turnKey, `motion:${motionArtifact.projectId}`),
+                stepId: videoStep.id,
+                projectId: motionArtifact.projectId!,
+              },
+              motionHost,
+            ),
+          );
+          currentRun = linked.run;
+          linkedMotionProjectId = motionArtifact.projectId;
+        }
+      } catch (error) {
+        log('Cloud workflow writeback failed to link motion project', {
+          chatId: input.chat.id,
+          runId: binding.runId,
+          motionProjectId: motionArtifact.projectId,
+          error: (error as Error)?.message,
+        });
+      }
+    }
+  }
+
+  // 4. Parse optional fenced workflow summary from the turn's assistant reply for brief fill + social copy.
+  const assistantText = turnMessages
+    .filter(msg => msg.role === 'assistant' && typeof msg.text === 'string' && msg.text.trim())
+    .map(msg => msg.text)
+    .join('\n\n');
+  const summary = parseWorkflowSummaryBlock(assistantText, scenario);
+
+  if (summary?.brief) {
+    const missingOnlyPatch: Record<string, string | string[]> = {};
+    for (const [key, value] of Object.entries(summary.brief)) {
+      const existing = currentRun.brief[key];
+      const alreadySet = Array.isArray(existing)
+        ? existing.length > 0
+        : typeof existing === 'string' && existing.trim().length > 0;
+      if (!alreadySet) {
+        missingOnlyPatch[key] = value;
+      }
+    }
+    if (Object.keys(missingOnlyPatch).length > 0) {
+      try {
+        const updated = await withRevisionRetry(readRun, revision =>
+          runs.updateBrief({
+            runId: binding.runId,
+            expectedRevision: revision,
+            requestId: wbRequestId(turnKey, 'brief'),
+            brief: missingOnlyPatch,
+          }),
+        );
+        currentRun = updated.run;
+        briefUpdated = true;
+      } catch (error) {
+        log('Cloud workflow writeback failed to update brief', {
+          chatId: input.chat.id,
+          runId: binding.runId,
+          error: (error as Error)?.message,
+        });
+      }
+    }
+  }
+
+  const socialStep = findActiveStepForType(scenario, currentRun, 'social-pack');
+  if (socialStep && summary?.socialPosts?.length) {
+    try {
+      const recorded = await withRevisionRetry(readRun, revision =>
+        runs.addIteration({
+          runId: binding.runId,
+          expectedRevision: revision,
+          requestId: wbRequestId(turnKey, 'social'),
+          stepId: socialStep.id,
+          iteration: {
+            source: 'agent',
+            outputs: [{ type: 'social', posts: summary.socialPosts! }],
+          },
+        }),
+      );
+      currentRun = recorded.run;
+      socialPostsCount = summary.socialPosts.length;
+    } catch (error) {
+      log('Cloud workflow writeback failed to save social posts', {
+        chatId: input.chat.id,
+        runId: binding.runId,
+        error: (error as Error)?.message,
+      });
+    }
+  }
+
+  return {
+    written: Boolean(briefUpdated || addedPoolCount > 0 || linkedDesignProjectId || linkedMotionProjectId || socialPostsCount > 0),
+    runId: binding.runId,
+    ...(briefUpdated ? { briefUpdated } : {}),
+    ...(addedPoolCount ? { addedPoolCount } : {}),
+    ...(linkedDesignProjectId ? { linkedDesignProjectId } : {}),
+    ...(linkedMotionProjectId ? { linkedMotionProjectId } : {}),
+    ...(socialPostsCount ? { socialPostsCount } : {}),
+  };
+}

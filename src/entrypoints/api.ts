@@ -617,7 +617,12 @@ interface CloudBridgeModule {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
       queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
+      resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<{
+        asset: import('../../shared/asset-library.ts').LibraryAsset;
+        version: import('../../shared/asset-library.ts').AssetVersion;
+      } | null>;
     };
+    scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
     trailerServices?: CloudTrailerServices;
@@ -720,6 +725,25 @@ export function amrPilotPatSession(
  * binds its library here when it is created and the bridge reaches it through this indirection.
  */
 let cloudLibraryIndexer: AssetLibraryService | undefined;
+/** Saved OpenAds / Scenario workflow stores of the running api app, bound when the app is created. */
+let cloudScenarioStores: ScenarioStoresByOwner | undefined;
+const delegatedCloudScenarioStores: ScenarioStoresByOwner = {
+  forOwner(owner) {
+    const requireStore = () => {
+      if (!cloudScenarioStores) throw new Error('Cloud scenario stores are not available before the api app is created');
+      return cloudScenarioStores.forOwner(owner);
+    };
+    return {
+      list: () => requireStore().list(),
+      read: runId => requireStore().read(runId),
+      save: run => requireStore().save(run),
+      readReceipt: (scope, requestId) => requireStore().readReceipt(scope, requestId),
+      writeReceipt: (scope, requestId, receipt) => requireStore().writeReceipt(scope, requestId, receipt),
+      withLock: work => requireStore().withLock(work),
+      get bundles() { return requireStore().bundles; },
+    };
+  },
+};
 /** The running app's trailer services, bound like the library when the app is created (OPEND-6533). */
 let cloudTrailerServices: CloudTrailerServices | undefined;
 const boundTrailerServices = (): CloudTrailerServices => {
@@ -862,6 +886,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
           }
         : {}),
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
+      scenarios: delegatedCloudScenarioStores,
       library: {
         index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
         queueCancelledOutputs: async (workspaceId, projectId) => cloudLibraryIndexer?.queueCancelledOutputs(workspaceId, projectId),
@@ -877,6 +902,30 @@ export function loadCloudBridge(config: Pick<AppConfig,
           if (!file) return null;
           const { projectId, path, revision, etag } = file.location;
           return { filename: file.filename, mimeType: file.mimeType, sizeBytes: file.sizeBytes, shelf: { projectId, path, revision, ...(etag ? { etag } : {}) } };
+        },
+        resolveAsset: async (workspaceId, ref) => {
+          if (!cloudLibraryIndexer) return null;
+          const readCtx: AuthContext = {
+            workspaceId,
+            userId: 'system',
+            role: 'editor',
+            scopes: ['assets:read'],
+            authMode: config.AUTH_MODE,
+            authMethod: 'pilot_turn',
+            entry: 'mcp',
+          };
+          const found = await cloudLibraryIndexer
+            .getAsset(readCtx, ref.assetId, ref.versionId)
+            .catch((error: unknown) => {
+              if (error instanceof CloudError && error.status === 404) return null;
+              throw error;
+            });
+          if (!found) return null;
+          const version = found.version
+            ?? found.asset.versions.find(item => item.id === found.asset.currentVersionId)
+            ?? found.asset.versions[0];
+          if (!version) return null;
+          return { asset: found.asset, version };
         },
       },
     });
@@ -4003,6 +4052,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     : cloudPhase1McpCapabilities;
   const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
   const scenarioStores = createPgScenarioStores(db, storage);
+  cloudScenarioStores = scenarioStores;
   const designStudioEnabled = isCloudBridgeEnabled(config) && cloudDesignStudioEnabled(config, Boolean(db));
   const mcpDispatcher = new McpToolDispatcher(
     config,

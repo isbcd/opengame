@@ -1,4 +1,5 @@
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getSuperAgentChat } from '../super-agent/superAgentClient';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioBriefField, ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
@@ -855,10 +856,33 @@ export function ScenarioStudioView({
   const agentWorking = agentTask?.state === 'running' || agentTask?.state === 'waiting';
 
   useEffect(() => {
-    if (!agentWorking) return;
-    const id = setInterval(() => void api.refresh().catch(() => {}), AGENT_POLL_MS);
-    return () => clearInterval(id);
-  }, [agentWorking, api]);
+    if (!agentWorking || !agentTask?.chatId) return;
+    let cancelled = false;
+    const chatId = agentTask.chatId;
+    const boundRunId = agentTask.runId;
+    const poll = async () => {
+      try {
+        const { conversation } = await getSuperAgentChat(chatId, { fresh: true });
+        if (cancelled) return;
+        if (AGENT_TASK_STATES.includes(conversation.state as AgentTask['state'])) {
+          const nextState = conversation.state as AgentTask['state'];
+          if (nextState !== agentTask.state) {
+            const nextTask: AgentTask = { chatId, runId: boundRunId, state: nextState };
+            writeAgentTask(boundRunId, nextTask);
+            setAgentTask(nextTask);
+          }
+        }
+      } catch {
+        // Keep refreshing run outputs even if chat state poll transiently fails.
+      }
+      if (!cancelled) void api.refresh().catch(() => {});
+    };
+    const id = setInterval(() => void poll(), AGENT_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [agentWorking, agentTask?.chatId, agentTask?.runId, agentTask?.state, api]);
 
   const chosen = deliverables.filter(step => run?.steps[step.id]?.status !== 'skipped');
   const chosenStepIds = useMemo(() => new Set(chosen.map(step => step.id)), [chosen]);
@@ -1180,6 +1204,15 @@ export function ScenarioStudioView({
       ...latest.current,
       ...(overrideIdea !== undefined ? { idea: overrideIdea } : {}),
     };
+    // Auto-apply an unapplied URL pasted into the input box so users can click Generate in one step.
+    const rawQuickUrl = quickUrl.trim();
+    if (rawQuickUrl && rawQuickUrl !== (freshValues.pageUrl ?? '').trim()) {
+      const parsedQuick = parseQuickProductUrl(rawQuickUrl, scenario.id, isZh);
+      if (parsedQuick) {
+        Object.assign(freshValues, parsedQuick.patch);
+        update(parsedQuick.patch);
+      }
+    }
     if (isGameMode && !(freshValues.idea ?? '').trim()) {
       const selectedGame =
         openGameChoices.find(g => g.id === selectedGameId) ??
@@ -1197,15 +1230,24 @@ export function ScenarioStudioView({
       freshValues.idea = fallbackGameIdea;
       update({ idea: fallbackGameIdea });
     }
-    if (usesProduct && !(freshValues.productName ?? '').trim()) {
-      toast.showToast(t('Choose or add a product first'), 'error', 'feedback');
-      return;
-    }
-    const freshMissing = [{ id: 'idea', label: 'Core idea' }, ...inputFields].filter(
-      field => !(freshValues[field.id] ?? '').trim(),
+    const hasUrl = Boolean((freshValues.pageUrl ?? '').trim());
+    const hasUploadedPhoto = Boolean(
+      product?.images?.length
+      || references.length
+      || poolItems.some(item => item.kind === 'image' && (item.source === 'upload' || item.tags.includes('product'))),
     );
-    if (freshMissing.length) {
-      toast.showToast(t('Fill in {field} first', { field: t(freshMissing[0].label) }), 'error', 'feedback');
+    const hasAnyTextInput = Boolean(
+      (freshValues.idea ?? '').trim()
+      || (freshValues.productName ?? '').trim()
+      || (freshValues.brandName ?? '').trim()
+      || inputFields.some(field => Boolean((freshValues[field.id] ?? '').trim())),
+    );
+    if (!hasUrl && !hasUploadedPhoto && !hasAnyTextInput) {
+      toast.showToast(
+        isZh ? '请先粘贴商品链接、上传商品图或填写商品信息' : 'Paste a product link, upload a photo, or enter a brief first',
+        'error',
+        'feedback',
+      );
       return;
     }
     setMaking(true);

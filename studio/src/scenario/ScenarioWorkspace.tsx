@@ -657,12 +657,31 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const visible = (idea ?? '').trim();
+      const pageUrl = typeof ensuredRun?.brief?.pageUrl === 'string' ? ensuredRun.brief.pageUrl.trim() : '';
+      const productName = typeof ensuredRun?.brief?.productName === 'string' ? ensuredRun.brief.productName.trim() : '';
+      const brandName = typeof ensuredRun?.brief?.brandName === 'string' ? ensuredRun.brief.brandName.trim() : '';
+      const isZhLocale = locale.toLowerCase().startsWith('zh');
+      const visibleDetails = [
+        pageUrl ? (isZhLocale ? `商品链接：${pageUrl}` : `Product URL: ${pageUrl}`) : '',
+        productName && !visible.includes(productName)
+          ? (isZhLocale ? `商品名称：${productName}` : `Product: ${productName}`)
+          : '',
+        visible,
+      ].filter(Boolean).join('\n');
+      const promptText = visibleDetails
+        ? (isZhLocale
+            ? `请基于以下信息为「${t(scenario.title)}」制作全套营销广告物料：\n${visibleDetails}`
+            : `Make the full campaign kit for "${t(scenario.title)}":\n${visibleDetails}`)
+        : t('Make the full kit for this workflow');
+      let urlHost = '';
+      if (pageUrl) {
+        try { urlHost = new URL(pageUrl).hostname.replace(/^www\./i, ''); } catch { urlHost = ''; }
+      }
+      const taskTitle = (productName || brandName || urlHost || visible.split('\n')[0]?.trim() || t(scenario.title)).slice(0, 60);
       const payload = buildSuperAgentHandoff(
         { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
         {
-          prompt: visible
-            ? t('Make the full kit for this workflow: {idea}', { idea: visible })
-            : t('Make the full kit for this workflow'),
+          prompt: promptText,
           hiddenInstructions: instructions,
           locale,
           autoSend: true,
@@ -670,7 +689,7 @@ export function ScenarioWorkspace({
         },
       );
       try {
-        const started = await startBackgroundSuperAgentTask({ ...payload, title: t(scenario.title) });
+        const started = await startBackgroundSuperAgentTask({ ...payload, title: taskTitle });
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
         chrome?.openInSuperAgent?.(payload);
         return null;
