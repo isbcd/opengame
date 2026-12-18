@@ -82,8 +82,10 @@ async function followImports(shipped: ReadonlySet<string>, entries: readonly str
       // Generated or optional files that do not exist in the checkout are covered by their own checks.
       if (!existsSync(path.join(root, target))) continue;
       const edge = `${file} -> ${target}`;
+      // Source-checkout-only edges are neither required nor followed, even where the target is staged.
+      if (SOURCE_CHECKOUT_ONLY_EDGES.has(edge)) continue;
       if (!shipped.has(target)) {
-        if (!SOURCE_CHECKOUT_ONLY_EDGES.has(edge)) missing.add(edge);
+        missing.add(edge);
       } else if (CODE.test(target)) {
         queue.push(target);
       }
@@ -142,12 +144,18 @@ describe('packaged runtime import closure', () => {
 
   it('stages every module reachable from the desktop app-server entries', async () => {
     const staged = await desktopStagedFiles();
-    // The sidecar starts server.ts and Agents start mcp.ts; `scripts/` is copied whole, so only the
-    // root files desktop selects and Skill helpers are entries. Scripts they reach are still followed.
+    // The sidecar starts server.ts and Agents start mcp.ts and the installed scripts (for example the
+    // onboarding installer named by `.codex-plugin`). `scripts/` is copied whole, including source-checkout
+    // tooling, so the scripts that the npm package ships are the desktop's script entries.
+    const shippedScripts = new Set(await distributionFiles('phase1', file => file.startsWith('scripts/')));
     const entries = [...staged].filter(file => CODE.test(file)
-      && ((RUNTIME_ROOT_FILES as readonly string[]).includes(file) || /^(?:skills|tracking)\//.test(file)));
+      && ((RUNTIME_ROOT_FILES as readonly string[]).includes(file) || /^(?:skills|tracking)\//.test(file) || shippedScripts.has(file)));
     const { reachable, missing } = await followImports(staged, entries);
-    assert.ok(reachable.has('mcp.ts') && reachable.has('server.ts'));
+    assert.ok(reachable.has('mcp.ts') && reachable.has('server.ts') && reachable.has('scripts/install-onboarding.mjs'));
+    // Data files the template presentation reads at runtime (not imports, so listed explicitly).
+    for (const file of ['mcp-ui/template-recommendations/manifest.json', 'mcp-ui/template-recommendations/project-previews/manifest.json']) {
+      assert.ok(staged.has(file), `${file} is staged`);
+    }
     assert.deepEqual(missing, [], 'reachable imports missing from desktop/scripts/stage-app.mjs');
   });
 

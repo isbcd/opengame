@@ -43,6 +43,13 @@ export const RUNTIME_ROOT_FILES = [
   'docs/readme/opendesign-symbol.svg',
   'docs/readme/opendesign-symbol-dark.svg',
   ...localRuntimeSourceFiles,
+  // Template recommendation modules and data the onboarding scripts and MCP presentation load.
+  'mcp-ui/template-recommendations/i18n.ts',
+  'mcp-ui/template-recommendations/types.ts',
+  'mcp-ui/template-recommendations/manifest.json',
+  'mcp-ui/template-recommendations/inline.fragment.html',
+  'mcp-ui/template-recommendations/LICENSE',
+  'mcp-ui/template-recommendations/NOTICE.md',
 ];
 
 export const RUNTIME_DIRECTORIES = [
