@@ -9,6 +9,7 @@ import type { YearEndFields } from './yearEndTracking';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { studioPathname } from '../utils/publicBase';
 
 type Click = Fields<'ui_click'>;
 export type CreativePage = NonNullable<Click['page_name']>;
@@ -97,7 +98,7 @@ export function reportCreativeClick(
  */
 function pageNavLayout(page: string, community: string | null | undefined, medium: string | null | undefined): NonNullable<Click['nav_layout']> {
   if (typeof window === 'undefined' || window.innerWidth < 768) return NAV_LAYOUT;
-  const path = window.location.pathname.replace(/\/$/, '');
+  const path = studioPathname().replace(/\/$/, '');
   if (page === 'explore' && !community && (!medium || medium === 'all')) return 'top';
   if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path.startsWith('/plugins') || path === '/explore/community') return 'top';
   return NAV_LAYOUT;

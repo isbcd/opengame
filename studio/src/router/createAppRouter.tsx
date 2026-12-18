@@ -10,11 +10,16 @@ import {
 } from 'react-router';
 import { gameShellEnabled, gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
+import { publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
 import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
 import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
 import { LegacyQueryRedirect } from './LegacyQueryRedirect';
 import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
+import { isSpaRoutePath } from '../../../shared/spa-routes';
+
+// Only the SPA routes move under the merged-site page prefix; public-site pages such as /pricing stay at the root.
+registerStudioRoutes(isSpaRoutePath);
 
 export type AppRouteHandle = {
   id: WorkspaceRouteId;
@@ -128,7 +133,8 @@ export function createAppRouter(shellElement: ReactNode, options?: AppRouterOpti
   const routes = createAppRouteObjects(shellElement);
   return options?.memory
     ? createMemoryRouter(routes, { initialEntries: options.initialEntries ?? ['/'] })
-    : createBrowserRouter(routes);
+    // Under the merged-site page prefix the router matches and links below its basename; without it the basename is unset.
+    : createBrowserRouter(routes, { basename: studioRouterBasename() });
 }
 
 function GameShellBoundary({ children }: { children: ReactNode }) {
@@ -142,8 +148,8 @@ function GameShellBoundary({ children }: { children: ReactNode }) {
     // must not reload itself. Later navigations have committed a history
     // entry, so replace that entry to preserve Back and Forward.
     if (action === 'POP' && route.key === initialKey.current &&
-        target === location.pathname + location.search + location.hash) return;
-    location.replace(target);
+        target === studioPathname() + location.search + location.hash) return;
+    location.replace(publicUrl(target));
   }, [target, action, route.key]);
   return target ? null : children;
 }
@@ -154,11 +160,11 @@ function ShellSlot() {
   const children = useContext(ShellSlotContext);
   const route = useLocation();
   const target = motionLaneEnabled()
-    ? motionLaneTarget(new URL(route.pathname + route.search + route.hash, location.origin), new URL(location.href))
+    ? motionLaneTarget(new URL(route.pathname + route.search + route.hash, location.origin), new URL(studioHref()))
     : null;
   useLayoutEffect(() => {
     // Replace direct bookmarks so Back cannot bounce between the alias and the shell.
-    if (target && target !== location.pathname + location.search + location.hash) location.replace(target);
+    if (target && target !== studioPathname() + location.search + location.hash) location.replace(publicUrl(target));
   }, [target]);
   if (target) return null;
   return (

@@ -54,14 +54,7 @@ import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
-import {
-  captureV2AttributionFromLocation,
-  isTrackingV2Active,
-  clearV2ActivePageContext,
-  onTrackingV2Activated,
-  syncV2ActivePageContext,
-  trackV2PageViewed,
-} from './trackingV2';
+import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
@@ -78,6 +71,7 @@ import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
+import { studioHref } from '../utils/publicBase';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
 import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -229,7 +223,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     else if (isUnsettledModelHubHref(location.search, location.hash, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, {}, capabilities), true);
   }, [page]);
   const navigatePage = useCallback((patch: WorkspacePagePatch, replace = false, mode?: 'from-page' | 'keep' | 'sidebar-search') => {
-    const current = new URL(location.href);
+    const current = new URL(studioHref());
     const capabilities = routeCapabilitiesRef.current ?? peekCachedGateway()?.capabilities;
     const fromSearch = mode === 'sidebar-search';
     const target = new URL(workspacePageHref(current.href, fromSearch ? { ...patch, workspaceRail: true } : patch, capabilities), current);
@@ -562,7 +556,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         try {
           const expected = new URL(draft.returnTo, window.location.origin);
           expected.searchParams.delete('auth_cancelled');
-          const current = new URL(window.location.href);
+          const current = new URL(studioHref());
           current.searchParams.delete('auth_cancelled');
           if (expected.pathname !== current.pathname || expected.search !== current.search) {
             return true;

@@ -1,4 +1,5 @@
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+import { studioPathname, studioHref } from '../utils/publicBase';
 
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
@@ -232,7 +233,7 @@ export function cancelAuthPendingIntent(): void {
 
 export function currentReturnToPath(): string {
   if (typeof window === 'undefined') return '/';
-  const target = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const target = `${studioPathname()}${window.location.search}${window.location.hash}`;
   return target.startsWith('/') ? target : '/';
 }
 
@@ -242,7 +243,7 @@ export function matchesAuthReturnPath(returnTo: string): boolean {
   try {
     const origin = window.location.origin;
     const expected = new URL(returnTo, origin);
-    const actual = new URL(window.location.href);
+    const actual = new URL(studioHref());
     if (expected.origin !== origin) return false;
     for (const url of [expected, actual]) url.searchParams.delete('auth_cancelled');
     const localized = parseLocalizedModelHubPath(actual.pathname);
