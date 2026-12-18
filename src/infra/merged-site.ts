@@ -7,7 +7,18 @@
  * The trusted header's name and its check live only here so the platform contract can change in one place.
  */
 import { z } from 'zod';
-import { createPublicBase, isPublicBasePrefix, renderPublicBaseMeta, type PublicBase } from '../../shared/public-base.ts';
+import {
+  apiPath,
+  assetPath,
+  createPublicBase,
+  isAssetPath,
+  isAuthPath,
+  isPublicBasePrefix,
+  isSiteApiPath,
+  renderPublicBaseMeta,
+  toPublic,
+  type PublicBase,
+} from '../../shared/public-base.ts';
 import { APP_COMMIT, normalizeAppCommit } from '../../shared/build-info.ts';
 
 /**
@@ -94,9 +105,37 @@ export function mergedSiteVary(config: MergedSiteConfig, vary: string): string {
   return config.APP_MERGED_SITE_ORIGIN ? `${vary}, X-OD-Public-Origin` : vary;
 }
 
-/** Adds the public base element to a Studio document for merged-host requests; other documents are returned as is. */
-export function injectMergedSiteMeta(html: string, config: MergedSiteConfig, request: Request): string {
-  const base = resolveMergedSiteBase(config, request);
+/**
+ * Public path for an internal one the server hands to the browser: sign-in and API routes go under their prefixes,
+ * static build files under the asset prefix, and everything else is a page. Other values are returned unchanged.
+ */
+export function publicServerPath(path: string, base: PublicBase): string {
+  const pathname = path.startsWith('/') ? path.split(/[?#]/, 1)[0] : '';
+  if (isAuthPath(pathname) || isSiteApiPath(pathname)) return apiPath(path, base);
+  if (isAssetPath(pathname)) return assetPath(path, base);
+  return toPublic(path, base);
+}
+
+/** Root-relative references in element attributes and CSS `url()` of the Studio document. */
+const DOCUMENT_REFERENCE = /(\s(?:src|href)=["']|url\(\s*["']?)(\/(?![/\\])[^"'()\s>]*)/g;
+
+/**
+ * The Studio document for the merged host: the public base element, and its static files and preloads moved under
+ * the asset and API prefixes. Page links are left to the Studio, which reads the element.
+ */
+export function rewriteMergedSiteDocument(html: string, base: PublicBase): string {
+  const rewritten = html.replace(DOCUMENT_REFERENCE, (match, lead: string, path: string) => {
+    const pathname = path.split(/[?#]/, 1)[0];
+    if (isAssetPath(pathname)) return lead + assetPath(path, base);
+    if (isAuthPath(pathname) || isSiteApiPath(pathname)) return lead + apiPath(path, base);
+    return match;
+  });
   // A function replacement inserts the element literally, whatever `$` sequences the configured values contain.
-  return base ? html.replace('</head>', () => `${renderPublicBaseMeta(base)}</head>`) : html;
+  return rewritten.replace('</head>', () => `${renderPublicBaseMeta(base)}</head>`);
+}
+
+/** The Studio document for a request: rewritten for the merged host, otherwise returned as is. */
+export function renderMergedSiteDocument(html: string, config: MergedSiteConfig, request: Request): string {
+  const base = resolveMergedSiteBase(config, request);
+  return base ? rewriteMergedSiteDocument(html, base) : html;
 }
