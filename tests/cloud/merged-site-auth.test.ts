@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import { Hono } from 'hono';
-import { InMemoryAuthCache, OidcService, verifyCsrfOrigin } from '../../src/auth/index.ts';
+import {
+  InMemoryAuthCache,
+  InMemoryAuthStore,
+  OidcService,
+  SESSION_COOKIE_NAME,
+  createAuthMiddleware,
+  createBrowserSession,
+  verifyCsrfOrigin,
+  type AuthEnv,
+} from '../../src/auth/index.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from '../../src/auth/merged-site-auth.ts';
 import { OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
@@ -15,6 +25,7 @@ import {
 } from '../../src/infra/merged-site.ts';
 import {
   MERGED_ORIGIN,
+  MERGED_SITE_BASE_ENV,
   PUBLIC_ORIGIN,
   createMergedSiteTestApp,
   createMergedSiteTestRuntime,
@@ -164,6 +175,59 @@ describe('merged-host sign-in routes', () => {
     assert.ok(viaGateway.headers.getSetCookie().includes('om_session=; Path=/studio; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax; Secure'));
     const direct = await api.request('/auth/logout', { method: 'POST', headers: { origin: MERGED_ORIGIN } });
     assert.equal(direct.status, 403);
+  });
+});
+
+describe('transition: one backend serves both hosts', () => {
+  let runtimeRoot = '';
+  before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
+  after(() => rm(runtimeRoot, { recursive: true, force: true }));
+
+  it('lets signed-in tabs on the old and the merged host both write through the CSRF check', async () => {
+    const appConfig = parseConfig({ ...MERGED_SITE_BASE_ENV, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    const store = new InMemoryAuthStore();
+    const account = await store.projectAmrUserAndWorkspace({
+      oidcSub: 'sub_transition', appUserId: 'usr_transition', email: 'transition@example.test', displayName: 'Transition',
+      avatarUrl: null, externalWorkspaceId: 'ws_transition', workspaceName: 'Transition', role: 'owner',
+    });
+    const oldTab = await createBrowserSession(store, { userId: account.user.id, workspaceId: account.workspace.id });
+    const mergedTab = await createBrowserSession(store, { userId: account.user.id, workspaceId: account.workspace.id });
+    const hono = new Hono<AuthEnv>();
+    installMergedSite(hono, appConfig);
+    hono.use('*', createAuthMiddleware({ config: appConfig, store, cache: new InMemoryAuthCache() }));
+    hono.post('/write-check', c => c.json({ user: c.get('auth')?.userId ?? null }));
+    const write = (token: string, headers: Record<string, string>) => hono.request('/write-check', {
+      method: 'POST', headers: { cookie: `${SESSION_COOKIE_NAME}=${token}`, 'content-type': 'application/json', ...headers }, body: '{}',
+    });
+
+    const fromOld = await write(oldTab.token, { origin: PUBLIC_ORIGIN });
+    const fromMerged = await write(mergedTab.token, { ...GATEWAY, origin: MERGED_ORIGIN });
+    assert.equal(fromOld.status, 200);
+    assert.equal(fromMerged.status, 200);
+    assert.deepEqual(await fromOld.json(), { user: account.user.id });
+    assert.deepEqual(await fromMerged.json(), { user: account.user.id });
+    // The merged origin is accepted only on requests the gateway marks; other origins stay rejected on both hosts.
+    assert.equal((await write(oldTab.token, { origin: MERGED_ORIGIN })).status, 403);
+    assert.equal((await write(mergedTab.token, { ...GATEWAY, origin: 'https://other.example.test' })).status, 403);
+    assert.equal((await write(oldTab.token, { origin: 'https://other.example.test' })).status, 403);
+  });
+
+  it('keeps OAuth metadata, the MCP resource and /oauth on the application origin', async () => {
+    const before = createMergedSiteTestApp(runtimeRoot);
+    const merged = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    for (const route of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+      const expected = await before.request(route);
+      const body = await expected.text();
+      assert.equal(expected.status, 200, route);
+      assert.ok(!body.includes(MERGED_ORIGIN), route);
+      for (const headers of [{}, GATEWAY] as Record<string, string>[]) {
+        const actual = await merged.request(route, { headers });
+        assert.equal(actual.status, expected.status, route);
+        assert.equal(await actual.text(), body, route);
+      }
+    }
+    const resource = await (await merged.request('/.well-known/oauth-protected-resource/mcp', { headers: GATEWAY })).json() as { resource?: string };
+    assert.equal(resource.resource, `${PUBLIC_ORIGIN}/mcp`);
   });
 });
 
