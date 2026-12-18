@@ -4,10 +4,27 @@ import { useId, useState, type ReactNode } from 'react';
 import { POPUP_LAYER } from '../components/ui/floatingSurface';
 import { Popover } from '../components/ui/Popover';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useNearViewport } from '../hooks/useNearViewport';
 import { useI18n } from '../i18n/I18n';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { motionHoverClip, MotionPreviewPlayer } from './MotionTemplatePreview';
 import type { StudioPromptStarter } from './studioPromptStarters';
+
+function FilmThumbnail({ covers, video }: { covers: string[]; video?: string }) {
+  const [element, setElement] = useState<HTMLSpanElement | null>(null);
+  const visible = useNearViewport(element);
+  const play = visible && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  return (
+    <span ref={setElement} className="om-sa-starter-film" aria-hidden="true">
+      {covers.slice(0, -1).map(src => <img key={src} src={src} alt="" decoding="async" />)}
+      {play && video ? (
+        <video src={motionHoverClip(video) ?? video} poster={covers.at(-1)} muted autoPlay loop playsInline />
+      ) : (
+        <img src={covers.at(-1)} alt="" decoding="async" />
+      )}
+    </span>
+  );
+}
 
 export function PromptStarterCard({
   coverUrl, title, preview, film, children, ...props
@@ -25,9 +42,7 @@ export function PromptStarterCard({
   const card = (
     <Button type="button" variant="plain" className="om-sa-prompt-starter-card" title={preview ? undefined : title} {...props}>
       {film ? (
-        <span className="om-sa-starter-film" aria-hidden="true">
-          {film.covers.map(src => <img key={src} src={src} alt="" decoding="async" />)}
-        </span>
+        <FilmThumbnail covers={film.covers} video={preview?.video} />
       ) : (
         <img className="om-sa-prompt-starter-thumb" src={coverUrl} alt="" width={28} height={28} decoding="async" />
       )}
