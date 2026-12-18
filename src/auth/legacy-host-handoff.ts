@@ -25,6 +25,7 @@ import {
   type LegacyHandoffCarryCollectorSource,
   type LegacyHandoffProductCollector,
 } from './legacy-handoff-carry.ts';
+import { DRAFT_CARRY_COLLECTOR_SOURCE } from '../../shared/draft-carry.ts';
 import type { PublicBase } from '../../shared/public-base.ts';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { createLogger } from '../infra/logger.ts';
@@ -374,8 +375,11 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
 /** Test seam: the state cookie value for a state and return path. */
 export const legacyHandoffStateCookieValue = encodeStateCookie;
 
-/** Mounts the hand-off routes on the application while the merged site is on; nothing otherwise. */
+/**
+ * Mounts the hand-off routes on the application while the merged site is on; nothing otherwise. The page carries this
+ * host's unsent drafts with B's collector (`shared/draft-carry.ts`) unless the caller passes another source.
+ */
 export function mountLegacyHostHandoff<E extends Env>(app: Hono<E>, deps: LegacyHostHandoffDeps): void {
-  const routes = createLegacyHostHandoffRoutes(deps);
+  const routes = createLegacyHostHandoffRoutes({ ...deps, carryCollectorSource: deps.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE });
   if (routes) app.route('/', routes);
 }
