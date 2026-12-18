@@ -2,8 +2,6 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
-import { scenarioAgentBinding } from '../../../shared/scenario-agent';
-import type { ScenarioId } from '../../../shared/scenarios';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
 import {
   APPROVAL_CONNECTION_MESSAGE,
@@ -2465,7 +2463,6 @@ export function ExecutionTimeline({
   onOpenActionCardSettings,
   onOpenInDesignStudio,
   onOpenInMotionStudio,
-  onOpenInAdsStudio,
   onOpenInAssets,
   onOpenInBrandKit,
   onApprove,
@@ -2501,7 +2498,6 @@ export function ExecutionTimeline({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenInAdsStudio?: (scenarioId: ScenarioId, runId?: string) => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
@@ -2517,9 +2513,6 @@ export function ExecutionTimeline({
   renderTurnFooter?: (turnIndex: number, isLastTurn: boolean) => ReactNode;
 }) {
   const { t, locale } = useI18n();
-  const isZhLocale = locale.toLowerCase().startsWith('zh');
-  const linkedScenario = useMemo(() => scenarioAgentBinding(chat.messages), [chat.messages]);
-  const [expandedScenarioProjectsTurnId, setExpandedScenarioProjectsTurnId] = useState<string | null>(null);
   const [localTurnFeedback, setLocalTurnFeedback] = useState<Record<string, SuperAgentTurnFeedback | null>>({});
   const [openFeedback, setOpenFeedback] = useState<OpenTurnFeedbackState | null>(null);
   const feedbackSeqRef = useRef<Record<string, number>>({});
@@ -2983,103 +2976,7 @@ export function ExecutionTimeline({
                     </div>
                   )}
 
-                  {isLastTurn && !isActiveTurn && linkedScenario && onOpenInAdsStudio ? (
-                    <section
-                      className="om-sa-scenario-kit-card"
-                      data-scenario-handoff={linkedScenario.runId}
-                      aria-label={t('Ads Studio campaign kit')}
-                    >
-                      <div className="om-sa-scenario-kit-head">
-                        <div className="om-sa-scenario-handoff-lead">
-                          <span className="om-sa-scenario-handoff-icon" aria-hidden="true">
-                            <RemixIcon name="ads-studio-line" size={16} />
-                          </span>
-                          <div className="om-sa-scenario-handoff-copy">
-                            <strong>{t('Campaign kit ready in Ads Studio')}</strong>
-                            <span>
-                              {t('Includes stills, landing page, promo shorts & social posts with 1-click ZIP export')}
-                            </span>
-                          </div>
-                        </div>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          type="button"
-                          className="om-sa-scenario-handoff-cta"
-                          onClick={() => onOpenInAdsStudio(linkedScenario.scenarioId as ScenarioId, linkedScenario.runId)}
-                        >
-                          <span>{t('View full kit')}</span>
-                          <RemixIcon name="arrow-right-line" size={14} />
-                        </Button>
-                      </div>
-
-                      {supportingAssets.length > 0 && (
-                        <div className="om-sa-scenario-kit-media">
-                          <SupportingAssetsSection
-                            assets={supportingAssets}
-                            onOpenArtifactId={onOpenArtifactId}
-                            onNotify={onNotify}
-                            onOpenInAssets={onOpenInAssets}
-                          />
-                        </div>
-                      )}
-
-                      {heroDeliverables.length > 0 && (
-                        <div className="om-sa-scenario-kit-projects-wrap">
-                          <Button
-                            variant="plain"
-                            type="button"
-                            className="om-sa-scenario-kit-projects-toggle"
-                            aria-expanded={expandedScenarioProjectsTurnId === turn.id}
-                            onClick={() =>
-                              setExpandedScenarioProjectsTurnId(prev => (prev === turn.id ? null : turn.id))
-                            }
-                          >
-                            <span className="om-sa-scenario-kit-projects-toggle-left">
-                              <RemixIcon name="stack-line" size={13} />
-                              <span>
-                                {t('Individual editors & outputs ({count})', { count: heroDeliverables.length })}
-                              </span>
-                            </span>
-                            <RemixIcon
-                              name={expandedScenarioProjectsTurnId === turn.id ? 'arrow-up-s-line' : 'arrow-down-s-line'}
-                              size={14}
-                            />
-                          </Button>
-
-                          {expandedScenarioProjectsTurnId === turn.id && (
-                            <div
-                              className="om-sa-deliverables om-sa-scenario-kit-projects-grid"
-                              data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-                            >
-                              {heroDeliverables.map(artifact => (
-                                <ArtifactDeliverableCard
-                                  key={artifact.id}
-                                  artifact={artifact}
-                                  previewGallery={heroPreviewGallery}
-                                  chatId={chat.id}
-                                  layout="default"
-                                  isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-                                  onOpenArtifactId={onOpenArtifactId}
-                                  onCopyText={onCopyText}
-                                  onNotify={onNotify}
-                                  onOpenAccountSettings={onOpenAccountSettings}
-                                  onOpenInDesignStudio={onOpenInDesignStudio}
-                                  onOpenInMotionStudio={onOpenInMotionStudio}
-                                  onOpenInAssets={onOpenInAssets}
-                                  onOpenInBrandKit={onOpenInBrandKit}
-                                />
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </section>
-                  ) : null}
-
-                  {isLastTurn && !isActiveTurn && linkedScenario && onOpenInAdsStudio ? (
-                    filesChangedSection
-                  ) : isConsumerCreativeTurn ? (
+                  {isConsumerCreativeTurn ? (
                     <>
                       {deliverablesSection}
                       {filesChangedSection}

@@ -371,8 +371,7 @@ describe('BriefStep', () => {
       expect(copied).toContain('11111111-1111-4111-8111-111111111111');
       expect(copied).toContain('stepId: "brief"');
       expect(copied).toContain('command: "add_pool"');
-      expect(copied).toContain('command: "update_brief"');
-      expect(copied).toContain('command="add_iteration"');
+      expect(copied).toContain('command: "update_brief" | "add_iteration"');
     } finally {
       await draftMounted.unmount();
     }

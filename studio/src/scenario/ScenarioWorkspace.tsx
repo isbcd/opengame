@@ -1,6 +1,5 @@
 import { buildScenarioRunProgress, scenarioDeliveryIssues, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed } from './adsStudioSeed';
-import { scenarioAgentBlocker, prepareScenarioAgentRun } from './scenarioAgentSupport';
 import {
   useCallback,
   useEffect,
@@ -46,7 +45,7 @@ import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
 import { IterationHistory } from './IterationHistory';
-import { bundleDownloadUrl, requestBundleDownloadLink, scenarioClient, ScenarioApiError } from './scenarioClient';
+import { requestBundleDownloadLink, scenarioClient, ScenarioApiError } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
 import { ScenarioHeader } from './ScenarioHeader';
 import { ScenarioRunHistoryDialog } from './ScenarioRunHistoryDialog';
@@ -685,11 +684,16 @@ export function ScenarioWorkspace({
    * Resolves the chat and run ids, or null when nothing started in the background (no local
    * Agent can run, so Super Agent opens to set one up, or the start failed).
    */
+  const cloudAgentUnavailableReason = integration?.deployment?.type === 'cloud'
+    ? t('One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.')
+    : null;
+
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
+      if (integration?.deployment?.type === 'cloud') return null;
       let ensuredRun: ScenarioRun;
       try {
-        ensuredRun = await prepareScenarioAgentRun(integration, scenario.id, ensureRun, scenarioClient.get);
+        ensuredRun = await ensureRun();
       } catch (error) {
         toast.showToast(error instanceof Error ? error.message : t('Could not save or read the workflow. Super Agent was not started.'), 'error', 'feedback');
         return null;
@@ -782,20 +786,12 @@ export function ScenarioWorkspace({
         let expiresAt = typeof bundle.downloadExpiresAt === 'number' ? bundle.downloadExpiresAt : null;
 
         if (!signedDownloadUrl || (expiresAt !== null && expiresAt <= Date.now() + 5000)) {
-          try {
-            const minted = await requestBundleDownloadLink(bundle.bundleId, run.id);
-            signedDownloadUrl = minted.signedDownloadUrl;
-            expiresAt = minted.expiresAt;
-          } catch (linkErr) {
-            // Preserve backward compatibility with mocked unit tests while surfacing real auth/server failures.
-            if (linkErr instanceof ScenarioApiError && linkErr.status && (linkErr.status === 401 || linkErr.status === 403 || linkErr.status === 410 || linkErr.status >= 500)) {
-              throw linkErr;
-            }
-            signedDownloadUrl = bundleDownloadUrl(bundle.bundleId);
-          }
+          const minted = await requestBundleDownloadLink(bundle.bundleId, run.id);
+          signedDownloadUrl = minted.signedDownloadUrl;
+          expiresAt = minted.expiresAt;
         }
 
-        const effectiveUrl = signedDownloadUrl || bundleDownloadUrl(bundle.bundleId);
+        const effectiveUrl = signedDownloadUrl;
         setExportReport({ runId: run.id, bundle });
         setExportState({
           status: 'downloading',
@@ -1470,7 +1466,7 @@ export function ScenarioWorkspace({
               onDownloadBundle={handleDownloadCurrentBundle}
               exportState={scopedExportState}
               exportingBundle={exportingBundle}
-              agentUnavailableReason={scenarioAgentBlocker(integration)}
+              agentUnavailableReason={cloudAgentUnavailableReason}
               onCreateProductDraft={brief => startNewRun({ brief })}
               onSwitchToManual={() => handleModeChange('manual')}
               onOpenStepInManual={handleOpenStepInManual}

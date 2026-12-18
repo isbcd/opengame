@@ -1,16 +1,11 @@
-import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, rm, writeFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { jsonFile } from '../phase1-versions.ts';
-import { assetMediaUrl } from '../shared/asset-library.ts';
 import { attachmentDisposition } from '../shared/http-header.ts';
 import type { WorkspaceStore } from '../workspace.ts';
-import { AssetLibrary } from './asset-library.ts';
-import { extractProductFromUrl, fetchPublicImageBytes } from './product-url-extract.ts';
 import { signScenarioBundleDownload, verifyScenarioBundleDownload } from './scenario-bundle-auth.ts';
 
 const BUNDLE_ROUTE_RE = /^\/api\/scenarios\/bundles\/([^/]+)\/file$/;
@@ -39,69 +34,13 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): true {
   return true;
 }
 
-/** Browser HTTP endpoints for scenario ZIP bundles, safe product URL extraction, and URL image import. */
+/** Browser HTTP endpoints for scenario ZIP bundles and short-lived signed download links. */
 export async function scenarioHttp(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   store: WorkspaceStore,
 ): Promise<boolean> {
-  if (url.pathname === '/api/scenarios/health' && req.method === 'GET') {
-    return sendJson(res, 200, {
-      ok: true,
-      persistence: 'local-filesystem',
-      supabaseConfigured: false,
-      remoteStorageConfigured: false,
-    });
-  }
-
-  if (url.pathname === '/api/scenarios/extract-url' && req.method === 'POST') {
-    try {
-      const body = await readJsonBody(req);
-      const targetUrl = typeof body.url === 'string' ? body.url.trim() : '';
-      if (!targetUrl) return sendJson(res, 400, { error: 'URL_REQUIRED' });
-      const extracted = await extractProductFromUrl(targetUrl);
-      return sendJson(res, 200, extracted);
-    } catch (error) {
-      const code = error instanceof Error ? error.message : 'EXTRACT_FAILED';
-      const status = ['INVALID_URL', 'UNSAFE_URL', 'PRIVATE_HOST_BLOCKED', 'BODY_TOO_LARGE'].includes(code) ? 400 : 500;
-      return sendJson(res, status, { error: code });
-    }
-  }
-
-  if (url.pathname === '/api/scenarios/import-url-image' && req.method === 'POST') {
-    let tempFile: string | null = null;
-    try {
-      const body = await readJsonBody(req);
-      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
-      if (!imageUrl) return sendJson(res, 400, { error: 'IMAGE_URL_REQUIRED' });
-      const fetched = await fetchPublicImageBytes(imageUrl);
-      const safeName = typeof body.name === 'string' && body.name.trim()
-        ? body.name.trim().slice(0, 80)
-        : fetched.filename;
-      tempFile = path.join(os.tmpdir(), `od-url-img-${randomUUID()}-${fetched.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
-      await writeFile(tempFile, fetched.bytes, { mode: 0o600 });
-      const library = new AssetLibrary(store.workspaceStore ?? store);
-      const asset = await library.importFile(tempFile, {
-        requestId: `url-img-${randomUUID().slice(0, 12)}`,
-        name: safeName,
-        expectedModality: 'image',
-      });
-      const versionId = asset.currentVersionId;
-      return sendJson(res, 200, {
-        reference: { assetId: asset.id, versionId },
-        name: asset.name,
-        mediaUrl: assetMediaUrl(asset.id, versionId),
-      });
-    } catch (error) {
-      const code = error instanceof Error ? error.message : 'IMAGE_IMPORT_FAILED';
-      const status = ['INVALID_URL', 'UNSAFE_URL', 'PRIVATE_HOST_BLOCKED', 'UNSUPPORTED_IMAGE_MIME', 'BODY_TOO_LARGE'].includes(code) ? 400 : 502;
-      return sendJson(res, status, { error: code });
-    } finally {
-      if (tempFile) await rm(tempFile, { force: true }).catch(() => {});
-    }
-  }
-
   const linkMatch = BUNDLE_LINK_ROUTE_RE.exec(url.pathname);
   if (linkMatch && req.method === 'POST') {
     const bundleId = linkMatch[1];
@@ -176,17 +115,15 @@ export async function scenarioHttp(
     );
     const expiresParam = url.searchParams.get('expires');
     const sigParam = url.searchParams.get('sig');
-    if (expiresParam !== null || sigParam !== null) {
-      const verified = verifyScenarioBundleDownload({
-        bundleId,
-        runId: typeof metadata.runId === 'string' && metadata.runId ? metadata.runId : 'unknown',
-        ownerScope: 'local',
-        expiresParam,
-        sigParam,
-      });
-      if ('code' in verified) {
-        return sendJson(res, verified.status, { error: verified.code });
-      }
+    const verified = verifyScenarioBundleDownload({
+      bundleId,
+      runId: typeof metadata.runId === 'string' && metadata.runId ? metadata.runId : 'unknown',
+      ownerScope: 'local',
+      expiresParam,
+      sigParam,
+    });
+    if ('code' in verified) {
+      return sendJson(res, verified.status, { error: verified.code });
     }
     const name = metadata.filename || 'OpenMotion-workflow.zip';
     res.writeHead(200, {

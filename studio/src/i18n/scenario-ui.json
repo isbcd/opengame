@@ -1248,7 +1248,8 @@
     "Desktop view": "桌面端",
     "Campaign history": "历史方案",
     "Ready to build": "待生成",
-    "Needs check": "待核对"
+    "Needs check": "待核对",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "云端一键 Agent 全套生成即将上线，当前可继续使用分步工作流制作并导出产物。"
   },
   "ja": {
     "Supported formats · {formats}": "対応形式 · {formats}",
@@ -2499,7 +2500,8 @@
     "Desktop view": "デスクトップ",
     "Campaign history": "履歴",
     "Ready to build": "準備中",
-    "Needs check": "要確認"
+    "Needs check": "要確認",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "クラウド版の一括 Agent 生成はまもなく対応予定です。現在はステップごとのワークフロー作成と書き出しをご利用いただけます。"
   },
   "ko": {
     "Supported formats · {formats}": "지원 형식 · {formats}",
@@ -3750,7 +3752,8 @@
     "Desktop view": "데스크톱",
     "Campaign history": "이전 프로젝트",
     "Ready to build": "설정 중",
-    "Needs check": "확인 필요"
+    "Needs check": "확인 필요",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "클라우드 원클릭 Agent 전체 생성 기능이 곧 지원될 예정입니다. 현재는 단계별 워크플로로 제작하고 결과물을 내보낼 수 있습니다."
   },
   "de": {
     "Supported formats · {formats}": "Unterstützte Formate · {formats}",
@@ -5001,7 +5004,8 @@
     "Desktop view": "Desktop",
     "Campaign history": "Kampagnen",
     "Ready to build": "Einrichtung",
-    "Needs check": "Prüfen"
+    "Needs check": "Prüfen",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "Die Ein-Klick-Agent-Generierung für die Cloud folgt in Kürze. Sie können den Workflow Schritt für Schritt fortsetzen und Ergebnisse exportieren."
   },
   "fr": {
     "Supported formats · {formats}": "Formats pris en charge · {formats}",
@@ -6252,7 +6256,8 @@
     "Desktop view": "Bureau",
     "Campaign history": "Campagnes",
     "Ready to build": "Configuration",
-    "Needs check": "À vérifier"
+    "Needs check": "À vérifier",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "La génération complète par Agent en un clic arrive bientôt sur le Cloud. Vous pouvez continuer étape par étape et exporter vos livrables."
   },
   "ru": {
     "Supported formats · {formats}": "Поддерживаемые форматы · {formats}",
@@ -7503,7 +7508,8 @@
     "Desktop view": "ПК",
     "Campaign history": "Кампании",
     "Ready to build": "Настройка",
-    "Needs check": "Проверить"
+    "Needs check": "Проверить",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "Генерация полного комплекта через Agent в один клик скоро появится в облаке. Сейчас вы можете работать пошагово и экспортировать материалы."
   },
   "es": {
     "Supported formats · {formats}": "Formatos compatibles · {formats}",
@@ -8754,7 +8760,8 @@
     "Desktop view": "Escritorio",
     "Campaign history": "Campañas",
     "Ready to build": "Configuración",
-    "Needs check": "Revisar"
+    "Needs check": "Revisar",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "La generación completa con Agent en un clic llegará pronto a la nube. Puedes continuar paso a paso y exportar los entregables."
   },
   "pt-BR": {
     "Supported formats · {formats}": "Formatos compatíveis · {formats}",
@@ -10005,7 +10012,8 @@
     "Desktop view": "Desktop",
     "Campaign history": "Campanhas",
     "Ready to build": "Configuração",
-    "Needs check": "Revisar"
+    "Needs check": "Revisar",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "A geração completa com Agent em um clique chegará em breve à nuvem. Você pode continuar passo a passo e exportar as entregas."
   },
   "it": {
     "Supported formats · {formats}": "Formati supportati · {formats}",
@@ -11256,7 +11264,8 @@
     "Desktop view": "Desktop",
     "Campaign history": "Campagne",
     "Ready to build": "Configurazione",
-    "Needs check": "Verifica"
+    "Needs check": "Verifica",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "La generazione completa con Agent in un clic arriverà presto nel Cloud. Puoi continuare passo dopo passo ed esportare i materiali."
   },
   "tr": {
     "Supported formats · {formats}": "Desteklenen biçimler · {formats}",
@@ -12507,6 +12516,7 @@
     "Desktop view": "Masaüstü",
     "Campaign history": "Kampanyalar",
     "Ready to build": "Kurulum",
-    "Needs check": "İncele"
+    "Needs check": "İncele",
+    "One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.": "Bulutta tek tıkla Agent paket üretimi yakında geliyor. Şimdilik adım adım devam edip çıktıları dışa aktarabilirsiniz."
   }
 }

@@ -41,12 +41,7 @@ import {
 } from './adsTracking';
 
 import {
-  extractProductUrl,
-  fetchScenarioHealth,
-  importProductUrlImage,
   parsePastedStoreData,
-  type ExtractedProductResult,
-  type ScenarioHealthInfo,
 } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
@@ -312,10 +307,6 @@ export function ScenarioStudioView({
 
   const [pendingSource, setPendingSource] = useState<Record<string, string> | null>(null);
   const [changingSource, setChangingSource] = useState(false);
-  const [extractingUrl, setExtractingUrl] = useState(false);
-  const [extractedProduct, setExtractedProduct] = useState<ExtractedProductResult | null>(null);
-  const [importingImgUrl, setImportingImgUrl] = useState<string | null>(null);
-  const [importedImgUrls, setImportedImgUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [showPasteHelper, setShowPasteHelper] = useState(false);
   const [pastedStoreRaw, setPastedStoreRaw] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
@@ -338,20 +329,8 @@ export function ScenarioStudioView({
   const [setupDrawerOpen, setSetupDrawerOpen] = useState<boolean>(false);
   const [outputFilterTab, setOutputFilterTab] = useState<'all' | 'video' | 'social' | 'image' | 'page'>('all');
   const [retryingStepId, setRetryingStepId] = useState<string | null>(null);
-  const [syncingProgress, setSyncingProgress] = useState(false);
-  const [backendHealth, setBackendHealth] = useState<ScenarioHealthInfo | null>(null);
   const deliverablesSectionRef = useRef<HTMLElement>(null);
   const prevAgentStateRef = useRef<AgentTask['state'] | null>(null);
-
-  const checkBackendHealth = useCallback(async () => {
-    if (typeof window === 'undefined' || !window.location.protocol.startsWith('http')) return;
-    const info = await fetchScenarioHealth();
-    setBackendHealth(info);
-  }, []);
-
-  useEffect(() => {
-    void checkBackendHealth();
-  }, [checkBackendHealth]);
 
   useEffect(() => {
     setOutputsPanelOpen(readSavedOutputsPanelPref(run?.id));
@@ -373,24 +352,6 @@ export function ScenarioStudioView({
     writeSavedOutputsPanelPref(run?.id, true);
     deliverablesSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }, [run?.id]);
-
-  const handleSyncProgress = useCallback(async () => {
-    if (syncingProgress) return;
-    setSyncingProgress(true);
-    try {
-      await api.refresh({ throwOnError: true });
-      agent.retry();
-      await checkBackendHealth();
-    } catch (err) {
-      toast.showToast(
-        err instanceof Error ? err.message : (isZh ? '后端暂不可用，无法刷新任务状态' : 'Backend unavailable. Could not refresh run status.'),
-        'error',
-        'feedback',
-      );
-    } finally {
-      setSyncingProgress(false);
-    }
-  }, [agent, api, checkBackendHealth, isZh, syncingProgress, toast]);
 
   const selectRailStep = (next: 1 | 2 | 3) => {
     setOpenRailStep(next);
@@ -523,8 +484,6 @@ export function ScenarioStudioView({
       setImportTab('url');
     }
     setPendingSource(null);
-    setExtractedProduct(null);
-    setImportedImgUrls(new Set());
     setShowPasteHelper(false);
     setPastedStoreRaw('');
     setUrlError('');
@@ -697,80 +656,10 @@ export function ScenarioStudioView({
     void applySource({ ...Object.fromEntries(Object.entries(preset.values).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && briefFieldIds.has(entry[0]))), productSource: 'sample' });
   };
 
-  const runUrlExtraction = async (urlToExtract: string) => {
-    if (!urlToExtract) return;
-    setExtractingUrl(true);
-    try {
-      const result = await extractProductUrl(urlToExtract);
-      if (!result) return;
-      setExtractedProduct(result);
-      if (result.status === 'extracted' || result.status === 'partial') {
-        const autoPatch: Record<string, string> = {};
-        if (result.productName && !latest.current.productName?.trim()) autoPatch.productName = result.productName;
-        if (result.description && !latest.current.idea?.trim()) autoPatch.idea = result.description;
-        if (result.salePrice && !latest.current.salePrice?.trim()) autoPatch.salePrice = result.salePrice;
-        if (result.originalPrice && !latest.current.originalPrice?.trim()) autoPatch.originalPrice = result.originalPrice;
-        if (result.reviews.length > 0 && !latest.current.buyerReviews?.trim()) {
-          autoPatch.buyerReviews = result.reviews.join('\n');
-          if (!latest.current.reviewSourceUrl?.trim()) autoPatch.reviewSourceUrl = result.finalUrl || urlToExtract;
-        }
-        if (Object.keys(autoPatch).length > 0) {
-          autoPatch.productSource = 'extracted-url';
-          update(autoPatch);
-          void flush();
-        }
-        toast.showToast(
-          isZh
-            ? `已解析商品信息${result.images.length ? `，并提取到 ${result.images.length} 张商品图` : ''}`
-            : `Extracted product info${result.images.length ? ` and ${result.images.length} photos` : ''}`,
-          'info',
-          'feedback',
-        );
-      } else {
-        toast.showToast(
-          isZh
-            ? '已保存商品链接；该站点限制了自动抓取，可直接贴入商品文案或上传图片'
-            : 'Link saved; site restricted auto-extraction. Paste product copy or upload photos below.',
-          'info',
-          'feedback',
-        );
-      }
-    } finally {
-      setExtractingUrl(false);
-    }
-  };
-
-  const handleImportExtractedImage = async (imageUrl: string, idx: number) => {
-    if (importingImgUrl || importedImgUrls.has(imageUrl)) return;
-    setImportingImgUrl(imageUrl);
-    try {
-      const imported = await importProductUrlImage(
-        imageUrl,
-        `${values.productName?.trim() || extractedProduct?.productName || 'product'}-${idx + 1}.jpg`,
-      );
-      await api.ensureRun();
-      await onAddPoolItems([
-        {
-          ref: { type: 'asset', assetId: imported.reference.assetId, versionId: imported.reference.versionId },
-          label: imported.name,
-          tags: ['product'],
-          stepId: null,
-          source: 'upload',
-        },
-      ]);
-      setImportedImgUrls(prev => new Set([...prev, imageUrl]));
-      toast.showToast(t('Imported as product reference'), 'info', 'feedback');
-    } catch {
-      toast.showToast(t('Image download blocked by host — upload locally instead.'), 'error', 'feedback');
-    } finally {
-      setImportingImgUrl(null);
-    }
-  };
-
   const handleApplyPastedStoreData = () => {
     const patch = parsePastedStoreData(pastedStoreRaw);
     if (!Object.keys(patch).length) {
-      toast.showToast(isZh ? '未识别到有效商品信息，请粘贴商品名称、卖点或 Store Insight JSON' : 'No recognizable product fields found.', 'error', 'feedback');
+      toast.showToast(isZh ? '未识别到有效商品信息，请粘贴商品名称、卖点或商品 JSON' : 'No recognizable product fields found.', 'error', 'feedback');
       return;
     }
     update({ ...patch, productSource: 'manual' });
@@ -779,7 +668,7 @@ export function ScenarioStudioView({
     toast.showToast(isZh ? '已结构化填入商品信息' : 'Product details structured into brief', 'info', 'feedback');
   };
 
-  const applySource = async (patch: Record<string, string>, confirmed = false, shouldExtract = false) => {
+  const applySource = async (patch: Record<string, string>, confirmed = false) => {
     const replacesFacts = ['productName', 'idea', 'salePrice'].some(key => Boolean(patch[key]))
       && ['productName', 'idea', 'salePrice', 'originalPrice'].some(key => Boolean(latest.current[key]));
     if (!confirmed && (replacesFacts || needsProductDraft(run, latest.current, patch.pageUrl ?? '', Boolean(visualSeed)))) {
@@ -801,12 +690,7 @@ export function ScenarioStudioView({
         setVisualSeed(null);
         setSeedNotice(null);
         setPendingSource(null);
-        setExtractedProduct(null);
-        setImportedImgUrls(new Set());
         toast.showToast(t('New product draft created. Previous brief and assets remain in run history.'), 'info', 'feedback');
-        if (patch.pageUrl && patch.productSource === 'link-only') {
-          void runUrlExtraction(patch.pageUrl);
-        }
       } catch (error) {
         const detail = error instanceof Error ? error.message : '';
         toast.showToast(isZh ? `无法新建商品草稿，原草稿保留：${detail || '请重试'}` : `Could not create product draft; previous draft retained: ${detail || 'retry'}`, 'error', 'feedback');
@@ -817,9 +701,7 @@ export function ScenarioStudioView({
     urlEdited.current = false;
     update(patch);
     const saved = await flush();
-    if (saved && shouldExtract && patch.pageUrl) {
-      void runUrlExtraction(patch.pageUrl);
-    } else if (saved) {
+    if (saved) {
       toast.showToast(t('Source saved.'), 'info', 'feedback');
     }
   };
@@ -839,7 +721,6 @@ export function ScenarioStudioView({
         ? { pageUrl: parsed.patch.pageUrl, productSource: latest.current.productSource || (parsed.isSample ? 'sample' : 'link-only') }
         : { ...parsed.patch, productSource: parsed.isSample ? 'sample' : 'link-only' },
       false,
-      !parsed.isSample,
     );
   };
 
@@ -1532,20 +1413,6 @@ export function ScenarioStudioView({
             </span>
           </div>}
 
-          {/* Honest Backend / Persistence Blocker Notice */}
-          {backendHealth && !backendHealth.ok && (
-            <div className="om-ads-blocker-card" role="alert" data-backend-blocked="true">
-              <RemixIcon name="error-warning-line" size={16} />
-              <div className="om-ads-blocker-copy">
-                <strong>{t('Backend unavailable — workflow persistence and export are blocked')}</strong>
-                <p>{isZh ? `无法连接本地/云端工作流接口（${backendHealth.error || '连接失败'}），不会伪造进度或保存成功。` : `Could not reach workflow persistence service (${backendHealth.error || 'unreachable'}). Progress and exports will not be simulated.`}</p>
-              </div>
-              <Button variant="secondary" size="sm" type="button" onClick={() => void handleSyncProgress()}>
-                {isZh ? '重试连接' : 'Retry'}
-              </Button>
-            </div>
-          )}
-
           {/* Whisper-Light Breadcrumb Bar Above Showcase Hero (separates page nav from product card) */}
           {!showReferenceBoard && (runProgress.hasActivity || outputsPanelOpen || hasRealOutputs || Boolean(exportState && exportState.status !== 'idle')) && (onOpenHub || campaignSwitcherNode) && (
             <nav className="om-ads-showcase-crumb" aria-label={isZh ? '页面导航' : 'Page navigation'}>
@@ -1586,11 +1453,7 @@ export function ScenarioStudioView({
                       <span
                         className="om-ads-step-summary-toggle"
                         data-lifecycle={runProgress.lifecycle}
-                        title={
-                          backendHealth?.ok && !backendHealth.supabaseConfigured
-                            ? (isZh ? `run_id: ${run?.id ?? 'draft'} · 本地工作区持久化（未配置远程 Supabase）` : `run_id: ${run?.id ?? 'draft'} · Local workspace persistence`)
-                            : (run ? `run_id: ${run.id} · v${run.revision}` : undefined)
-                        }
+                        title={run ? `run_id: ${run.id} · v${run.revision}` : undefined}
                       >
                         <i className="om-ads-lifecycle-dot" aria-hidden="true" />
                         <span>
@@ -1634,7 +1497,7 @@ export function ScenarioStudioView({
                       type="button"
                       className="om-scenario-export-cta"
                       loading={exportingBundle}
-                      disabled={exportingBundle || (backendHealth !== null && !backendHealth.ok)}
+                      disabled={exportingBundle}
                       icon={<RemixIcon name="download-2-line" size={14} />}
                       onClick={() => void onExportBundle()}
                     >
@@ -1755,16 +1618,10 @@ export function ScenarioStudioView({
                   </div>
                   {run && (
                     <div className="om-ads-stage-foot">
-                      <span
-                        title={
-                          backendHealth?.ok && !backendHealth.supabaseConfigured
-                            ? (isZh ? '当前为本地工作区持久化（未配置远程 Supabase）' : 'Local workspace storage (remote Supabase not configured)')
-                            : undefined
-                        }
-                      >
+                      <span>
                         {isZh
-                          ? `批次 #${run.id.slice(0, 8)} · v${run.revision}${backendHealth?.ok && !backendHealth.supabaseConfigured ? ' · 本地保存' : ''}`
-                          : `Run #${run.id.slice(0, 8)} · v${run.revision}${backendHealth?.ok && !backendHealth.supabaseConfigured ? ' · Local storage' : ''}`}
+                          ? `批次 #${run.id.slice(0, 8)} · v${run.revision}`
+                          : `Run #${run.id.slice(0, 8)} · v${run.revision}`}
                       </span>
                     </div>
                   )}
@@ -2735,8 +2592,8 @@ export function ScenarioStudioView({
                         <textarea
                           className="om-ads-clean-textarea om-ads-clean-textarea--compact"
                           rows={2}
-                          aria-label={isZh ? '粘贴商品文本或 Store Insight JSON' : 'Paste product text or Store Insight JSON'}
-                          placeholder={isZh ? '直接粘贴 Naver 商品页文案、评价片段或 Store Insight JSON，一键结构化填入…' : 'Paste Naver product copy, buyer reviews, or Store Insight JSON to auto-fill…'}
+                          aria-label={isZh ? '粘贴商品文本或商品 JSON' : 'Paste product text or JSON'}
+                          placeholder={isZh ? '直接粘贴商品页文案、评价片段或商品 JSON，一键结构化填入…' : 'Paste product copy, buyer reviews, or product JSON to auto-fill…'}
                           value={pastedStoreRaw}
                           onChange={event => setPastedStoreRaw(event.target.value)}
                         />
@@ -2775,16 +2632,16 @@ export function ScenarioStudioView({
                           variant="plain"
                           type="button"
                           className="om-ads-compact-url-btn"
-                          disabled={!quickUrl.trim() || extractingUrl}
+                          disabled={!quickUrl.trim()}
                           onClick={() => handleImportUrl()}
                         >
-                          {extractingUrl ? t('Parsing…') : t('Apply')}
+                          {t('Apply')}
                         </Button>
                       </div>
                     )}
                   </div>
 
-                  {sourceMode === 'url' && (urlError || values.pageUrl || urlEdited.current || extractingUrl || extractedProduct) && (
+                  {sourceMode === 'url' && (urlError || values.pageUrl || urlEdited.current) && (
                     <section className="om-ads-url-status-card" aria-label={isZh ? '链接来源状态' : 'Link source status'}>
                       {urlError ? <p className="om-ads-url-status-error" role="alert">{urlError}</p> : null}
                       {(values.pageUrl || urlEdited.current) && (
@@ -2803,32 +2660,6 @@ export function ScenarioStudioView({
                             </a>
                           ) : <span className="om-ads-url-pending-tag">{t('Unsaved URL')}</span>}
                           <div className="om-ads-url-row-actions">
-                            {values.pageUrl && !urlEdited.current && (
-                              <Button
-                                variant="plain"
-                                size="sm"
-                                className="om-ads-url-discard-btn"
-                                disabled={extractingUrl}
-                                onClick={() => void runUrlExtraction(values.pageUrl)}
-                              >
-                                {extractingUrl ? t('Parsing…') : t('Re-parse')}
-                              </Button>
-                            )}
-                            {extractedProduct?.status === 'blocked' && (
-                              <Button
-                                variant="plain"
-                                size="sm"
-                                className="om-ads-url-discard-btn"
-                                onClick={() => {
-                                  setSourceMode('upload');
-                                  setImportTab('upload');
-                                  setShowPasteHelper(false);
-                                  fileInput.current?.click();
-                                }}
-                              >
-                                {t('Upload photos instead')}
-                              </Button>
-                            )}
                             {urlEdited.current && (
                               <Button
                                 variant="plain"
@@ -2843,43 +2674,12 @@ export function ScenarioStudioView({
                         </div>
                       )}
                       <p className="om-ads-url-status-note">
-                        {extractingUrl
-                          ? t('Extracting product title, price, and images…')
-                          : urlEdited.current && quickUrl.trim() !== values.pageUrl
-                            ? t('URL edit not saved yet — click Apply or Discard.')
-                            : extractedProduct?.status === 'extracted' || extractedProduct?.status === 'partial'
-                              ? (extractedProduct.images.length
-                                ? t('Extracted product details and {count} photos from page. Review below.', { count: extractedProduct.images.length })
-                                : t('Extracted product details from page. Review below.'))
-                              : extractedProduct?.status === 'blocked'
-                                ? t('Site restricted direct scraping. Switch to Upload photos to add product photos and selling points.')
-                                : values.productSource === 'sample'
-                                  ? t('Using built-in sample data — edit any field for your real product.')
-                                  : t('Link saved — automatic scraping is not connected yet. Add product photos, name & selling points below.')}
+                        {urlEdited.current && quickUrl.trim() !== values.pageUrl
+                          ? t('URL edit not saved yet — click Apply or Discard.')
+                          : values.productSource === 'sample'
+                            ? t('Using built-in sample data — edit any field for your real product.')
+                            : t('Link saved — automatic scraping is not connected yet. Add product photos, name & selling points below.')}
                       </p>
-                      {extractedProduct && extractedProduct.images.length > 0 && (
-                        <div className="om-ads-extracted-gallery" aria-label={isZh ? '提取的商品图片' : 'Extracted product photos'}>
-                          {extractedProduct.images.slice(0, 4).map((imgUrl, idx) => {
-                            const imported = importedImgUrls.has(imgUrl);
-                            const busyImg = importingImgUrl === imgUrl;
-                            return (
-                              <div key={imgUrl} className="om-ads-extracted-thumb">
-                                <img src={imgUrl} alt="" loading="lazy" />
-                                <Button
-                                  variant="plain"
-                                  size="sm"
-                                  type="button"
-                                  className="om-ads-extracted-import-btn"
-                                  disabled={imported || busyImg}
-                                  onClick={() => void handleImportExtractedImage(imgUrl, idx)}
-                                >
-                                  {imported ? t('Added') : busyImg ? t('Adding…') : t('Add')}
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
                     </section>
                   )}
 
@@ -3185,7 +2985,7 @@ export function ScenarioStudioView({
               {agentUnavailableReason && (
                 <div className="om-ads-url-status-card" role="status" data-agent-blocked="true">
                   <p className="om-ads-url-status-note">
-                    {isZh ? '当前 Agent 暂不可用，可改用分步工作流继续制作。' : agentUnavailableReason}
+                    {agentUnavailableReason}
                   </p>
                   {onSwitchToManual && (
                     <Button variant="plain" size="sm" type="button" onClick={onSwitchToManual}>

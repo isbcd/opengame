@@ -485,7 +485,6 @@ export function ConversationStream({
   onOpenActionCardSettings,
   onOpenInDesignStudio,
   onOpenInMotionStudio,
-  onOpenInAdsStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
   onOpenInAssets,
@@ -626,7 +625,6 @@ export function ConversationStream({
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onOpenInDesignStudio?: (projectId: string) => void;
   onOpenInMotionStudio?: (projectId: string) => void;
-  onOpenInAdsStudio?: (scenarioId: import('../../../shared/scenarios').ScenarioId, runId?: string) => void;
   onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
@@ -3607,7 +3605,6 @@ export function ConversationStream({
               onOpenActionCardSettings={onOpenActionCardSettings}
               onOpenInDesignStudio={onOpenInDesignStudio}
               onOpenInMotionStudio={onOpenInMotionStudio}
-              onOpenInAdsStudio={onOpenInAdsStudio}
               onOpenInAssets={onOpenInAssets}
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}

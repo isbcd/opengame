@@ -1163,7 +1163,7 @@
   "Updating Motion composition…": "Motion 컴포지션을 업데이트하는 중…",
   "Exporting video…": "비디오를 내보내는 중…",
   "Working on your request…": "요청을 처리하는 중…",
-  "Supporting assets ({count})": "연관 에셋 ({count})",
+  "Supporting assets ({count})": "보조 에셋 ({count})",
   "Playing in Viewer": "뷰어에서 플레이 중",
   "Previewing in Viewer": "뷰어에서 미리보기 중",
   "Portrait 9:16": "세로 9:16",
@@ -1526,10 +1526,5 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30초 스트레스 해소 벽돌깨기 데모를 빠르게 만들어 줘: 네온 단일 스테이지, 경쾌한 타격음, 콤보 배수. 나중에 아이템을 추가할 수 있게 핵심 손맛부터 잡자.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6초 미니멀 신제품 공개 모션 데모를 빠르게 만들어 줘: 블랙·골드 그라데이션 배경, 탄력 있는 중앙 타이틀 등장, 빛 스윕 효과. 먼저 리듬감부터 미리 볼게.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "단일 화면 AI 제품 히어로 웹페이지 데모를 빠르게 만들어 줘: 강렬한 헤드라인, 기능 카드 3개, 라이트/다크 테마 전환 포함. 클릭해 볼 수 있는 프리뷰부터 줘.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "미니멀 웹 뽀모도로 타이머 데모를 빠르게 만들어 줘: 25분 카운트다운, 일시정지/리셋, 부드러운 알림음. 기능을 늘려갈 수 있게 인터랙티브 UI부터 먼저 띄워 줘.",
-  "Ads Studio campaign kit": "광고 스튜디오 마케팅 키트",
-  "Campaign kit ready in Ads Studio": "광고 마케팅 키트 생성 완료",
-  "Includes stills, landing page, promo shorts & social posts with 1-click ZIP export": "대표 이미지·상세페이지·쇼츠·소셜 포스트 포함, 통합 미리보기 및 ZIP 내보내기 지원",
-  "View full kit": "전체 결과물 보기",
-  "Individual editors & outputs ({count})": "개별 편집 및 결과물 ({count})"
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "미니멀 웹 뽀모도로 타이머 데모를 빠르게 만들어 줘: 25분 카운트다운, 일시정지/리셋, 부드러운 알림음. 기능을 늘려갈 수 있게 인터랙티브 UI부터 먼저 띄워 줘."
 }

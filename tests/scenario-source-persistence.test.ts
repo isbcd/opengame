@@ -19,8 +19,9 @@ test('product source contracts persist links and style without copying the previ
   assert.deepEqual((await reloaded.get(isolated.id)).run.brief, brief);
   assert.deepEqual((await runs.create({ requestId: 'source-new', scenarioId: 'black-friday', brief })).run, isolated);
   const prompt = scenarioConcisePrompt(findScenario('black-friday')!, isolated);
-  assert.match(prompt, /do not invent product parameters, prices, keyword rankings or buyer testimonials/);
-  assert.match(prompt, /Store Insight private ranking API is not connected/);
+  assert.match(prompt, /pageUrl=https:\/\/shopping\.naver\.com\/window-products\/beauty\/6816501251/);
+  assert.match(prompt, /commerceGoal=usage-shorts/);
+  assert.match(prompt, /aspect=9:16/);
 }));
 
 test('all source fields are declared exactly once in the workflow schema', () => {

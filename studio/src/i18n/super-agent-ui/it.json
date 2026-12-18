@@ -1166,7 +1166,7 @@
   "Updating Motion composition…": "Aggiornamento della composizione Motion…",
   "Exporting video…": "Esportazione del video…",
   "Working on your request…": "Elaborazione della richiesta…",
-  "Supporting assets ({count})": "Risorse ({count})",
+  "Supporting assets ({count})": "Risorse di supporto ({count})",
   "Playing in Viewer": "In esecuzione nel viewer",
   "Previewing in Viewer": "Aperto nel viewer",
   "Portrait 9:16": "Verticale 9:16",
@@ -1532,10 +1532,5 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "Crea al volo una demo brick-breaker antistress da 30 s: un livello neon, suoni nitidi e moltiplicatore combo — centriamo prima il feeling di base per aggiungere i bonus dopo.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "Crea al volo una demo motion di presentazione prodotto da 6 s: sfondo sfumato nero e oro, titolo centrale elastico e scia luminosa — fammi prima vedere il ritmo.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Crea al volo una demo web hero per prodotto AI a schermo singolo: titolo forte, 3 schede funzione e selettore chiaro/scuro — dammi prima un’anteprima cliccabile.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea al volo una demo web minimalista di timer Pomodoro: conto alla rovescia di 25 min, pausa/reset e suono delicato — facciamo funzionare prima l’interfaccia interattiva.",
-  "Ads Studio campaign kit": "Kit campagna pubblicitaria",
-  "Campaign kit ready in Ads Studio": "Kit pubblicitario pronto",
-  "Includes stills, landing page, promo shorts & social posts with 1-click ZIP export": "Include foto, pagina, shorts e post con esportazione ZIP in 1 clic",
-  "View full kit": "Vedi kit completo",
-  "Individual editors & outputs ({count})": "Editor e risultati ({count})"
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea al volo una demo web minimalista di timer Pomodoro: conto alla rovescia di 25 min, pausa/reset e suono delicato — facciamo funzionare prima l’interfaccia interattiva."
 }

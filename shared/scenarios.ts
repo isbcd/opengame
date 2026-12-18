@@ -1007,7 +1007,7 @@ export const scenarioRecipeTools = [
   'openmotion_open_preview',
 ] as const;
 
-export type ScenarioPromptIntegration = { previewUrl?: string; dataDirectory?: string; localScenarioAgent?: { version: number } };
+export type ScenarioPromptIntegration = { previewUrl?: string; dataDirectory?: string };
 
 export type ScenarioRunSummaryForPrompt = {
   id: string;
@@ -1120,7 +1120,7 @@ function stepWriteBackLines(
     );
   } else if (focusStep.type === 'brief') {
     lines.push(
-      `- Save brief fields via openmotion_assets_use(action="scenario", scenario={ command: "update_brief", runId: "${run.id}", expectedRevision: ${run.revision}, requestId: "<stable-id>", brief: { ... } }) or record a brief/script iteration via command="add_iteration" with stepId: "${focusStep.id}" and iteration: { source: "agent", outputs: [{ type: "brief", values: { ... } }] } (or { type: "script", text: "..." }; never pass a top-level text field on scenario), plus command="add_pool" (recordIteration=true) for any accompanying visuals, audio, or video.`,
+      `- Save brief fields or scripts via openmotion_assets_use(action="scenario", scenario={ command: "update_brief" | "add_iteration", runId: "${run.id}", expectedRevision: ${run.revision}, stepId: "${focusStep.id}", requestId: "<stable-id>" }), plus command="add_pool" (recordIteration=true) for any accompanying visuals, audio, or video.`,
     );
   } else if (focusStep.type === 'social-pack') {
     lines.push(
@@ -1245,7 +1245,6 @@ export function scenarioConcisePrompt(
   const workspace = options?.integration?.dataDirectory?.trim() || '';
   const studioUrl = options?.integration?.previewUrl?.trim() || '';
   const linkedSummary = collectLinkedProjectSummary(scenario, run);
-  const localAdapter = options?.integration?.localScenarioAgent?.version === 1;
 
   const paramParts: string[] = [];
   if (run) {
@@ -1292,23 +1291,10 @@ export function scenarioConcisePrompt(
     ...pipelineLines,
     '',
     '[Instructions]',
-    run?.brief.commerceGoal
-      ? (() => {
-          const goal = String(run.brief.commerceGoal);
-          const goalDirective =
-            goal === 'usage-shorts'
-              ? 'Goal: Usage demonstration Shorts (9:16 vertical). Produce hero product stills in product-images, and a 9:16 unboxing/usage/feature showcase video (or Motion editable timeline project) in sales-film with a 0-3s hook, real usage beats, and CTA end card.'
-              : goal === 'review-shorts'
-                ? 'Goal: Buyer review Shorts (9:16 vertical). Ground every testimonial line strictly in user-supplied buyerReviews (cite reviewSourceUrl when provided; never fabricate reviews). Produce supporting product stills and a 9:16 review-driven video or Motion editable timeline project.'
-                : 'Goal: Product explainer carousel (3:4 or 4:5 multi-slide structured carousel). Produce a cohesive 4-6 slide visual explainer set in product-images (Slide 1 Hook & Hero, Slides 2-4 Key Benefits/Specs/Proof, Final Offer CTA) and an optional editable multi-slide HTML showcase in detail-page.';
-          return `Commerce goal (${goal}): ${goalDirective} Use only verified extracted or user-supplied facts, reviews and media; do not invent product parameters, prices, keyword rankings or buyer testimonials. Store Insight private ranking API is not connected; report any missing inputs as blockers.`;
-        })()
-      : null,
-    '0. Verify that workflow scenario read/write tools are available before generating. If the tools are missing or any read/write fails, stop and report the blocker. Do not claim delivery or completion without reading back the saved outputs from this exact run.',
     firstInstruction,
-    localAdapter ? '2. Load required Skills and workflow guides with opendesign_catalog before authoring. Use only tools actually advertised for this task.' : '2. Load the workflow\'s Skills before authoring: call openmotion_get_skill(skillId) for every library:* Skill and resources/read for every resource:* guide.',
-    localAdapter ? '3. This task has a bound-run local adapter, not the full legacy media API. Use opendesign_discover and, only when authorized, opendesign_capability_run + opendesign_job_read for media. Never call scenario command=generate or resubmit failed jobs as a fallback.' : `3. Execute steps end to end with OpenMotion MCP tools (${scenarioRecipeTools.join(', ')}).`,
-    localAdapter ? '4. Save pinned asset versions with openmotion_assets_use(action="scenario", scenario={command:"add_pool", runId, stepId, recordIteration:true, items, expectedRevision, requestId}); use link_design/link_motion for projects, update_brief with brief={...} for brief fields, and add_iteration with stepId + iteration={source:"agent", outputs:[{type:"brief", values}|{type:"script", text}|{type:"social", posts}]} (never top-level scenario.text). Re-read this exact run and inspect outputs before claiming delivery. Missing outputs stay incomplete.' : '4. Write every output back to this run\'s Assets (command="generate" + command="sync", command="add_pool" with recordIteration=true, command="link_design", command="link_motion", command="update_brief" with brief={...}, command="add_iteration" with stepId + iteration={source:"agent", outputs:[{type:"brief", values}|{type:"script", text}|{type:"social", posts}]}, optional command="export") using current expectedRevision and a stable requestId.',
+    '2. Load the workflow\'s Skills before authoring: call openmotion_get_skill(skillId) for every library:* Skill and resources/read for every resource:* guide.',
+    `3. Execute steps end to end with OpenMotion MCP tools (${scenarioRecipeTools.join(', ')}).`,
+    '4. Write every output back to this run\'s Assets (command="generate" + command="sync", command="add_pool" with recordIteration=true, command="link_design", command="link_motion", command="add_iteration", optional command="export") using current expectedRevision and a stable requestId.',
   ];
   return lines.filter((line): line is string => line !== null).join('\n');
 }

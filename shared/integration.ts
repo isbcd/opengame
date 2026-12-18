@@ -64,7 +64,6 @@ export const externalAgentUnavailable = 'External Agent connections are unavaila
 export const hostedOpenGameTools = [...externalMediaTools, ...externalGameTools];
 
 export type IntegrationInfo = {
-  localScenarioAgent?: typeof import('./scenario-agent.ts').localScenarioAgentCapability;
   deployment?: { type: 'docker' | 'cloud'; containerName?: string };
   templateSource?: 'repository' | 'hosted' | 'cms' | 'catalog';
   templateEnvironment?: 'dev' | 'prod';

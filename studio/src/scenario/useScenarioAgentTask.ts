@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { getSuperAgentChat } from '../super-agent/superAgentClient';
-import { scenarioAgentBinding } from '../../../shared/scenario-agent';
 
 export type AgentTask = { chatId: string; runId: string | null; state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled' };
 const KEY = 'om-studio-agent-task:';
@@ -60,8 +59,10 @@ export function useScenarioAgentTask(runId: string | null, refresh: (options?: {
         if (!active()) return;
         if (conversation.id !== chatId || !STATES.includes(conversation.state)) throw new Error('Invalid task snapshot');
         const messages = conversation.messages ?? [];
-        if (messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId))
-          && scenarioAgentBinding(messages)?.runId !== runId) throw new Error('Workflow task association mismatch');
+        const hasBoundWorkflow = messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId));
+        if (hasBoundWorkflow && !messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId === runId))) {
+          throw new Error('Workflow task association mismatch');
+        }
         const next = { chatId, runId, state: conversation.state };
         writeAgentTask(next);
         setTask(next);

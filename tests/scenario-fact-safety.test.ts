@@ -35,7 +35,7 @@ test('all commerce media and page instructions carry the selected style and curr
   const brief = { productName: 'Item', idea: 'A unique manual benefit', tone: 'premium', aspect: '9:16' };
   for (const id of ['product-images', 'sales-film']) {
     const prompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'en');
-    assert.match(prompt, /A unique manual benefit/); assert.match(prompt, /Quiet luxury/); assert.match(prompt, /9:16/);
+    assert.match(prompt, /A unique manual benefit/); assert.match(prompt, /Premium/); assert.match(prompt, /9:16/);
     assert.doesNotMatch(prompt, /30.second|30s|\$79|BF2026/);
     assert.equal(appendScenarioCreativeContext(prompt, scenario, brief, 'en'), prompt);
   }

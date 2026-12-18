@@ -308,8 +308,17 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
       `Only manifest, delivery report and social outputs expected, got: ${socialKeys.join(', ')}`,
     );
 
-    // HTTP download returns 200 with RFC 5987 filename* and exact sha256 bytes
-    const downloadRes = await api(receipt.downloadUrl);
+    // Unsigned HTTP download is rejected with 403; short-lived signed download link returns 200 with RFC 5987 filename* and exact sha256 bytes
+    const unsignedRes = await api(receipt.downloadUrl);
+    assert.equal(unsignedRes.status, 403);
+    const linkRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/download-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId: run.id }),
+    });
+    assert.equal(linkRes.status, 200);
+    const { signedDownloadUrl } = await linkRes.json();
+    const downloadRes = await api(signedDownloadUrl);
     assert.equal(downloadRes.status, 200);
     const disposition = downloadRes.headers.get('content-disposition') ?? '';
     assert.match(disposition, /filename\*=UTF-8''/);

@@ -191,6 +191,41 @@ test('short-lived signed download URLs enforce signature, owner scope, run bindi
     }),
     { ok: false, code: 'DOWNLOAD_LINK_EXPIRED', status: 410 },
   );
+
+  // Explicit multi-replica secret (e.g. cloud SESSION_SECRET) is honored consistently across replicas
+  const replicaSigned = signScenarioBundleDownload({
+    bundleId: '11111111-1111-4111-8111-111111111111',
+    runId: '22222222-2222-4222-8222-222222222222',
+    ownerScope: 'ws-a:user-a',
+    ttlSec: 300,
+    nowMs: now,
+    secret: 'shared-eks-session-secret',
+  });
+  const replicaUrl = new URL(`http://127.0.0.1${replicaSigned.signedDownloadUrl}`);
+  assert.deepEqual(
+    verifyScenarioBundleDownload({
+      bundleId: '11111111-1111-4111-8111-111111111111',
+      runId: '22222222-2222-4222-8222-222222222222',
+      ownerScope: 'ws-a:user-a',
+      expiresParam: replicaUrl.searchParams.get('expires'),
+      sigParam: replicaUrl.searchParams.get('sig'),
+      nowMs: now + 10_000,
+      secret: 'shared-eks-session-secret',
+    }),
+    { ok: true, expiresAt: now + 300_000 },
+  );
+  assert.deepEqual(
+    verifyScenarioBundleDownload({
+      bundleId: '11111111-1111-4111-8111-111111111111',
+      runId: '22222222-2222-4222-8222-222222222222',
+      ownerScope: 'ws-a:user-a',
+      expiresParam: replicaUrl.searchParams.get('expires'),
+      sigParam: replicaUrl.searchParams.get('sig'),
+      nowMs: now + 10_000,
+      secret: 'different-secret',
+    }),
+    { ok: false, code: 'INVALID_DOWNLOAD_TOKEN', status: 403 },
+  );
 });
 
 test('ZIP packaging records unreadable asset files as missing issues and serves short-lived signed downloads over HTTP', () =>
@@ -263,14 +298,12 @@ test('ZIP packaging records unreadable asset files as missing issues and serves 
     assert.ok(manifest.delivery.issues.some((i: { message?: string }) => i.message?.includes('ENOENT: storage object deleted')));
     assert.ok([...zipEntries.keys()].some(k => k.includes('/media/images/')));
 
-    // Verify local HTTP routes: health, download-link minting, signed GET, tampered 403, expired 410
+    // Verify local HTTP routes: download-link minting, signed GET, unsigned 403, tampered 403, expired 410
     const api = transport(store, { runtimeRoot: pluginRoot } as Service);
-    const healthRes = await api('/motion-api/scenarios/health', { method: 'GET' });
-    assert.equal(healthRes.status, 200);
-    const health = await healthRes.json();
-    assert.equal(health.ok, true);
-    assert.equal(health.persistence, 'local-filesystem');
-    assert.equal(health.supabaseConfigured, false);
+
+    const unsignedRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/file`, { method: 'GET' });
+    assert.equal(unsignedRes.status, 403);
+    assert.equal((await unsignedRes.json()).error, 'INVALID_DOWNLOAD_TOKEN');
 
     const linkRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/download-link`, { method: 'POST' });
     assert.equal(linkRes.status, 200);

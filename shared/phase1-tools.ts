@@ -317,10 +317,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     for (const key of schema.required ?? []) {
       if (!Object.hasOwn(value, key)) {
         const enumHint = Array.isArray(schema.properties?.[key]?.enum) ? ` (${schema.properties[key].enum.join(', ')})` : '';
-        const scenarioHint = field === 'arguments.scenario' && key === 'iteration'
-          ? '; pass iteration: { source: "agent", outputs: [{ type: "brief", values: {...} } | { type: "script", text: "..." } | { type: "social", posts: [...] }] }'
-          : '';
-        throw new ToolInputError(field + '.' + key + ' is required' + enumHint + scenarioHint, childField(key), 'missing');
+        throw new ToolInputError(field + '.' + key + ' is required' + enumHint, childField(key), 'missing');
       }
     }
     const allowedKeys = Object.keys(schema.properties ?? {});
@@ -346,14 +343,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
       } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
         validateInput(schema.additionalProperties, child, field + '.' + key, 'unknown_field', definitions);
       } else if (schema.additionalProperties !== true) {
-        let hint = allowedKeys.length && allowedKeys.length <= 14 ? `; allowed keys: ${allowedKeys.join(', ')}` : '';
-        if (!hint && field === 'arguments.scenario') {
-          if (value.command === 'add_iteration') {
-            hint = `; for add_iteration pass stepId and iteration: { source: "agent", outputs: [{ type: "brief", values: {...} } | { type: "script", text: "..." } | { type: "social", posts: [...] }] } (do not pass top-level scenario.${key})`;
-          } else if (value.command === 'update_brief') {
-            hint = `; for update_brief pass brief: { <fieldId>: <value> } (do not pass top-level scenario.${key})`;
-          }
-        }
+        const hint = allowedKeys.length && allowedKeys.length <= 14 ? `; allowed keys: ${allowedKeys.join(', ')}` : '';
         throw new ToolInputError('unknown ' + field + '.' + key + hint, 'unknown_field', 'unknown_field');
       }
     }

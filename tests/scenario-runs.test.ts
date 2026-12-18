@@ -705,7 +705,7 @@ test('add_iteration with type=brief writes outputs.values back into run.brief, s
     assert.equal(created.status, 200);
     const run = created.body.run;
 
-    // 1. Stray top-level scenario.text fails with actionable format guidance
+    // 1. Stray top-level scenario.text is rejected by schema validation
     const badText = await callScenario(api, {
       command: 'add_iteration',
       runId: run.id,
@@ -716,7 +716,7 @@ test('add_iteration with type=brief writes outputs.values back into run.brief, s
       text: 'stray top-level text',
     });
     assert.equal(badText.status, 400);
-    assert.match(badText.body.error, /INVALID_ARGUMENT: unknown arguments\.scenario\.text; for add_iteration pass stepId and iteration:/);
+    assert.match(badText.body.error, /INVALID_ARGUMENT: unknown arguments\.scenario\.text/);
 
     // 2. Valid type=brief outputs.values persists to run.brief, marks brief done, and seeds downstream prompts
     const added = await callScenario(api, {

@@ -109,6 +109,8 @@ describe('ScenarioWorkspace', () => {
             sha256: 'a'.repeat(64),
             archivePath: '/fixture/data/scenarios/bundles/bundle-1.zip',
             downloadUrl: '/motion-api/scenario/bundle/bundle-1',
+            signedDownloadUrl: '/motion-api/scenarios/bundles/bundle-1/file?expires=9999999999999&sig=test',
+            downloadExpiresAt: 9999999999999,
             entries: 3,
           },
         });

@@ -346,7 +346,7 @@ describe('MediaStep', () => {
       expect(call[2].parameters).toMatchObject({ duration: 5 });
       expect(call[2].parameters.ratio).toBeUndefined();
       expect(call[2].parameters.aspect_ratio).toBeUndefined();
-      expect(call[2].prompt).toContain('Quiet luxury');
+      expect(call[2].prompt).toContain('Premium');
       expect(call[2].prompt).toContain('Manual feature only');
       expect(mounted.container.textContent).toContain('does not promise 30 seconds');
     } finally { await mounted.unmount(); }
@@ -391,7 +391,7 @@ describe('MediaStep', () => {
           stepId: 'sales-film',
           modality: 'video',
           model: videoModel.id,
-          prompt: '30s Black Friday tote showcase\nProduct facts: use only supplied facts; do not invent prices, offers, brands, reviews or source extraction.',
+          prompt: '30s Black Friday tote showcase',
           referencePoolItemIds: [imagePoolItem.id],
         }),
       );

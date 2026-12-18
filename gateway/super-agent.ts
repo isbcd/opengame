@@ -35,7 +35,6 @@ import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameT
 import { gameTuningStoreFor } from './game-tuning.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
 import { sanitizeBrowserAnnotation, sanitizeResourceAttachment } from '../shared/preview-bridge.ts';
-import { callScenarioAgentTool, scenarioAgentBinding, scenarioAgentTool } from '../shared/scenario-agent.ts';
 import { legacyToolName } from '../shared/public-names.mjs';
 import { isProviderSetupOpenTool, providerSetupOpenedFields, type OmTracking } from '../shared/tracking.ts';
 import { scheduleBackgroundSourceUpdate } from '../shared/source-update.ts';
@@ -1590,11 +1589,6 @@ function validateTurnInput(
   }
   if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.length > 30)) {
     throw new Error('Too many resource attachments (max 30)');
-  }
-  for (const attachment of input.attachments ?? []) {
-    if (attachment.runId !== undefined && (attachment.kind !== 'workflow' || typeof attachment.runId !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(attachment.runId))) {
-      throw new Error('Invalid saved workflow run association');
-    }
   }
   if (input.followUpBehavior !== undefined && input.followUpBehavior !== 'steer' && input.followUpBehavior !== 'queue') {
     throw new Error('Invalid follow-up behavior');
@@ -7717,12 +7711,11 @@ export class SuperAgentConversations {
     active.contextCompactedCount = (active.contextCompactedCount ?? 0) + increment;
   }
 
-  private buildDynamicTools(active?: ActiveSuperAgentChat): AgentDynamicToolDef[] {
+  private buildDynamicTools(): AgentDynamicToolDef[] {
     const kernelTools = isAutomationEnabled()
       ? [...OPENDESIGN_KERNEL_TOOLS, opendesignAutomationTool]
       : OPENDESIGN_KERNEL_TOOLS;
-    const binding = active && active.runtimeId !== PILOT_RUNTIME_ID && scenarioAgentBinding(active.chat.messages);
-    return [...kernelTools, ...(binding ? [scenarioAgentTool(binding)] : [])].map(tool => ({
+    return kernelTools.map(tool => ({
       type: 'function' as const,
       name: tool.name,
       description: tool.description,
@@ -8115,7 +8108,7 @@ export class SuperAgentConversations {
       return;
     }
     rpc.send({ method: 'initialized' });
-    const dynamicTools = disableMcp ? [] : this.buildDynamicTools(active);
+    const dynamicTools = disableMcp ? [] : this.buildDynamicTools();
     const requestedModel = active.chat.model !== 'default' ? active.chat.model : undefined;
     const requestedEffort = active.chat.reasoning !== 'default' ? active.chat.reasoning : undefined;
     const signal = active.abortController?.signal;
@@ -9137,7 +9130,7 @@ export class SuperAgentConversations {
       prompt: fullPrompt,
       instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
       claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : CLAUDE_SUPER_AGENT_INSTRUCTIONS,
-      dynamicTools: disableMcp ? [] : this.buildDynamicTools(active),
+      dynamicTools: disableMcp ? [] : this.buildDynamicTools(),
       permissionMode: this.resolveEffectivePermissionMode(active),
     };
 
@@ -9861,8 +9854,7 @@ export class SuperAgentConversations {
     const kernelToolDefs = isAutomationEnabled()
       ? [...OPENDESIGN_KERNEL_TOOLS, opendesignAutomationTool]
       : OPENDESIGN_KERNEL_TOOLS;
-    const binding = active.runtimeId !== PILOT_RUNTIME_ID && scenarioAgentBinding(active.chat.messages);
-    const tools = [...kernelToolDefs, ...(binding ? [scenarioAgentTool(binding)] : [])].map(tool => ({
+    const tools = kernelToolDefs.map(tool => ({
       name: tool.name,
       title: tool.title,
       description: tool.description,
@@ -10822,14 +10814,6 @@ export class SuperAgentConversations {
     runtime: SuperAgentRuntimeContext,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    if (['openmotion_assets_use', 'openmotion_assets'].includes(normalizeOpenMotionToolName(toolName))
-      && (rawArgs.action === 'scenario' || scenarioAgentBinding(active.chat.messages))) {
-      const binding = scenarioAgentBinding(active.chat.messages);
-      if (!binding || active.runtimeId === PILOT_RUNTIME_ID) throw new Error('WORKFLOW_READ_WRITE_UNAVAILABLE: Attach exactly one saved workflow run to a local Agent task.');
-      return callScenarioAgentTool(binding, rawArgs,
-        args => runtime.phase1().call('openmotion_assets_use', args, superAgentHostContext(active.chat.engine), { channel: 'gui' }),
-        () => !active.stopped && !active.deleted && !signal?.aborted);
-    }
     if (toolName === assetModelsTool.name) {
       validateInput(assetModelsTool.inputSchema, rawArgs);
       if (rawArgs.refreshAccount !== undefined && typeof rawArgs.refreshAccount !== 'boolean') {

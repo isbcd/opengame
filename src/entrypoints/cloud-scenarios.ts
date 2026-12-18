@@ -8,7 +8,7 @@ import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC, signScenarioBundleDownload, verifyScenarioBundleDownload } from '../../gateway/scenario-bundle-auth.ts';
 import type { ScenarioRecordStore, ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
-import type { ObjectStorage } from '../contracts/storage.ts';
+import type { StoragePort } from '../contracts/storage.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
 import { buildContentDisposition } from '../studio/etag.ts';
@@ -192,7 +192,7 @@ const bundleIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function scenarioBundleDownloadLinkHandler(
   stores: ScenarioStoresByOwner,
-  storage: Pick<ObjectStorage, 'presignGet'>,
+  storage: Pick<StoragePort, 'presignGet'>,
   signingSecret?: string,
 ) {
   return async (c: Context<AuthEnv>) => {

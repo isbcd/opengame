@@ -281,9 +281,6 @@ export const scenarioClient = {
     scenarioRequest<{ bundle: ScenarioBundleReceipt }>('export', args),
 };
 
-export const bundleDownloadUrl = (bundleId: string) =>
-  `/motion-api/scenarios/bundles/${encodeURIComponent(bundleId)}/file`;
-
 export type SignedBundleDownloadLink = {
   bundleId: string;
   runId: string;
@@ -309,103 +306,7 @@ export async function requestBundleDownloadLink(bundleId: string, runId?: string
   return payload as unknown as SignedBundleDownloadLink;
 }
 
-export type ScenarioHealthInfo = {
-  ok: boolean;
-  persistence: 'local-filesystem' | 'cloud-postgres' | 'unavailable';
-  supabaseConfigured: boolean;
-  remoteStorageConfigured: boolean;
-  error?: string;
-};
-
-export async function fetchScenarioHealth(): Promise<ScenarioHealthInfo> {
-  try {
-    const response = await fetch('/motion-api/scenarios/health', { method: 'GET' });
-    if (!response.ok) {
-      return {
-        ok: false,
-        persistence: 'unavailable',
-        supabaseConfigured: false,
-        remoteStorageConfigured: false,
-        error: `HTTP ${response.status}`,
-      };
-    }
-    const payload = (await response.json().catch(() => null)) as Partial<ScenarioHealthInfo> | null;
-    if (!payload || payload.ok !== true) {
-      return {
-        ok: false,
-        persistence: 'unavailable',
-        supabaseConfigured: false,
-        remoteStorageConfigured: false,
-        error: 'INVALID_HEALTH_PAYLOAD',
-      };
-    }
-    return {
-      ok: true,
-      persistence: payload.persistence ?? 'local-filesystem',
-      supabaseConfigured: Boolean(payload.supabaseConfigured),
-      remoteStorageConfigured: Boolean(payload.remoteStorageConfigured),
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      persistence: 'unavailable',
-      supabaseConfigured: false,
-      remoteStorageConfigured: false,
-      error: err instanceof Error ? err.message : 'BACKEND_UNREACHABLE',
-    };
-  }
-}
-
-export type ExtractedProductResult = {
-  status: 'extracted' | 'partial' | 'blocked';
-  url: string;
-  finalUrl: string;
-  domain: string;
-  productName?: string;
-  brand?: string;
-  description?: string;
-  salePrice?: string;
-  originalPrice?: string;
-  currency?: string;
-  images: string[];
-  reviews: string[];
-  sourceKind: 'json-ld' | 'naver-state' | 'opengraph' | 'none';
-  reason?: string;
-};
-
-export async function extractProductUrl(url: string): Promise<ExtractedProductResult | null> {
-  try {
-    const response = await fetch('/motion-api/scenarios/extract-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as Partial<ExtractedProductResult>;
-    if (!payload || !payload.status || !Array.isArray(payload.images)) return null;
-    return payload as ExtractedProductResult;
-  } catch {
-    return null;
-  }
-}
-
-export async function importProductUrlImage(
-  imageUrl: string,
-  name?: string,
-): Promise<{ reference: { assetId: string; versionId: string }; name: string; mediaUrl: string }> {
-  const response = await fetch('/motion-api/scenarios/import-url-image', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ imageUrl, ...(name ? { name } : {}) }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload?.reference?.assetId || !payload?.reference?.versionId) {
-    throw new Error(typeof payload?.error === 'string' ? payload.error : 'IMAGE_IMPORT_FAILED');
-  }
-  return payload as { reference: { assetId: string; versionId: string }; name: string; mediaUrl: string };
-}
-
-/** Parses Store Insight JSON or pasted product copy / reviews into brief fields without fabricating facts. */
+/** Parses pasted product copy, reviews, or JSON into brief fields without fabricating facts. */
 export function parsePastedStoreData(raw: string): Record<string, string> {
   const trimmed = raw.trim();
   if (!trimmed) return {};
