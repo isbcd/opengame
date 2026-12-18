@@ -13,6 +13,10 @@ import { editorProjectIdFromPath } from '../shared/spa-routes.ts';
 import { fixture } from './fixtures.ts';
 import { mediaBytes } from './media-fixtures.ts';
 
+async function setBrowserLocale(page: Page, locale: string) {
+  await page.evaluateOnNewDocument(value => localStorage.setItem('motion.studio.locale', value), locale);
+}
+
 async function checkCreator(page: Page, stacked: boolean) {
   const geometry = await page.$eval('.om-creator-pane', pane => {
     const button = pane.querySelector<HTMLButtonElement>('.om-asset-direct > button.om-button')!;
@@ -153,6 +157,33 @@ test('Explore and project navigation stay in the workspace', { timeout: 60_000 }
       await page.waitForSelector('.motion-timeline-icon-controls', { visible: true });
       assert.ok(await page.waitForSelector('.om-project-navigation:not([inert])', { visible: true }));
     } finally { await browser.close(); await running.close(); }
+  });
+});
+
+test('Game trials keep the Templates tab visible beside the random game action', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1280, height: 800 });
+      await setBrowserLocale(page, 'en');
+      await page.goto(new URL('/studios/game?game=ball-match', (await running.info()).previewUrl).href);
+      await page.waitForSelector('.om-gf-rail', { visible: true });
+      await page.waitForSelector('.om-sa-game-bar-surprise', { visible: true });
+      const bounds = await page.$eval('.om-sa-game-showcase-nav', async nav => {
+        await document.fonts.ready;
+        const tabs = nav.querySelector('[role="tablist"]')!;
+        const templates = Array.from(tabs.querySelectorAll('[role="tab"]')).find(tab => tab.textContent === 'Templates')!;
+        const label = templates.getBoundingClientRect();
+        const list = tabs.getBoundingClientRect();
+        return { left: label.left, right: label.right, start: list.left, end: list.right };
+      });
+      assert.ok(bounds.left >= bounds.start && bounds.right <= bounds.end, JSON.stringify(bounds));
+    } finally {
+      await browser.close();
+      await running.close();
+    }
   });
 });
 
@@ -603,7 +634,7 @@ test('Sound Studio home shows the banner and templates and plays a template with
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
     try {
       const page = await browser.newPage();
-      await page.evaluateOnNewDocument(() => localStorage.setItem('motion.studio.locale', 'en'));
+      await setBrowserLocale(page, 'en');
       const url = new URL('/sound', (await running.info()).previewUrl);
       for (const width of [1280, 390]) {
         await page.setViewport({ width, height: 800 });
@@ -670,7 +701,7 @@ test('legacy query bookmarks redirect in place to canonical semantic paths and p
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
     try {
       const page = await browser.newPage();
-      await page.evaluateOnNewDocument(() => localStorage.setItem('motion.studio.locale', 'en'));
+      await setBrowserLocale(page, 'en');
       const origin = (await running.info()).previewUrl;
       const cases = [
         ['/?page=cinema&scene=text-to-video&embed=1', '/cinema/text-to-video', 'embed=1'],

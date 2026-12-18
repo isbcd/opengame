@@ -33,7 +33,7 @@ export type EmbeddedAuthFormProps = {
 };
 
 const messages: Record<string, string> = {
-  INVALID_EMAIL_OR_PASSWORD: 'Incorrect email or password. Please check and try again.',
+  INVALID_EMAIL_OR_PASSWORD: 'Incorrect password.',
   INVALID_OTP: 'Incorrect verification code. Check the code and try again.',
   OTP_RATE_LIMITED: 'Too many requests. Please wait and try again.',
   RATE_LIMITED: 'Too many attempts. Try again later.',
@@ -53,6 +53,7 @@ const providerNames = { google: 'Google', github: 'GitHub', apple: 'Apple' };
 // Use the existing localized recovery messages for equivalent English prompts.
 const recoveryLabels: Record<string, string> = {
   EMAIL_DOMAIN_BLOCKED: 'This email domain is not eligible for sign-in.',
+  INVALID_EMAIL_OR_PASSWORD: 'Incorrect email or password.',
   INVALID_OTP: 'Incorrect verification code.',
   OTP_RATE_LIMITED: 'Please wait before requesting another code.',
   EMAIL_FLOW_EXPIRED: 'Your sign-in attempt expired. Start again.',
@@ -78,7 +79,8 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   const errorId = useId();
   const error = errorCode && t((!english ? recoveryLabels[errorCode] : undefined) ?? messages[errorCode]
     ?? 'Sign-in failed. Please try again or choose another sign-in method.');
-  const showRecovery = step === 'password' && errorCode === 'INVALID_EMAIL_OR_PASSWORD';
+  const showForgotPassword = step === 'password' && errorCode === 'INVALID_EMAIL_OR_PASSWORD'
+    && Boolean(props.providers.forgotPasswordUrl);
   const [restart, setRestart] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -214,16 +216,12 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         <EmbeddedTurnstile siteKey={turnstile.siteKey} resetKey={revision} theme={props.theme}
           appearance={initial ? 'always' : 'interaction-only'} onTokenChange={setToken} />}
       {error && <p id={errorId} role="alert"><span>{error}</span></p>}
-      {showRecovery && <div className="om-auth-recovery-actions">
-        {props.providers.forgotPasswordUrl && <a className="om-auth-recovery" href={props.providers.forgotPasswordUrl}
+      {showForgotPassword && <div className="om-auth-recovery-actions">
+        <a className="om-auth-recovery" href={props.providers.forgotPasswordUrl}
           target="_blank" rel="noopener noreferrer" aria-description={t('Opens provider page')}
           onClick={() => { setToken(null); setRevision(value => value + 1); }}>
           {t('Forgot password?')}
-        </a>}
-        <Button className="om-auth-recovery" type="button" variant="ghost" disabled={busy}
-          aria-description={t('Opens provider page')} onClick={props.onHostedRecovery}>
-          {t('Try another way')}
-        </Button>
+        </a>
       </div>}
       {restart && <Button type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
@@ -231,9 +229,9 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
       </Button>
     </form>}
-    {!showRecovery && <div className="om-auth-footer">
+    <div className="om-auth-footer">
       <Button className="om-auth-recovery" type="button" variant="ghost" disabled={busy} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>
-    </div>}
+    </div>
     <p className="om-auth-terms">{english ? 'By continuing, you agree to our' : t('By continuing, you agree to the')} <a href={props.termsUrl} target="_blank" rel="noreferrer">{t('Terms of Service')}</a> {t('and')} <a href={props.privacyUrl} target="_blank" rel="noreferrer">{t('Privacy Policy')}</a></p>
   </div>;
 }
