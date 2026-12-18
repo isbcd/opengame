@@ -637,7 +637,7 @@ it('switches studios and restores a scene through history while retaining the ed
   expect(page().designScene).toBe('deck');
   await click('Motion Studio');
   expect(page()).toMatchObject({ superAgent: true, superAgentMode: 'motion' });
-  expect(container.querySelector('.om-sa-motion-deck')).toBeTruthy();
+  expect(container.querySelector('.om-sa-motion-covers')).toBeTruthy();
   expect(container.querySelector('.motion-sidebar')).toBeNull();
   expect(container.querySelector('.motion-session-list [aria-current="page"]')).toBeNull();
   expect(container.querySelector<HTMLElement>('.motion-workspace-content')?.hidden).toBe(true);
@@ -679,7 +679,8 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(container.querySelector('#om-project-navigation')).toBeNull();
   expect(button('Open project list')).toBeUndefined();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Direct an editable Motion film');
-  expect(container.querySelectorAll('.om-sa-motion-deck button')).toHaveLength(6);
+  expect(container.querySelectorAll('.om-sa-motion-covers:has(+ .om-sa-mode-hero-copy) img')).toHaveLength(5);
+  expect(container.querySelector('.om-sa-mode-composer-group .om-sa-design-module-strip')).toBeNull();
   expect(container.querySelector('.om-app-shell')?.getAttribute('data-agent-landing')).toBe('motion');
   expect(container.querySelector('.om-sa-motion-landing-actions')?.textContent).toBe('Continue editing “First project”');
   // Entering Motion Studio switches to Studio Mode: hides top nav and docks the workspace sidebar.
@@ -695,15 +696,16 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(location.hash).toContain('t=12');
 });
 
-it('applies Motion scene and starter settings to the composer alongside their prompts', async () => {
+it('applies Motion starter settings to the composer alongside their prompts', async () => {
   await mount();
   await click('Motion Studio');
   const composerText = () => container.querySelector('[contenteditable="true"]')?.textContent;
   const summary = () => container.querySelector('.om-sa-mode-param-label')?.textContent;
 
   expect(summary()).toBe('16:9 · 15s · 30fps');
-  await click('Vertical short');
-  expect(composerText()).toContain('9:16 vertical short');
+  await click('16:9 · 15s · 30fps');
+  await click('9:16');
+  await click('9:16 · 15s · 30fps');
   expect(summary()).toBe('9:16 · 15s · 30fps');
 
   await click('Launch film');
@@ -1356,7 +1358,7 @@ it('omits the Motion editor action without an available project', async () => {
       ? Promise.resolve(Response.json({ projects: [], activeId: null }))
       : fallback(input, init));
   await mount();
-  expect(container.querySelector('.om-sa-motion-deck')).not.toBeNull();
+  expect(container.querySelector('.om-sa-motion-covers')).not.toBeNull();
   expect(container.querySelector('.om-sa-motion-landing-actions')).toBeNull();
 });
 

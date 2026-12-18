@@ -34,8 +34,11 @@ import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
 import { DesignModuleDeck } from './DesignModuleDeck';
-import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
-import { reportCreativeClick } from '../motion/exploreTracking';
+import sneakerCover from '../scenario/ad-templates/trend-glacier-sneaker.webp';
+import fragranceCover from '../scenario/ad-templates/curated-s-fragrance-duo.webp';
+import honeyCover from '../scenario/ad-templates/trend-honey-oil-drip.webp';
+import bagCover from '../scenario/ad-templates/tpl-northline-editorial-bag.webp';
+import eyewearCover from '../scenario/ad-templates/curated-s-eyewear-film.webp';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
@@ -1290,11 +1293,6 @@ export function ModeResourceShowcase({
   // A request that has been answered must not steer the next visit (e.g. Explore → "View all" a few seconds later).
   useEffect(() => { if (!active || mode.id !== 'game') clearCommunityTabRequest(); }, [active, mode.id]);
   const [activeSkillCategory, setActiveSkillCategory] = useState<SkillCategory | 'all'>('all');
-  const activeMotionSceneId = useMemo<MotionSceneId | null>(() => {
-    const trimmed = composerText.trim();
-    if (!trimmed) return null;
-    return MOTION_SCENES.find(scene => t(scene.prompt).trim() === trimmed)?.id ?? null;
-  }, [composerText, t]);
   const [designQuery, setDesignQuery] = useState('');
   const [gameQuery, setGameQuery] = useState('');
   const [committedGameQuery, setCommittedGameQuery] = useState('');
@@ -2356,6 +2354,13 @@ export function ModeResourceShowcase({
                 <RemixIcon name={effectiveHeroMode.icon} size={22} />
               </span>
             )}
+            {isMotionGraphicsView && (
+              <div className="om-sa-motion-covers" aria-hidden="true">
+                {[sneakerCover, fragranceCover, honeyCover, bagCover, eyewearCover].map(src => (
+                  <img key={src} src={src} alt="" draggable={false} />
+                ))}
+              </div>
+            )}
             {heroCopy}
           </>
         )}
@@ -2463,15 +2468,6 @@ export function ModeResourceShowcase({
             onSelectScenario={scenario => {
               onChangeModeOptions?.(designScenarioOptionsPatch(scenario), ['designScenario']);
               setActiveFilter(scenario);
-            }}
-          />
-        )}
-        {mode.id === 'motion' && isMotionGraphicsView && (
-          <MotionSceneDeck
-            selectedSceneId={activeMotionSceneId}
-            onSelectScene={scene => {
-              reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
             }}
           />
         )}
