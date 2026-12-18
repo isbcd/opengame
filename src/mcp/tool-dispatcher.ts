@@ -425,9 +425,15 @@ const READ_ONLY_MCP_TOOLS = new Set<string>([
   'openmotion_design_catalog',
   'openmotion_game_get',
   'openmotion_game_list',
-  'openmotion_media_use',
   'openmotion_template_recommendations',
   'openmotion_show_final_video',
+]);
+
+const READ_ONLY_MEDIA_USE_ACTIONS = new Set<string>([
+  'inspect',
+  'reference',
+  'models',
+  'status',
 ]);
 
 const READ_ONLY_ASSETS_ACTIONS = new Set<string>([
@@ -442,6 +448,9 @@ const READ_ONLY_ASSETS_ACTIONS = new Set<string>([
 
 export function isReadOnlyMcpToolCall(name: string, args: Record<string, unknown>): boolean {
   if (READ_ONLY_MCP_TOOLS.has(name)) return true;
+  if (name === 'openmotion_media_use') {
+    return READ_ONLY_MEDIA_USE_ACTIONS.has(String(args.action ?? ''));
+  }
   if (name === 'openmotion_assets_use' || name === 'openmotion_assets') {
     return READ_ONLY_ASSETS_ACTIONS.has(String(args.action ?? ''));
   }

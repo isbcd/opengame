@@ -1723,6 +1723,13 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(isReadOnlyMcpToolCall('opendesign_publish', {}), false);
     assert.equal(isReadOnlyMcpToolCall('openmotion_assets_use', { action: 'list' }), true);
     assert.equal(isReadOnlyMcpToolCall('openmotion_assets_use', { action: 'generate' }), false);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'inspect' }), true);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'models' }), true);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'status' }), true);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'generate' }), false);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'cancel' }), false);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'resume' }), false);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_media_use', { action: 'retry_save' }), false);
 
     // Relay default must exceed the 15m 3D/World and 30m video tool budgets.
     assert.ok(DEFAULT_MCP_RELAY_TIMEOUT_MS > 30 * 60_000);
