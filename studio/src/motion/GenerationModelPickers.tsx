@@ -10,6 +10,7 @@ import { FieldInput, FieldTrigger } from '../components/ui/FormField';
 import { MenuPanel } from '../components/ui/MenuPanel';
 import { Popover } from '../components/ui/Popover';
 import { Select } from '../components/ui/Select';
+import { MediaModelPopover, type ImageDockSettings } from './MediaModelPopover';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -139,7 +140,12 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ signupOffer, models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ signupOffer, models, providers, selected, imageDock, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+  imageDock?: ImageDockSettings & {
+    automatic?: Model;
+    autoSelected: boolean;
+    preview?: boolean;
+  };
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
   accountPrompt?: 'sign-in' | 'upgrade'; signupOffer?: SignupGrantOffer; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
@@ -256,10 +262,14 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     ?? (!selected && accountPrompt && currentProvider === 'account' && lockedLabel
       ? <AccountOfferBadge label={lockedLabel} appearance="compact" />
       : undefined);
-  const providerModels = models.filter(model => model.provider === currentProvider);
+  const providerModels = imageDock?.preview ? models : models.filter(model => model.provider === currentProvider);
   const needle = query.trim();
   const close = () => { setOpen(null); setQuery(''); };
-  const openChange = (which: 'model' | 'provider') => (next: boolean) => { setOpen(next ? which : null); if (!next) setQuery(''); };
+  const openChange = (which: 'model' | 'provider') => (next: boolean) => {
+    if (next && imageDock?.open) imageDock.onOpenChange(false);
+    setOpen(next ? which : null);
+    if (!next || imageDock) setQuery('');
+  };
   const providerName = (id: string) => providerDisplayName(id, providers);
   const search = (placeholder: string, label: string) => <label className="om-field om-picker-search">
     <RemixIcon name="search-line" size={14} />
@@ -366,7 +376,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign && !cloudWeb });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
-  const modelMenuOpen = open === 'model';
+  const modelMenuOpen = imageDock?.open ?? (open === 'model');
   useEffect(() => {
     if (modelMenuOpen) { pickerWasOpen.current = true; return; }
     if (!pickerWasOpen.current) return;
@@ -411,7 +421,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
       </a>
     </footer>
   ) : null;
-  const visibleModels = open === 'model' && needle
+  const visibleModels = modelMenuOpen && needle
     ? rankSearchResults(providerModels, needle, model => ({ id: model.modelId, title: label(model), aliases: [model.id, model.provider] })).map(r => r.item)
     : providerModels;
 
@@ -578,6 +588,55 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
         </div>
       </div>
       {providerNotice}
+    </div>;
+  }
+
+  if (isDock && imageDock) {
+    const tierFor = (model: Model) => imageDock.preview ? undefined : modelTierState(model);
+    // Automatic selection must not silently change the active provider or bypass its plan gate.
+    const automatic = providerModels.find(model => model.id === imageDock.automatic?.id && !tierFor(model)?.locked);
+    const autoSelected = Boolean(automatic && imageDock.autoSelected);
+    const setMenuOpen = (next: boolean) => {
+      if (next) close();
+      imageDock.onOpenChange(next);
+      if (!next) setQuery('');
+    };
+    return <div className="om-dock-model-pickers om-sa-design-footer-controls" data-account-guide={accountLabel ? true : undefined}>
+      <MediaModelPopover
+        open={imageDock.open}
+        onOpenChange={setMenuOpen}
+        title={t('Image model')}
+        modality="image"
+        list={visibleModels}
+        providers={providers}
+        defaultRouteModel={automatic}
+        selectedModel={autoSelected ? undefined : selected}
+        imageSettings={imageDock}
+        disabled={disabled}
+        dock={{
+          total: providerModels.length,
+          label: imageDock.preview ? model => model.label : label,
+          filtering: Boolean(needle),
+          search: providerModels.length > 6 && search(t('Search models…'), t('Search models')),
+          badge: (!imageDock.preview || grantBadgeLabel(selected, signupOffer)) && accountBadge,
+          description: imageDock.preview ? undefined : accountLabel,
+          tier: model => {
+            const tier = tierFor(model);
+            return { locked: Boolean(tier?.locked), badge: grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : tier && renderTierBadge(tier, 'picker-option') };
+          },
+        }}
+        onSelect={(id, model) => {
+          if (model && tierFor(model)?.locked && onLockedModelClick) {
+            setMenuOpen(false);
+            onLockedModelClick(model);
+            return;
+          }
+          setQuery('');
+          if (id !== (autoSelected ? 'auto' : selected?.id)) onChoose(id);
+        }}
+        onOpenModelSettings={imageDock.preview ? undefined : onManageProviders}
+      />
+      {!imageDock.preview && !hideProvider && providerPicker}
     </div>;
   }
 

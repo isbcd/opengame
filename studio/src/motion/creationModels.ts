@@ -150,15 +150,15 @@ export function creationModels(
   const grantDefault = defaultSignupGrantImageModel(grant ?? guestGrant);
   const grantPreferred = grantDefault && (guestGrant ? compatible : liveGrantModels).find(model =>
     model.provider === 'opendesign' && (model.modelId === grantDefault.modelId || model.modelId === grantDefault.publicModelId));
-  const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
+  const automatic = nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? grantPreferred ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
-      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined));
+      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined);
+  const preferred = pinned ?? (modelId && !featureScene ? undefined : automatic);
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;
-  return { available, selected, choices, compatible, preferred, accountPrompt };
+  return { available, selected, choices, compatible, preferred, automatic, accountPrompt };
 }
 
 /**
