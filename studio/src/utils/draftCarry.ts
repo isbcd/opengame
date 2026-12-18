@@ -4,6 +4,7 @@ import {
   CARRY_GUEST_SEND_DRAFT_KEY,
   CARRY_HOME_DRAFT_KEY,
   CARRY_PENDING_DRAFT_KEY,
+  CARRY_PRIVATE_SCOPE_KEY,
   CARRY_STUDIO_DRAFTS_KEY,
   decodeDraftCarry,
   draftCarryArea,
@@ -25,6 +26,9 @@ import { safeLocalStorage, safeSessionStorage } from './safeStorage';
  *   is newer. An existing draft without `savedAt` counts as newer. An expired pending draft (30 minutes) is skipped.
  * - generation workspace drafts: merged per draft key; existing keys win.
  * - Motion home and conversation drafts (plain text): written only when this host has no non-empty value.
+ * - Conversation drafts are account-private: they are written only when the carried account scope equals this host's
+ *   scope, or when this host has no scope yet (the carried scope is then written too). If a different account then
+ *   signs in here, the existing account boundary removes them as it does for any other private draft.
  *
  * `returnTo` in the pending and guest drafts is rewritten for this host: it stays a root-relative internal path (a
  * public `/studio/...` path is translated back to its internal form, anything else falls back to `/`), so
@@ -142,6 +146,25 @@ function clearCarryFragment(
   }
 }
 
+/** Whether carried conversation drafts may be written under this host's account scope; see the module comment. */
+function conversationScope(
+  carried: string | undefined,
+  local: Storage | null,
+  needed: boolean,
+): { allowed: boolean; write: string | null } {
+  const carriedScope = carried?.trim() || null;
+  if (!needed || !carriedScope || !local) return { allowed: false, write: null };
+  let current: string | null;
+  try {
+    current = local.getItem(CARRY_PRIVATE_SCOPE_KEY)?.trim() || null;
+  } catch {
+    // fail-open: an unreadable scope cannot be matched, so conversation drafts are not written.
+    return { allowed: false, write: null };
+  }
+  if (current === null) return { allowed: true, write: carriedScope };
+  return { allowed: current === carriedScope, write: null };
+}
+
 export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarryResult {
   const base = options.base !== undefined ? options.base : readPublicBase();
   const location = options.location ?? globalThis.location;
@@ -159,7 +182,23 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
     const now = options.now ?? Date.now();
     const written: string[] = [];
     const skipped: string[] = [];
+    const conversationKeys = Object.keys(payload.drafts).filter(key => key.startsWith(CARRY_CONVERSATION_DRAFT_PREFIX));
+    const scope = conversationScope(payload.drafts[CARRY_PRIVATE_SCOPE_KEY], areas.localStorage, conversationKeys.length > 0);
+    if (scope.write) {
+      try {
+        areas.localStorage!.setItem(CARRY_PRIVATE_SCOPE_KEY, scope.write);
+        written.push(CARRY_PRIVATE_SCOPE_KEY);
+      } catch {
+        // fail-open: without the scope the conversation drafts would be dropped at the account boundary; skip them.
+        scope.allowed = false;
+      }
+    }
     for (const [key, carried] of Object.entries(payload.drafts)) {
+      if (key === CARRY_PRIVATE_SCOPE_KEY) continue;
+      if (key.startsWith(CARRY_CONVERSATION_DRAFT_PREFIX) && !scope.allowed) {
+        skipped.push(key);
+        continue;
+      }
       const storage = areas[draftCarryArea(key) ?? 'localStorage'];
       try {
         const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key) }) : null;

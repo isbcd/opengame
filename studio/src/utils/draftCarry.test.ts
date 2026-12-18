@@ -19,6 +19,8 @@ const STUDIO = 'openmotion.studio.drafts.v1';
 const HOME = 'motion.home.draft.v1';
 const CONVERSATION_A = 'motion.conversation.draft.v1:11111111-1111-4111-8111-111111111111';
 const CONVERSATION_B = 'motion.conversation.draft.v1:22222222-2222-4222-8222-222222222222';
+const SCOPE = 'om:swr:v1:private-scope';
+const ACCOUNT = 'user-1:workspace-1';
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
@@ -98,6 +100,7 @@ function fillOldHost() {
   host.localStorage.setItem(HOME, 'A short film about tea');
   host.localStorage.setItem(CONVERSATION_A, 'Make the intro slower');
   host.localStorage.setItem(CONVERSATION_B, 'Add captions');
+  host.localStorage.setItem(SCOPE, ACCOUNT);
   host.localStorage.setItem('unrelated.preference', 'dark');
   return host;
 }
@@ -122,7 +125,7 @@ describe('draft carry collector', () => {
     const collection = collectDraftCarry(fillOldHost());
     expect(collection.dropped).toBe(0);
     const payload = decodeDraftCarry(collection.value)!;
-    expect(Object.keys(payload.drafts).sort()).toEqual([CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
+    expect(Object.keys(payload.drafts).sort()).toEqual([SCOPE, CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
     expect(payload.drafts[HOME]).toBe('A short film about tea');
     expect(draftCarryFragment(collection)).toBe(`#og_carry=${collection.value}`);
   });
@@ -148,6 +151,7 @@ describe('draft carry collector', () => {
   it('returns no value when there is nothing to carry', () => {
     const host = oldHost();
     host.localStorage.setItem(HOME, '   ');
+    host.localStorage.setItem(SCOPE, ACCOUNT);
     expect(collectDraftCarry(host)).toEqual({ value: '', dropped: 0, droppedKeys: [], bytes: 0 });
     expect(draftCarryFragment({ value: '' })).toBe('');
   });
@@ -166,7 +170,7 @@ describe('draft carry collector', () => {
     expect(tight.bytes).toBeLessThanOrEqual(900);
     expect(tight.dropped).toBeGreaterThan(0);
     const kept = Object.keys(decodeDraftCarry(tight.value)!.drafts);
-    expect(kept[0]).toBe(PENDING);
+    expect(kept.slice(0, 2)).toEqual([SCOPE, PENDING]);
     expect(tight.droppedKeys).not.toContain(PENDING);
   });
 
@@ -195,7 +199,8 @@ describe('draft carry write-back on the merged host', () => {
     const result = applyDraftCarry({ now: NOW });
     expect(result.status).toBe('applied');
     expect(result.skipped).toEqual([]);
-    expect(result.written.sort()).toEqual([CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
+    expect(result.written.sort()).toEqual([SCOPE, CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
+    expect(local().getItem(SCOPE)).toBe(ACCOUNT);
 
     expect(local().getItem(HOME)).toBe('A short film about tea');
     expect(local().getItem(CONVERSATION_A)).toBe('Make the intro slower');
@@ -271,6 +276,34 @@ describe('draft carry write-back on the merged host', () => {
     const studio = readPersistedStudioDrafts<{ prompt: string }>();
     expect(studio['image:default']!.prompt).toBe('New host prompt');
     expect(studio['video:default']!.prompt).toBe('Old host video');
+  });
+
+  it('writes account-private conversation drafts only under the same account scope', () => {
+    addMeta();
+    const value = collectDraftCarry(fillOldHost()).value;
+
+    local().setItem(SCOPE, ACCOUNT);
+    land(`/studio/explore#og_carry=${value}`);
+    let result = applyDraftCarry({ now: NOW });
+    expect(result.written).toEqual(expect.arrayContaining([CONVERSATION_A, CONVERSATION_B]));
+    expect(result.written).not.toContain(SCOPE);
+
+    local().clear();
+    local().setItem(SCOPE, 'user-2:workspace-9');
+    land(`/studio/explore#og_carry=${value}`);
+    result = applyDraftCarry({ now: NOW });
+    expect(result.skipped).toEqual(expect.arrayContaining([CONVERSATION_A, CONVERSATION_B]));
+    expect(local().getItem(CONVERSATION_A)).toBeNull();
+    expect(local().getItem(SCOPE)).toBe('user-2:workspace-9');
+    expect(local().getItem(HOME)).toBe('A short film about tea');
+
+    local().clear();
+    const unscoped = fillOldHost();
+    unscoped.localStorage.removeItem(SCOPE);
+    land(`/studio/explore#og_carry=${collectDraftCarry(unscoped).value}`);
+    result = applyDraftCarry({ now: NOW });
+    expect(result.skipped).toEqual(expect.arrayContaining([CONVERSATION_A, CONVERSATION_B]));
+    expect(local().getItem(SCOPE)).toBeNull();
   });
 
   it('replaces an older pending or guest draft with the newer carried one', () => {

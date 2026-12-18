@@ -25,6 +25,12 @@ export const CARRY_GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 export const CARRY_STUDIO_DRAFTS_KEY = 'openmotion.studio.drafts.v1';
 export const CARRY_HOME_DRAFT_KEY = 'motion.home.draft.v1';
 export const CARRY_CONVERSATION_DRAFT_PREFIX = 'motion.conversation.draft.v1:';
+/**
+ * Account scope (`<userId>:<workspaceId>`) that owns the account-private conversation drafts. The merged host writes
+ * conversation drafts only under the same scope, or under this scope when it has none yet, so its existing account
+ * boundary (`clearPrivateAccountStorage`) still removes them if a different account signs in.
+ */
+export const CARRY_PRIVATE_SCOPE_KEY = 'om:swr:v1:private-scope';
 
 export type DraftCarryArea = 'sessionStorage' | 'localStorage';
 
@@ -34,6 +40,7 @@ export const DRAFT_CARRY_AREAS: Readonly<Record<string, DraftCarryArea>> = Objec
   [CARRY_GUEST_SEND_DRAFT_KEY]: 'sessionStorage',
   [CARRY_STUDIO_DRAFTS_KEY]: 'sessionStorage',
   [CARRY_HOME_DRAFT_KEY]: 'localStorage',
+  [CARRY_PRIVATE_SCOPE_KEY]: 'localStorage',
 });
 
 /** Conversation IDs are UUIDs today; accept any short token-like ID and nothing that could escape the key namespace. */
@@ -76,8 +83,8 @@ export interface DraftCarryCollectOptions {
  * Collector run by the original host's handoff page. Plain ES2017 with no outer references, so it can be inlined
  * verbatim: `(${DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products })` returns a `DraftCarryCollection`.
  *
- * Priority, highest first (lower entries are dropped first when the encoded value exceeds the limit):
- * sign-in pending draft, Game Studio guest draft, generation workspace drafts, Motion home draft, products, then
+ * Priority, highest first (lower entries are dropped first when the encoded value exceeds the limit): the account
+ * scope (a few bytes, needed for conversation drafts), sign-in pending draft, Game Studio guest draft, generation workspace drafts, Motion home draft, products, then
  * conversation drafts in key order. Every entry that does not fit is skipped and counted; smaller later entries may
  * still fit. Inline binary data (`data:` and `blob:` URLs) is removed from JSON drafts: reference images travel as
  * workspace asset references only, and `blob:` URLs are bound to the original origin anyway.
@@ -131,10 +138,11 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
   function add(key, value) {
     if (value === null) return;
     drafts[key] = value;
-    if (fits()) { hasContent = true; return; }
+    if (fits()) { if (key !== ${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}) hasContent = true; return; }
     delete drafts[key];
     dropped.push(key);
   }
+  add(${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)})));
   add(${JSON.stringify(CARRY_PENDING_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_PENDING_DRAFT_KEY)})));
   add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)})));
   add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));
