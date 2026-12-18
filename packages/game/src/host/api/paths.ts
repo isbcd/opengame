@@ -8,18 +8,25 @@ const PRODUCT_API_PREFIX = productApiPrefix(manifest.name);
 export let CLOUD_API_PREFIX = PRODUCT_API_PREFIX;
 export let LEGACY_API_PREFIX = CLOUD_API_PREFIX;
 export const CLOUD_API_GROUPS = ['agent-runtimes', 'settings/agents', 'super-agent', 'games'] as const;
+let documentPrefix: string | undefined;
 
-/** Applies the host API prefix for one mount and returns the reset for its cleanup. */
-export function applyHostApiPrefix(prefix: unknown): () => void {
-  if (prefix === undefined) return () => {};
-  if (typeof prefix !== 'string' || prefix === '/' || !isBasePath(prefix)) throw new Error('Invalid Game API prefix');
-  CLOUD_API_PREFIX = LEGACY_API_PREFIX = prefix;
-  return () => { CLOUD_API_PREFIX = LEGACY_API_PREFIX = PRODUCT_API_PREFIX; };
+/**
+ * Fixes the API prefix for this document on the first mount. Lazy Studio chunks capture it in
+ * module-level URLs and patterns when they load, so a later mount cannot switch to another prefix.
+ */
+export function applyHostApiPrefix(prefix: unknown): void {
+  const value = prefix === undefined ? PRODUCT_API_PREFIX : prefix;
+  if (typeof value !== 'string' || value === '/' || !isBasePath(value)) throw new Error('Invalid Game API prefix');
+  if (documentPrefix !== undefined && documentPrefix !== value) throw new Error('Game API prefix cannot change within a document');
+  documentPrefix = CLOUD_API_PREFIX = LEGACY_API_PREFIX = value;
 }
 
 export function apiRelativePath(path: string): string | null {
   // Legacy card readers may already have converted /api/ to /motion-api/.
-  for (const prefix of new Set([CLOUD_API_PREFIX, PRODUCT_API_PREFIX])) {
+  // Strip the longest prefix first so a short host prefix cannot shadow the product default.
+  const prefixes = CLOUD_API_PREFIX.length >= PRODUCT_API_PREFIX.length
+    ? [CLOUD_API_PREFIX, PRODUCT_API_PREFIX] : [PRODUCT_API_PREFIX, CLOUD_API_PREFIX];
+  for (const prefix of prefixes) {
     if (path.startsWith(prefix + '/')) return path.slice(prefix.length);
   }
   return /^\/(?:motion-api(?:\/game)?|cloud-api|api)(\/.*)$/s.exec(path)?.[1] ?? null;

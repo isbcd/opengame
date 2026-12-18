@@ -48,7 +48,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   let project: ReturnType<typeof activeGameProject> | undefined;
   let workspace: typeof import("./GameWorkspace") | undefined;
   // Read the optional field without requiring a newer contracts release.
-  const cleanups: Array<() => void> = [applyHostApiPrefix((ctx as MountContext & { apiPrefix?: unknown }).apiPrefix)];
+  applyHostApiPrefix((ctx as MountContext & { apiPrefix?: unknown }).apiPrefix);
+  const cleanups: Array<() => void> = [];
 
   async function dispose() {
     const failures: unknown[] = [];

@@ -6,9 +6,9 @@ import { bindGameHost } from '../binding.ts';
 import { gameFetch, getGameFetch, gamePageHideHandler, gameResourceUrl, onGameApiDispose } from './boundary.ts';
 import { flushForLeave } from './writes.ts';
 import { createGameApi } from './index.ts';
-import { applyHostApiPrefix, apiRelativePath, apiUrl, CLOUD_API_PREFIX, LEGACY_API_PREFIX as GAME_LEGACY_PREFIX } from './paths.ts';
+import { apiRelativePath, apiUrl } from './paths.ts';
 import { assetMediaUrl } from '../../../../../shared/asset-library.ts';
-import { CLOUD_API_PREFIX as STUDIO_CLOUD_PREFIX, LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
+import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
 import { productApiPrefix } from '@opendesignai/contracts';
 
 const base = productApiPrefix('game');
@@ -109,65 +109,6 @@ test('routes registered groups once and rejects account, project and unregistere
   assert.equal(gameResourceUrl(LEGACY_API_PREFIX + '/game/assets/a'), base + '/assets/a');
   assert.equal(gameResourceUrl('https://media.invalid/image.png'), 'https://media.invalid/image.png');
   assert.deepEqual(requests, []);
-});
-
-test('without a host API prefix every gateway path keeps the product default', () => {
-  const reset = applyHostApiPrefix(undefined);
-  assert.equal(CLOUD_API_PREFIX, base);
-  assert.equal(GAME_LEGACY_PREFIX, base);
-  assert.equal(apiUrl('games/a/card'), base + '/games/a/card');
-  reset();
-  assert.equal(CLOUD_API_PREFIX, base);
-});
-
-test('a host API prefix routes every gateway path through it and resets on cleanup', async t => {
-  const studio = '/studio/_api/game';
-  const reset = applyHostApiPrefix(studio);
-  t.after(reset);
-  assert.equal(CLOUD_API_PREFIX, studio);
-  assert.equal(GAME_LEGACY_PREFIX, studio);
-  const requests = [];
-  const streams = [];
-  const { api } = mount(t, async url => {
-    requests.push(String(url));
-    return new Response('ok');
-  }, 'https://game.invalid', url => {
-    streams.push(String(url));
-    return Object.assign(new EventTarget(), { close() {} });
-  });
-  for (const [service, path] of [
-    ['game', 'games/a/card?details=play#stage'], ['game', 'games/locales/' + 'b'.repeat(64) + '.json'],
-    ['agent', 'super-agent/chats/a/events'], ['agent', 'settings/agents'], ['agent', 'agent-runtimes'],
-    ['media', 'assets/a/versions/b/file'], ['media', 'brand-kits/catalog'], ['media', 'exports/x'],
-    ['catalog', 'model-catalog/import'], ['catalog', 'models/status'], ['catalog', 'template-catalog'],
-    ['publish', 'publish/wechat/state'], ['publish', 'web-publish/game/a'],
-  ]) {
-    const expected = studio + '/' + path;
-    assert.equal(apiUrl(path), expected);
-    assert.equal(api.url(service, path).pathname, expected.split(/[?#]/)[0]);
-    assert.equal(apiRelativePath(expected), '/' + path);
-    // URLs frozen with the default or legacy prefixes are mapped onto the host prefix.
-    for (const legacy of [base, STUDIO_CLOUD_PREFIX, LEGACY_API_PREFIX]) {
-      assert.equal(apiUrl(legacy + '/' + path), expected);
-      assert.equal(gameResourceUrl(legacy + '/' + path), expected);
-      await gameFetch(legacy + '/' + path);
-      assert.equal(requests.pop(), 'https://game.invalid' + expected);
-    }
-  }
-  api.events('https://game.invalid' + base + '/super-agent/chats/a/events', () => {}, () => {});
-  assert.deepEqual(streams, ['https://game.invalid' + studio + '/super-agent/chats/a/events']);
-  assert.equal(gameResourceUrl(assetMediaUrl('asset', 'version')), studio + '/assets/asset/versions/version/file');
-  await assert.rejects(gameFetch(studio + '/projects'), /mapping/);
-  reset();
-  assert.equal(CLOUD_API_PREFIX, base);
-  assert.equal(apiUrl('games/a'), base + '/games/a');
-});
-
-test('invalid host API prefixes are refused without changing the product default', () => {
-  for (const prefix of [null, '', '/', 'studio/_api/game', '/studio/_api/game/', '/studio/../api', '//evil.invalid/api', 7]) {
-    assert.throws(() => applyHostApiPrefix(prefix), /Invalid Game API prefix/);
-    assert.equal(CLOUD_API_PREFIX, base);
-  }
 });
 
 test('retains request payloads, caller cancellation, HTTP failures and the mounted transport', async t => {

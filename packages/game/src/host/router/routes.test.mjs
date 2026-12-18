@@ -8,7 +8,6 @@ import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, not
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
 import { createGameRoute, gamePage, knownPage, navigateShell, updateGamePage } from "./routes.ts";
-import { applyHostApiPrefix } from "../api/paths.ts";
 
 function mounted(t, basePath = "/studios/game") {
   const window = new Window({ url: "https://shell.example" + basePath + "?source=feed#stage" });
@@ -61,9 +60,7 @@ test("the router strips only the supplied basename and rejects escaping URLs", a
 
 test("cross-product links hand canonical paths to the shell under any Game mount", async (t) => {
   // The shell owns the public URL of other products; the Studio site shell rewrites these paths.
-  for (const [basePath, apiPrefix] of [["/studios/game", undefined], ["/studio/game", "/studio/_api/game"]]) await t.test(basePath, async (t) => {
-    const reset = applyHostApiPrefix(apiPrefix);
-    t.after(reset);
+  for (const basePath of ["/studios/game", "/studio/game"]) await t.test(basePath, async (t) => {
     const host = mounted(t, basePath);
     await host.route.openProject("design", "d 1");
     await host.route.openProject("motion", "m/1");
