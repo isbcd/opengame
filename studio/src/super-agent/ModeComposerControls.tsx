@@ -48,7 +48,7 @@ import {
   resolveSubmittedMediaParameters,
   type ModelFilter,
 } from './modelParams';
-import { ModelParameterPills, type ModelParamMenuKey } from './ModelParameterPills';
+import { ModelParameterPills, ratioPreviewBox, type ModelParamMenuKey } from './ModelParameterPills';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
 import type { ResourceCategoryTab } from './ResourcePickerDialog';
@@ -3837,6 +3837,34 @@ export function ModeComposerControls({
 
   const renderMotionParamsPopover = () => {
     const motionSummary = `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
+    const renderChoices = <T extends string,>(
+      label: string,
+      choices: readonly T[],
+      selected: T,
+      select: (value: T) => void,
+      format: (value: T) => string = value => value,
+      ratios = false,
+    ) => (
+      <div className="om-sa-mode-field">
+        <div className="om-sa-param-field-head">
+          <span className="om-sa-popover-label">{label}</span>
+        </div>
+        <div className={`om-sa-popover-pills om-parameter-choices${ratios ? ' om-sa-ratio-pills' : ''}`}
+          role="group" aria-label={label}>
+          {choices.map(value => {
+            const box = ratios ? ratioPreviewBox(value) : null;
+            return (
+              <Button key={value} variant="plain" type="button" className="om-sa-popover-pill"
+                aria-pressed={selected === value} data-active={selected === value || undefined}
+                onClick={() => select(value)}>
+                {box && <span className="om-sa-ratio-mini" style={box} aria-hidden="true" />}
+                <span>{format(value)}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    );
     return (
       <Popover
         open={openMenu === 'params'}
@@ -3844,7 +3872,7 @@ export function ModeComposerControls({
         side="top"
         align="start"
         aria-label={t('Motion graphics parameters')}
-        className="om-sa-mode-popover"
+        className="om-sa-mode-popover om-sa-params-popover om-parameter-popover om-sa-motion-settings"
         trigger={
           <Button
             variant="plain"
@@ -3860,75 +3888,17 @@ export function ModeComposerControls({
         }
       >
         <div className="om-sa-mode-menu">
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Aspect ratio')}</span>
-            <div className="om-sa-popover-pills">
-              {(['16:9', '9:16', '1:1', '4:5'] as const).map(ratio => (
-                <Button
-                  key={ratio}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionAspect === ratio}
-                  data-active={options.motionAspect === ratio || undefined}
-                  onClick={() => onChange({ motionAspect: ratio })}
-                >
-                  {ratio}
-                </Button>
-              ))}
-            </div>
+          <div className="om-sa-mode-menu-head">
+            <span className="om-sa-popover-label">{t('Parameters')}</span>
           </div>
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Duration')}</span>
-            <div className="om-sa-popover-pills">
-              {MOTION_DURATIONS.map(dur => (
-                <Button
-                  key={dur}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionDuration === dur}
-                  data-active={options.motionDuration === dur || undefined}
-                  onClick={() => onChange({ motionDuration: dur })}
-                >
-                  {durationLabel(dur)}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <div className="om-sa-mode-field">
-            <span className="om-sa-popover-label">{t('Frame rate & style')}</span>
-            <div className="om-sa-popover-pills">
-              {(['30fps', '60fps'] as const).map(fps => (
-                <Button
-                  key={fps}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionFps === fps}
-                  data-active={options.motionFps === fps || undefined}
-                  onClick={() => onChange({ motionFps: fps })}
-                >
-                  {fps}
-                </Button>
-              ))}
-            </div>
-            <div className="om-sa-popover-pills">
-              {(['kinetic', 'product', 'editorial', 'minimal'] as const).map(style => (
-                <Button
-                  key={style}
-                  variant="plain"
-                  type="button"
-                  className="om-sa-popover-pill"
-                  aria-pressed={options.motionStyle === style}
-                  data-active={options.motionStyle === style || undefined}
-                  onClick={() => onChange({ motionStyle: style })}
-                >
-                  {t(MOTION_STYLE_LABELS[style])}
-                </Button>
-              ))}
-            </div>
-          </div>
+          {renderChoices(t('Aspect ratio'), ['16:9', '9:16', '1:1', '4:5'] as const, options.motionAspect,
+            motionAspect => onChange({ motionAspect }), undefined, true)}
+          {renderChoices(t('Duration'), MOTION_DURATIONS, options.motionDuration,
+            motionDuration => onChange({ motionDuration }), durationLabel)}
+          {renderChoices(t('Frame rate'), ['30fps', '60fps'] as const, options.motionFps,
+            motionFps => onChange({ motionFps }))}
+          {renderChoices(t('Style'), ['kinetic', 'product', 'editorial', 'minimal'] as const, options.motionStyle,
+            motionStyle => onChange({ motionStyle }), style => t(MOTION_STYLE_LABELS[style]))}
         </div>
       </Popover>
     );

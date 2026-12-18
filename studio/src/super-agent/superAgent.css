@@ -8142,7 +8142,7 @@
   gap: var(--motion-space-12);
 }
 
-.om-sa-creation-settings .om-sa-mode-menu-head {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-mode-menu-head {
   min-height: var(--motion-space-24);
   padding: 0;
 }
@@ -8170,7 +8170,7 @@
   border-inline-start: 1px solid var(--motion-border-subtle);
 }
 
-.om-sa-creation-settings .om-sa-param-field-head {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-param-field-head {
   min-height: var(--motion-space-20);
 }
 
@@ -8270,6 +8270,23 @@
   overflow-wrap: anywhere;
 }
 
+.om-sa-motion-settings .om-parameter-choices {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.om-sa-motion-settings .om-parameter-choices > button {
+  min-width: 0;
+  padding-inline: var(--motion-space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.om-sa-motion-settings > .om-sa-mode-menu {
+  max-height: min(var(--available-height, 75dvh), 75dvh);
+}
+
 .om-sa-creation-settings .om-sa-ratio-pills {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -8279,7 +8296,7 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
-.om-sa-creation-settings .om-sa-ratio-pills .om-sa-popover-pill {
+:is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-ratio-pills .om-sa-popover-pill {
   display: grid;
   grid-template-rows: var(--motion-space-16) auto;
   justify-items: center;

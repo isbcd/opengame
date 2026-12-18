@@ -704,6 +704,12 @@ it('applies Motion starter settings to the composer alongside their prompts', as
 
   expect(summary()).toBe('16:9 · 15s · 30fps');
   await click('16:9 · 15s · 30fps');
+  const settings = document.querySelector('[aria-label="Motion graphics parameters"]')!;
+  expect(settings.querySelectorAll('.om-sa-ratio-mini')).toHaveLength(4);
+  const groups = [...settings.querySelectorAll('.om-parameter-choices')];
+  expect(groups.map(group => group.querySelectorAll('button').length)).toEqual([4, 7, 2, 4]);
+  expect(groups.map(group => group.querySelector('[aria-pressed="true"]')?.textContent))
+    .toEqual(['16:9', '15s', '30fps', 'Kinetic Type']);
   await click('9:16');
   await click('9:16 · 15s · 30fps');
   expect(summary()).toBe('9:16 · 15s · 30fps');
