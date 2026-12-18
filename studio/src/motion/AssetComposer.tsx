@@ -878,8 +878,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  // In locked Cinema sidebars the upgrade card replaces the picker, so hiding it leaves only the heading.
-  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded);
+  // When the plan excludes hosted media, the upgrade card replaces the picker on every media surface;
+  // hiding it would leave an empty model slot in the Cinema sidebar and the Design Studio image dock.
+  const showInlineSubscriptionNotice = !mediaWorkspace || cloudUpgradeNeeded;
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(
     !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,
