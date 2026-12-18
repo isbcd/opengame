@@ -2822,6 +2822,7 @@ export function SuperAgentWorkspace({
   });
   const {
     syncExternalGame,
+    preparePool,
     updateGameRecord,
     pickSurpriseGame,
     goNext: goNextFeedGame,
@@ -2996,6 +2997,12 @@ export function SuperAgentWorkspace({
   }, [activeChat, activeTabId, isCloudMode, locale, narrow, previewArtifacts, updateGameRecord]);
 
   const pickingTrial = useRef(false);
+  const handlePreloadGameFeed = useCallback((target?: 'surprise') => {
+    void ArtifactBrowserPane.preload().catch(() => {});
+    // A specific card only needs its own entry, not the random game queue.
+    if (target === 'surprise') void preparePool();
+  }, [preparePool]);
+
   const handleSurpriseMe = useCallback(async () => {
     if (pickingTrial.current) return;
     pickingTrial.current = true;
@@ -4261,7 +4268,7 @@ export function SuperAgentWorkspace({
             latestRemixedGame={latestRemixedGame}
             onSurpriseMe={handleSurpriseMe}
             onGameLibraryCount={setGameLibraryCount}
-            onPreloadGameFeed={() => { ArtifactBrowserPane.preload?.(); void gameFeed.preparePool(); }}
+            onPreloadGameFeed={handlePreloadGameFeed}
             onRetryLoad={() => setChatRetry(value => value + 1)}
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleViewer={() => {

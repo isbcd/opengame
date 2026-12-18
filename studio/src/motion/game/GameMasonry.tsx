@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
+import type { TrialPlayer } from './gameCatalogRuntime';
+import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { gamePreviewUrl } from './gamePreviewUrl';
 import { findScrollContainer } from '../../utils/scrollActivity';
 import { AssetHoverVideo } from '../AssetHoverVideo';
@@ -239,6 +241,8 @@ export const GameMasonry = memo(function GameMasonry({
   games,
   render,
   active = true,
+  trialPlayer,
+  onPreloadGameFeed,
   minColumn = 260,
   gap = 12,
   className = 'om-game-masonry',
@@ -249,6 +253,8 @@ export const GameMasonry = memo(function GameMasonry({
   games: readonly GameCard[];
   render: (game: GameCard, coverAspectRatio: number, preview: ReactNode) => ReactNode;
   active?: boolean;
+  trialPlayer?: TrialPlayer;
+  onPreloadGameFeed?: () => void;
   minColumn?: number;
   gap?: number;
   className?: string;
@@ -257,6 +263,8 @@ export const GameMasonry = memo(function GameMasonry({
   virtualizeThreshold?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const { pointer: trialPointer, focus: trialFocus, cancel: cancelTrial } = useTrialPlayIntent(onPreloadGameFeed, active, trialPlayer);
+  const gamesById = useMemo(() => new Map(games.map(game => [game.id, game])), [games]);
   const [metrics, setMetrics] = useState<ViewportMetrics>({
     measured: false,
     width: 0,
@@ -333,11 +341,15 @@ export const GameMasonry = memo(function GameMasonry({
   }, []);
   const resetHover = useCallback(() => {
     pointer.current = undefined;
+    trialPointer.cancel();
     stopPreview();
-  }, [stopPreview]);
+  }, [stopPreview, trialPointer.cancel]);
 
   const syncHoveredCard = useCallback((card: HTMLElement | null) => {
     const id = card && box.current?.contains(card) ? card.dataset.gamePreviewId : undefined;
+    const game = id && gamesById.get(id);
+    if (card && game) trialPointer.start(game, card);
+    else trialPointer.cancel();
     if (id === hoveredId.current) return;
     stopPreview();
     if (!active || !id || !gamePreviewUrl(id) || document.hidden || reducedMotion()) return;
@@ -345,7 +357,7 @@ export const GameMasonry = memo(function GameMasonry({
     hoverTimer.current = window.setTimeout(() => {
       if (box.current?.contains(card)) setHoveredPreviewId(id);
     }, HOVER_AUTOPLAY_DELAY_MS);
-  }, [active, stopPreview]);
+  }, [active, gamesById, stopPreview, trialPointer.start, trialPointer.cancel]);
 
   const rememberPointer = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return false;
@@ -815,6 +827,8 @@ export const GameMasonry = memo(function GameMasonry({
         if (child.hasAttribute('data-masonry-spacer')) continue;
         if (child === direct) {
           const id = mountedColumnIdsRef.current[c]?.[itemPosition];
+          const game = id && gamesById.get(id);
+          if (game) trialFocus.start(game, direct);
           if (id) setFocusedGameId(prev => (prev === id ? prev : id));
           return;
         }
@@ -822,14 +836,15 @@ export const GameMasonry = memo(function GameMasonry({
       }
       return;
     }
-  }, []);
+  }, [gamesById, trialFocus.start]);
 
   const handleBlurCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    trialFocus.cancel();
     const next = event.relatedTarget;
     if (!(next instanceof Node) || !box.current?.contains(next)) {
       setFocusedGameId(undefined);
     }
-  }, []);
+  }, [trialFocus.cancel]);
 
   return (
     <div
@@ -852,7 +867,7 @@ export const GameMasonry = memo(function GameMasonry({
         }
       }}
       onPointerCancel={resetHover}
-      onClickCapture={resetHover}
+      onClickCapture={() => { cancelTrial(); resetHover(); }}
     >
       {!pendingMeasure && layout.columns.map((column, colIndex) => {
         const win = columnWindows[colIndex];
