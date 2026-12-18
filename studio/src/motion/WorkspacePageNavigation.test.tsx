@@ -1454,15 +1454,13 @@ it('plays Explore model previews only for visible cards in an active tab with mo
   history.replaceState(null, '', '/explore');
   await mount();
 
-  const featuredCards = () => ['seedance-2-6', 'nano-banana-3', 'happywan', 'seedance-2-5']
-    .map(id => container.querySelector(`.om-home-row-studios [data-hub="${id}"]`))
-    .filter((card): card is Element => card !== null);
+  const featuredCards = () => [...container.querySelectorAll<HTMLElement>('.om-home-row-studios [data-hub]')].slice(0, 4);
   await waitForMount(() => {
     const cards = featuredCards();
     return cards.length === 4 && cards.every(card => observed.has(card.querySelector('img')!));
   }, 'featured model previews');
   const cards = featuredCards();
-  expect(container.querySelector('.om-home-row-studios [data-hub]')).toBe(cards[0]);
+  expect(cards.map(card => card.dataset.hub)).toEqual(['seedance-2-6', 'nano-banana-3', 'happywan', 'seedance-2-5']);
   const posters = cards.map(card => card.querySelector('img')!);
   const playing = () => cards.map(card => Boolean(card.querySelector('video[src]')));
   expect(playing()).toEqual([false, false, false, false]);

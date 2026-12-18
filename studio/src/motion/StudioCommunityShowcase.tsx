@@ -1,6 +1,7 @@
 import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import type { useMediaCatalog } from './useMediaCatalog';
 import './sceneDiscovery.css';
+import './studioCommunityShowcase.css';
 import { Button, buttonBase, buttonSizes } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
@@ -332,18 +333,6 @@ export function StudioCommunityShowcase({
       ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
       : t(selectedHub.summary))
     : t('Explore ready-to-remix works and prompts across {models}.', { models: modelNames });
-  const learnMore = selectedHub?.id === 'seedance-2-6' && (
-    <a
-      className={`${buttonBase} ${buttonSizes.lg} om-studio-community-learn`}
-      href={seedance26Landing[locale] ?? seedance26Landing.en}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={() => reportHubClick(selectedHub.id, 'hub_header', 'open_detail', { signedIn })}
-    >
-      {t('Learn about Seedance 2.6')}
-      <RemixIcon name="arrow-right-up-line" size={16} />
-    </a>
-  );
   const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined
     : account.account?.state === 'signed-out'
       ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
@@ -401,6 +390,19 @@ export function StudioCommunityShowcase({
         })}
       </div>
     </div>
+  );
+
+  const learnMore = selectedHub?.id === 'seedance-2-6' && (
+    <a
+      className={`${buttonBase} ${buttonSizes.lg} om-studio-community-learn`}
+      href={seedance26Landing[locale] ?? seedance26Landing.en}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={() => reportHubClick(selectedHub.id, 'hub_header', 'open_detail', { signedIn })}
+    >
+      {t('Learn about Seedance 2.6')}
+      <RemixIcon name="arrow-right-up-line" size={16} />
+    </a>
   );
 
   return (
