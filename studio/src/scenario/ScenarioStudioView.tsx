@@ -23,7 +23,8 @@ import type { ScenarioRunApi } from './stepContract';
 import { briefPresetsFor } from './steps/briefPresets';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
 import { SocialPlatformGlyph } from './steps/SocialPlatformGlyph';
-import { productBrief, readProducts, studioUsesProduct, type StudioProduct } from './productLibrary';
+import { productBrief, studioUsesProduct, type StudioProduct } from './productLibrary';
+import { findStudioProduct, useLibraryProduct } from './productStore';
 import { StudioProductPicker } from './StudioProductPicker';
 import {
   consumeAdsStudioSeed,
@@ -543,12 +544,10 @@ export function ScenarioStudioView({
   const usesProduct = studioUsesProduct(briefFieldIds);
   const urlSamples = quickUrlSamples[scenario.id] ?? [];
 
-  const productFor = (brief: Record<string, string | string[]> | undefined) => {
-    const name = briefText(brief, 'productName');
-    return name ? readProducts().find(product => product.name === name) ?? null : null;
-  };
+  const productFor = (brief: Record<string, string | string[]> | undefined) => findStudioProduct(briefText(brief, 'productName'));
   const [product, setProduct] = useState<StudioProduct | null>(() => usesProduct ? productFor(run?.brief) : null);
   useEffect(() => subscribePrivateStorageInvalidation(() => setProduct(null)), []);
+  useLibraryProduct(usesProduct ? briefText(run?.brief, 'productName') : '', match => setProduct(current => current ?? match));
 
   const fieldIds = useMemo(() => {
     const extra = ['salePrice', 'originalPrice', 'promoCode', 'discountPercent', 'cta', 'tone', 'visualStyle', 'voiceStyle', 'codeStyle', 'aspect', 'pageUrl', 'brandName']

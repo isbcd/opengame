@@ -2,6 +2,12 @@
 // identifiers outside the private SWR namespace. Keep device-wide preferences
 // and public caches out of this allowlist.
 export const READ_TASK_RESULT_PREFIX = 'motion.super-agent.read-result.';
+/** The verified `userId:workspaceId` scope of the signed-in account in this browser; absent for guests. */
+export const PRIVATE_SCOPE_STORAGE_KEY = 'om:swr:v1:private-scope';
+/** Products carried from the legacy host; kept until imported into the product library or the account is left. */
+export const HANDOFF_PRODUCTS_STORAGE_KEY = 'om.studio.products.handoff.v1';
+/** Followed by an account scope: that account's browser-kept products were imported into the product library. */
+export const IMPORTED_PRODUCTS_MARKER_PREFIX = 'om.studio.products.imported.v1:';
 
 const PRIVATE_PREFIXES = [
   READ_TASK_RESULT_PREFIX,
@@ -18,6 +24,7 @@ const PRIVATE_PREFIXES = [
   'om.game-feed.reactions.v2:',
   'og.remix-flow.copies.v2:cloud:',
   'og.remix-flow.ai-themes.v1:cloud:',
+  IMPORTED_PRODUCTS_MARKER_PREFIX,
 ];
 
 const PRIVATE_KEYS = new Set([
@@ -37,7 +44,7 @@ export function clearPrivateAccountStorage(storage: Storage, leavingAccount: boo
     // Guest remix selections support the existing guest-to-sign-in handoff.
     if (key === 'og.remix-flow.copies.v2:cloud:guest' || key === 'og.remix-flow.ai-themes.v1:cloud:guest') continue;
     if (PRIVATE_KEYS.has(key) || PRIVATE_PREFIXES.some(prefix => key.startsWith(prefix))
-      || (leavingAccount && (key === 'motion.home.draft.v1' || key === 'opengame.upgradeIntent.v1'))) {
+      || (leavingAccount && (key === 'motion.home.draft.v1' || key === 'opengame.upgradeIntent.v1' || key === HANDOFF_PRODUCTS_STORAGE_KEY))) {
       keysToRemove.push(key);
     }
   }

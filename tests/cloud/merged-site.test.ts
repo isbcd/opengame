@@ -18,6 +18,7 @@ import {
   captureResponse,
   createMergedSiteTestApp,
   createMergedSiteTestRuntime,
+  withoutServerProductLibraryMeta,
 } from './merged-site-harness.ts';
 
 const ENABLED = { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_COMMIT: 'abcdef0123' };
@@ -137,8 +138,9 @@ describe('merged-host Studio documents', () => {
     const expected = JSON.parse(await readFile(SNAPSHOT_PATH, 'utf8')) as Record<string, Awaited<ReturnType<typeof captureResponse>>>;
     let documents = 0;
     for (const request of SNAPSHOT_REQUESTS) {
-      const actual = await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
       const base = expected[`${request.name} (plain)`];
+      const raw = await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
+      const actual = withoutServerProductLibraryMeta(raw, base, request.name);
       assert.equal(actual.status, base.status, request.name);
       assert.deepEqual(actual.setCookie, base.setCookie, request.name);
       assert.equal(actual.location, base.location, request.name);
@@ -152,7 +154,7 @@ describe('merged-host Studio documents', () => {
       assert.equal(actual.body.split(EXPECTED_META).length, 2, request.name);
       assert.equal(actual.body.replace(EXPECTED_META, ''), base.body, request.name);
       assert.ok(actual.body.indexOf(EXPECTED_META) < actual.body.indexOf('</head>'), request.name);
-      if (base.headers.etag) assert.notEqual(actual.headers.etag, base.headers.etag, request.name);
+      if (base.headers.etag) assert.notEqual(raw.headers.etag, base.headers.etag, request.name);
     }
     assert.ok(documents >= 5, `checked ${documents} documents`);
   });

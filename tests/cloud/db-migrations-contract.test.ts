@@ -4,8 +4,11 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createDbPool } from '../../src/db/client.ts';
+import { STUDIO_PRODUCT_LIMITS, type StudioProduct } from '../../shared/studio-products.ts';
+import type { CloudError } from '../../src/contracts/errors.ts';
+import { createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { createMigrationPool, runMigrations } from '../../src/db/migrate.ts';
+import { createPgStudioProductStore } from '../../src/services/studio-products.ts';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 const JOURNAL_PATH = path.join(MIGRATIONS_DIR, 'meta', '_journal.json');
@@ -30,6 +33,7 @@ const CORE_CLOUD_TABLES = [
   'game_web_publications',
   'game_interaction_stats',
   'user_feedback',
+  'studio_products',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -153,4 +157,130 @@ describe('Database migrations contract', () => {
       }
     },
   );
+});
+
+/**
+ * Rollback for `0029_studio_products` (manual, after the application code that uses the table is rolled back):
+ * drop the table and forget the journal row so a later deploy re-creates it.
+ */
+const ROLLBACK_SQL = [
+  'DROP TABLE IF EXISTS "studio_products"',
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at = 1798012800000`,
+];
+
+const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
+  id,
+  name: `Product ${id}`,
+  url: 'https://shop.example.test/item',
+  description: 'Soft cotton tee',
+  images: [{ assetId: `asset-${id}`, versionId: `version-${id}`, name: 'Front' }],
+  createdAt: 1_700_000_000_000,
+  ...overrides,
+});
+
+describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
+  async function withTempDatabase(run: (url: string) => Promise<void>) {
+    const admin = createDbPool({ connectionString: ONLINE_DB_URL!, max: 1, allowExitOnIdle: true });
+    const name = `products_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(ONLINE_DB_URL!);
+    url.pathname = `/${name}`;
+    try {
+      await run(url.toString());
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.end();
+    }
+  }
+
+  it('migrates, rolls back and migrates again', async () => {
+    await withTempDatabase(async (url) => {
+      await runMigrations({ connectionString: url });
+      const handle = createDbHandle({ connectionString: url });
+      try {
+        const columns = await handle.pool.query<{ column_name: string; data_type: string; is_nullable: string }>(
+          `SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'studio_products' ORDER BY ordinal_position`,
+        );
+        assert.deepEqual(columns.rows.map(row => `${row.column_name}:${row.data_type}:${row.is_nullable}`), [
+          'workspace_id:uuid:NO', 'user_id:uuid:NO', 'product_id:character varying:NO', 'name:character varying:NO',
+          'url:text:NO', 'description:text:NO', 'images:jsonb:NO', 'created_at_ms:bigint:NO',
+          'created_at:timestamp with time zone:NO', 'updated_at:timestamp with time zone:NO',
+        ]);
+        const constraints = await handle.pool.query<{ conname: string }>(
+          `SELECT conname FROM pg_constraint WHERE conrelid = 'studio_products'::regclass ORDER BY conname`,
+        );
+        assert.deepEqual(constraints.rows.map(row => row.conname), [
+          'pk_studio_products', 'studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk',
+        ]);
+        for (const statement of ROLLBACK_SQL) await handle.pool.query(statement);
+        assert.equal((await handle.pool.query(`SELECT to_regclass('studio_products') AS t`)).rows[0].t, null);
+      } finally {
+        await handle.pool.end();
+      }
+      await runMigrations({ connectionString: url });
+      await runMigrations({ connectionString: url });
+      const again = createDbHandle({ connectionString: url });
+      try {
+        assert.equal((await again.pool.query(`SELECT to_regclass('studio_products') AS t`)).rows[0].t, 'studio_products');
+      } finally {
+        await again.pool.end();
+      }
+    });
+  });
+
+  it('keeps owners apart, deduplicates imports and bounds the library', async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL! });
+    const handle = createDbHandle({ connectionString: ONLINE_DB_URL! });
+    const store = createPgStudioProductStore(handle.db);
+    const userA = randomUUID();
+    const userB = randomUUID();
+    const workspaceA = randomUUID();
+    const workspaceB = randomUUID();
+    const a = { workspaceId: workspaceA, userId: userA };
+    const aElsewhere = { workspaceId: workspaceB, userId: userA };
+    const b = { workspaceId: workspaceA, userId: userB };
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2),($3,$4,$4)', [userA, userA, userB, userB]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$5),($3,$4,$4,$5)', [workspaceA, workspaceA, workspaceB, workspaceB, userA]);
+
+      await store.create(a, product('p1'));
+      await assert.rejects(store.create(a, product('p1')), (error: CloudError) => error.status === 409);
+      await store.create(b, product('p1', { name: 'B copy' }));
+      await store.create(aElsewhere, product('p2'));
+      assert.deepEqual((await store.list(a)).map(item => item.id), ['p1']);
+      assert.deepEqual((await store.list(b)).map(item => item.name), ['B copy']);
+      assert.deepEqual((await store.list(aElsewhere)).map(item => item.id), ['p2']);
+
+      const updated = await store.update(a, { ...product('p1'), name: 'Renamed', createdAt: 1 });
+      assert.equal(updated.name, 'Renamed');
+      assert.equal(updated.createdAt, 1_700_000_000_000);
+      await assert.rejects(store.update(b, product('p9')), (error: CloudError) => error.status === 404);
+      assert.equal(await store.remove(b, 'p2'), false);
+
+      const batch = [product('p1'), product('i1', { createdAt: 3 }), product('i2', { createdAt: 2 }), product('i1')];
+      assert.deepEqual(await store.importMany(a, batch), { imported: 2, skipped: 1, overLimit: 0 });
+      assert.deepEqual(await store.importMany(a, batch), { imported: 0, skipped: 3, overLimit: 0 });
+      // Concurrent imports of the same list never duplicate a product.
+      const concurrent = await Promise.all([1, 2, 3].map(() => store.importMany(a, [product('c1'), product('c2')])));
+      assert.equal(concurrent.reduce((sum, result) => sum + result.imported, 0), 2);
+      assert.equal((await store.list(a)).filter(item => item.id.startsWith('c')).length, 2);
+      assert.equal((await store.list(a))[0].name, 'Renamed');
+
+      // A full library keeps the newest imported products and reports the rest.
+      const room = STUDIO_PRODUCT_LIMITS.perOwner - (await store.list(b)).length;
+      const many = Array.from({ length: room + 2 }, (_, i) => product(`m${i}`, { createdAt: i }));
+      const filled = await store.importMany(b, many);
+      assert.deepEqual(filled, { imported: room, skipped: 0, overLimit: 2 });
+      assert.equal((await store.list(b)).some(item => item.id === 'm0' || item.id === 'm1'), false);
+      await assert.rejects(store.create(b, product('one-more')), (error: CloudError) => error.status === 400);
+      assert.deepEqual(await store.importMany(b, [product('m5')]), { imported: 0, skipped: 1, overLimit: 0 });
+
+      await handle.pool.query('DELETE FROM users WHERE id = $1', [userB]);
+      assert.deepEqual(await store.list(b), []);
+    } finally {
+      await handle.pool.query('DELETE FROM workspaces WHERE id = ANY($1)', [[workspaceA, workspaceB]]);
+      await handle.pool.query('DELETE FROM users WHERE id = ANY($1)', [[userA, userB]]);
+      await handle.pool.end();
+    }
+  });
 });

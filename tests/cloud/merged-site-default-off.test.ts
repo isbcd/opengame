@@ -16,6 +16,7 @@ import {
   captureResponse,
   createMergedSiteTestApp,
   createMergedSiteTestRuntime,
+  withoutServerProductLibraryMeta,
 } from './merged-site-harness.ts';
 
 /** The Studio document handler's Vary ends with the country headers. */
@@ -44,15 +45,18 @@ describe('merged site switched off', () => {
     const expected = await expectedSnapshot(actual);
     assert.deepEqual(Object.keys(actual), Object.keys(expected));
     for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], key);
-    for (const value of Object.values(actual)) assert.ok(!value.body.includes('od-public-base'));
+    for (const value of Object.values(actual)) assert.ok(!value.body.includes('od-public-base') && !value.body.includes('od-product-library'));
   });
 
-  /** While configured, Studio documents also vary on the gateway header; nothing else changes for the old host. */
+  /**
+   * While configured, Studio documents also vary on the gateway header and carry the server product library element
+   * (signed-in users on the old host move to the product library too); nothing else changes for the old host.
+   */
   const keyedOnGatewayHeader = (response: Snapshot[string]): Snapshot[string] => response.headers.vary?.includes(STUDIO_COUNTRY_VARY_MARK)
     ? { ...response, headers: { ...response.headers, vary: `${response.headers.vary}, X-OD-Public-Origin` } }
     : response;
 
-  it('serves the same bytes to old-host requests while the merged origin is configured, besides the document Vary', async () => {
+  it('serves the same bytes to old-host requests while the merged origin is configured, besides the document Vary and product library element', async () => {
     const app = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
     const expected = JSON.parse(await readFile(SNAPSHOT_PATH, 'utf8')) as Snapshot;
     const forged: Record<string, Record<string, string>> = {
@@ -64,7 +68,9 @@ describe('merged site switched off', () => {
     };
     for (const request of SNAPSHOT_REQUESTS) {
       for (const [variant, extra] of Object.entries(forged)) {
-        assert.deepEqual(await captureResponse(app, request, extra), keyedOnGatewayHeader(expected[`${request.name} (plain)`]), `${request.name} (${variant})`);
+        const name = `${request.name} (${variant})`;
+        const base = expected[`${request.name} (plain)`];
+        assert.deepEqual(withoutServerProductLibraryMeta(await captureResponse(app, request, extra), base, name), keyedOnGatewayHeader(base), name);
       }
     }
   });

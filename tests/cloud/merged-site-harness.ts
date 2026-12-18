@@ -1,4 +1,6 @@
 /** Shared setup for the merged-site document tests. */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import type { Database } from '../../src/db/client.ts';
 import type { OidcService } from '../../src/auth/index.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { SERVER_PRODUCT_LIBRARY_META } from '../../shared/studio-products.ts';
 
 export const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/merged-site/', import.meta.url));
 export const SNAPSHOT_PATH = path.join(FIXTURE_DIR, 'default-off.snapshot.json');
@@ -116,4 +119,40 @@ export async function captureResponse(app: ReturnType<typeof createMergedSiteTes
     location: response.headers.get('location'),
     body: await response.text(),
   };
+}
+
+/** The Studio document handler's Vary ends with the country headers; only its responses carry document elements. */
+export const isStudioDocumentResponse = (response: CapturedResponse): boolean => Boolean(response.headers.vary?.includes('X-Country-Code'));
+
+type CapturedResponse = Awaited<ReturnType<typeof captureResponse>>;
+
+/**
+ * While the merged origin is configured, every Studio document (on either host) also carries the server product
+ * library element. Asserts it appears exactly once before `</head>` with a matching length and ETag, then returns the
+ * response as it would be without it, so the remaining bytes can be compared with the base snapshot.
+ */
+export function withoutServerProductLibraryMeta(actual: CapturedResponse, base: CapturedResponse, name: string): CapturedResponse {
+  if (!isStudioDocumentResponse(base)) {
+    assert.ok(!actual.body.includes(SERVER_PRODUCT_LIBRARY_META), name);
+    return actual;
+  }
+  const headers = { ...actual.headers };
+  if (base.headers['content-length'] !== undefined) {
+    const length = Number(headers['content-length']);
+    if (actual.body) assert.equal(length, Buffer.byteLength(actual.body), name);
+    else assert.ok(length >= Number(base.headers['content-length']) + Buffer.byteLength(SERVER_PRODUCT_LIBRARY_META), name);
+    headers['content-length'] = base.headers['content-length'];
+  }
+  let body = actual.body;
+  if (body) {
+    assert.equal(body.split(SERVER_PRODUCT_LIBRARY_META).length, 2, name);
+    assert.ok(body.indexOf(SERVER_PRODUCT_LIBRARY_META) < body.indexOf('</head>'), name);
+    if (headers.etag) assert.equal(headers.etag, `"sha256:${createHash('sha256').update(body).digest('hex')}"`, name);
+    body = body.replace(SERVER_PRODUCT_LIBRARY_META, '');
+  }
+  if (base.headers.etag !== undefined) {
+    assert.notEqual(headers.etag, base.headers.etag, name);
+    headers.etag = base.headers.etag;
+  }
+  return { ...actual, headers, body };
 }
