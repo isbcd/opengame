@@ -9,6 +9,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
+import { TemplateIdentity } from '../motion/TemplateGalleryCard';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { designScenarios, isDesignScenario } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
@@ -825,7 +826,7 @@ export function buildCinemaCardsByCategory(
   return dedupe([...cinema, ...seedance, ...videoScenes]);
 }
 
-type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string; hoverVideoUrl?: string };
+type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string; hoverVideoUrl?: string; motionTemplate?: GalleryTemplate };
 
 function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
   return {
@@ -835,6 +836,7 @@ function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
     subtitle: tpl.brand || tpl.subtitle || tpl.collection || 'Motion',
     previewUrl: tpl.posterUrl,
     hoverVideoUrl: tpl.previewUrl,
+    motionTemplate: tpl,
     tags: tpl.tags,
     prompt: [tpl.description?.trim(), tpl.styleDescription?.trim()].filter(Boolean).join('\n\n') || tpl.title,
   };
@@ -2934,15 +2936,28 @@ export function ModeResourceShowcase({
                 >
                   <ResourceShowcaseThumb item={item} active={active}>
                     {item.hoverVideoUrl && <MotionTemplatePreview key={item.hoverVideoUrl} id={item.id} src={item.hoverVideoUrl} playback={motionPlayback} active={motionEnabled} />}
-                    {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
+                    {mediaTemplate && !item.motionTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
                   </ResourceShowcaseThumb>
                   {!mediaTemplate && (
                     <span className="om-sa-showcase-check" aria-hidden="true"><RemixIcon name={isSelected ? 'check-line' : 'add-line'} size={13} /></span>
                   )}
-                  <div className="om-sa-showcase-meta">
-                    <strong>{resourceDisplayTitle(item, t)}</strong>
-                    {subtitle && <small>{subtitle}</small>}
-                  </div>
+                  {item.motionTemplate ? (
+                    <div className="om-sa-motion-card-footer">
+                      <div className="om-sa-showcase-meta">
+                        <strong title={item.title}>{resourceDisplayTitle(item, t)}</strong>
+                        {subtitle && <small title={subtitle}>
+                          <TemplateIdentity template={item.motionTemplate} brand={Boolean(item.motionTemplate.brandLogoUrl)} />
+                          <span>{subtitle}</span>
+                        </small>}
+                      </div>
+                      {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
+                    </div>
+                  ) : (
+                    <div className="om-sa-showcase-meta">
+                      <strong>{resourceDisplayTitle(item, t)}</strong>
+                      {subtitle && <small>{subtitle}</small>}
+                    </div>
+                  )}
                 </Button>
               );
             })
