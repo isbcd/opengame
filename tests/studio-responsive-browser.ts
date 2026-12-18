@@ -639,13 +639,13 @@ test('Sound Studio home shows the banner and templates and plays a template with
       for (const width of [1280, 390]) {
         await page.setViewport({ width, height: 800 });
         await page.goto(url.href, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('.om-audio-landing .om-specialty-feature', { visible: true });
+        await page.waitForSelector('.om-audio-landing .om-studio-landing-hero', { visible: true });
         assert.equal(await page.$('.om-studio-bar, .om-canvas-dock, .om-creator-pane'), null);
         assert.ok(await page.$$eval('.om-audio-card', cards => cards.length) >= 6);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.click('.om-audio-landing .om-specialty-feature');
+        await page.click('.om-audio-landing .om-audio-card .om-gallery-cover');
         await page.waitForFunction(() => (document.querySelector<HTMLAudioElement>('.om-audio-landing audio')?.currentTime ?? 0) > 0);
-        await page.click('.om-audio-landing .om-specialty-feature');
+        await page.click('.om-audio-landing .om-audio-card .om-gallery-cover');
         await page.waitForFunction(() => document.querySelector<HTMLAudioElement>('.om-audio-landing audio')?.paused);
       }
     } finally {
