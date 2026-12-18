@@ -34,14 +34,20 @@ test('routePreloadKeyForPath covers canonical and alias Explore, Design, and Gam
   assert.equal(routePreloadKeyForPath('/design/projects'), null);
   assert.equal(routePreloadKeyForPath('/design/projects/abc-123'), null);
 
-  // Game Studio routes (canonical + legacy alias, excluding project editor)
+  // Game Studio routes (canonical + legacy alias, excluding explore/editor/project aliases)
   assert.equal(routePreloadKeyForPath('/game'), 'game');
   assert.equal(routePreloadKeyForPath('/game/'), 'game');
-  assert.equal(routePreloadKeyForPath('/game/templates'), 'game');
+  assert.equal(routePreloadKeyForPath('/game/play/game-123'), 'game');
+  assert.equal(routePreloadKeyForPath('/game/explore'), 'explore');
+  assert.equal(routePreloadKeyForPath('/game/app/explore'), 'explore');
+  assert.equal(routePreloadKeyForPath('/studios/game/explore'), 'explore');
+  assert.equal(routePreloadKeyForPath('/game/editor/game-123'), null);
+  assert.equal(routePreloadKeyForPath('/studios/game/editor/game-123'), null);
   assert.equal(routePreloadKeyForPath('/game/projects'), null);
   assert.equal(routePreloadKeyForPath('/game/projects/game-123'), null);
   assert.equal(routePreloadKeyForPath('/studios/game'), 'game');
-  assert.equal(routePreloadKeyForPath('/studios/game/templates'), 'game');
+  assert.equal(routePreloadKeyForPath('/studios/game', new URLSearchParams('game=g1&templates=1')), null);
+  assert.equal(routePreloadKeyForPath('/explore', new URLSearchParams('templates=1')), null);
 
   // Unrelated routes
   assert.equal(routePreloadKeyForPath('/settings/account'), null);
@@ -107,6 +113,8 @@ test('resolvePreloadLocaleNamespaces matches client resolveInitialI18nNamespaces
     ['/studios/game', '', ['core', 'super-agent', 'game', 'settings']],
     ['/game/projects', '', ['core']],
     ['/explore', '', ['core', 'skills', 'design']],
+    ['/explore', 'templates=1', ['core']],
+    ['/studios/game', 'game=g1&templates=1', ['core']],
     ['/', 'page=explore', ['core', 'skills', 'design']],
     ['/', 'hostChrome=1', ['core', 'editor', 'settings', 'super-agent', 'mcp', 'assets']],
     ['/explore', 'hostChrome=1', ['core']],

@@ -14,7 +14,7 @@ const COMPRESSIBLE_STATIC_MIME_PREFIXES = [
   'application/xml',
 ];
 
-export const MIN_COMPRESS_BYTES = 1024;
+const MIN_COMPRESS_BYTES = 1024;
 const MAX_STATIC_CACHE_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_STATIC_CACHE_ENTRIES = 128;
 const MAX_STATIC_CACHE_TOTAL_BYTES = 32 * 1024 * 1024;
@@ -24,7 +24,7 @@ const MUTABLE_STATIC_CACHE_TTL_MS = 60 * 1000;
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
-export type NegotiatedEncoding = 'br' | 'gzip' | 'identity';
+type NegotiatedEncoding = 'br' | 'gzip' | 'identity';
 
 interface CachedStaticAsset {
   raw: Buffer;
@@ -40,12 +40,12 @@ const staticAssetLoadInFlight = new Map<string, Promise<CachedStaticAsset>>();
 const staticAssetEncodeInFlight = new Map<string, Promise<Buffer | null>>();
 let staticAssetCacheBytes = 0;
 
-export function isCompressibleMime(mimeType: string): boolean {
+function isCompressibleMime(mimeType: string): boolean {
   const lower = mimeType.toLowerCase();
   return COMPRESSIBLE_STATIC_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
-export function negotiateStaticEncoding(acceptEncoding: string | null | undefined): NegotiatedEncoding {
+function negotiateStaticEncoding(acceptEncoding: string | null | undefined): NegotiatedEncoding {
   if (!acceptEncoding) return 'identity';
   const weights = new Map<string, number>();
   for (const part of acceptEncoding.split(',')) {
@@ -70,7 +70,7 @@ export function negotiateStaticEncoding(acceptEncoding: string | null | undefine
   return 'identity';
 }
 
-export async function compressBufferAsync(raw: Buffer, encoding: NegotiatedEncoding): Promise<Buffer> {
+async function compressBufferAsync(raw: Buffer, encoding: NegotiatedEncoding): Promise<Buffer> {
   if (encoding === 'br') {
     return brotliCompressAsync(raw, {
       params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
@@ -198,7 +198,7 @@ async function getOrCompressStaticVariant(
   }
 }
 
-export async function readCachedStaticPayload(
+async function readCachedStaticPayload(
   filePath: string,
   options: { compressible: boolean; immutable: boolean; negotiated: NegotiatedEncoding },
 ): Promise<{ raw: Buffer; payload: Buffer; activeEncoding: NegotiatedEncoding; sha256: string | null }> {
@@ -224,4 +224,72 @@ export async function readCachedStaticPayload(
     }
   }
   return { raw: entry.raw, payload: entry.raw, activeEncoding: 'identity', sha256: entry.sha256 };
+}
+
+export async function buildCompressedStaticResponse(
+  filePath: string,
+  mimeType: string,
+  matchesIfNoneMatch: (header: string | null | undefined, etag: string) => boolean,
+  options: {
+    cacheControl?: string;
+    corsAll?: boolean;
+    headOnly?: boolean;
+    etag?: boolean;
+    ifNoneMatch?: string | null;
+    acceptEncoding?: string | null;
+    immutable?: boolean;
+  } = {},
+): Promise<Response | null> {
+  const compressible = isCompressibleMime(mimeType);
+  const negotiated = compressible ? negotiateStaticEncoding(options.acceptEncoding) : 'identity';
+  try {
+    const { raw, payload, activeEncoding, sha256 } = await readCachedStaticPayload(filePath, {
+      compressible,
+      immutable: Boolean(options.immutable),
+      negotiated,
+    });
+    const headers = new Headers({
+      'Content-Type': mimeType,
+      'Content-Length': String(payload.byteLength),
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
+    if (options.corsAll) headers.set('Access-Control-Allow-Origin', '*');
+    if (compressible) headers.set('Vary', appendVary(headers.get('Vary'), 'Accept-Encoding'));
+    if (activeEncoding !== 'identity') headers.set('Content-Encoding', activeEncoding);
+    if (options.etag) {
+      const digest = sha256 ?? createHash('sha256').update(raw).digest('hex');
+      const etag = activeEncoding === 'identity' ? `"sha256:${digest}"` : `"sha256:${digest}:${activeEncoding}"`;
+      headers.set('ETag', etag);
+      if (matchesIfNoneMatch(options.ifNoneMatch, etag)) {
+        headers.delete('Content-Type');
+        headers.delete('Content-Length');
+        headers.delete('Content-Encoding');
+        return new Response(null, { status: 304, headers });
+      }
+    }
+    return new Response(options.headOnly ? null : new Uint8Array(payload), { status: 200, headers });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+export async function encodeHtmlResponsePayload(
+  bytes: Buffer,
+  acceptEncoding: string | null | undefined,
+): Promise<{ payload: Buffer; encoding: NegotiatedEncoding; etag: string }> {
+  const negotiated = negotiateStaticEncoding(acceptEncoding);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  let payload: Buffer = bytes;
+  let encoding: NegotiatedEncoding = 'identity';
+  if (negotiated !== 'identity' && bytes.byteLength >= MIN_COMPRESS_BYTES) {
+    const compressed = await compressBufferAsync(bytes, negotiated);
+    if (compressed.byteLength < bytes.byteLength) {
+      payload = compressed;
+      encoding = negotiated;
+    }
+  }
+  const etag = encoding === 'identity' ? `"sha256:${digest}"` : `"sha256:${digest}:${encoding}"`;
+  return { payload, encoding, etag };
 }

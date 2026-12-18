@@ -1,12 +1,4 @@
-import {
-  MIN_COMPRESS_BYTES,
-  appendVary,
-  compressBufferAsync,
-  isCompressibleMime,
-  negotiateStaticEncoding,
-  readCachedStaticPayload,
-  type NegotiatedEncoding,
-} from './static-compression.ts';
+import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
@@ -1028,43 +1020,7 @@ async function readStaticResponse(
 ): Promise<Response | null> {
   const mimeType = STATIC_MIME_TYPES[path.extname(filePath).toLowerCase()];
   if (!mimeType) return null;
-  const compressible = isCompressibleMime(mimeType);
-  const negotiated = compressible ? negotiateStaticEncoding(options.acceptEncoding) : 'identity';
-  try {
-    const { raw, payload, activeEncoding, sha256 } = await readCachedStaticPayload(filePath, {
-      compressible,
-      immutable: Boolean(options.immutable),
-      negotiated,
-    });
-
-    const headers = new Headers({
-      'Content-Type': mimeType,
-      'Content-Length': String(payload.byteLength),
-      'X-Content-Type-Options': 'nosniff',
-    });
-    if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
-    if (options.corsAll) headers.set('Access-Control-Allow-Origin', '*');
-    if (compressible) headers.set('Vary', appendVary(headers.get('Vary'), 'Accept-Encoding'));
-    if (activeEncoding !== 'identity') headers.set('Content-Encoding', activeEncoding);
-    if (options.etag) {
-      const digest = sha256 ?? createHash('sha256').update(raw).digest('hex');
-      const etag = activeEncoding === 'identity' ? `"sha256:${digest}"` : `"sha256:${digest}:${activeEncoding}"`;
-      headers.set('ETag', etag);
-      if (matchesIfNoneMatch(options.ifNoneMatch, etag)) {
-        headers.delete('Content-Type');
-        headers.delete('Content-Length');
-        headers.delete('Content-Encoding');
-        return new Response(null, { status: 304, headers });
-      }
-    }
-    return new Response(options.headOnly ? null : new Uint8Array(payload), {
-      status: 200,
-      headers,
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
+  return buildCompressedStaticResponse(filePath, mimeType, matchesIfNoneMatch, options);
 }
 
 /**
@@ -1115,12 +1071,7 @@ export async function serveStaticAsset(
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
     const target = resolveSafeSubpath(path.join(runtimeRoot, 'studio/build'), pathname);
     if (!target) return null;
-    const response = await readStaticResponse(target, {
-      cacheControl: 'public, max-age=31536000, immutable',
-      acceptEncoding: options.acceptEncoding,
-      immutable: true,
-      headOnly,
-    });
+    const response = await readStaticResponse(target, { cacheControl: 'public, max-age=31536000, immutable', acceptEncoding: options.acceptEncoding, immutable: true, headOnly });
     if (response) return response;
     return new Response('Studio bundle asset not found. Run npm run build:studio.', {
       status: 503,
@@ -1140,11 +1091,7 @@ export async function serveStaticAsset(
   ) {
     const target = resolveSafeSubpath(runtimeRoot, pathname);
     if (!target) return null;
-    return readStaticResponse(target, {
-      cacheControl: 'public, max-age=300',
-      acceptEncoding: options.acceptEncoding,
-      headOnly,
-    });
+    return readStaticResponse(target, { cacheControl: 'public, max-age=300', acceptEncoding: options.acceptEncoding, headOnly });
   }
 
   // 5. MCP Apps template-recommendations bundle
@@ -1153,11 +1100,7 @@ export async function serveStaticAsset(
     if (/^(?:build|assets|project-previews)\//.test(sub) || sub === 'inline.fragment.html') {
       const target = resolveSafeSubpath(path.join(runtimeRoot, 'mcp-ui/template-recommendations'), sub);
       if (!target) return null;
-      return readStaticResponse(target, {
-        cacheControl: 'public, max-age=3600',
-        acceptEncoding: options.acceptEncoding,
-        headOnly,
-      });
+      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', acceptEncoding: options.acceptEncoding, headOnly });
     }
   }
 
@@ -6568,20 +6511,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
-      const negotiatedHtmlEncoding = negotiateStaticEncoding(c.req.header('accept-encoding'));
-      const htmlDigest = createHash('sha256').update(bytes).digest('hex');
-      let htmlPayload: Buffer = bytes;
-      let activeHtmlEncoding: NegotiatedEncoding = 'identity';
-      if (negotiatedHtmlEncoding !== 'identity' && bytes.byteLength >= MIN_COMPRESS_BYTES) {
-        const compressed = await compressBufferAsync(bytes, negotiatedHtmlEncoding);
-        if (compressed.byteLength < bytes.byteLength) {
-          htmlPayload = compressed;
-          activeHtmlEncoding = negotiatedHtmlEncoding;
-        }
-      }
-      const etag = activeHtmlEncoding === 'identity'
-        ? `"sha256:${htmlDigest}"`
-        : `"sha256:${htmlDigest}:${activeHtmlEncoding}"`;
+      const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
+        bytes,
+        c.req.header('accept-encoding'),
+      );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};

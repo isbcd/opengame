@@ -106,11 +106,14 @@ export function resolvePreloadLocaleNamespaces(
 
   const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, searchStr) : searchStr;
   const effectiveQuery = new URLSearchParams(effectiveSearch);
+  // Matches client routeRegistry precedence: templates=1 renders the template overlay on any route
+  // and needs only the core locale bundle.
+  if (effectiveQuery.get('templates') === '1') return ['core'];
   const page = workspacePageName(effectiveQuery, '');
 
   const resolveNonHostChrome = (): readonly string[] => {
     if (page === null) {
-      return effectiveQuery.get('templates') === '1' ? ['core'] : EDITOR_LOCALE_NAMESPACES;
+      return EDITOR_LOCALE_NAMESPACES;
     }
     if (page === '404') return ['core'];
     if (page === 'explore') return ROUTE_LOCALE_NAMESPACES.explore;
@@ -183,31 +186,26 @@ export function resolvePreloadLocaleNamespaces(
  * `/studios/*` aliases while excluding `/design/projects/*` editor documents.
  */
 export function routePreloadKeyForPath(pathname: string, query?: URLSearchParams): RoutePreloadKey | null {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (normalized === '/') {
-    if (query?.get('page') === 'explore') return 'explore';
-    if (query?.has('project') || query?.has('session') || query?.get('templates') === '1' || query?.get('hostChrome') === '1') {
-      return null;
-    }
-    return 'agent';
+  const searchStr = query && query.toString() ? `?${query.toString()}` : '';
+  if (isNotFoundSpaPath(pathname, searchStr)) return null;
+  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, searchStr) : searchStr;
+  const effectiveQuery = new URLSearchParams(effectiveSearch);
+  if (effectiveQuery.get('templates') === '1' || query?.get('hostChrome') === '1') return null;
+  const page = workspacePageName(effectiveQuery, '');
+  if (page === null) return null;
+  if (page === 'explore') return 'explore';
+  if (page === 'agent') return 'agent';
+  if (page === 'game') {
+    const sceneId = effectiveQuery.get('scene');
+    const collection = findTechniqueStudio('game');
+    return sceneId && collection?.scenes.some((id) => id === sceneId) ? null : 'game';
   }
-  if (normalized === '/agent') return 'agent';
-  if (normalized === '/explore') return 'explore';
-  if (
-    normalized === '/design'
-    || (normalized.startsWith('/design/') && normalized !== '/design/projects' && !normalized.startsWith('/design/projects/'))
-    || normalized === '/studios/design'
-    || normalized.startsWith('/studios/design/')
-  ) {
-    return 'design';
-  }
-  if (
-    normalized === '/game'
-    || (normalized.startsWith('/game/') && normalized !== '/game/projects' && !normalized.startsWith('/game/projects/'))
-    || normalized === '/studios/game'
-    || normalized.startsWith('/studios/game/')
-  ) {
-    return 'game';
+  if (page === 'design') {
+    const sceneId = effectiveQuery.get('scene');
+    const designProject = effectiveQuery.get('designProject');
+    if (designProject || sceneId === 'projects') return null;
+    if (!sceneId || isDesignScenario(sceneId)) return 'design';
+    return null;
   }
   return null;
 }
