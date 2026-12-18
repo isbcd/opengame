@@ -1332,6 +1332,7 @@ export interface GameFeedPaneBridge {
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
   totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice: boolean;
   onNextGame: () => void;
@@ -2068,7 +2069,7 @@ function GameProjectArtifactView({
         nextGames={feed.nextGames}
         previousGame={feed.previousGame}
         canGoPrevious={feed.canGoPrevious ?? Boolean(feed.previousGame)}
-        totalPoolCount={Math.max(1, feed.totalPoolCount)}
+        libraryCount={feed.libraryCount}
         transitionDirection={feed.transitionDirection}
         cycledNotice={feed.cycledNotice}
         iframeRef={bridge.iframeRef}

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { imageResolutionCapForPlan } from '../../shared/image-resolution-cap.ts';
 import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
@@ -93,6 +94,19 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       }
       throw error;
     }
+  });
+
+  app.get('/resolution-cap', async (c) => {
+    const auth = getAuthContext(c);
+    const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
+    // fail-open: return null cap when billing summary lookup fails
+    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => null);
+    const cap = billing && !billing.unavailable
+      ? imageResolutionCapForPlan(billing.plan, c.req.query('modelId'))
+      : undefined;
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Vary', 'Cookie, Authorization');
+    return c.json({ cap: cap ?? null });
   });
 
   app.get('/workspaces', async (c) => {
