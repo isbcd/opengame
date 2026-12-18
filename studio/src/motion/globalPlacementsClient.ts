@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from 'react';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
+import { LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
 
 export const GLOBAL_PLACEMENTS_RESOURCE_ID = 'f76fe5c9-8406-4024-95ed-2f512d4d11e7';
 export const GLOBAL_PLACEMENTS_DEFAULT_CHANNEL = 'default';
@@ -627,22 +628,7 @@ const HANDOFF_ONLY_PARAMS = new Set([
 ]);
 
 // Must stay aligned with `UPGRADE_ALLOWED_TARGET_PREFIXES` in `src/auth/routes.ts`.
-const UPGRADE_HANDOFF_ALLOWED_PREFIXES = [
-  '/dashboard',
-  '/cloud/dashboard',
-  '/pricing',
-  '/plans',
-  '/zh/pricing',
-  '/ja/pricing',
-  '/ko/pricing',
-  '/de/pricing',
-  '/fr/pricing',
-  '/ru/pricing',
-  '/es/pricing',
-  '/pt-br/pricing',
-  '/it/pricing',
-  '/tr/pricing',
-] as const;
+const UPGRADE_HANDOFF_ALLOWED_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
 
 function isUpgradeHandoffAllowedPath(pathname: string): boolean {
   const normalized = pathname.replace(/\/+$/, '') || '/';

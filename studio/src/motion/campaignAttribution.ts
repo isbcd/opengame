@@ -3,6 +3,7 @@ import { appendLandingAttribution } from '../../../tracking/browser-attribution'
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
+import { pricingLocalePrefix } from '../../../shared/pricing-locales';
 import { isDesktopApp } from '../utils/platformHost';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from './accountOffer';
@@ -282,20 +283,10 @@ export type CampaignPricingContext = {
   account?: HostedSubscriptionAccount | null;
 };
 
-const LANDING_PRICING_LOCALES = new Set(['zh', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr']);
-
-function pricingLocalePrefix(locale: string | undefined): string {
-  const norm = (locale ?? '').trim().toLowerCase();
-  if (!norm || norm === 'en' || norm.startsWith('en-')) return '';
-  if (norm.startsWith('zh')) return '/zh';
-  if (norm === 'pt-br' || norm.startsWith('pt')) return '/pt-br';
-  const base = norm.split('-')[0];
-  return LANDING_PRICING_LOCALES.has(base) ? `/${base}` : '';
-}
+const PUBLIC_PRICING_ORIGIN = 'https://open-design.ai';
 
 function publicPricingUrlForLocale(locale: string | undefined): string {
-  const prefix = pricingLocalePrefix(locale);
-  return `https://open-design.ai${prefix}/pricing/`;
+  return `${PUBLIC_PRICING_ORIGIN}${pricingLocalePrefix(locale)}/pricing/`;
 }
 
 function pricingTargetPath(locale: string | undefined) {
