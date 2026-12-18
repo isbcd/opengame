@@ -354,24 +354,26 @@ describe('Content-policy rejection sub-codes', () => {
     assert.equal(settled[0]!.failureCode, 'policy_blocked');
 
     // Outage and validation messages mentioning safety/policy must not be misattributed as policy rejections.
-    for (const outage of [
+    for (const nonPolicyMedia of [
       { code: 'safety_system_unavailable', status: 503, error: 'Content safety system unavailable' },
       { code: 'provider_error', status: 502, error: 'The safety system returned a bad gateway response.' },
       { code: 'moderation_service_unavailable', status: 503, error: 'Moderation service unavailable' },
+      { code: 'provider_error', status: 400, error: 'Invalid parameter: content_policy_violation must be boolean' },
+      { code: 'provider_error', status: 400, error: 'Missing required safety policy configuration' },
     ]) {
       const [event] = extractPilotMediaGenerationEvents({
-        callId: `call-outage-${outage.code}`,
+        callId: `call-non-policy-${nonPolicyMedia.code}-${nonPolicyMedia.error.slice(0, 12)}`,
         tool: 'opendesign_capability_run',
         args: { requestId: 'req-outage', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
-        output: { ok: false, ...outage },
+        output: { ok: false, ...nonPolicyMedia },
         ok: false,
         durationMs: 120,
         chatId: 'chat-policy',
         boundProjects: [],
         activeArtifacts: [],
       });
-      assert.equal(event?.failureCode, 'upstream_error', outage.error);
-      assert.equal(event?.failureCategory, 'upstream', outage.error);
+      assert.equal(event?.failureCode, 'upstream_error', nonPolicyMedia.error);
+      assert.equal(event?.failureCategory, 'upstream', nonPolicyMedia.error);
     }
 
     for (const validation of [
@@ -447,9 +449,11 @@ describe('turn_finished content-policy classification', () => {
       'The safety system returned a bad gateway response.',
       'Missing required safety policy configuration',
       'Invalid parameter: expected a content policy violation enum value',
+      'Invalid parameter: content_policy_violation must be boolean',
+      'Parameter validation failed: input_moderation_blocked is not supported',
     ]) {
       assert.deepEqual(turn(nonPolicyText), { stage: 'model', code: 'model_error', category: 'upstream' }, nonPolicyText);
-      assert.equal(policyRejectionFailure({ text: nonPolicyText }), undefined, nonPolicyText);
+      assert.equal(policyRejectionFailure({ text: nonPolicyText, phase: 'submit' }), undefined, nonPolicyText);
     }
     assert.deepEqual(turn('failed', { pilotFailureCode: 'safety_system_unavailable' }), { stage: 'model', code: 'model_error', category: 'upstream' });
     assert.deepEqual(turn('failed', { pilotFailureCode: 'moderation_service_unavailable' }), { stage: 'model', code: 'model_error', category: 'upstream' });

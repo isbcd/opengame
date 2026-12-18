@@ -59,6 +59,10 @@ function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): boolean 
 const SAFETY_OUTAGE_TEXT_RE =
   /(?:(?:safety|moderation) (?:system|service) unavailable|service unavailable|temporarily unavailable|unreachable|service error|internal error|bad gateway)/i;
 
+// Parameter/schema validation or config errors that name a policy identifier are not content rejections.
+const VALIDATION_OR_CONFIG_TEXT_RE =
+  /\b(?:invalid\s+(?:parameter|param|argument|arg|value|enum|field|option|config(?:uration)?)|parameter\s+validation\s+failed|missing\s+required|must\s+be\s+(?:a\s+|an\s+)?(?:boolean|string|number|integer|object|array|enum|one\s+of)|expected\s+(?:a\s+|an\s+)?(?:boolean|string|number|integer|object|array|enum|[^\n.]{0,64}\benum\b)|unknown\s+(?:parameter|field|option|argument)|configuration\s+(?:missing|invalid|error))\b/i;
+
 // Structured snake_case policy identifiers in diagnostic text (never space-separated prose like validation messages).
 const POLICY_CODE_IN_TEXT_RE =
   /\b(?:content_policy(?:_violation|_rejected|_blocked)?|policy_(?:violation|rejected|blocked)|(?:content_)?safety_(?:blocked|rejected|violation|filter)|moderation_(?:blocked|rejected|violation|flagged)|content_filter|sensitive_content|prohibited_content|nsfw)\b/i;
@@ -67,11 +71,15 @@ const POLICY_CODE_IN_TEXT_RE =
 const EXPLICIT_POLICY_REJECTION_TEXT_RE =
   /\b(?:(?:rejected|blocked|flagged|disallowed)\s+(?:as\s+a\s+result\s+of|by)\s+(?:(?:our|the)\s+)?(?:(?:content|usage|platform\s+security)\s+)?(?:safety(?:\s+(?:policy|system|filter))?|content\s+policy|moderation(?:\s+(?:policy|system))?)|content\s+policy\s+(?:rejected|blocked)|violat(?:es|ed|ing)\s+(?:(?:our|the)\s+)?(?:content|usage|safety|platform\s+security)\s+polic(?:y|ies)|violat(?:es|ed|ing)\s+policy)\b/i;
 
+function isExcludedPolicyText(text: string): boolean {
+  return SAFETY_OUTAGE_TEXT_RE.test(text) || VALIDATION_OR_CONFIG_TEXT_RE.test(text);
+}
+
 /** True when diagnostic text names a content-policy rejection, with or without a stage. */
 function isPolicyRejectionText(text: string | null | undefined): boolean {
   if (typeof text !== 'string' || !text) return false;
   const bounded = text.slice(0, 4096);
-  if (SAFETY_OUTAGE_TEXT_RE.test(bounded)) return false;
+  if (isExcludedPolicyText(bounded)) return false;
   return (
     INPUT_TEXT_RE.test(bounded)
     || OUTPUT_TEXT_RE.test(bounded)
@@ -92,7 +100,7 @@ export function policyRejectionStage(signals: PolicyRejectionSignals): PolicyRej
     else if (OUTPUT_CODE_RE.test(normalized)) output = true;
   }
   const text = typeof signals.text === 'string' ? signals.text.slice(0, 4096) : '';
-  if (!input && !output && text && !SAFETY_OUTAGE_TEXT_RE.test(text)) {
+  if (!input && !output && text && !isExcludedPolicyText(text)) {
     input = INPUT_TEXT_RE.test(text);
     output = OUTPUT_TEXT_RE.test(text);
   }
