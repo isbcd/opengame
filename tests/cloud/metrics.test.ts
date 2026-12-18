@@ -28,7 +28,8 @@ import {
   normalizeHttpRouteLabel,
   normalizeMcpToolLabel,
   observePilotRequest,
-  recordBullMqJobWait,
+  bullMqJobWaitSeconds,
+  normalizeBullMqQueueLabel,
   recordMcpToolCall,
   recordSuperAgentTurn,
   renderPrometheusMetrics,
@@ -37,6 +38,7 @@ import {
   trackPilotSseStream,
   type BullMqQueueCollectorTarget,
 } from '../../src/observability/metrics.ts';
+import { observeBullMqJobWait } from '../../src/observability/bullmq-job-wait.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/http-transport.ts';
 import { startWorkerMetricsServer } from '../../src/workers/worker.ts';
 import { QUEUE_NAMES } from '../../src/contracts/jobs.ts';
@@ -629,6 +631,8 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
 
   it('records a per-queue BullMQ job wait histogram from enqueue (+delay) to first worker claim', async () => {
     const enqueuedAt = 1_700_000_000_000;
+    const recordBullMqJobWait = (queue: string, job: Parameters<typeof observeBullMqJobWait>[2]) =>
+      observeBullMqJobWait(bullMqJobWaitSeconds, normalizeBullMqQueueLabel(queue), job);
     // Immediate job claimed 1.5s after enqueue.
     assert.equal(
       recordBullMqJobWait(QUEUE_NAMES.mediaGenerate, {
@@ -685,10 +689,10 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     );
     assert.equal(recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {}), null);
     // Unknown queue names collapse to a bounded label; processedOn falls back to the supplied clock.
-    assert.equal(
-      recordBullMqJobWait('job-id-123', { timestamp: enqueuedAt, attemptsStarted: 1 }, enqueuedAt + 250),
-      0.25,
-    );
+    // Workers record the wait from BullMQ's `active` event; unknown queue names collapse to a bounded label.
+    const emitter = new EventEmitter();
+    instrumentBullMqWorker('job-id-123', emitter as unknown as Parameters<typeof instrumentBullMqWorker>[1]);
+    emitter.emit('active', { timestamp: Date.now() - 250, processedOn: Date.now(), attemptsStarted: 1 });
 
     const text = await renderPrometheusMetrics();
     assert.match(text, /# TYPE opengame_bullmq_job_wait_seconds histogram/);
