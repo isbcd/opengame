@@ -1,3 +1,4 @@
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
 import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
 import { pgTrailerJournal } from '../services/trailer-journal.ts';
@@ -1240,6 +1241,113 @@ function matchesIfNoneMatch(headerValue: string | null | undefined, etag: string
   });
 }
 
+const COMPRESSIBLE_STATIC_MIME_PREFIXES = [
+  'application/javascript',
+  'text/javascript',
+  'text/css',
+  'text/html',
+  'application/json',
+  'image/svg+xml',
+  'text/plain',
+  'application/xml',
+];
+const MIN_COMPRESS_BYTES = 1024;
+const MAX_IMMUTABLE_STATIC_CACHE_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_IMMUTABLE_STATIC_CACHE_ENTRIES = 96;
+const MAX_IMMUTABLE_STATIC_CACHE_TOTAL_BYTES = 32 * 1024 * 1024;
+
+type NegotiatedEncoding = 'br' | 'gzip' | 'identity';
+
+interface CachedImmutableStaticAsset {
+  raw: Buffer;
+  br: Buffer | null;
+  gzip: Buffer | null;
+  sha256: string;
+  totalBytes: number;
+}
+
+const immutableStaticAssetCache = new Map<string, CachedImmutableStaticAsset>();
+let immutableStaticCacheBytes = 0;
+
+function isCompressibleMime(mimeType: string): boolean {
+  const lower = mimeType.toLowerCase();
+  return COMPRESSIBLE_STATIC_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function negotiateStaticEncoding(acceptEncoding: string | null | undefined): NegotiatedEncoding {
+  if (!acceptEncoding) return 'identity';
+  const weights = new Map<string, number>();
+  for (const part of acceptEncoding.split(',')) {
+    const [rawEnc, ...params] = part.trim().toLowerCase().split(';');
+    const enc = rawEnc?.trim();
+    if (!enc) continue;
+    let q = 1;
+    for (const p of params) {
+      const [k, v] = p.trim().split('=');
+      if (k?.trim() === 'q' && v) {
+        const parsed = Number.parseFloat(v.trim());
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    weights.set(enc, q);
+  }
+  const brQ = weights.get('br') ?? 0;
+  const gzipQ = weights.get('gzip') ?? 0;
+  if (brQ > 0 && brQ >= gzipQ) return 'br';
+  if (gzipQ > 0) return 'gzip';
+  if (brQ > 0) return 'br';
+  return 'identity';
+}
+
+function compressBuffer(raw: Buffer, encoding: NegotiatedEncoding): Buffer {
+  if (encoding === 'br') {
+    return brotliCompressSync(raw, {
+      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
+    });
+  }
+  if (encoding === 'gzip') {
+    return gzipSync(raw, { level: 6 });
+  }
+  return raw;
+}
+
+function getOrLoadImmutableStaticAsset(filePath: string, raw: Buffer, compressible: boolean): CachedImmutableStaticAsset {
+  const cached = immutableStaticAssetCache.get(filePath);
+  if (cached) {
+    immutableStaticAssetCache.delete(filePath);
+    immutableStaticAssetCache.set(filePath, cached);
+    return cached;
+  }
+  const sha256 = createHash('sha256').update(raw).digest('hex');
+  const shouldCompress = compressible && raw.byteLength >= MIN_COMPRESS_BYTES;
+  const br = shouldCompress ? compressBuffer(raw, 'br') : null;
+  const gzip = shouldCompress ? compressBuffer(raw, 'gzip') : null;
+  const totalBytes = raw.byteLength + (br?.byteLength ?? 0) + (gzip?.byteLength ?? 0);
+  const entry: CachedImmutableStaticAsset = { raw, br, gzip, sha256, totalBytes };
+  if (raw.byteLength <= MAX_IMMUTABLE_STATIC_CACHE_FILE_BYTES && totalBytes <= MAX_IMMUTABLE_STATIC_CACHE_TOTAL_BYTES) {
+    while (
+      immutableStaticAssetCache.size >= MAX_IMMUTABLE_STATIC_CACHE_ENTRIES ||
+      immutableStaticCacheBytes + totalBytes > MAX_IMMUTABLE_STATIC_CACHE_TOTAL_BYTES
+    ) {
+      const oldestKey = immutableStaticAssetCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = immutableStaticAssetCache.get(oldestKey);
+      immutableStaticAssetCache.delete(oldestKey);
+      if (oldest) immutableStaticCacheBytes -= oldest.totalBytes;
+    }
+    immutableStaticAssetCache.set(filePath, entry);
+    immutableStaticCacheBytes += totalBytes;
+  }
+  return entry;
+}
+
+function appendVary(existing: string | null, token: string): string {
+  if (!existing) return token;
+  const parts = existing.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.some((p) => p.toLowerCase() === token.toLowerCase())) return parts.join(', ');
+  return [...parts, token].join(', ');
+}
+
 async function readStaticResponse(
   filePath: string,
   options: {
@@ -1248,29 +1356,75 @@ async function readStaticResponse(
     headOnly?: boolean;
     etag?: boolean;
     ifNoneMatch?: string | null;
+    acceptEncoding?: string | null;
+    immutable?: boolean;
   } = {},
 ): Promise<Response | null> {
   const mimeType = STATIC_MIME_TYPES[path.extname(filePath).toLowerCase()];
   if (!mimeType) return null;
+  const compressible = isCompressibleMime(mimeType);
+  const negotiated = compressible ? negotiateStaticEncoding(options.acceptEncoding) : 'identity';
   try {
-    const bytes = await readFile(filePath);
+    let raw: Buffer;
+    let payload: Buffer;
+    let activeEncoding: NegotiatedEncoding = 'identity';
+    let sha256: string | null = null;
+
+    if (options.immutable) {
+      let entry = immutableStaticAssetCache.get(filePath);
+      if (entry) {
+        immutableStaticAssetCache.delete(filePath);
+        immutableStaticAssetCache.set(filePath, entry);
+      } else {
+        entry = getOrLoadImmutableStaticAsset(filePath, await readFile(filePath), compressible);
+      }
+      raw = entry.raw;
+      sha256 = entry.sha256;
+      if (negotiated === 'br' && entry.br && entry.br.byteLength < raw.byteLength) {
+        payload = entry.br;
+        activeEncoding = 'br';
+      } else if (negotiated === 'gzip' && entry.gzip && entry.gzip.byteLength < raw.byteLength) {
+        payload = entry.gzip;
+        activeEncoding = 'gzip';
+      } else {
+        payload = raw;
+      }
+    } else {
+      raw = await readFile(filePath);
+      if (compressible && negotiated !== 'identity' && raw.byteLength >= MIN_COMPRESS_BYTES) {
+        const compressed = compressBuffer(raw, negotiated);
+        if (compressed.byteLength < raw.byteLength) {
+          payload = compressed;
+          activeEncoding = negotiated;
+        } else {
+          payload = raw;
+        }
+      } else {
+        payload = raw;
+      }
+    }
+
     const headers = new Headers({
       'Content-Type': mimeType,
-      'Content-Length': String(bytes.byteLength),
+      'Content-Length': String(payload.byteLength),
       'X-Content-Type-Options': 'nosniff',
     });
     if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
     if (options.corsAll) headers.set('Access-Control-Allow-Origin', '*');
+    if (compressible) headers.set('Vary', appendVary(headers.get('Vary'), 'Accept-Encoding'));
+    if (activeEncoding !== 'identity') headers.set('Content-Encoding', activeEncoding);
     if (options.etag) {
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
+      const digest = sha256 ?? createHash('sha256').update(raw).digest('hex');
+      const etag = activeEncoding === 'identity' ? `"sha256:${digest}"` : `"sha256:${digest}:${activeEncoding}"`;
       headers.set('ETag', etag);
       if (matchesIfNoneMatch(options.ifNoneMatch, etag)) {
         headers.delete('Content-Type');
         headers.delete('Content-Length');
+        headers.delete('Content-Encoding');
         return new Response(null, { status: 304, headers });
       }
     }
-    return new Response(options.headOnly ? null : new Uint8Array(bytes), {
+    return new Response(options.headOnly ? null : new Uint8Array(payload), {
       status: 200,
       headers,
     });
@@ -1289,7 +1443,7 @@ export async function serveStaticAsset(
   pathname: string,
   runtimeRoot = DEFAULT_RUNTIME_ROOT,
   headOnly = false,
-  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null } = {},
+  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null; acceptEncoding?: string | null } = {},
 ): Promise<Response | null> {
   if (options.allowSourcemaps === false && pathname.toLowerCase().endsWith('.map')) {
     return null;
@@ -1308,6 +1462,7 @@ export async function serveStaticAsset(
         : 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
@@ -1318,16 +1473,19 @@ export async function serveStaticAsset(
       cacheControl: 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
 
-  // 3. Built Studio assets
+  // 3. Built Studio assets (content-hashed immutable JS/CSS precompressed + cached in RAM)
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
     const target = resolveSafeSubpath(path.join(runtimeRoot, 'studio/build'), pathname);
     if (!target) return null;
     const response = await readStaticResponse(target, {
       cacheControl: 'public, max-age=31536000, immutable',
+      acceptEncoding: options.acceptEncoding,
+      immutable: true,
       headOnly,
     });
     if (response) return response;
@@ -1349,7 +1507,11 @@ export async function serveStaticAsset(
   ) {
     const target = resolveSafeSubpath(runtimeRoot, pathname);
     if (!target) return null;
-    return readStaticResponse(target, { cacheControl: 'public, max-age=300', headOnly });
+    return readStaticResponse(target, {
+      cacheControl: 'public, max-age=300',
+      acceptEncoding: options.acceptEncoding,
+      headOnly,
+    });
   }
 
   // 5. MCP Apps template-recommendations bundle
@@ -1358,7 +1520,11 @@ export async function serveStaticAsset(
     if (/^(?:build|assets|project-previews)\//.test(sub) || sub === 'inline.fragment.html') {
       const target = resolveSafeSubpath(path.join(runtimeRoot, 'mcp-ui/template-recommendations'), sub);
       if (!target) return null;
-      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', headOnly });
+      return readStaticResponse(target, {
+        cacheControl: 'public, max-age=3600',
+        acceptEncoding: options.acceptEncoding,
+        headOnly,
+      });
     }
   }
 
@@ -5261,7 +5427,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
       new URL(c.req.url).pathname,
       runtimeRoot,
       c.req.method === 'HEAD',
-      { allowSourcemaps, ifNoneMatch: c.req.header('if-none-match') },
+      {
+        allowSourcemaps,
+        ifNoneMatch: c.req.header('if-none-match'),
+        acceptEncoding: c.req.header('accept-encoding'),
+      },
     );
     if (response) return response;
     return c.notFound();
@@ -6935,20 +7105,36 @@ export function createApiApp(deps: CreateApiAppDeps): {
         routePreloadManifest,
         notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
+        { acceptLanguage: c.req.header('accept-language') },
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
+      const negotiatedHtmlEncoding = negotiateStaticEncoding(c.req.header('accept-encoding'));
+      const htmlDigest = createHash('sha256').update(bytes).digest('hex');
+      let htmlPayload: Buffer = bytes;
+      let activeHtmlEncoding: NegotiatedEncoding = 'identity';
+      if (negotiatedHtmlEncoding !== 'identity' && bytes.byteLength >= MIN_COMPRESS_BYTES) {
+        const compressed = compressBuffer(bytes, negotiatedHtmlEncoding);
+        if (compressed.byteLength < bytes.byteLength) {
+          htmlPayload = compressed;
+          activeHtmlEncoding = negotiatedHtmlEncoding;
+        }
+      }
+      const etag = activeHtmlEncoding === 'identity'
+        ? `"sha256:${htmlDigest}"`
+        : `"sha256:${htmlDigest}:${activeHtmlEncoding}"`;
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
       const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
+      const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
+      const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
+        Vary: htmlVary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed
@@ -6966,12 +7152,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         });
       }
-      return new Response(headOnly ? null : bytes, {
+      return new Response(headOnly ? null : new Uint8Array(htmlPayload), {
         status: notFoundRoute ? 404 : 200,
         headers: {
           ...documentSecurityHeaders,
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Length': String(bytes.byteLength),
+          'Content-Length': String(htmlPayload.byteLength),
+          ...(activeHtmlEncoding !== 'identity' ? { 'Content-Encoding': activeHtmlEncoding } : {}),
           ...htmlCacheHeaders,
           ...(notFoundRoute ? { 'Cache-Control': 'no-store' } : { ETag: etag }),
           'X-Content-Type-Options': 'nosniff',
