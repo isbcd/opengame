@@ -47,3 +47,8 @@
 @media (prefers-reduced-motion: reduce) {
   .om-site-exit-row-link { transition: none; }
 }
+
+/* Narrow layouts move the exits into the account menu (SiteExitMenuItems uses the same 767px query). */
+@media (max-width: 767px) {
+  .om-app-header-links [data-site-exit] { display: none; }
+}

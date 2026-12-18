@@ -19,6 +19,7 @@ const TRACKING: Record<SiteExitTarget, { element: string; nav_target: string }> 
   download: { element: 'download_app', nav_target: 'download_page' },
 };
 
+// Keep in sync with the collapsed top-bar rule in siteExitLinks.css.
 const NARROW_QUERY = '(max-width: 767px)';
 
 function subscribeNarrow(notify: () => void) {
