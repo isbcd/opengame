@@ -1,7 +1,7 @@
 /**
  * From AMR, build @vela/pilot. Export PILOT_DATABASE_URL for a
  * migrated local test database. From OpenGame run
- * AMR_ROOT=/path/to/amr node --test gateway/cloud/pilot/__tests__/observation-joint.ts
+ * node gateway/cloud/pilot/__tests__/observation-joint.test.ts /path/to/amr
  * This uses the Pilot SDK installed by npm ci in OpenGame.
  */
 import assert from 'node:assert/strict';
@@ -31,8 +31,9 @@ const field = (span: Span, name: string) => span.attributes.find(a => a.key === 
 const revision = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
 
 test('Gateway and installed SDK send ordinary and controlled turns through Pilot HTTP, PG and worker to OTLP', async t => {
-  assert.ok(process.env.AMR_ROOT, 'Set AMR_ROOT to the built AMR checkout');
-  const amr = resolve(process.env.AMR_ROOT);
+  const root = process.argv[2];
+  if (!root) return t.skip('Pass the path to a built AMR checkout to run this integration test');
+  const amr = resolve(root);
   const pilot = join(amr, 'services/pilot');
   const entry = new URL(import.meta.resolve('@powerformer-internal/pilot-sdk'));
   console.info('OpenGame', revision(process.cwd()), 'AMR', revision(amr));

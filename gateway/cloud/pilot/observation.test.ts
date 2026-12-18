@@ -5,7 +5,19 @@ import type { PilotClient } from '@powerformer-internal/pilot-sdk';
 import type { SuperAgentChat } from '../../../shared/super-agent.ts';
 import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
 import { createPilotClient } from './client.ts';
-import { pilotInputRequestId, runPilotTurn, type PilotSession, type PilotTurnDeps } from './run.ts';
+import { pilotInputRequestId, pilotTurnIdentity, runPilotTurn, type PilotSession, type PilotTurnDeps } from './run.ts';
+
+test('Pilot grant IDs take precedence for observation without changing MCP token ownership', () => {
+  const store = { workspaceId: randomUUID(), userId: randomUUID() };
+  const directory = `/data/ws/${store.workspaceId}/u/${store.userId}`;
+  const grant = { workspace: 'pilot-workspace', actor: 'pilot-user' };
+  const owner = { workspaceId: grant.workspace, userId: grant.actor };
+  const issuer = { issue: async () => { throw new Error('Unexpected issue'); }, revoke: async () => {} };
+  assert.deepEqual(pilotTurnIdentity(directory, '/data', grant, issuer), { owner, turnToken: { ...store, issuer } });
+  assert.deepEqual(pilotTurnIdentity(directory, '/data'), { owner: store });
+  assert.deepEqual(pilotTurnIdentity('/local', undefined, grant, issuer), { owner });
+  assert.equal(pilotTurnIdentity('/data/ws/invalid/u/user', '/data', undefined, issuer).turnToken, undefined);
+});
 
 test('The installed Pilot SDK serializes observation IDs for ordinary and controlled inputs', async t => {
   const client = createPilotClient({ PILOT_URLS: 'http://127.0.0.1:1', PILOT_TICKET: 'test' });

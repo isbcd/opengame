@@ -26,10 +26,12 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
-import { type CloudDataOwner, dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
+import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
-import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
+import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
+import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
+import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
@@ -96,21 +98,8 @@ export type PilotInputState = InputStatus;
 export type PilotInputClient = Pick<PilotClient, 'sendInput' | 'cancel' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>
   & Partial<Pick<PilotClient, 'sendControlledInput' | 'getTurnApprovals' | 'decideApproval'>>;
 
-/**
- * Issues each Pilot turn's OpenGame MCP tokens and revokes them when the turn ends (OPEND-6188). The cloud
- * server provides it (`src/auth/pilot-turn-grants.ts`); local installations have none.
- */
-export interface PilotTurnTokenIssuer {
-  issue(claims: PilotTurnClaims): Promise<PilotTurnTokens>;
-  revoke(turnId: string): Promise<void>;
-}
-
-let processTurnTokenIssuer: PilotTurnTokenIssuer | undefined;
-
-/** Called by the cloud bridge at startup with the server's issuer. */
-export function setPilotTurnTokenIssuer(issuer: PilotTurnTokenIssuer | undefined): void {
-  processTurnTokenIssuer = issuer;
-}
+export { pilotTurnIdentity, setPilotTurnTokenIssuer, type PilotTurnTokenAccess } from './turn-identity.ts';
+export type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 
 let processTurnLimitMs: number | undefined;
 
@@ -124,17 +113,6 @@ export function pilotTurnLimitMs(): number {
   return processTurnLimitMs ?? SUPER_AGENT_TURN_TIMEOUT_MS;
 }
 
-/** Who a conversation store's turn tokens are issued for, and the issuer (none: no tokens). */
-export type PilotTurnTokenAccess = CloudDataOwner & { issuer: PilotTurnTokenIssuer };
-
-/** The authenticated conversation owner is available even without an MCP issuer. */
-export function pilotTurnOwner(storeDir: string, dataDir: string | undefined): CloudDataOwner | undefined {
-  if (!dataDir) return undefined;
-  const match = /^ws\/([^/]+)\/u\/([^/]+)$/.exec(dataDirKey(storeDir, dataDir));
-  const owner = match ? { workspaceId: match[1], userId: match[2] } : undefined;
-  return owner && isCloudDataOwner(owner) ? owner : undefined;
-}
-
 /**
  * The token settings for a cloud conversation store at `<dataDir>/ws/<workspaceId>/u/<userId>`. None without an
  * issuer or for a store outside that layout, so the turn runs without OpenGame MCP access.
@@ -142,11 +120,9 @@ export function pilotTurnOwner(storeDir: string, dataDir: string | undefined): C
 export function pilotTurnTokenAccess(
   storeDir: string,
   dataDir: string | undefined,
-  issuer: PilotTurnTokenIssuer | undefined = processTurnTokenIssuer,
+  issuer?: PilotTurnTokenIssuer,
 ): PilotTurnTokenAccess | undefined {
-  if (!issuer) return undefined;
-  const owner = pilotTurnOwner(storeDir, dataDir);
-  return owner ? { ...owner, issuer } : undefined;
+  return pilotTurnIdentity(storeDir, dataDir, undefined, issuer).turnToken;
 }
 
 export type PilotTurnDeps = {
