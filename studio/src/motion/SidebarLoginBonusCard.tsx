@@ -42,6 +42,13 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
 
   if (!showCard) return null;
 
+  const imageIds = offer?.models.filter(rule => rule.requestKind === 'image_generations')
+    .map(rule => rule.modelId ?? rule.publicModelId) ?? [];
+  const families = [
+    imageIds.some(id => /^gpt-image-2\.6(?:-|$)/.test(id)) && 'GPT Image 2.6',
+    imageIds.some(id => /^seedream(?:-|$)/.test(id)) && 'Seedream',
+  ].filter(Boolean).join(' / ');
+
   const dismiss = () => {
     try {
       safeLocalStorage()?.setItem(dismissedUntilKey, String(Date.now() + dismissalMs));
@@ -55,7 +62,10 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
     <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
       <IconButton type="button" className={styles.dismiss} aria-label={t('Dismiss')} onClick={dismiss}
         icon={<RemixIcon name="close-line" size={16} />} />
-      <div className={styles.body}><h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3></div>
+      <div className={styles.body}>
+        <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
+        {families && <span className={styles.models}>{t('Supports {models}', { models: families })}</span>}
+      </div>
       <Button variant="plain" type="button" className={styles.cta}
         onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
         <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />

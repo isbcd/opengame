@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import * as platformHost from '../utils/platformHost';
 import { HomeTopNav } from './HomeTopNav';
@@ -98,11 +99,16 @@ describe('HomeTopNav external product links', () => {
       container = null;
     }
     setCloudFeatureOverridesForTest(null);
+    setCachedCloudDisklessMode(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('moves secondary links into More when the account actions leave too little room and restores them on resize', () => {
+  it.each([false, true])('keeps retired Nano Banana out of the hosted header and More (hosted: %s)', hosted => {
+    vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+    setCachedCloudDisklessMode(hosted);
+    const expected = hosted ? ['happywan'] : ['nano3', 'happywan'];
+    const products = (parent: ParentNode) => Array.from(parent.querySelectorAll('[data-external-product]'), link => link.getAttribute('data-external-product'));
     const callbacks = new Set<() => void>();
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: () => void) {}
@@ -111,6 +117,7 @@ describe('HomeTopNav external product links', () => {
     });
     const el = renderTopNav();
     const nav = el.querySelector<HTMLElement>('.om-home-topnav-links')!;
+    expect(products(nav)).toEqual(expected);
     let width = 650;
     Object.defineProperties(nav, {
       clientWidth: { get: () => width },
@@ -121,11 +128,11 @@ describe('HomeTopNav external product links', () => {
     resize();
     expect(nav.querySelector('[data-external-product]')).toBeNull();
     act(() => { nav.querySelector<HTMLButtonElement>('.om-home-topnav-more')!.click(); });
-    expect(document.querySelectorAll('.om-home-topnav-more-links [data-external-product]')).toHaveLength(2);
+    expect(products(document.querySelector('.om-home-topnav-more-links')!)).toEqual(expected);
     width = 1100;
     resize();
     expect(nav.querySelector('.om-home-topnav-more')).toBeNull();
-    expect(nav.querySelectorAll('[data-external-product]')).toHaveLength(2);
+    expect(products(nav)).toEqual(expected);
   });
 
   it('places Nano Banana 3 and HappyWan right after Plugins with accessible hints and English URLs', () => {

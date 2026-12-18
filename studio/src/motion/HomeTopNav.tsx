@@ -184,7 +184,7 @@ export function HomeTopNav({
     setCompactNav(false);
     setMoreOpen(false);
     fullWidth.current = 0;
-  }, [locale, gamesEnabled, primary.length, hasAudioStudio]);
+  }, [locale, gamesEnabled, primary.length, hasAudioStudio, hostedAccount]);
 
   // Measure the actual space left by the account actions and localized links.
   // Remember the full row width so collapsing it cannot trigger a resize loop.
@@ -205,7 +205,7 @@ export function HomeTopNav({
     for (const link of nav.querySelectorAll('.om-home-topnav-link')) observer.observe(link);
     measure();
     return () => observer.disconnect();
-  }, [compactNav, locale, gamesEnabled, primary.length, hasAudioStudio]);
+  }, [compactNav, locale, gamesEnabled, primary.length, hasAudioStudio, hostedAccount]);
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -277,6 +277,7 @@ export function HomeTopNav({
     click('nav_studio', studio.id, inOverflow, studio.id);
     onChooseStudio(studio);
   };
+  const productLinks = hostedAccount ? EXTERNAL_PRODUCT_LINKS.filter(link => link.id !== 'nano3') : EXTERNAL_PRODUCT_LINKS;
   const secondaryLinks = (<>
     {gamesEnabled && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onCommunityActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'community', compactNav); writeWorkspaceHistory(communityTarget()); }}>
       {t('Community', undefined, 'home nav')}
@@ -287,7 +288,7 @@ export function HomeTopNav({
     <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPluginsActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'plugins', compactNav); onOpenPage('plugins'); }}>
       {t('Plugins')}
     </Button>
-    {EXTERNAL_PRODUCT_LINKS.map((link, index) => {
+    {productLinks.map((link, index) => {
       const href = externalProductHref(link, locale);
       const hint = t('Open {value0} in a new tab', { value0: link.label });
       const hintId = `om-home-topnav-external-hint-${link.id}`;

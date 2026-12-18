@@ -45,6 +45,11 @@
   text-wrap: balance;
 }
 
+.models {
+  font-size: var(--motion-text-sm);
+  text-wrap: balance;
+}
+
 .cta {
   display: inline-flex;
   align-items: center;
