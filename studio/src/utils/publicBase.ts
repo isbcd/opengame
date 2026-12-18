@@ -72,6 +72,16 @@ export function publicUrl(input: string, base: PublicBase | null = readPublicBas
   return isStudioRoute(pathname) ? toPublic(input, base) : input;
 }
 
+/**
+ * `publicUrl` for links and windows the Studio renders or opens. Public-site pages other than the root already stay put
+ * because they are not Studio routes. The root is both: the Studio refers to its own root as `/`, while an absolute
+ * same-origin root such as `https://open-design.ai/` is the public site's home link, so that one stays as written.
+ */
+function publicLinkUrl(input: string, base: PublicBase): string {
+  const absolute = input.startsWith('/') ? null : splitAbsolute(input, base);
+  return absolute && /^\/(?:#.*)?$/.test(absolute[1]) ? input : publicUrl(input, base);
+}
+
 /** `publicUrl` for a `URL` object; returns the same object when nothing changes. */
 function publicUrlObject(input: URL, base: PublicBase | null = readPublicBase()): URL {
   if (!base) return input;
@@ -150,6 +160,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
   const base = readPublicBase(host.document);
   if (!base) return () => {};
   const rewrite = (value: string) => publicUrl(value, base);
+  const rewriteLink = (value: string) => publicLinkUrl(value, base);
   const rewriteInput = (value: unknown): unknown => {
     if (typeof value === 'string') return rewrite(value);
     if (value instanceof host.URL) return publicUrlObject(value, base);
@@ -226,7 +237,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
   if (typeof host.open === 'function') {
     const open = host.open;
     const wrapped = (url?: string | URL, ...rest: unknown[]) =>
-      (open as (...args: unknown[]) => Window | null).call(host, url === undefined ? url : rewriteInput(url), ...rest);
+      (open as (...args: unknown[]) => Window | null).call(host, url === undefined ? url : rewriteLink(String(url)), ...rest);
     host.open = wrapped as typeof host.open;
     restores.push(() => { if (host.open === wrapped) host.open = open; });
   }
@@ -250,7 +261,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
     elementProto.setAttribute = function (this: Element, name: string, value: string) {
       const attribute = String(name).toLowerCase();
       const rewritten = URL_ATTRIBUTES.has(attribute) && URL_ATTRIBUTE_ELEMENTS.has(this.tagName) && typeof value === 'string'
-        ? rewrite(value)
+        ? rewriteLink(value)
         : value;
       return setAttribute.call(this, name, rewritten);
     };
@@ -263,7 +274,7 @@ export function installPublicBaseRouting(host: RoutingHost = window as RoutingHo
       const proto = owningPrototype(Object.getPrototypeOf(doc.createElement(tag)), property);
       if (!proto || patched.get(proto)?.has(property)) continue;
       patched.set(proto, (patched.get(proto) ?? new Set()).add(property));
-      const restore = patchProperty(proto, property, rewrite);
+      const restore = patchProperty(proto, property, rewriteLink);
       if (restore) restores.push(restore);
     }
   }

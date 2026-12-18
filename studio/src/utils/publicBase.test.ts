@@ -119,6 +119,27 @@ describe('with the public base element', () => {
     expect(openMock.mock.calls[0][0]).toBe('/pricing/');
   });
 
+  it('keeps the absolute same-origin root link on the public site while the Studio root moves under the prefix', () => {
+    const openMock = vi.fn(() => null);
+    Object.assign(window, { open: openMock });
+    uninstall = installPublicBaseRouting(host);
+    const home = document.createElement('a');
+    home.setAttribute('href', `${origin}/`);
+    expect(home.getAttribute('href')).toBe(`${origin}/`);
+    home.href = origin;
+    expect(home.getAttribute('href')).toBe(origin);
+    window.open(`${origin}/`, '_blank');
+    expect(openMock.mock.calls[0][0]).toBe(`${origin}/`);
+    const studioHome = document.createElement('a');
+    studioHome.setAttribute('href', '/');
+    expect(studioHome.getAttribute('href')).toBe('/studio/');
+    const explore = document.createElement('a');
+    explore.href = `${origin}/explore`;
+    expect(explore.getAttribute('href')).toBe(`${origin}/studio/explore`);
+    window.history.replaceState(null, '', new URL('/', origin));
+    expect(window.location.pathname).toBe('/studio/');
+  });
+
   it('is idempotent and leaves foreign or relative URLs alone', () => {
     for (const value of ['/studio/explore', '/studio', '/studio/_api/site/motion-api/x', '/studio-assets/game/abc123/editor-assets/a.js',
       'https://cdn.example.com/a.png', '//cdn.example.com/a.png', 'blob:abc', 'data:image/png;base64,AA', 'relative/path', '#hash', '?q=1']) {
