@@ -47,7 +47,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { GameError } from './shared/game-error.ts';
-import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';
+import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { muxTrailerClipAudio, startJpegClipRecording } from './gateway/trailer-clip-recorder.ts';
 export { GameError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
 export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
 import { browserExecutable, browserAutomation } from './browser.ts';
@@ -6521,12 +6521,11 @@ server.listen(port, '127.0.0.1', () => {
           return execute(recording.ffmpeg, ['-y', ...inputArgs, '-an', '-vf', vf, '-t', '5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', target], recording.root, 60000);
         };
         try{
-          timing.capture='screencast';clipTiming.restart();const recorder=await page.screencast({path:raw as `${string}.webm`,format:'webm',fps:30,ffmpegPath:recording.ffmpeg});
-          recorder.on('error',()=>{});
-          try{await drive(page,actions);lap('driveMs');}finally{await recorder.stop();lap('screencastStopMs');}
+          // One pass: JPEG screencast frames go straight into the clip's H.264 encode (no PNG frames or VP9 intermediate).
+          timing.capture='screencast';clipTiming.restart();const video=captureInPageAudio?raw.replace(/\.webm$/,'.mp4'):target;const recorder=await startJpegClipRecording(page,{ffmpeg:recording.ffmpeg,cwd:recording.root,output:video,viewport,videoFilter:scaleFilter});
+          try{await drive(page,actions);lap('driveMs');}finally{const stopped=await recorder.stop();timing.frames=stopped.frames;timing.capturedFrames=stopped.captured;lap('screencastStopMs');}
           const audioPath = await stopInPageAudio();
-          const converted=await encodeClip(['-i', raw], scaleFilter, audioPath);lap('encodeMs');
-          if(converted.code)throw new Error(converted.stderr.slice(-800));recorded=true;
+          if(captureInPageAudio&&await muxTrailerClipAudio({ffmpeg:recording.ffmpeg,cwd:recording.root,video,audio:audioPath,output:target,execute}))anyAudioMuxed=true;lap('encodeMs');recorded=true;
         }catch(error){timing.capture='frames';timing.screencastError=String((error as Error)?.message??error).slice(0,200);clipTiming.restart();
           // Browser builds without screencast support still use real page frames, never placeholder video.
           let frames=0;const start=performance.now();
