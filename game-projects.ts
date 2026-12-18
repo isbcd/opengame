@@ -41,15 +41,16 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { classifyUnexpectedGameHttpError, GameRuntime } from './gateway/game-vm-runtime.ts';
+import { gameLogicExecutionLimiter, validateGameLogicInSandbox } from './gateway/game-runtime-limiter.ts';
 export { GameRuntime };
 // Vendored so packaged builds, which ship without node_modules, can still parse game logic.
 import { parse as parseModule } from './shared/vendor/acorn.mjs';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
-import { GameError } from './shared/game-error.ts';
+import { GameError, markSafeClientHttpError } from './shared/game-error.ts';
 import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';
-export { GameError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
+export { GameError, markSafeClientHttpError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
 export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
 import { browserExecutable, browserAutomation } from './browser.ts';
 import type { Page, Browser, ElementHandle, HTTPRequest, KeyInput } from 'puppeteer-core';
@@ -2704,6 +2705,9 @@ export class GameProjects {
    */
   runtimeRoot: string = pluginRoot;
   private pending: Promise<unknown> = Promise.resolve();
+  private configuredExecutionTenantKey?: string;
+  setExecutionTenantKey(key: string) { this.configuredExecutionTenantKey = key; }
+  executionTenantKey(): string { return this.configuredExecutionTenantKey ?? this.root; }
   private configuredGames?: GameStore;
   private diskGames?: GameStore;
   /** Keeps this workspace's game metadata and creation receipts in `store` instead of the games folder. */
@@ -5659,18 +5663,15 @@ server.listen(port, '127.0.0.1', () => {
    */
   async validate(id: string, options: { selfTestReport?: GameSelfTestReport; revision?: string } = {}) {
     if (options.selfTestReport !== undefined) validateSelfTestReportInput(options.selfTestReport);
-    const copy = await this.copyShelfGame(id, options.revision);
-    if (!copy) return this.validateFiles(id, options);
-    let validation;
-    try { validation = await copy.service.validateFiles(path.basename(copy.dir)); }
-    finally { await copy.dispose(); }
-    if (options.selfTestReport === undefined) return validation;
-    const updated = await this.recordSelfTestReport(id, options.selfTestReport);
-    return {
-      ...validation,
-      ...(updated.selfTestVerification ? { selfTestVerification: updated.selfTestVerification } : {}),
-      ...(updated.gameplayScreenshots ? { gameplayScreenshots: updated.gameplayScreenshots } : {}),
-    };
+    return gameLogicExecutionLimiter.run(this.executionTenantKey(), async () => {
+      const copy = await this.copyShelfGame(id, options.revision);
+      if (!copy) return this.validateFiles(id, options);
+      let validation;
+      try { validation = await copy.service.validateFiles(path.basename(copy.dir)); } finally { await copy.dispose(); }
+      if (options.selfTestReport === undefined) return validation;
+      const updated = await this.recordSelfTestReport(id, options.selfTestReport);
+      return { ...validation, ...(updated.selfTestVerification ? { selfTestVerification: updated.selfTestVerification } : {}), ...(updated.gameplayScreenshots ? { gameplayScreenshots: updated.gameplayScreenshots } : {}) };
+    });
   }
   /**
    * Sets a draft or building game ready when its files pass validation and are not the untouched starter kit. A game
@@ -5683,7 +5684,7 @@ server.listen(port, '127.0.0.1', () => {
     // Files that fail, are invalid in Shelf, or a revision that is too large or gone keep the game unready; any other
     // error (Shelf being unavailable) is rethrown.
     const validation = await this.validate(id, revision ? { revision } : {}).catch(error => {
-      if (error instanceof GameError && ((error.status >= 400 && error.status < 500) || error.code === 'SHELF_FILES_INVALID')) return null;
+      if (error instanceof GameError && error.status !== 429 && error.code !== 'GAME_LOGIC_RATE_LIMITED' && ((error.status >= 400 && error.status < 500) || error.code === 'SHELF_FILES_INVALID')) return null;
       throw error;
     });
     const untouched = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
@@ -5792,14 +5793,10 @@ server.listen(port, '127.0.0.1', () => {
     } else if (baseline && logic !== null && !isUnusedStarterLogic && changedLines !== null && changedLines < 20) {
       warnings.push('Gameplay still equals the starter kit (fewer than 20 approximate changed lines); implement and playtest the requested mechanics.');
     }
-    if (logic !== null && !isUnusedStarterLogic) try {
-      const runtime = new GameRuntime(logic, 'validation', { totalBudgetMs: 1000 });
-      try {
-        const players = game.multiplayer ? ['one','two'] : Array.from({ length: Math.max(1, runtime.meta.minPlayers) }, (_, i) => 'player-' + (i + 1));
-        runtime.setup(players);
-        for (let tick = 0; tick < 50; tick++) { runtime.tick(tick); for (const player of players) { runtime.apply(player, { type: 'noop' }, game.multiplayer); runtime.view(player); } if (runtime.over().over) break; }
-      } finally { runtime.dispose(); }
-    } catch (e) { diagnostics.push({ path: 'logic.js', message: e instanceof GameError ? e.message : 'logic.js validation failed' }); }
+    if (logic !== null && !isUnusedStarterLogic) {
+      const logicError = validateGameLogicInSandbox(logic, game.multiplayer);
+      if (logicError) diagnostics.push({ path: 'logic.js', message: logicError });
+    }
     const portability = inspectPublishPortability(moduleGraph.moduleSources, indexHtmlSource);
     for (const item of portability.diagnostics) {
       warnings.push(`Cloud-publish portability warning in ${item.path}: ${item.message}`);
@@ -5975,54 +5972,50 @@ server.listen(port, '127.0.0.1', () => {
     return { game: card, playUrl: card.playUrl, warnings, nextSteps, ...(card.multiplayer ? { roomInviteUrlPattern: card.playUrl + '?room={room}' } : {}) };
   }); }
   async simulate(id: string, options: {players?:number;scripts?:GameSimulationScripts;maxTicks?:number} = {}) {
-    const players = options.players ?? 1;
-    const maxTicks = options.maxTicks ?? 2500;
-    const rawScripts = options.scripts ?? 'reference';
-    const scripts = players === 1
-      && Array.isArray(rawScripts)
-      && rawScripts.length > 0
-      && rawScripts.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
-      ? [rawScripts] as GameSimulationScripts
-      : rawScripts;
-    if(!Number.isInteger(players)||players<1||players>4)throw new GameError('players must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
-    if(!Number.isInteger(maxTicks)||maxTicks<1||maxTicks>10000)throw new GameError('maxTicks must be 1–10000', 400, 'GAME_SCRIPT_INVALID', false);
-    let logicSource: string;
-    try { logicSource = (await this.read(id, 'logic.js')).content; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new GameError('This game does not use a deterministic logic.js module; verify gameplay invariants through openmotion_game_playtest and window.__omGame.runSelfTests().', 400, 'GAME_NO_LOGIC_MODULE', false);
-      throw error;
-    }
-    let runtime: GameRuntime | undefined;
-    try {
-      runtime = new GameRuntime(logicSource, 'game-simulation', { totalBudgetMs: 3000 });
-      if(players<runtime.meta.minPlayers||players>runtime.meta.maxPlayers)throw new GameError('Player count is outside the logic meta limits', 400, 'GAME_SCRIPT_INVALID', false);
-      const ids=Array.from({length:players},(_,i)=>'player-'+(i+1));runtime.setup(ids);
-      const choices=typeof scripts==='string'?Array(players).fill(scripts):scripts;
-      if(!Array.isArray(choices)||choices.length!==players)throw new GameError('Supply one simulation route per player', 400, 'GAME_SCRIPT_INVALID', false);
-      const routes=choices.map((route,i)=>validateSimulationRoute(route==='idle'?[]:route==='reference'?runtime.referenceRoute(i):route));
-      const actionCount=routes.reduce((total,route)=>total+route.reduce((sum,step)=>sum+Math.max(0,Math.min(maxTicks,step.toTick)-step.fromTick+1),0),0);
-      if(actionCount>100000)throw new GameError('Simulation exceeds 100000 scripted input applications', 400, 'GAME_SCRIPT_INVALID', false);
-      const timeline:{tick:number;state:unknown}[]=[{tick:0,state:runtime.summary(ids[0])}];
-      let tick=0,last=JSON.stringify(timeline[0].state),lastKey=simulationMilestone(timeline[0].state);
-      const sampleEvery=Math.max(1,Math.ceil(maxTicks/50));
-      for(tick=1;tick<=maxTicks;tick++){
-        runtime.tick(tick);
-        for(let i=0;i<ids.length;i++)for(const step of routes[i])if(tick>=step.fromTick&&tick<=step.toTick)runtime.apply(ids[i],step.action);
-        const over=runtime.over();
-        if(tick%sampleEvery===0||over.over){const state=runtime.summary(ids[0]),serialized=JSON.stringify(state);if(serialized!==last||over.over){timeline.push({tick,state});last=serialized;lastKey=simulationMilestone(state);}}
-        else {const state=runtime.summary(ids[0]),key=simulationMilestone(state);if(key!==lastKey){timeline.push({tick,state});lastKey=key;last=JSON.stringify(state);}}
-        if(timeline.length>100)timeline.splice(1,1);
-        if(over.over)break;
+    return gameLogicExecutionLimiter.run(this.executionTenantKey(), async () => {
+      const players = options.players ?? 1, maxTicks = options.maxTicks ?? 2500, rawScripts = options.scripts ?? 'reference';
+      const scripts = players === 1 && Array.isArray(rawScripts) && rawScripts.length > 0 && rawScripts.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
+        ? [rawScripts] as GameSimulationScripts : rawScripts;
+      if(!Number.isInteger(players)||players<1||players>4)throw new GameError('players must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
+      if(!Number.isInteger(maxTicks)||maxTicks<1||maxTicks>10000)throw new GameError('maxTicks must be 1–10000', 400, 'GAME_SCRIPT_INVALID', false);
+      let logicSource: string;
+      try { logicSource = (await this.read(id, 'logic.js')).content; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new GameError('This game does not use a deterministic logic.js module; verify gameplay invariants through openmotion_game_playtest and window.__omGame.runSelfTests().', 400, 'GAME_NO_LOGIC_MODULE', false);
+        throw error;
       }
-      tick=Math.min(tick,maxTicks);
-      if(timeline.at(-1)?.tick!==tick){if(timeline.length>=100)timeline.splice(1,1);timeline.push({tick,state:runtime.summary(ids[0])});}
-      return {id,players,maxTicks,result:{...runtime.over(),tick},timeline,scope:runtime.meta.simulationScope === 'rule-observations'
-        ? 'Deterministic replay of observations passed to production rules. Covers rule decisions; excludes the mechanics that produce those observations.'
-        : 'Deterministic logic-only simulation with ordinary validated inputs; not browser, rendering or human acceptance.'};
-    } catch (error) {
-      if (error instanceof GameError) throw error;
-      throw new GameError('logic.js simulation failed', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
-    } finally { runtime?.dispose(); }
+      let runtime: GameRuntime | undefined;
+      try {
+        runtime = new GameRuntime(logicSource, 'game-simulation', { totalBudgetMs: 3000 });
+        if(players<runtime.meta.minPlayers||players>runtime.meta.maxPlayers)throw new GameError('Player count is outside the logic meta limits', 400, 'GAME_SCRIPT_INVALID', false);
+        const ids=Array.from({length:players},(_,i)=>'player-'+(i+1));runtime.setup(ids);
+        const choices=typeof scripts==='string'?Array(players).fill(scripts):scripts;
+        if(!Array.isArray(choices)||choices.length!==players)throw new GameError('Supply one simulation route per player', 400, 'GAME_SCRIPT_INVALID', false);
+        const routes=choices.map((route,i)=>validateSimulationRoute(route==='idle'?[]:route==='reference'?runtime.referenceRoute(i):route));
+        const actionCount=routes.reduce((total,route)=>total+route.reduce((sum,step)=>sum+Math.max(0,Math.min(maxTicks,step.toTick)-step.fromTick+1),0),0);
+        if(actionCount>100000)throw new GameError('Simulation exceeds 100000 scripted input applications', 400, 'GAME_SCRIPT_INVALID', false);
+        const timeline:{tick:number;state:unknown}[]=[{tick:0,state:runtime.summary(ids[0])}];
+        let tick=0,last=JSON.stringify(timeline[0].state),lastKey=simulationMilestone(timeline[0].state);
+        const sampleEvery=Math.max(1,Math.ceil(maxTicks/50));
+        for(tick=1;tick<=maxTicks;tick++){
+          runtime.tick(tick);
+          for(let i=0;i<ids.length;i++)for(const step of routes[i])if(tick>=step.fromTick&&tick<=step.toTick)runtime.apply(ids[i],step.action);
+          const over=runtime.over();
+          if(tick%sampleEvery===0||over.over){const state=runtime.summary(ids[0]),serialized=JSON.stringify(state);if(serialized!==last||over.over){timeline.push({tick,state});last=serialized;lastKey=simulationMilestone(state);}}
+          else {const state=runtime.summary(ids[0]),key=simulationMilestone(state);if(key!==lastKey){timeline.push({tick,state});lastKey=key;last=JSON.stringify(state);}}
+          if(timeline.length>100)timeline.splice(1,1);
+          if(over.over)break;
+        }
+        tick=Math.min(tick,maxTicks);
+        if(timeline.at(-1)?.tick!==tick){if(timeline.length>=100)timeline.splice(1,1);timeline.push({tick,state:runtime.summary(ids[0])});}
+        return {id,players,maxTicks,result:{...runtime.over(),tick},timeline,scope:runtime.meta.simulationScope === 'rule-observations'
+          ? 'Deterministic replay of observations passed to production rules. Covers rule decisions; excludes the mechanics that produce those observations.'
+          : 'Deterministic logic-only simulation with ordinary validated inputs; not browser, rendering or human acceptance.'};
+      } catch (error) {
+        if (error instanceof GameError) throw error;
+        throw new GameError('logic.js simulation failed', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      } finally { runtime?.dispose(); }
+    });
   }
   private async trailerStorage(id:string,create=false) { return (await this.trailerLocation(id,create)).root; }
   /** The game's ID and the folder its trailer files are written to. */
@@ -6055,7 +6048,7 @@ server.listen(port, '127.0.0.1', () => {
     const metadata=await this.gameMetadata(located);
     const remixState=await this.readShelfRemixStateAtRevision(projectId,snapshot.revision,metadata);
     return copyGameRevision({
-      gameId:located.resolvedId,metadata:{...metadata,remixState},files:snapshot.files,runtimeRoot:this.runtimeRoot,
+      gameId:located.resolvedId,metadata:{...metadata,remixState},files:snapshot.files,runtimeRoot:this.runtimeRoot,tenantKey:this.executionTenantKey(),
       read:relative=>this.readShelfEntry(projectId,snapshot.revision,byPath.get(relative)!),
     });
   }
@@ -7570,7 +7563,7 @@ const GAME_COPY_READ_CONCURRENCY = 8;
  */
 export async function copyGameRevision(options: {
   gameId: string; metadata: Record<string, unknown>; files: readonly { path: string }[];
-  read: (relative: string) => Promise<Buffer>; runtimeRoot?: string; tmpDir?: string;
+  read: (relative: string) => Promise<Buffer>; runtimeRoot?: string; tmpDir?: string; tenantKey?: string;
 }): Promise<GameRevisionCopy> {
   const metadata = { ...options.metadata };
   for (const field of SHELF_BINDING_FIELDS) delete metadata[field];
@@ -7601,7 +7594,8 @@ export async function copyGameRevision(options: {
     }));
     if (failure) throw failure.error;
     await writeFile(path.join(dir, 'game.json'), JSON.stringify(metadata, null, 2));
-    return { workspace, dir, service: gameProjectsFor(workspace, options.runtimeRoot), dispose };
+    const service = gameProjectsFor(workspace, options.runtimeRoot); if (options.tenantKey) service.setExecutionTenantKey(options.tenantKey);
+    return { workspace, dir, service, dispose };
   } catch (error) {
     await dispose();
     throw error;
@@ -8271,14 +8265,16 @@ export function attachGameRooms(server: Server, workspace: string) {
           else if (message.type === 'start') {
             if (active.started || active.ended) throw new GameError('Room already started');
             const players=roster().map(p=>p.id); if (players.length<active.runtime.meta.minPlayers) throw new GameError('Not enough players');
-            active.runtime.setup(players); active.started=true;
+            const failRoom = (e: unknown) => { clearInterval(active.timer); active.ended=true; active.failed=true; active.runtime.dispose(); const msg = e instanceof GameError ? e.message : 'Room simulation failed'; for (const p of active.clients) p.send({type:'error',message:msg}); };
+            try { active.runtime.setup(players); } catch (e) { failRoom(e); return; }
+            active.started=true;
             active.timer=setInterval(()=>{
               try {
                 if(!active.ended) active.runtime.tick(++active.tick);
                 for(const input of active.queue.splice(0)) active.runtime.apply(input.player,input.action);
                 for(const p of active.clients) if(p.joined) p.send({ type:'state',view:active.runtime.view(p.id),tick:active.tick });
                 const over=active.runtime.over(); if(over.over && !active.ended) for(const p of active.clients) if(p.joined) p.send({type:'over',winners:over.winners}); active.ended=over.over;
-              } catch(e) { clearInterval(active.timer); active.ended=true; active.failed=true; active.runtime.dispose(); for(const p of active.clients) p.send({type:'error',message:e instanceof GameError ? e.message : 'Room simulation failed'}); }
+              } catch(e) { failRoom(e); }
             },1000/active.runtime.meta.tickRate); active.timer.unref();
           } else if(message.type==='input') {
             if(!active.started || (active.ended && message.action?.type !== 'restart')) throw new GameError('Room is not running');
