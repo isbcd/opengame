@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   renderRoutePreloadHints,
   resolvePreloadLocale,
+  resolvePreloadLocaleNamespaces,
   routePreloadKeyForPath,
   type RoutePreloadManifest,
 } from '../../src/entrypoints/route-preloads.ts';
@@ -95,6 +96,65 @@ test('renderRoutePreloadHints emits locale namespace modulepreloads for non-Engl
     acceptLanguage: 'en-US,en;q=0.9,zh-CN;q=0.5',
   });
   assert.doesNotMatch(enAgentHtml, /locale-zh-CN/);
+});
+
+test('resolvePreloadLocaleNamespaces matches client resolveInitialI18nNamespaces across routes', () => {
+  const cases: Array<[string, string, string[]]> = [
+    ['/', '', ['core', 'super-agent', 'game', 'settings']],
+    ['/agent', '', ['core', 'super-agent', 'game', 'settings']],
+    ['/game', '', ['core', 'super-agent', 'game', 'settings']],
+    ['/studios/game', '', ['core', 'super-agent', 'game', 'settings']],
+    ['/explore', '', ['core', 'skills', 'design']],
+    ['/', 'page=explore', ['core', 'skills', 'design']],
+    ['/design/projects', '', ['core', 'design']],
+    ['/design/projects/proj-1', '', ['core', 'design', 'super-agent']],
+    ['/editor/proj-1', '', ['core', 'editor', 'settings', 'super-agent', 'mcp', 'assets']],
+    ['/', 'project=proj-1', ['core', 'editor', 'settings', 'super-agent', 'mcp', 'assets']],
+    ['/assets', '', ['core', 'assets', 'game', 'super-agent']],
+    ['/skills', '', ['core', 'skills', 'assets']],
+    ['/plugins', '', ['core', 'mcp', 'skills', 'settings', 'assets']],
+    ['/settings/general', '', ['core', 'settings', 'super-agent']],
+    ['/mcp-setup', '', ['core', 'mcp', 'settings']],
+    ['/studios/ads', '', ['core', 'scenario']],
+    ['/model-hub/seedance-2-5', '', ['core', 'model-hub', 'game']],
+  ];
+  for (const [pathname, search, expected] of cases) {
+    assert.deepEqual(
+      [...resolvePreloadLocaleNamespaces(pathname, search ? new URLSearchParams(search) : undefined)],
+      expected,
+      `Namespace mismatch for ${pathname}${search ? `?${search}` : ''}`,
+    );
+  }
+
+  const manifest: RoutePreloadManifest = {
+    locales: {
+      'zh-CN': {
+        core: '/editor-assets/locale-zh-CN-core-1.js',
+        design: '/editor-assets/locale-zh-CN-design-2.js',
+        'super-agent': '/editor-assets/locale-zh-CN-super-agent-3.js',
+        editor: '/editor-assets/locale-zh-CN-editor-4.js',
+        settings: '/editor-assets/locale-zh-CN-settings-5.js',
+        mcp: '/editor-assets/locale-zh-CN-mcp-6.js',
+        assets: '/editor-assets/locale-zh-CN-assets-7.js',
+      },
+    },
+  };
+  const designProjHtml = renderRoutePreloadHints(manifest, null, '', {
+    acceptLanguage: 'zh-CN',
+    pathname: '/design/projects/proj-1',
+  });
+  assert.match(designProjHtml, /locale-zh-CN-core-1\.js/);
+  assert.match(designProjHtml, /locale-zh-CN-design-2\.js/);
+  assert.match(designProjHtml, /locale-zh-CN-super-agent-3\.js/);
+
+  const editorHtml = renderRoutePreloadHints(manifest, null, '', {
+    acceptLanguage: 'zh-CN',
+    pathname: '/editor/proj-1',
+  });
+  assert.match(editorHtml, /locale-zh-CN-editor-4\.js/);
+  assert.match(editorHtml, /locale-zh-CN-settings-5\.js/);
+  assert.match(editorHtml, /locale-zh-CN-mcp-6\.js/);
+  assert.match(editorHtml, /locale-zh-CN-assets-7\.js/);
 });
 
 test('renderRoutePreloadHints emits image, module, and style preloads while deduplicating existing HTML links', () => {

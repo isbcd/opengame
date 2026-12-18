@@ -18,8 +18,60 @@ const ROUTE_LOCALE_NAMESPACES: Readonly<Record<RoutePreloadKey, readonly string[
   agent: ['core', 'super-agent', 'game', 'settings'],
   explore: ['core', 'skills', 'design'],
   design: ['core', 'design'],
-  game: ['core', 'game', 'super-agent'],
+  // Matches resolveInitialI18nNamespaces: /game and /studios/game mount SuperAgentWorkspace.
+  game: ['core', 'super-agent', 'game', 'settings'],
 };
+
+const EDITOR_LOCALE_NAMESPACES: readonly string[] = ['core', 'editor', 'settings', 'super-agent', 'mcp', 'assets'];
+
+/**
+ * Mirrors `resolveInitialI18nNamespaces` in `studio/src/router/lazyPages.ts` (plus `'core'`)
+ * so SSR `<link rel="modulepreload">` covers every non-English route's initial locale chunks
+ * — including `/design/projects*`, `/editor/*`, `/assets`, `/skills`, `/plugins`, `/settings`,
+ * `/mcp-setup`, `/studios/ads`, and `/model-hub/*`.
+ */
+export function resolvePreloadLocaleNamespaces(
+  pathname: string,
+  query?: URLSearchParams,
+): readonly string[] {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (query?.get('hostChrome') === '1') return ['core'];
+  if (query?.get('project')) return EDITOR_LOCALE_NAMESPACES;
+  if (query?.get('templates') === '1') return ['core'];
+  if (query?.get('page') === 'explore') return ROUTE_LOCALE_NAMESPACES.explore;
+  if (normalized === '/' || normalized === '/agent' || normalized === '/game' || normalized.startsWith('/game/') || normalized === '/studios/game' || normalized.startsWith('/studios/game/')) {
+    if (normalized === '/game/projects' || normalized.startsWith('/game/projects/')) {
+      return EDITOR_LOCALE_NAMESPACES;
+    }
+    return ROUTE_LOCALE_NAMESPACES.agent;
+  }
+  if (normalized === '/explore' || normalized.startsWith('/explore/')) return ROUTE_LOCALE_NAMESPACES.explore;
+  if (normalized === '/design/projects') return ['core', 'design'];
+  if (normalized.startsWith('/design/projects/')) return ['core', 'design', 'super-agent'];
+  if (normalized === '/design' || normalized.startsWith('/design/') || normalized === '/studios/design' || normalized.startsWith('/studios/design/')) {
+    return ROUTE_LOCALE_NAMESPACES.design;
+  }
+  if (normalized === '/editor' || normalized.startsWith('/editor/')) return EDITOR_LOCALE_NAMESPACES;
+  if (normalized === '/assets' || normalized.startsWith('/assets/')) return ['core', 'assets', 'game', 'super-agent'];
+  if (normalized === '/skills' || normalized.startsWith('/skills/')) return ['core', 'skills', 'assets'];
+  if (normalized === '/plugins' || normalized.startsWith('/plugins/')) return ['core', 'mcp', 'skills', 'settings', 'assets'];
+  if (normalized === '/settings' || normalized.startsWith('/settings/')) return ['core', 'settings', 'super-agent'];
+  if (normalized === '/mcp-setup' || normalized === '/mcp' || normalized.startsWith('/mcp/')) return ['core', 'mcp', 'settings'];
+  if (normalized === '/brand-kit' || normalized.startsWith('/brand-kit/')) return ['core', 'settings'];
+  if (normalized === '/studios/ads' || normalized.startsWith('/studios/ads/') || normalized === '/scenarios') return ['core', 'scenario'];
+  if (normalized.startsWith('/scenarios/')) return ['core', 'scenario', 'assets'];
+  if (normalized === '/model-hub' || normalized === '/models') return ['core', 'model-hub'];
+  if (normalized.startsWith('/model-hub/')) return ['core', 'model-hub', 'game'];
+  if (
+    normalized === '/motion' || normalized.startsWith('/motion/')
+    || normalized === '/cinema' || normalized.startsWith('/cinema/')
+    || normalized === '/studios/motion' || normalized.startsWith('/studios/motion/')
+    || normalized === '/studios/cinema' || normalized.startsWith('/studios/cinema/')
+  ) {
+    return ['core', 'assets', 'skills'];
+  }
+  return ['core'];
+}
 
 const SUPPORTED_NON_EN_LOCALES = [
   'zh-CN',
@@ -106,7 +158,7 @@ export function renderRoutePreloadHints(
   manifest: RoutePreloadManifest | null,
   routeKey: RoutePreloadKey | null,
   existingHtml: string,
-  options?: { acceptLanguage?: string | null },
+  options?: { acceptLanguage?: string | null; pathname?: string; query?: URLSearchParams },
 ): string {
   if (!manifest) return '';
   const safeAssetPath = (value: unknown): value is string =>
@@ -146,7 +198,9 @@ export function renderRoutePreloadHints(
   const locale = resolvePreloadLocale(options?.acceptLanguage);
   const localeMap = locale ? manifest.locales?.[locale] : undefined;
   if (localeMap) {
-    const namespaces = routeKey ? ROUTE_LOCALE_NAMESPACES[routeKey] : ['core'];
+    const namespaces = options?.pathname
+      ? resolvePreloadLocaleNamespaces(options.pathname, options.query)
+      : (routeKey ? ROUTE_LOCALE_NAMESPACES[routeKey] : ['core']);
     for (const ns of namespaces) {
       addModulePreload(localeMap[ns]);
     }

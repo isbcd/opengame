@@ -159,6 +159,32 @@ test('serveStaticAsset compresses JS/CSS with brotli/gzip, sets Vary, and scopes
     });
     assert.ok(cssBr304);
     assert.equal(cssBr304.status, 304);
+
+    // Concurrent requests to a non-immutable compressible asset coalesce via singleflight & cache
+    const burst = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        serveStaticAsset('/design-system/tokens.css', undefined, false, { acceptEncoding: 'br' }),
+      ),
+    );
+    const firstBytes = Buffer.from(await burst[0]!.arrayBuffer());
+    for (const res of burst) {
+      assert.ok(res);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-encoding'), 'br');
+      assert.equal(res.headers.get('etag'), brEtag);
+    }
+    assert.ok(brotliDecompressSync(firstBytes).toString('utf8').includes('--'));
+
+    // Files exceeding the 4MB cache cap bypass compression rather than thrashing synchronously
+    const hugeJs = Buffer.alloc(4 * 1024 * 1024 + 64, 0x20);
+    await writeFile(path.join(editorAssetsDir, 'huge-bundle-zzz999.js'), hugeJs);
+    const hugeRes = await serveStaticAsset('/editor-assets/huge-bundle-zzz999.js', tempRoot, false, {
+      acceptEncoding: 'br, gzip',
+    });
+    assert.ok(hugeRes);
+    assert.equal(hugeRes.status, 200);
+    assert.equal(hugeRes.headers.get('content-encoding'), null);
+    assert.equal(Number(hugeRes.headers.get('content-length')), hugeJs.byteLength);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
