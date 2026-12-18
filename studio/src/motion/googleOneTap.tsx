@@ -1,3 +1,5 @@
+import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
+export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
 import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
@@ -39,7 +41,6 @@ export const ONETAP_DESKTOP_MIN_WIDTH = 768;
 export const ONETAP_ANCHOR_TOP_WITH_BANNER_PX = 112;
 export const ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX = 64;
 
-const CODE_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
 const CRAWLER_UA_RE = /bot\b|crawler|spider|slurp|yandex|bingpreview|facebookexternalhit|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|applebot|semrush|ahrefs|mj12bot|dotbot|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot/i;
 
@@ -64,33 +65,6 @@ function isDocumentHidden(): boolean {
     return false;
   }
 }
-
-const REGISTERED_LOGIN_ERROR_CODES = new Set([
-  'INVALID_ID_TOKEN',
-  'CHALLENGE_INVALID',
-  'ORIGIN_NOT_ALLOWED',
-  'ACCOUNT_BANNED',
-  'ACCOUNT_FROZEN',
-  'EMAIL_DOMAIN_BLOCKED',
-  'LINK_CONFIRM_REQUIRED',
-  'NETWORK_TIMEOUT',
-  'AUTH_UNAVAILABLE',
-  'ONE_TAP_UNAVAILABLE',
-  'UNKNOWN',
-] as const);
-
-export type RegisteredLoginErrorCode =
-  | 'INVALID_ID_TOKEN'
-  | 'CHALLENGE_INVALID'
-  | 'ORIGIN_NOT_ALLOWED'
-  | 'ACCOUNT_BANNED'
-  | 'ACCOUNT_FROZEN'
-  | 'EMAIL_DOMAIN_BLOCKED'
-  | 'LINK_CONFIRM_REQUIRED'
-  | 'NETWORK_TIMEOUT'
-  | 'AUTH_UNAVAILABLE'
-  | 'ONE_TAP_UNAVAILABLE'
-  | 'UNKNOWN';
 
 export interface GooglePromptMomentNotification {
   isDisplayed?: () => boolean;
@@ -155,22 +129,6 @@ type StoredAttribution = {
 let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
-
-function sanitizeTelemetryCode(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  return CODE_RE.test(trimmed) ? trimmed : undefined;
-}
-
-function normalizeLoginErrorCode(raw: unknown): RegisteredLoginErrorCode {
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim().toUpperCase();
-    if (REGISTERED_LOGIN_ERROR_CODES.has(trimmed as RegisteredLoginErrorCode)) {
-      return trimmed as RegisteredLoginErrorCode;
-    }
-  }
-  return 'UNKNOWN';
-}
 
 function createFetchSignal(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -1279,7 +1237,7 @@ export function useMotionGoogleOneTap({
       if (explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
       explicitButton?.replaceChildren();
     };
-  }, [eligible, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
+  }, [eligible, oneTapSupported, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
 }
 
 export function MotionGoogleOneTap(props: UseMotionGoogleOneTapOptions) {

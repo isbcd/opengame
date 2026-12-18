@@ -1,15 +1,15 @@
-import { markExternalCheckoutPending } from './entitlementModalBus';
+import { useComposerGrant } from './useComposerGrant';
+import { useComposerUploads } from './useComposerUploads';
+import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+import { signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
-import { campaignPricingUrl } from './campaignAttribution';
-import { openExternalUrl } from '../utils/platformHost';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type DragEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
@@ -199,8 +199,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [syncing, setSyncing] = useState(false);
-  const [draggingFiles, setDraggingFiles] = useState(false);
-  const dragDepth = useRef(0);
   const prevModelSwitchRef = useRef<{ sceneId?: string; refCount: number; modelId?: string; modelLabel?: string; modelLimit: number } | undefined>(undefined);
   const selectedTask = history.tasks.find(task => task.key === history.selectedKey);
   const switching = busy || agentSending || selectingTask;
@@ -234,37 +232,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
-  const eligibleGrantModel = (model?: typeof preferred) => model?.provider === 'opendesign' && model.source === 'live'
-    ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
-  const currentGrantModel = eligibleGrantModel(selected ?? preferred);
-  const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
-  const knownGrantModel = modelId
-    ? modelId.startsWith('opendesign:') && signupGrantImageModel(grant, modelId.slice('opendesign:'.length))
-    : defaultSignupGrantImageModel(grant);
-  const zeroOrdinaryBalance = account?.hasBalance === false
-    || (account?.balance != null && account.balance.trim() !== '' && Number(account.balance) === 0);
-  const imageGrantState = grant && signupUsageState(grant);
-  const exhaustedGrant = Boolean((imageGrantState === 'exhausted' || imageGrantState === 'expired') && knownGrantModel
-    && account?.plan?.trim().toLowerCase() === 'free'
-    && zeroOrdinaryBalance);
-  const [grantWarningEntryId] = useState(tracking.newTrackingId);
-  const [grantExhaustedEntryId] = useState(tracking.newTrackingId);
-  const openGrantPricing = (reason: 'insufficient_credits' | 'quota_exhausted' | 'plan_locked') => {
-    const entryId = reason === 'insufficient_credits' ? grantWarningEntryId
-      : reason === 'quota_exhausted' ? grantExhaustedEntryId : tracking.newTrackingId();
-    const hookId = reason === 'insufficient_credits' ? 'signup_grant_low_warning'
-      : reason === 'quota_exhausted' ? 'signup_grant_exhausted' : 'studio_free_gate';
-    send('ui_click', {
-      page_name: trackingPage, area: 'entitlement_gate', element: 'open_pricing',
-      hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId,
-      modality: 'image', destination: 'landing_pricing', gate_reason: reason,
-    });
-    const url = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: effectiveStudioId, modality: 'image' });
-    markExternalCheckoutPending(hookId, entryId, {
-      studioId: effectiveStudioId, modality: 'image', userPlan: account?.plan, gateReason: reason,
-    });
-    void openExternalUrl(url).catch(error => onError((error as Error).message));
-  };
+  const {
+    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+  } = useComposerGrant({
+    grant, activeGrant, account, model: selected ?? preferred, modelId, available, locale, trackingPage, effectiveStudioId, onError,
+  });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
     || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
@@ -311,8 +283,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   useEffect(() => {
     if (prevSceneIdRef.current === scene?.id) return;
     prevSceneIdRef.current = scene?.id;
-    dragDepth.current = 0;
-    setDraggingFiles(false);
     setVideoMediaMode(scene?.id === 'image-to-video' ? 'frames' : 'reference');
     setMentionOpen(false);
     setBatchCount(clampedBatchCount(draft.batchCount));
@@ -364,88 +334,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const framesUploadTarget = isVideoSidebar && videoMediaMode === 'frames'
     ? { mode: 'frames' as const, supportsEndFrame: videoSupportsEndFrame }
     : undefined;
-  const hasFileTransfer = (transfer?: DataTransfer | null) => Boolean(transfer && Array.from(transfer.types).includes('Files'));
   const dropBlocked = uploadingReferences || (framesUploadTarget
     ? Boolean(videoFirstFrameItem) && (!videoSupportsEndFrame || Boolean(videoLastFrameItem))
     : draft.references.length >= attachableReferences);
-  const handleReferenceDragEnter = (event: DragEvent<HTMLElement>) => {
-    if (!onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    event.preventDefault();
-    dragDepth.current++;
-    setDraggingFiles(true);
-  };
-  const handleReferenceDragOver = (event: DragEvent<HTMLElement>) => {
-    if (!onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-  const handleReferenceDragLeave = (event: DragEvent<HTMLElement>) => {
-    if (!onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) setDraggingFiles(false);
-  };
-  const handleReferenceDrop = (event: DragEvent<HTMLElement>) => {
-    if (!onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    dragDepth.current = 0;
-    setDraggingFiles(false);
-    const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length) {
-      if (framesUploadTarget) onUploadFiles(files, 'drop', framesUploadTarget);
-      else onUploadFiles(files, 'drop');
-    }
-  };
-  const handleComposerDragOver = (event: DragEvent<HTMLElement>) => {
-    if (!showReferenceSection || !onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-  const handleComposerDrop = (event: DragEvent<HTMLElement>) => {
-    if (!showReferenceSection || !onUploadFiles || !hasFileTransfer(event.dataTransfer)) return;
-    event.preventDefault();
-    dragDepth.current = 0;
-    setDraggingFiles(false);
-    const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length) {
-      if (framesUploadTarget) onUploadFiles(files, 'drop', framesUploadTarget);
-      else onUploadFiles(files, 'drop');
-    }
-  };
-  const hasUploadFiles = Boolean(onUploadFiles);
-  const onUploadFilesRef = useRef(onUploadFiles);
-  const framesUploadTargetRef = useRef(framesUploadTarget);
-  useLayoutEffect(() => {
-    onUploadFilesRef.current = onUploadFiles;
-    framesUploadTargetRef.current = framesUploadTarget;
-  }, [onUploadFiles, framesUploadTarget]);
-  useEffect(() => {
-    if (!active || mode !== 'direct' || !showReferenceSection || !hasUploadFiles) return;
-    const isImageClipboardFile = (file: File) => file.type.startsWith('image/')
-      || (!file.type && /\.(png|jpe?g|webp|gif|avif|heic|heif|bmp|tiff?)$/i.test(file.name));
-    const handleDocumentPaste = (event: ClipboardEvent) => {
-      const upload = onUploadFilesRef.current;
-      if (!upload || document.querySelector('[role="dialog"]')) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const inEditable = Boolean(target && (target.matches('textarea, input, [contenteditable="true"]') || target.isContentEditable));
-      const plainText = typeof event.clipboardData?.getData === 'function' ? event.clipboardData.getData('text/plain') : '';
-      if (inEditable && plainText.trim().length > 0) return;
-      const items = Array.from(event.clipboardData?.items ?? []);
-      const itemFiles = items
-        .filter(item => item.kind === 'file')
-        .map(item => item.getAsFile())
-        .filter((file): file is File => Boolean(file));
-      const files = itemFiles.length ? itemFiles : Array.from(event.clipboardData?.files ?? []);
-      const images = files.filter(isImageClipboardFile);
-      if (!images.length) return;
-      event.preventDefault();
-      const frameTarget = framesUploadTargetRef.current;
-      if (frameTarget) upload(images, 'paste', frameTarget);
-      else upload(images, 'paste');
-    };
-    document.addEventListener('paste', handleDocumentPaste);
-    return () => document.removeEventListener('paste', handleDocumentPaste);
-  }, [active, hasUploadFiles, mode, showReferenceSection]);
+  const {
+    draggingFiles, hasFileTransfer, handleReferenceDragEnter, handleReferenceDragOver, handleReferenceDragLeave,
+    handleReferenceDrop, handleComposerDragOver, handleComposerDrop,
+  } = useComposerUploads({ active, mode, sceneId: scene?.id, onUploadFiles, framesUploadTarget, showReferenceSection });
   const featureWithoutModels = Boolean(studio && gateway && featureMode && !compatible.length);
   const cloudProvider = unifiedCloudOnly ? gateway?.status.providers[0] : undefined;
   const cloudEmptyCatalog = cloudFeatureUnavailable && cloudProvider?.available === false;
@@ -530,21 +425,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     lastGrantRefresh.current = grantJob;
     void refreshAccount(true).then(notifyProvidersChanged);
   }, [grantJob, refreshAccount]);
-  const isLockedGrantParameter = (field: string, value: string) => Boolean(
-    currentGrantModel && !signupImageParameters(currentGrantModel, { [field]: value }, false),
-  );
-  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
-  useEffect(() => {
-    if (!showGrantWarning && !exhaustedGrant) return;
-    send('surface_view', {
-      page_name: trackingPage, area: 'entitlement_gate', element: 'gate_card',
-      hook_id: showGrantWarning ? 'signup_grant_low_warning' : 'signup_grant_exhausted',
-      entry_id: showGrantWarning ? grantWarningEntryId : grantExhaustedEntryId,
-      studio_id: effectiveStudioId, modality: 'image',
-      gate_reason: showGrantWarning ? 'insufficient_credits' : 'quota_exhausted',
-    });
-  }, [showGrantWarning, exhaustedGrant, trackingPage, grantWarningEntryId, grantExhaustedEntryId, effectiveStudioId]);
-
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
   const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});

@@ -1,9 +1,10 @@
+import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
-import { activeSignupGrant, defaultSignupGrantImageModel, parseSignupGrant, parseSignupGrantUsage } from '../../../shared/signup-grant';
+import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -91,71 +92,6 @@ function formatTokenDate(value: string | null): string {
 }
 
 export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
-
-function normalizeBalance(value: string | number | null | undefined): string | null | undefined {
-  if (value === undefined || value === null) return value;
-  return typeof value === 'number' ? String(value) : value;
-}
-
-function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSummary {
-  const consoleUrl = raw.consoleUrl || DEFAULT_CONSOLE_URL;
-  if (raw.state) {
-    return {
-      state: raw.state,
-      userId: raw.user?.id,
-      appUserId: raw.user?.appUserId ?? null,
-      consoleUrl,
-      user: raw.user ? { name: raw.user.name ?? raw.user.displayName ?? undefined, email: raw.user.email ?? undefined } : undefined,
-      plan: raw.plan,
-      balance: normalizeBalance(raw.balance),
-      billingInterval: raw.billingInterval ?? raw.billing?.billingInterval,
-      quota: raw.quota,
-      billingUnavailable: raw.billingUnavailable,
-      signupGrantUsage: raw.state === 'signed-in' && !raw.billingUnavailable ? parseSignupGrantUsage(raw.signupGrantUsage) : undefined,
-      billingError: raw.billingError,
-      error: raw.error,
-      errorCode: raw.errorCode,
-      authMode: raw.authMode,
-      authMethod: raw.authMethod,
-      upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
-      patAuthEnabled: Boolean(raw.patAuthEnabled),
-      activeWorkspace: raw.activeWorkspace,
-      workspaces: raw.workspaces,
-      modelGateway: raw.modelGateway,
-    };
-  }
-  const authenticated = Boolean(raw.authenticated && raw.user);
-  const plan = raw.billing?.plan ?? raw.user?.planTier ?? undefined;
-  return {
-    state: authenticated ? 'signed-in' : 'signed-out',
-    userId: raw.user?.id,
-    appUserId: raw.user?.appUserId ?? null,
-    consoleUrl,
-    user: raw.user
-      ? {
-          name: raw.user.displayName ?? raw.user.name ?? undefined,
-          email: raw.user.email ?? undefined,
-        }
-      : undefined,
-    plan,
-    balance: normalizeBalance(raw.billing?.balanceUsd),
-    billingInterval: raw.billing?.billingInterval ?? raw.billingInterval,
-    quota: raw.quota,
-    billingUnavailable: raw.billing?.unavailable,
-    billingError: raw.billingError,
-    authMode: raw.authMode ?? 'oidc',
-    authMethod: raw.authMethod,
-    upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
-    patAuthEnabled: Boolean(raw.patAuthEnabled),
-    activeWorkspace: raw.activeWorkspace ?? null,
-    workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
-    mediaEntitlement: raw.billing?.mediaEntitlement,
-    signupGrant: parseSignupGrant(raw.billing?.signupGrant),
-    hasBalance: raw.billing?.hasBalance,
-    signupGrantUsage: authenticated && !raw.billing?.unavailable ? parseSignupGrantUsage(raw.billing?.signupGrantUsage) : undefined,
-    modelGateway: raw.modelGateway,
-  };
-}
 
 export type ResolutionTier = '1K' | '2K' | '4K';
 

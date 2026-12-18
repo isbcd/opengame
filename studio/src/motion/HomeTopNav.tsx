@@ -5,7 +5,7 @@ import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
 import { RemixIcon } from '../icons/RemixIcons';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
@@ -29,7 +29,6 @@ import { GitHubLink } from './GitHubLink';
 import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 
-import { currentProductId } from '../../../shared/product-identity';
 import { Popover } from '../components/ui/Popover';
 import { useCloudWebMode } from './entitlementModalBus';
 import { ImageMegaMenu } from './ImageMegaMenu';
@@ -164,10 +163,10 @@ export function HomeTopNav({
   const onExplore = activeNavKey === 'explore';
   const guest = useIsKnownCloudGuest();
   const cloudWeb = useCloudWebMode();
-  const hostedOpenGame = cloudWeb && currentProductId() === 'opengame';
+  const hostedAccount = usesHostedStudioAccount(cloudWeb);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
   const imageCatalog = useMediaCatalog(imageMenuOpen, imageMenuOpen);
-  const signupOffer = useSignupGrantOffer(hostedOpenGame);
+  const signupOffer = useSignupGrantOffer(hostedAccount);
   const onCommunityActive = activeNavKey === 'community';
   const onMcpActive = activeNavKey === 'mcp';
   const onPluginsActive = activeNavKey === 'plugins';
@@ -274,7 +273,7 @@ export function HomeTopNav({
           </Button>
         ))}
         <span className="om-home-topnav-divider" aria-hidden="true" />
-        {hostedOpenGame && defaultSignupGrantImageModel(signupOffer) ? (
+        {hostedAccount && defaultSignupGrantImageModel(signupOffer) ? (
           <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
             aria-label={t('Image')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined}>{t('Image')}</Button>}>

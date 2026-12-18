@@ -1,4 +1,4 @@
-import { signupCreditInstruction } from '../../../shared/external-media-mcp.ts';
+import { externalMediaTools, signupCreditInstruction } from '../../../shared/external-media-mcp.ts';
 import { creativeStudios } from '../../../shared/studio-catalog.ts';
 import { reviewCommentsPrompt } from '../../../shared/review-comments.ts';
 import { templateSearchBrief } from '../../../shared/template-search-brief.ts';
@@ -51,7 +51,7 @@ export const animeOpeningScenario = {
 export const mcpScenarios = [animeOpeningScenario, {
   id: 'signup-credit', icon: 'sparkling-line', title: 'Use signup credit for one image',
   description: 'Eligible Free accounts can use signup credit for a text prompt without references. Use the default size and quality.',
-  tools: ['openmotion_media_use', 'openmotion_assets_use'],
+  tools: externalMediaTools.map(tool => tool.name),
   prompt: signupCreditInstruction,
 }, {
   id: 'game-community-ideas', icon: 'fire-line', title: 'Find a game idea in community posts',

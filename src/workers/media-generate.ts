@@ -1,3 +1,4 @@
+import { parseLocation } from './media-location.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -217,20 +218,6 @@ export function resolveCloudMediaPollTimeoutMs(modality: AssetModality): number 
   return CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS[modality];
 }
 const MAX_TRANSIENT_POLL_ERRORS = 5;
-
-function parseLocation(raw: unknown): LibraryFileLocation | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const value = raw as Record<string, unknown>;
-  if (typeof value.projectId !== 'string' || typeof value.path !== 'string' || typeof value.revision !== 'string') return undefined;
-  if (typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0) return undefined;
-  return {
-    projectId: value.projectId,
-    path: value.path,
-    revision: value.revision,
-    ...(typeof value.etag === 'string' ? { etag: value.etag } : {}),
-    size: value.size,
-  };
-}
 
 function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInput {
   const modalityRaw = raw.modality;

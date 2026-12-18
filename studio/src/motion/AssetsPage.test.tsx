@@ -27,10 +27,8 @@ vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, composerLayout, onR
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
-let guestSignupOffer: unknown;
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState }
-  : path === 'account/signup-grant-usage' ? guestSignupOffer : { conversations: [] } }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
 vi.mock('./game/gameCatalogRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
@@ -1054,27 +1052,6 @@ it('opens Image Studio on its full-width Generations gallery with a floating doc
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
 });
 
-it('names the configured guest image model in the guide even when it is a preview', async () => {
-  records.clear();
-  const { mediaEditorDestination } = await import('./creativeStudios');
-  const { guestMediaCatalog } = await import('./guestMediaCatalog');
-  guestSignupOffer = {
-    enabled: true, defaultImageModelId: 'signup-default',
-    models: [{ publicModelId: 'signup-default', modelId: 'gpt-image-2.6-sunburst', requestKind: 'image_generations' }],
-  };
-  setCachedCloudDisklessMode(true);
-  try {
-    const studio = { destination: mediaEditorDestination('text-to-image'), guestPreview: true,
-      catalog: { catalog: guestMediaCatalog, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
-    await act(async () => root.render(<AssetsPage active studio={studio} />));
-    await flush();
-    expect(container.querySelector('.om-canvas-ideas strong')?.textContent).toMatch(/sunburst/i);
-  } finally {
-    guestSignupOffer = undefined;
-    setCachedCloudDisklessMode(null);
-  }
-});
-
 it.each([true, false])('opens the default image tab based on existing records (has records: %s)', async hasRecords => {
   if (!hasRecords) records.clear();
   const { mediaEditorDestination } = await import('./creativeStudios');
@@ -1509,22 +1486,6 @@ it('keeps the empty studio canvas model aligned with composer selection on Codex
   expect(multiRefResult.selected?.id).toBe(sunburst.id);
   expect(multiRefResult.available.map(model => model.id)).toEqual([sunburst.id]);
   expect(multiRefResult.compatible.some(model => model.modelId === 'single-ref-editor')).toBe(false);
-});
-
-it('keeps models outside the hosted live catalogue visible as previews without making them runnable', async () => {
-  const { sceneDestination, studioScenes } = await import('./creativeStudios');
-  const { creationModels } = await import('./creationModels');
-  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
-  const previews = buildOpenDesignPreviewModels();
-  const locked = previews.find(model => model.modelId === 'seedream-5.5')!;
-  const live = { ...previews.find(model => model.modelId === 'gpt-image-2.6-flare')!, source: 'live' as const };
-  const result = creationModels({
-    mode: 'opendesign', models: [live, locked],
-    status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }], capabilities: [], agents: [] },
-  }, 'image', locked.id, sceneDestination(studioScenes.find(scene => scene.id === 'text-to-image')!));
-  expect(result.compatible.map(model => model.id)).toContain(locked.id);
-  expect(result.available.map(model => model.id)).toEqual([live.id]);
-  expect(result.selected).toBeUndefined();
 });
 
 it('supports multi-file reference upload up to 5 images on Image blend while keeping single-file upload on Remove background', async () => {

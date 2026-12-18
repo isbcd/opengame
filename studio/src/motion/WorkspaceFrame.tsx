@@ -68,12 +68,11 @@ import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
-import { currentProductId } from '../../../shared/product-identity';
 import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
 import { isSignupGrantLanding } from './accountLogin';
 import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
-import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
+import { WorkspaceGoogleOneTap } from './WorkspaceGoogleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -103,6 +102,7 @@ import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
 import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
+export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 // The home top bar pulls in the studio scene catalog, so it loads on demand instead of with the entry shell.
@@ -969,7 +969,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openScenario = useCallback((scenario: ScenarioId, runId?: string, fromPage = false, scenarioEntry?: WorkspacePage['scenarioEntry']) => {
     navigatePage({ scenario, scenarioEntry, scenarioRun: runId ?? null, scenarioStep: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
-  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : (page.plugins && !settings && !templatesPage) ? 'plugins' : null;
   // Count arrivals to template and discovery pages. Media forms report their own scene views.
   const routeView = resolveRouteArrival(page, templatesPage);
   useEffect(() => {
@@ -1597,84 +1596,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   </WorkspaceChromeContext.Provider>
   </V2RouteContext.Provider>
   </AgentTasksProvider>;
-}
-
-export function WorkspaceGoogleOneTap({
-  bfBannerVisible,
-  hostChrome,
-  showToast,
-  dismissToast,
-  onPromptSettled,
-  navigateToLogin,
-  stayOnPage,
-}: {
-  bfBannerVisible: boolean;
-  hostChrome: boolean;
-  showToast: ReturnType<typeof useToast>['showToast'];
-  dismissToast: ReturnType<typeof useToast>['dismissToast'];
-  onPromptSettled?: (settled: boolean) => void;
-  navigateToLogin?: (url: string) => void;
-  stayOnPage?: boolean | (() => boolean);
-}) {
-  const { locale, t } = useI18n();
-  const { account, error, refresh } = useAccountSummary();
-  const oneTapErrorToastIdRef = useRef<number | null>(null);
-  const handleOneTapError = useCallback(
-    (_errorMessage: string, errorCode?: RegisteredLoginErrorCode) => {
-      if (oneTapErrorToastIdRef.current !== null) {
-        dismissToast(oneTapErrorToastIdRef.current);
-        oneTapErrorToastIdRef.current = null;
-      }
-      const displayMessage =
-        errorCode === 'ACCOUNT_BANNED'
-          ? t('Account temporarily suspended. We detected abnormal payment risk on this account and have temporarily suspended account access. If you believe this is a mistake, please contact support@open-design.ai and we will help investigate.')
-          : errorCode === 'ACCOUNT_FROZEN'
-            ? t('This account is frozen or scheduled for deletion.')
-            : errorCode === 'LINK_CONFIRM_REQUIRED'
-              ? t('An account with this email already exists. Sign in with your existing method to verify and link your account.')
-              : errorCode === 'EMAIL_DOMAIN_BLOCKED'
-                ? t('This email domain is not eligible for quick sign-in. Please sign in with another method.')
-                : t('Sign-in failed. Please try again or choose another sign-in method.');
-      oneTapErrorToastIdRef.current = showToast(
-        displayMessage,
-        'error',
-        'feedback',
-        {
-          key: 'onetap-go-login',
-          label: t('Go to sign in'),
-          onClick: () => {
-            const loginUrl = buildLoginUrl(undefined, reportSignInClick('onetap_prompt', 'onetap_prompt'));
-            if (navigateToLogin) {
-              navigateToLogin(loginUrl);
-            } else {
-              window.location.assign(loginUrl);
-            }
-          },
-        },
-      );
-    },
-    [dismissToast, showToast, t, navigateToLogin],
-  );
-  const handleOneTapSuccess = useCallback(() => {
-    if (oneTapErrorToastIdRef.current !== null) {
-      dismissToast(oneTapErrorToastIdRef.current);
-      oneTapErrorToastIdRef.current = null;
-    }
-  }, [dismissToast]);
-  return (
-    <MotionGoogleOneTap
-      account={account}
-      accountError={error}
-      bfBannerVisible={bfBannerVisible}
-      hostChrome={hostChrome}
-      stayOnPage={stayOnPage}
-      onPromptSettled={onPromptSettled}
-      refreshAccount={() => refresh(true)}
-      onError={handleOneTapError}
-      onSuccess={handleOneTapSuccess}
-      locale={locale}
-    />
-  );
 }
 
 function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {

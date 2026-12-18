@@ -1,3 +1,4 @@
+import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
@@ -274,19 +275,6 @@ export function DurationControl({
 }
 
 /** Pixel-aligned aspect-ratio glyph inside a uniform square box. */
-function RatioGlyph({ label, size = 14 }: { label: string; size?: number }) {
-  const match = label.match(/(\d+):(\d+)/);
-  if (!match) return <RemixIcon name="ruler-line" size={size} />;
-  const ratio = Number(match[1]) / Number(match[2]);
-  const w = Math.max(5, Math.round(size * Math.min(ratio, 1)));
-  const h = Math.max(5, Math.round(size / Math.max(ratio, 1)));
-  return (
-    <span className="om-ratio-box" style={{ width: size + 2, height: size + 2 }} aria-hidden="true">
-      <span className="om-ratio-rect" style={{ width: w, height: h }} />
-    </span>
-  );
-}
-
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
 export function GenerationParameters({ isLockedParameter, onLockedParameterClick, model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, onSwitchRatioModel, suppressCampaign = false, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];

@@ -14,6 +14,12 @@ function Consumer() {
 
 it('shares a visible poll, pauses while hidden, and hands off when the first subscriber leaves', async () => {
   vi.useFakeTimers();
+  const subscriptions = vi.spyOn(document, 'addEventListener');
+  function notifyVisibilityChange() {
+    const listener = subscriptions.mock.calls.find(([name]) => name === 'visibilitychange')?.[1];
+    if (typeof listener !== 'function') throw new Error('Missing visibility subscription');
+    listener.call(document, new Event('visibilitychange'));
+  }
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -26,17 +32,18 @@ it('shares a visible poll, pauses while hidden, and hands off when the first sub
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(read).toHaveBeenCalledTimes(2);
     hidden.mockReturnValue(true);
-    document.dispatchEvent(new Event('visibilitychange'));
+    notifyVisibilityChange();
     await act(async () => vi.advanceTimersByTimeAsync(180_000));
     expect(read).toHaveBeenCalledTimes(2);
     hidden.mockReturnValue(false);
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { notifyVisibilityChange(); });
     expect(read).toHaveBeenCalledTimes(3);
     await act(async () => root.render(<Consumer key="card" />));
     expect(read).toHaveBeenCalledTimes(4);
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(read).toHaveBeenCalledTimes(5);
   } finally {
+    subscriptions.mockRestore();
     await act(async () => root.unmount());
     hidden.mockRestore();
     vi.useRealTimers();

@@ -1,3 +1,6 @@
+import { currentProductId } from '../../../shared/product-identity';
+import { safeLocalStorage } from '../utils/safeStorage';
+import './signupGrant.css';
 import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -10,7 +13,7 @@ import { newTrackingId } from './reporting';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
-const dismissedUntilKey = 'opengame:signup-grant-card-dismissed-until';
+const dismissedUntilKey = `${currentProductId()}:signup-grant-card-dismissed-until`;
 const delayMs = 2000;
 const dismissalMs = 7 * 24 * 60 * 60 * 1000;
 
@@ -28,8 +31,10 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
   useEffect(() => {
     let dismissedUntil = 0;
     try {
-      dismissedUntil = Number(window.localStorage.getItem(dismissedUntilKey));
-    } catch { /* Some browser profiles deny persistent storage. */ }
+      dismissedUntil = Number(safeLocalStorage()?.getItem(dismissedUntilKey));
+    } catch (error) {
+      console.debug('Card dismissal unavailable', error instanceof Error ? error.name : 'unknown');
+    }
     if (!guest || dismissedUntil > Date.now()) return;
     const timer = window.setTimeout(() => setVisible(true), delayMs);
     return () => window.clearTimeout(timer);
@@ -39,8 +44,10 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
 
   const dismiss = () => {
     try {
-      window.localStorage.setItem(dismissedUntilKey, String(Date.now() + dismissalMs));
-    } catch { /* The current page can still dismiss the card. */ }
+      safeLocalStorage()?.setItem(dismissedUntilKey, String(Date.now() + dismissalMs));
+    } catch (error) {
+      console.debug('Card dismissal not persisted', error instanceof Error ? error.name : 'unknown');
+    }
     setVisible(false);
   };
 

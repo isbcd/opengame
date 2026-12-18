@@ -1,3 +1,4 @@
+import { creationHooks } from './legacyHooks.ts';
 /**
  * OpenDesign Tracking v2 — Single-Source Event Contract, Validation, & Normalization.
  *
@@ -1289,12 +1290,7 @@ const LEGACY_HOOK_MAP: Readonly<Record<string, V2HookId>> = {
   cloud_export: 'free_limit_gate',
   template_prep_ai_media: 'free_limit_gate',
   export_done_upsell: 'artifact_upgrade',
-  assets_empty: 'onboarding_signin',
-  template_use: 'onboarding_signin',
-  studio_generate: 'onboarding_signin',
-  explore_grant_float_card: 'onboarding_signin',
-  signup_grant_low_warning: 'insufficient_balance_gate',
-  signup_grant_exhausted: 'insufficient_balance_gate',
+  ...creationHooks,
   community_signin: 'onboarding_signin',
   game_remix_signin: 'share_remix',
   settings_subscription: 'workspace_upgrade',

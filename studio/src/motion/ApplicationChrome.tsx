@@ -4,8 +4,7 @@ import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { currentProductId } from '../../../shared/product-identity';
+import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -69,7 +68,7 @@ export function ApplicationAccountMenu({
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
-  const showOpenGameGuestAvatar = cloudWeb && currentProductId() === 'opengame' && account?.state === 'signed-out';
+  const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
     if (!account?.authMode) {
       setTrackingV2IdentityPending(true);
@@ -206,7 +205,7 @@ export function ApplicationAccountMenu({
   );
 
   if (variant === 'sidebar') {
-    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending && !showOpenGameGuestAvatar) {
+    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending && !showGuestAvatar) {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">

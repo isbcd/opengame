@@ -830,8 +830,7 @@ export function RouteViewport({
       ) : (
         visibleSettings && visibleSettings !== 'brand-kit' && (
           <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter
-              hasProject={Boolean(projectId)}
+            <LazySettingsCenter hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}
               onHome={openHome}
