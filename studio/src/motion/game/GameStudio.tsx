@@ -1182,7 +1182,7 @@ export function GameStudio({
         onEditInSuperAgent={chrome?.openInSuperAgent ? (() => { reportGameClick('game_detail', 'edit_in_agent', opened); editInSuperAgent(opened); }) : undefined}
         feedPreviousGame={gameFeed.previousGame}
         feedCanGoPrevious={gameFeed.canGoPrevious}
-        feedTotalCount={gameFeed.totalPoolCount}
+        libraryCount={publishedAll.length}
         feedDirection={gameFeed.transitionDirection}
         feedCycled={gameFeed.cycledNotice}
         onFeedNext={async () => {
@@ -1308,7 +1308,7 @@ function GameProject({
   onEditInSuperAgent,
   feedPreviousGame,
   feedCanGoPrevious,
-  feedTotalCount,
+  libraryCount,
   feedDirection,
   feedCycled,
   onFeedNext,
@@ -1344,7 +1344,7 @@ function GameProject({
   onEditInSuperAgent?: () => void;
   feedPreviousGame?: GameCard | null;
   feedCanGoPrevious?: boolean;
-  feedTotalCount?: number;
+  libraryCount?: number;
   feedDirection?: FeedTransitionDirection;
   feedCycled?: boolean;
   onFeedNext?: () => void;
@@ -1911,7 +1911,7 @@ function GameProject({
                 game={game}
                 previousGame={feedPreviousGame}
                 canGoPrevious={Boolean(feedCanGoPrevious)}
-                totalPoolCount={Math.max(1, feedTotalCount ?? 1)}
+                libraryCount={libraryCount}
                 transitionDirection={feedDirection ?? null}
                 cycledNotice={feedCycled}
                 iframeRef={frame}

@@ -1194,6 +1194,17 @@ function createCloudMediaJobsPort(deps: {
       state: row.state,
       stage: row.stage ?? row.state,
       phase: row.stage ?? row.state,
+      ...(row.state === 'queued'
+      && row.stage === 'queued_busy'
+      && (input.__busyQueueReason === 'concurrency_limit' || input.__busyQueueReason === 'server_busy')
+        ? { queueReason: input.__busyQueueReason }
+        : {}),
+      ...(row.state === 'queued'
+      && row.stage === 'queued_busy'
+      && typeof input.__busyNextAttemptAt === 'number'
+      && Number.isFinite(input.__busyNextAttemptAt)
+        ? { nextAttemptAt: input.__busyNextAttemptAt }
+        : {}),
       progress: Number(row.progress ?? 0),
       provider: 'opendesign',
       modality,
