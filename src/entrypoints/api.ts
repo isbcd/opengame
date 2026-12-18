@@ -1,5 +1,12 @@
-import { promisify } from 'node:util';
-import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
+import {
+  MIN_COMPRESS_BYTES,
+  appendVary,
+  compressBufferAsync,
+  isCompressibleMime,
+  negotiateStaticEncoding,
+  readCachedStaticPayload,
+  type NegotiatedEncoding,
+} from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
@@ -55,7 +62,7 @@ import { PrismMotionCatalog } from '../services/prism-motion-catalog.ts';
 import { commitCaptionCommand } from '../mcp/caption-mutations.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { CloudBridgeRequestHandler, SaveChatUpload } from '../contracts/cloud-bridge-request.ts';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -1007,200 +1014,6 @@ function matchesIfNoneMatch(headerValue: string | null | undefined, etag: string
   });
 }
 
-const COMPRESSIBLE_STATIC_MIME_PREFIXES = [
-  'application/javascript',
-  'text/javascript',
-  'text/css',
-  'text/html',
-  'application/json',
-  'image/svg+xml',
-  'text/plain',
-  'application/xml',
-];
-const MIN_COMPRESS_BYTES = 1024;
-const MAX_STATIC_CACHE_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_STATIC_CACHE_ENTRIES = 128;
-const MAX_STATIC_CACHE_TOTAL_BYTES = 32 * 1024 * 1024;
-const IMMUTABLE_STATIC_CACHE_TTL_MS = 60 * 60 * 1000;
-const MUTABLE_STATIC_CACHE_TTL_MS = 60 * 1000;
-
-const brotliCompressAsync = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
-
-type NegotiatedEncoding = 'br' | 'gzip' | 'identity';
-
-interface CachedStaticAsset {
-  raw: Buffer;
-  br?: Buffer | null;
-  gzip?: Buffer | null;
-  sha256: string;
-  totalBytes: number;
-  expiresAt: number;
-}
-
-const staticAssetCache = new Map<string, CachedStaticAsset>();
-const staticAssetLoadInFlight = new Map<string, Promise<CachedStaticAsset>>();
-const staticAssetEncodeInFlight = new Map<string, Promise<Buffer | null>>();
-let staticAssetCacheBytes = 0;
-
-function isCompressibleMime(mimeType: string): boolean {
-  const lower = mimeType.toLowerCase();
-  return COMPRESSIBLE_STATIC_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix));
-}
-
-function negotiateStaticEncoding(acceptEncoding: string | null | undefined): NegotiatedEncoding {
-  if (!acceptEncoding) return 'identity';
-  const weights = new Map<string, number>();
-  for (const part of acceptEncoding.split(',')) {
-    const [rawEnc, ...params] = part.trim().toLowerCase().split(';');
-    const enc = rawEnc?.trim();
-    if (!enc) continue;
-    let q = 1;
-    for (const p of params) {
-      const [k, v] = p.trim().split('=');
-      if (k?.trim() === 'q' && v) {
-        const parsed = Number.parseFloat(v.trim());
-        if (Number.isFinite(parsed)) q = parsed;
-      }
-    }
-    weights.set(enc, q);
-  }
-  const brQ = weights.get('br') ?? 0;
-  const gzipQ = weights.get('gzip') ?? 0;
-  if (brQ > 0 && brQ >= gzipQ) return 'br';
-  if (gzipQ > 0) return 'gzip';
-  if (brQ > 0) return 'br';
-  return 'identity';
-}
-
-async function compressBufferAsync(raw: Buffer, encoding: NegotiatedEncoding): Promise<Buffer> {
-  if (encoding === 'br') {
-    return brotliCompressAsync(raw, {
-      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
-    });
-  }
-  if (encoding === 'gzip') {
-    return gzipAsync(raw, { level: 6 });
-  }
-  return raw;
-}
-
-function evictStaticCacheToFit(extraBytes: number, preserveKey?: string): void {
-  while (
-    staticAssetCache.size >= MAX_STATIC_CACHE_ENTRIES ||
-    staticAssetCacheBytes + extraBytes > MAX_STATIC_CACHE_TOTAL_BYTES
-  ) {
-    let evicted = false;
-    for (const key of staticAssetCache.keys()) {
-      if (key === preserveKey && staticAssetCache.size > 1) continue;
-      const oldest = staticAssetCache.get(key);
-      staticAssetCache.delete(key);
-      if (oldest) staticAssetCacheBytes -= oldest.totalBytes;
-      evicted = true;
-      break;
-    }
-    if (!evicted) break;
-  }
-}
-
-function getFreshCachedStaticAsset(filePath: string, now: number): CachedStaticAsset | null {
-  const cached = staticAssetCache.get(filePath);
-  if (!cached) return null;
-  if (cached.expiresAt <= now) {
-    staticAssetCache.delete(filePath);
-    staticAssetCacheBytes -= cached.totalBytes;
-    return null;
-  }
-  staticAssetCache.delete(filePath);
-  staticAssetCache.set(filePath, cached);
-  return cached;
-}
-
-async function loadCachedStaticAsset(filePath: string, ttlMs: number): Promise<CachedStaticAsset> {
-  const now = Date.now();
-  const hit = getFreshCachedStaticAsset(filePath, now);
-  if (hit) return hit;
-
-  const existingFlight = staticAssetLoadInFlight.get(filePath);
-  if (existingFlight) return existingFlight;
-
-  const loadPromise = (async (): Promise<CachedStaticAsset> => {
-    const raw = await readFile(filePath);
-    const sha256 = createHash('sha256').update(raw).digest('hex');
-    const entry: CachedStaticAsset = {
-      raw,
-      sha256,
-      totalBytes: raw.byteLength,
-      expiresAt: Date.now() + ttlMs,
-    };
-    if (raw.byteLength <= MAX_STATIC_CACHE_FILE_BYTES && raw.byteLength <= MAX_STATIC_CACHE_TOTAL_BYTES) {
-      const prev = staticAssetCache.get(filePath);
-      if (prev) {
-        staticAssetCache.delete(filePath);
-        staticAssetCacheBytes -= prev.totalBytes;
-      }
-      evictStaticCacheToFit(entry.totalBytes, filePath);
-      staticAssetCache.set(filePath, entry);
-      staticAssetCacheBytes += entry.totalBytes;
-    }
-    return entry;
-  })();
-
-  staticAssetLoadInFlight.set(filePath, loadPromise);
-  try {
-    return await loadPromise;
-  } finally {
-    staticAssetLoadInFlight.delete(filePath);
-  }
-}
-
-async function getOrCompressStaticVariant(
-  filePath: string,
-  entry: CachedStaticAsset,
-  encoding: 'br' | 'gzip',
-): Promise<Buffer | null> {
-  if (entry.raw.byteLength < MIN_COMPRESS_BYTES || entry.raw.byteLength > MAX_STATIC_CACHE_FILE_BYTES) {
-    return null;
-  }
-  const existing = encoding === 'br' ? entry.br : entry.gzip;
-  if (existing !== undefined) return existing;
-
-  const flightKey = `${filePath}:${entry.sha256}:${encoding}`;
-  const inFlight = staticAssetEncodeInFlight.get(flightKey);
-  if (inFlight) return inFlight;
-
-  const encodePromise = (async (): Promise<Buffer | null> => {
-    const compressed = await compressBufferAsync(entry.raw, encoding);
-    const usable = compressed.byteLength < entry.raw.byteLength ? compressed : null;
-    if (encoding === 'br') entry.br = usable;
-    else entry.gzip = usable;
-
-    if (usable && staticAssetCache.get(filePath) === entry) {
-      const delta = usable.byteLength;
-      if (entry.totalBytes + delta <= MAX_STATIC_CACHE_TOTAL_BYTES) {
-        evictStaticCacheToFit(delta, filePath);
-        entry.totalBytes += delta;
-        staticAssetCacheBytes += delta;
-      }
-    }
-    return usable;
-  })();
-
-  staticAssetEncodeInFlight.set(flightKey, encodePromise);
-  try {
-    return await encodePromise;
-  } finally {
-    staticAssetEncodeInFlight.delete(flightKey);
-  }
-}
-
-function appendVary(existing: string | null, token: string): string {
-  if (!existing) return token;
-  const parts = existing.split(',').map((p) => p.trim()).filter(Boolean);
-  if (parts.some((p) => p.toLowerCase() === token.toLowerCase())) return parts.join(', ');
-  return [...parts, token].join(', ');
-}
-
 async function readStaticResponse(
   filePath: string,
   options: {
@@ -1218,56 +1031,11 @@ async function readStaticResponse(
   const compressible = isCompressibleMime(mimeType);
   const negotiated = compressible ? negotiateStaticEncoding(options.acceptEncoding) : 'identity';
   try {
-    let raw: Buffer;
-    let payload: Buffer;
-    let activeEncoding: NegotiatedEncoding = 'identity';
-    let sha256: string | null = null;
-
-    if (compressible || options.immutable) {
-      // Check file size cap BEFORE reading/compressing uncached oversized files so large bundles
-      // never trigger synchronous or uncached per-request compression thrash.
-      const ttlMs = options.immutable ? IMMUTABLE_STATIC_CACHE_TTL_MS : MUTABLE_STATIC_CACHE_TTL_MS;
-      const cached = getFreshCachedStaticAsset(filePath, Date.now());
-      if (cached) {
-        raw = cached.raw;
-        sha256 = cached.sha256;
-        if (compressible && negotiated !== 'identity') {
-          const variant = await getOrCompressStaticVariant(filePath, cached, negotiated);
-          if (variant) {
-            payload = variant;
-            activeEncoding = negotiated;
-          } else {
-            payload = raw;
-          }
-        } else {
-          payload = raw;
-        }
-      } else {
-        const fileInfo = await stat(filePath);
-        if (fileInfo.size > MAX_STATIC_CACHE_FILE_BYTES) {
-          raw = await readFile(filePath);
-          payload = raw;
-        } else {
-          const entry = await loadCachedStaticAsset(filePath, ttlMs);
-          raw = entry.raw;
-          sha256 = entry.sha256;
-          if (compressible && negotiated !== 'identity') {
-            const variant = await getOrCompressStaticVariant(filePath, entry, negotiated);
-            if (variant) {
-              payload = variant;
-              activeEncoding = negotiated;
-            } else {
-              payload = raw;
-            }
-          } else {
-            payload = raw;
-          }
-        }
-      }
-    } else {
-      raw = await readFile(filePath);
-      payload = raw;
-    }
+    const { raw, payload, activeEncoding, sha256 } = await readCachedStaticPayload(filePath, {
+      compressible,
+      immutable: Boolean(options.immutable),
+      negotiated,
+    });
 
     const headers = new Headers({
       'Content-Type': mimeType,

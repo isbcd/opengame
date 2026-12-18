@@ -1,3 +1,7 @@
+import { isDesignScenario } from '../../shared/design-project.ts';
+import { scenarioDefinitions } from '../../shared/scenarios.ts';
+import { isNotFoundSpaPath, spaPathnameToSearch } from '../../shared/spa-routes.ts';
+import { findLandingScene, findMediaStudio, findTechniqueStudio } from '../../shared/studio-catalog.ts';
 import { workspacePageName } from '../../shared/workspace-page-name.ts';
 
 export type RoutePreloadKey = 'agent' | 'explore' | 'design' | 'game';
@@ -23,55 +27,20 @@ const ROUTE_LOCALE_NAMESPACES: Readonly<Record<RoutePreloadKey, readonly string[
 };
 
 const EDITOR_LOCALE_NAMESPACES: readonly string[] = ['core', 'editor', 'settings', 'super-agent', 'mcp', 'assets'];
+const CREATIVE_STUDIO_NAMESPACES: readonly string[] = ['core', 'assets', 'game', 'super-agent'];
+const KNOWN_SCENARIO_IDS = new Set<string>(scenarioDefinitions.map((s) => s.id));
 
-/**
- * Mirrors `resolveInitialI18nNamespaces` in `studio/src/router/lazyPages.ts` (plus `'core'`)
- * so SSR `<link rel="modulepreload">` covers every non-English route's initial locale chunks
- * — including `/design/projects*`, `/editor/*`, `/assets`, `/skills`, `/plugins`, `/settings`,
- * `/mcp-setup`, `/studios/ads`, and `/model-hub/*`.
- */
-export function resolvePreloadLocaleNamespaces(
-  pathname: string,
-  query?: URLSearchParams,
-): readonly string[] {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (query?.get('hostChrome') === '1') return ['core'];
-  if (query?.get('project')) return EDITOR_LOCALE_NAMESPACES;
-  if (query?.get('templates') === '1') return ['core'];
-  if (query?.get('page') === 'explore') return ROUTE_LOCALE_NAMESPACES.explore;
-  if (normalized === '/' || normalized === '/agent' || normalized === '/game' || normalized.startsWith('/game/') || normalized === '/studios/game' || normalized.startsWith('/studios/game/')) {
-    if (normalized === '/game/projects' || normalized.startsWith('/game/projects/')) {
-      return EDITOR_LOCALE_NAMESPACES;
-    }
-    return ROUTE_LOCALE_NAMESPACES.agent;
-  }
-  if (normalized === '/explore' || normalized.startsWith('/explore/')) return ROUTE_LOCALE_NAMESPACES.explore;
-  if (normalized === '/design/projects') return ['core', 'design'];
-  if (normalized.startsWith('/design/projects/')) return ['core', 'design', 'super-agent'];
-  if (normalized === '/design' || normalized.startsWith('/design/') || normalized === '/studios/design' || normalized.startsWith('/studios/design/')) {
-    return ROUTE_LOCALE_NAMESPACES.design;
-  }
-  if (normalized === '/editor' || normalized.startsWith('/editor/')) return EDITOR_LOCALE_NAMESPACES;
-  if (normalized === '/assets' || normalized.startsWith('/assets/')) return ['core', 'assets', 'game', 'super-agent'];
-  if (normalized === '/skills' || normalized.startsWith('/skills/')) return ['core', 'skills', 'assets'];
-  if (normalized === '/plugins' || normalized.startsWith('/plugins/')) return ['core', 'mcp', 'skills', 'settings', 'assets'];
-  if (normalized === '/settings' || normalized.startsWith('/settings/')) return ['core', 'settings', 'super-agent'];
-  if (normalized === '/mcp-setup' || normalized === '/mcp' || normalized.startsWith('/mcp/')) return ['core', 'mcp', 'settings'];
-  if (normalized === '/brand-kit' || normalized.startsWith('/brand-kit/')) return ['core', 'settings'];
-  if (normalized === '/studios/ads' || normalized.startsWith('/studios/ads/') || normalized === '/scenarios') return ['core', 'scenario'];
-  if (normalized.startsWith('/scenarios/')) return ['core', 'scenario', 'assets'];
-  if (normalized === '/model-hub' || normalized === '/models') return ['core', 'model-hub'];
-  if (normalized.startsWith('/model-hub/')) return ['core', 'model-hub', 'game'];
-  if (
-    normalized === '/motion' || normalized.startsWith('/motion/')
-    || normalized === '/cinema' || normalized.startsWith('/cinema/')
-    || normalized === '/studios/motion' || normalized.startsWith('/studios/motion/')
-    || normalized === '/studios/cinema' || normalized.startsWith('/studios/cinema/')
-  ) {
-    return ['core', 'assets', 'skills'];
-  }
-  return ['core'];
-}
+const MODEL_HUB_SLUGS = new Set<string>([
+  'nano-banana-3',
+  'happywan',
+  'seedance-2-5',
+  'gpt-image-2-6',
+  'fable-5-2',
+  'gemini-4',
+  'image',
+  'video',
+  'game',
+]);
 
 const SUPPORTED_NON_EN_LOCALES = [
   'zh-CN',
@@ -123,15 +92,104 @@ export function resolvePreloadLocale(acceptLanguage: string | null | undefined):
 }
 
 /**
+ * Mirrors `resolveInitialI18nNamespaces` in `studio/src/router/lazyPages.ts` (plus `'core'`)
+ * using the same shared `spaPathnameToSearch` + `workspacePageName` + `studio-catalog` tables
+ * so server SSR preloads match client route requirements across all canonical, nested,
+ * localized, and legacy URLs.
+ */
+export function resolvePreloadLocaleNamespaces(
+  pathname: string,
+  query?: URLSearchParams,
+): readonly string[] {
+  const searchStr = query && query.toString() ? `?${query.toString()}` : '';
+  if (isNotFoundSpaPath(pathname, searchStr)) return ['core'];
+
+  const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, searchStr) : searchStr;
+  const effectiveQuery = new URLSearchParams(effectiveSearch);
+  const page = workspacePageName(effectiveQuery, '');
+
+  const resolveNonHostChrome = (): readonly string[] => {
+    if (page === null) {
+      return effectiveQuery.get('templates') === '1' ? ['core'] : EDITOR_LOCALE_NAMESPACES;
+    }
+    if (page === '404') return ['core'];
+    if (page === 'explore') return ROUTE_LOCALE_NAMESPACES.explore;
+    if (page === 'agent') return ROUTE_LOCALE_NAMESPACES.agent;
+    if (page === 'motion') return ['core', 'assets', 'skills'];
+    if (page === 'assets') return CREATIVE_STUDIO_NAMESPACES;
+    if (page === 'skills') return ['core', 'skills', 'assets'];
+    if (page === 'plugins') return ['core', 'mcp', 'skills', 'settings', 'assets'];
+    if (page === 'brand-kit') return ['core', 'settings'];
+    if (page === 'mcp') return ['core', 'mcp', 'settings'];
+    if (page === 'settings') return ['core', 'settings', 'super-agent'];
+
+    const sceneId = effectiveQuery.get('scene');
+    const model = effectiveQuery.get('model') || null;
+
+    if (page === 'model') {
+      return model ? ['core', 'model-hub'] : EDITOR_LOCALE_NAMESPACES;
+    }
+    if (page === 'model-hub') {
+      const hub = effectiveQuery.get('hub')?.trim().toLowerCase() ?? '';
+      return hub && MODEL_HUB_SLUGS.has(hub) ? ['core', 'model-hub', 'game'] : ROUTE_LOCALE_NAMESPACES.explore;
+    }
+    if (page === 'design') {
+      const designProject = effectiveQuery.get('designProject') || null;
+      const isDesignHtmlScene = !sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || Boolean(designProject);
+      if (isDesignHtmlScene) {
+        return designProject ? ['core', 'design', 'super-agent'] : ROUTE_LOCALE_NAMESPACES.design;
+      }
+      return CREATIVE_STUDIO_NAMESPACES;
+    }
+    if (page === 'cinema') {
+      return !sceneId && !model ? ['core', 'assets', 'skills'] : CREATIVE_STUDIO_NAMESPACES;
+    }
+    if (page === 'scenarios') return ['core', 'scenario'];
+    if (page === 'scenario') {
+      const scenarioId = effectiveQuery.get('scenario') ?? '';
+      return KNOWN_SCENARIO_IDS.has(scenarioId) ? ['core', 'scenario', 'assets'] : ['core', 'scenario'];
+    }
+    if (page === 'create') {
+      return findLandingScene(sceneId) ? CREATIVE_STUDIO_NAMESPACES : EDITOR_LOCALE_NAMESPACES;
+    }
+    if (page === 'sound' || page === 'audio') {
+      return CREATIVE_STUDIO_NAMESPACES;
+    }
+
+    const collection = findTechniqueStudio(page);
+    if (collection) {
+      if (collection.scenes.some((id) => id === sceneId)) return CREATIVE_STUDIO_NAMESPACES;
+      if (collection.id === 'game') return ROUTE_LOCALE_NAMESPACES.agent;
+      if (collection.id === 'ads') return ['core', 'scenario'];
+      return ['core', 'skills', 'assets'];
+    }
+    if (findMediaStudio(page)) {
+      return CREATIVE_STUDIO_NAMESPACES;
+    }
+    return EDITOR_LOCALE_NAMESPACES;
+  };
+
+  if (query?.get('hostChrome') === '1') {
+    // Client resolveInitialRoutePreloadKey returns null for hostChrome=1;
+    // resolveInitialI18nNamespaces then returns EDITOR_I18N_NAMESPACES only when route.id === 'editor'.
+    return resolveNonHostChrome() === EDITOR_LOCALE_NAMESPACES ? EDITOR_LOCALE_NAMESPACES : ['core'];
+  }
+  return resolveNonHostChrome();
+}
+
+/**
  * Maps an incoming SPA pathname to its route-preload manifest bucket.
  * Covers both canonical routes (`/explore`, `/design`, `/design/<scene>`, `/game`) and
  * `/studios/*` aliases while excluding `/design/projects/*` editor documents.
  */
 export function routePreloadKeyForPath(pathname: string, query?: URLSearchParams): RoutePreloadKey | null {
-  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/') {
-    const page = workspacePageName(query ?? new URLSearchParams(), '');
-    return page === 'agent' || page === 'explore' ? page : null;
+    if (query?.get('page') === 'explore') return 'explore';
+    if (query?.has('project') || query?.has('session') || query?.get('templates') === '1' || query?.get('hostChrome') === '1') {
+      return null;
+    }
+    return 'agent';
   }
   if (normalized === '/agent') return 'agent';
   if (normalized === '/explore') return 'explore';
