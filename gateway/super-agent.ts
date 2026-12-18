@@ -260,6 +260,7 @@ import {
   cancelPilotInput,
   PILOT_MESSAGES,
   PILOT_STOP_CONFIRM_MS,
+  pilotFailureReason,
   pilotInputRequestId,
   pilotTurnLimitMs,
   pilotTurnTokenAccess,
@@ -410,6 +411,7 @@ type StopOptions = {
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
+  pilotReason?: string;
   pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
 };
 type ApprovalDecision =
@@ -611,13 +613,19 @@ function turnFailureMetric(attribution: SuperAgentErrorAttribution) {
   return attribution.error_detail === 'quota_exhausted' ? 'INSUFFICIENT_BALANCE' : attribution.error_code;
 }
 
+function pilotFailureWithCode(error: string | Error, code?: string): string | Error {
+  if (!code) return error;
+  if (typeof error === 'string') return Object.assign(new Error(error), { code });
+  if ('code' in error && error.code) return error;
+  return Object.assign(new Error(error.message, { cause: error }), { code });
+}
+
 function settledPilotResult(outcome: SettledPilotTurn): string {
   if (outcome.state === 'idle') return 'COMPLETED';
   if (outcome.state === 'cancelled') return 'CANCELLED';
   if (outcome.terminalCode) return outcome.terminalCode;
-  return turnFailureMetric(superAgentErrorAttribution(outcome.pilotFailure
-    ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
-    : outcome.error));
+  const failureCode = outcome.pilotFailure?.code ?? pilotFailureReason(outcome);
+  return turnFailureMetric(superAgentErrorAttribution(pilotFailureWithCode(outcome.error, failureCode)));
 }
 
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
@@ -8554,10 +8562,18 @@ export class SuperAgentConversations {
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
+    const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
-    const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
+    const failureCode = pilotFailure?.code ?? pilotReason;
+    const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
-    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
+    await this.stop(active.chat.id, failure, outcome.state, {
+      ...stop?.options,
+      pilotAnswered: true,
+      pilotFailure,
+      pilotReason,
+      pilotTerminalCode,
+    });
     await this.indexPilotOutputs(active, outcome);
   }
 
@@ -13224,6 +13240,7 @@ export class SuperAgentConversations {
     active.chat.intent = inferSuperAgentIntent(active.chat);
     this.syncProjectDir(active.chat);
     let turnToolCallCount = 0;
+    let turnToolFailureCount = 0;
     let turnChangedFileCount = 0;
     let capturedTurnMessages: SuperAgentMessage[] = [];
     if (!active.deleted && active.turnUserMessageId) {
@@ -13240,7 +13257,9 @@ export class SuperAgentConversations {
         ? active.chat.messages.slice(turnStartIdx + 1)
         : active.chat.messages;
       capturedTurnMessages = turnMessages;
-      turnToolCallCount = turnMessages.filter(m => m.role === 'tool').length;
+      const toolMessagesInTurn = turnMessages.filter(m => m.role === 'tool');
+      turnToolCallCount = toolMessagesInTurn.length;
+      turnToolFailureCount = toolMessagesInTurn.filter(m => m.toolEvent?.status === 'failed').length;
       const toolFiles = collectToolChangedFiles(turnMessages);
       const merged = mergeTurnChangedFiles(snapshotFiles, toolFiles);
       turnChangedFileCount = merged.length;
@@ -13280,13 +13299,116 @@ export class SuperAgentConversations {
     const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
     const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
+    const hasTurnExecutionProgress =
+      turnToolCallCount > 0
+      || turnChangedFileCount > 0
+      || capturedTurnMessages.some(m => m.role === 'assistant' || m.role === 'reasoning' || m.role === 'tool');
+    const observedStage: SuperAgentFailedStage =
+      hasTurnExecutionProgress && (active.stage === 'resolve' || active.stage === 'spawn' || active.stage === 'initialize' || active.stage === 'session')
+        ? 'turn'
+        : active.stage;
     const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
       ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
-        ? (active.stage === 'resolve' || active.stage === 'spawn' ? 'resolve' : active.stage)
+        ? (observedStage === 'resolve' || observedStage === 'spawn' ? 'resolve' : observedStage)
         : errorAttribution?.error_code === 'SPAWN_FAILED'
-          ? (active.stage === 'resolve' || active.stage === 'spawn' || active.stage === 'initialize' ? 'spawn' : active.stage)
-          : active.stage)
+          ? (observedStage === 'resolve' || observedStage === 'spawn' || observedStage === 'initialize' ? 'spawn' : observedStage)
+          : observedStage)
       : undefined;
+    const v2Outcome =
+      turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
+    let v2FailureStage: V2TurnFailureStage | undefined;
+    let v2FailureCode: V2TurnFailureCode | undefined;
+    let v2FailureCategory: V2FailureCategory | undefined;
+    if (v2Outcome === 'failure') {
+      const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
+      const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
+      const pilotReason = (options?.pilotReason ?? '').toLowerCase();
+      const isRuntimeStartStage =
+        failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize';
+      const isModelOrUpstreamFailure =
+        rawErrCode === 'MODEL_ERROR'
+        || (rawErrCode === 'NETWORK_ERROR' && (
+          errorAttribution?.error_domain === 'external_upstream'
+          || pilotReason === 'upstream_unavailable'
+          || pilotReason === 'stream_error'
+          || pilotReason === 'worker_retry'
+          || pilotReason === 'network'
+        ))
+        || pilotReason === 'model_error'
+        || pilotReason === 'model_not_found'
+        || pilotReason === 'no_model'
+        || pilotReason === 'model_unavailable'
+        || pilotReason === 'unknown_model'
+        || pilotReason === 'bad_request'
+        || pilotReason === 'auth_failed'
+        || pilotReason === 'turn_limit';
+      if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
+        v2FailureStage = 'model';
+        v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
+        v2FailureCategory = 'user';
+      } else if (options?.pilotFailure?.code === 'model_not_entitled') {
+        // Pilot can reject the plan before the first progress event advances the stage.
+        v2FailureStage = 'model';
+        v2FailureCode = 'entitlement_required';
+        v2FailureCategory = 'user';
+      } else if (rawErrCode === 'CONTEXT_LIMIT' || rawErrDetail === 'model_context_limit') {
+        v2FailureStage = 'model';
+        v2FailureCode = 'context_overflow';
+        v2FailureCategory = 'upstream';
+      } else if (isTimeout || rawErrCode === 'TIMEOUT') {
+        v2FailureStage = 'timeout';
+        v2FailureCode = 'timeout';
+        v2FailureCategory = 'infra';
+      } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
+        v2FailureStage = 'model';
+        v2FailureCode = 'entitlement_required';
+        v2FailureCategory = 'user';
+      } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
+        v2FailureStage = 'model';
+        v2FailureCode = 'policy_blocked';
+        v2FailureCategory = 'policy';
+      } else if (isModelOrUpstreamFailure) {
+        v2FailureStage = 'model';
+        v2FailureCode = 'model_error';
+        v2FailureCategory = 'upstream';
+      } else if (
+        isRuntimeStartStage
+        || (failedStage !== 'turn' && failedStage !== 'finalize' && (rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED'))
+      ) {
+        v2FailureStage = 'runtime_start';
+        v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
+        v2FailureCategory = 'infra';
+      } else if (turnToolFailureCount > 0 && failedStage !== 'turn') {
+        v2FailureStage = 'tool';
+        v2FailureCode = 'tool_execution_failed';
+        v2FailureCategory = 'product';
+      } else {
+        v2FailureStage = 'model';
+        v2FailureCode = 'model_error';
+        v2FailureCategory = 'upstream';
+      }
+      console.warn('[super-agent] Turn failed', {
+        chatId: active.chat.id,
+        turnId: active.v2TurnId ?? active.turnUserMessageId ?? null,
+        engine: safeEngine,
+        runtimeId: active.runtimeId ?? active.chat.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID,
+        modelId: safeModelId ?? (typeof rawTurnModel === 'string' && rawTurnModel.trim() ? rawTurnModel.trim().slice(0, 128) : undefined) ?? null,
+        pilotRequestId: active.pilotRequestId ?? null,
+        pilotReason: options?.pilotReason ?? null,
+        pilotFailureCode: options?.pilotFailure?.code ?? null,
+        pilotTerminalCode: options?.pilotTerminalCode ?? null,
+        rawErrCode: errorAttribution?.error_code ?? null,
+        errorDetail: errorAttribution?.error_detail ?? null,
+        errorDomain: errorAttribution?.error_domain ?? null,
+        activeStage: active.stage,
+        failedStage: failedStage ?? null,
+        toolCallCount: turnToolCallCount,
+        v2FailureStage,
+        v2FailureCode,
+        v2FailureCategory,
+        errorSummary: error ? error.slice(0, 300) : null,
+      });
+    }
     const turnArtifactCount = active.turnArtifactIds?.size ?? 0;
     const turnIndex = Math.max(1, active.turnIndex);
     const turnHost = superAgentHostContext(active.chat.engine);
@@ -13360,50 +13482,6 @@ export class SuperAgentConversations {
         (active.deliveredDesignIds?.size ?? 0) > 0 ||
         isWorkUsableBeforeTurn,
       );
-
-      const v2Outcome =
-        turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
-      let v2FailureStage: V2TurnFailureStage | undefined;
-      let v2FailureCode: V2TurnFailureCode | undefined;
-      let v2FailureCategory: V2FailureCategory | undefined;
-      if (v2Outcome === 'failure') {
-        const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
-        const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-        if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
-          v2FailureStage = 'model';
-          v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
-          v2FailureCategory = 'user';
-        } else if (options?.pilotFailure?.code === 'model_not_entitled') {
-          // Pilot can reject the plan before the first progress event advances the stage.
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
-          v2FailureStage = 'runtime_start';
-          v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
-          v2FailureCategory = 'infra';
-        } else if (isTimeout || rawErrCode === 'TIMEOUT') {
-          v2FailureStage = 'timeout';
-          v2FailureCode = 'timeout';
-          v2FailureCategory = 'infra';
-        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'policy_blocked';
-          v2FailureCategory = 'policy';
-        } else if (toolFailureCount > 0 && failedStage !== 'turn') {
-          v2FailureStage = 'tool';
-          v2FailureCode = 'tool_execution_failed';
-          v2FailureCategory = 'product';
-        } else {
-          v2FailureStage = 'model';
-          v2FailureCode = 'model_error';
-          v2FailureCategory = 'upstream';
-        }
-      }
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
       const assistantReplyText = capturedTurnMessages

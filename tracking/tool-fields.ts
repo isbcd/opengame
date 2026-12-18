@@ -971,6 +971,9 @@ export function superAgentErrorSignature(error: unknown): string | undefined {
 
 const superAgentModelUnavailable = /\bmodel\b[^\n]{0,60}\b(?:not found|does not exist|unavailable)\b/i;
 const superAgentModelAccountUnsupported = /\bmodel\b[^\n]{0,160}\bis not supported by the selected account\b/;
+const superAgentModelNotSupported = /\bmodel\b[^\n]{0,160}\b(?:is not supported|not supported|unsupported)\b/;
+const superAgentModelServiceError = /\b(?:model_service_error|model_error|model_not_found|no_model|unknown_model|model_unavailable|model_not_supported)\b/;
+const superAgentUpstreamServiceUnavailable = /\bservice\s+(?:is\s+)?(?:temporarily\s+)?unavailable\b|\btemporarily\s+unavailable\b/;
 
 function isEarlySuperAgentNetworkError(rawCode: string, status: number | undefined, text: string): boolean {
   return rawCode === 'ECONNRESET'
@@ -978,8 +981,12 @@ function isEarlySuperAgentNetworkError(rawCode: string, status: number | undefin
     || rawCode === 'ECONNABORTED'
     || rawCode === 'ENOTFOUND'
     || rawCode === 'EAI_AGAIN'
+    || rawCode === 'NETWORK'
     || rawCode === 'NETWORK_ERROR'
     || rawCode === 'STREAM_CLOSED'
+    || rawCode === 'STREAM_ERROR'
+    || rawCode === 'UPSTREAM_UNAVAILABLE'
+    || rawCode === 'WORKER_RETRY'
     || status === 502 || status === 503 || status === 504
     || /http(?: status)?[ :]+50[234]\b|\b50[234]\s+(?:bad gateway|service unavailable|gateway time-?out)\b/i.test(text)
     || text.includes('econnreset')
@@ -995,17 +1002,28 @@ export function superAgentError(error: unknown, cancelled = false): SuperAgentEr
   if (cancelled) return 'ABORTED';
   const { rawCode, status, text, exitCode, exitSignal, rpcCode, quotaExhausted } = superAgentErrorFields(error);
   if (quotaExhausted) return 'TURN_FAILED';
-  if (rawCode === 'MODEL_NOT_ENTITLED') return 'MODEL_ERROR';
   // Pilot model authorization is not a local Agent account sign-in error.
   if (isPilotModelAuthFailedMessage(text)) return 'TURN_FAILED';
+  if (
+    rawCode === 'MODEL_NOT_ENTITLED'
+    || rawCode === 'MODEL_ERROR'
+    || rawCode === 'MODEL_NOT_FOUND'
+    || rawCode === 'NO_MODEL'
+    || rawCode === 'MODEL_UNAVAILABLE'
+    || rawCode === 'UNKNOWN_MODEL'
+    || rawCode === 'INVALID_MODEL'
+    || rawCode === 'UNSUPPORTED_MODEL'
+    || rawCode === 'MODEL_SERVICE_ERROR'
+    || rawCode === 'BAD_REQUEST'
+  ) return 'MODEL_ERROR';
   // JSON-RPC -32000 is a generic implementation-defined server error (agents use it for auth, missing sessions and
   // more), so it is reported only through error_signature and never decides the category on its own.
   // Classify explicit transport/gateway network failures before generic "abort" wording so
   // errors like "ECONNRESET: request aborted" or "HTTP 502: aborted" are not miscounted as user aborts.
   if (isEarlySuperAgentNetworkError(rawCode, status, text)) return 'NETWORK_ERROR';
   if (text.includes('abort') || text.includes('cancel') || text.includes('conversation stopped')) return 'ABORTED';
-  if (text.includes('restart') || text.includes('interrupted')) return 'INTERRUPTED';
-  if (text.includes('timeout') || text.includes('timed out') || rawCode === 'ETIMEDOUT') return 'TIMEOUT';
+  if (text.includes('restart') || text.includes('interrupted') || rawCode === 'INTERRUPTED') return 'INTERRUPTED';
+  if (text.includes('timeout') || text.includes('timed out') || rawCode === 'ETIMEDOUT' || rawCode === 'TIMEOUT') return 'TIMEOUT';
   if (/\b401\b/.test(text) || /\b403\b/.test(text) || text.includes('auth') || text.includes('login') || text.includes('sign in to') || text.includes('please sign in') || text.includes('credential') || text.includes('api key') || text.includes('unauthorized') || text.includes('expired token')) return 'AUTH_ERROR';
   if (status === 429 || rawCode === 'RATE_LIMITED' || /\b429\b/.test(text) || text.includes('rate limit') || text.includes('too many requests') || text.includes('high demand')) return 'RATE_LIMITED';
   if (/^(?:EINVAL|EACCES|EPERM|ENOEXEC|ENAMETOOLONG)$/.test(rawCode) || superAgentSpawnError.test(text) || superAgentIncompatibleCli.test(text)) return 'SPAWN_FAILED';
@@ -1016,12 +1034,25 @@ export function superAgentError(error: unknown, cancelled = false): SuperAgentEr
     || text.includes('model not found')
     || superAgentModelUnavailable.test(text)
     || superAgentModelAccountUnsupported.test(text)
+    || superAgentModelNotSupported.test(text)
+    || superAgentModelServiceError.test(text)
+    || text.includes('invalid model') || text.includes('unsupported model') || text.includes('rejected the selected model')
+    || superAgentContextLimit.test(text)
+    || text.includes('overloaded') || text.includes('invalid_request_error')
   ) return 'MODEL_ERROR';
-  if (superAgentClosedModelStream.test(text) || rawCode === 'STREAM_CLOSED' || text.includes('workspace routing discovery') || rawCode === 'NETWORK_ERROR') return 'NETWORK_ERROR';
+  if (
+    superAgentClosedModelStream.test(text)
+    || text.includes('workspace routing discovery')
+    || /\b50[234]\b/.test(text)
+    || superAgentUpstreamServerError.test(text)
+    || superAgentUpstreamServiceUnavailable.test(text)
+  ) return 'NETWORK_ERROR';
   // Standard JSON-RPC faults (parse error, invalid request, method not found, invalid params); -32603 stays unclassified.
   if (rpcCode !== undefined && rpcCode >= -32_700 && rpcCode <= -32_600 && rpcCode !== -32_603) return 'PROTOCOL_ERROR';
   if (
     rawCode === 'ENOENT'
+    || rawCode === 'RUNTIME_UNAVAILABLE'
+    || rawCode === 'PILOT_UNAVAILABLE'
     || text.includes('bwrap:') || text.includes('bad interpreter')
     || text.includes('bridge') || text.includes('offline') || text.includes('unavailable')
     || text.includes('not installed') || text.includes('not found') || text.includes('no longer installed')
@@ -1030,14 +1061,7 @@ export function superAgentError(error: unknown, cancelled = false): SuperAgentEr
   if (
     text.includes('network')
     || text.includes('proxy') || text.includes('tls') || text.includes('ssl')
-    || /\b50[234]\b/.test(text)
   ) return 'NETWORK_ERROR';
-  if (
-    text.includes('invalid model') || text.includes('unsupported model') || text.includes('rejected the selected model')
-    || superAgentContextLimit.test(text)
-    || text.includes('overloaded') || text.includes('invalid_request_error')
-  ) return 'MODEL_ERROR';
-  if (superAgentUpstreamServerError.test(text)) return 'NETWORK_ERROR';
   if (
     text.includes('invalid agent protocol') || text.includes('did not return a sessionid')
     || text.includes('json-rpc') || text.includes('parse error') || text.includes('stream output exceeded limit')
@@ -1084,7 +1108,7 @@ export function superAgentErrorAttribution(error: unknown, cancelled = false): S
   if (error_code === 'MODEL_ERROR' && superAgentModelAccountUnsupported.test(text)) {
     return { error_code, error_domain: 'user_env', error_detail: 'model_account_unsupported' };
   }
-  if (error_code === 'NETWORK_ERROR' && (rawCode === 'STREAM_CLOSED' || superAgentClosedModelStream.test(text))) {
+  if (error_code === 'NETWORK_ERROR' && (rawCode === 'STREAM_CLOSED' || rawCode === 'STREAM_ERROR' || superAgentClosedModelStream.test(text))) {
     return { error_code, error_domain: 'external_upstream', error_detail: 'model_stream_closed' };
   }
   if (text.includes('ram low') && error_code === 'TURN_FAILED') {
@@ -1102,7 +1126,12 @@ export function superAgentErrorAttribution(error: unknown, cancelled = false): S
   if (error_code === 'MODEL_ERROR' && superAgentContextLimit.test(text)) {
     return { error_code, error_domain: 'client', error_detail: 'model_context_limit' };
   }
-  if (error_code === 'NETWORK_ERROR' && superAgentUpstreamServerError.test(text)) {
+  if (error_code === 'NETWORK_ERROR' && (
+    superAgentUpstreamServerError.test(text)
+    || superAgentUpstreamServiceUnavailable.test(text)
+    || rawCode === 'UPSTREAM_UNAVAILABLE'
+    || rawCode === 'WORKER_RETRY'
+  )) {
     return { error_code, error_domain: 'external_upstream', error_detail: 'upstream_server_error' };
   }
   if (text.includes('already has an active writer')) {
