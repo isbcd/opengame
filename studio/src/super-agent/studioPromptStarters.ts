@@ -553,7 +553,7 @@ export function getMotionSceneTabs(locale: string) {
   return [
     {
       scene: 'explain' as const, icon: 'slideshow-line', label: zh ? '产品讲解' : 'Explainer',
-      prompt: zh ? '用三步演示产品的核心功能，放大关键操作，用简短字幕说明每一步的效果。'
+      prompt: zh ? '上传图片或粘贴产品链接，用三步演示产品的核心功能，放大关键操作，用简短字幕说明每一步的效果。'
         : 'Show the core feature in three steps. Zoom in on each action and caption the result.',
     },
     {

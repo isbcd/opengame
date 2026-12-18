@@ -14607,6 +14607,16 @@
   flex: none;
 }
 
+.om-sa-composer[data-motion-integrated] .om-sa-composer-placeholder:has(.om-sa-example-text) {
+  display: block;
+  white-space: normal;
+}
+
+.om-sa-composer[data-motion-integrated] .om-sa-example-hint {
+  margin-inline-start: var(--motion-space-8);
+  white-space: nowrap;
+}
+
 .om-sa-example-hint .ui-kbd {
   display: inline-block;
   color: inherit;
