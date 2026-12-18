@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+// These tests exercise the HTTP protocol of a locally started server directly. undici's fetch is the
+// implementation behind Node's global fetch.
+import { fetch } from 'undici';
 import { createAutomationHost } from '../gateway/automation-host.ts';
 import { contentBatchesFor } from '../gateway/content-batch.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -14,7 +17,11 @@ import { Phase1Service } from '../phase1.ts';
 import { startServer } from '../server.ts';
 import type { GenerationJob } from '../shared/gateway.ts';
 import type { TranscriptionJob } from '../shared/transcript.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { fixture } from './fixtures.ts';
+
+/** The live process environment, through the runtime environment module. */
+const processEnv = runtimeEnv.source;
 
 type ToolCall = { name: string; args: Record<string, unknown> };
 
@@ -31,8 +38,8 @@ function automationCall(kernel: boolean, kind: string, input: Record<string, unk
 for (const kernel of [false, true]) {
   for (const mode of ['forbid', 'decline', 'auto', 'approve', 'fail-fast', 'turn-forbid'] as const) {
     test(`Paid automation submissions: ${kernel ? 'Kernel v2' : 'Phase 1'}, ${mode}`, async t => fixture(async store => {
-      const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
-      process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+      const priorAutomation = processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+      processEnv.OPENDESIGN_ENABLE_AUTOMATION = '1';
       const origin = () => 'http://127.0.0.1:4173';
       const phase1 = new Phase1Service(store, pluginRoot, {
         origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
@@ -172,8 +179,8 @@ for (const kernel of [false, true]) {
         assert.equal(mediaSubmit.mock.callCount(), mode === 'auto' ? 7 : mode === 'approve' ? 5 : 0);
         assert.equal(transcriptSubmit.mock.callCount(), approved ? 1 : 0);
       } finally {
-        if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
-        else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+        if (priorAutomation === undefined) delete processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+        else processEnv.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
         await manager.close();
         await batches.close();
         await triggers.close();
@@ -318,8 +325,8 @@ test('Scheduled runs need the auto workspace policy because nobody approved them
 }));
 
 test('Webhook runs refuse paid sub-actions and pipelines even under the auto policy', async t => fixture(async store => {
-  const priorAutomation = process.env.OPENDESIGN_ENABLE_AUTOMATION;
-  process.env.OPENDESIGN_ENABLE_AUTOMATION = '1';
+  const priorAutomation = processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+  processEnv.OPENDESIGN_ENABLE_AUTOMATION = '1';
   const origin = () => 'http://127.0.0.1:4173';
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin, nativeUrl: () => undefined, openProject: async () => {}, mutation: async task => task(), cancel: async () => {},
@@ -367,7 +374,7 @@ test('Webhook runs refuse paid sub-actions and pipelines even under the auto pol
       assert.equal(submissions, 0, label);
     }
   } finally {
-    if (priorAutomation === undefined) delete process.env.OPENDESIGN_ENABLE_AUTOMATION;
-    else process.env.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
+    if (priorAutomation === undefined) delete processEnv.OPENDESIGN_ENABLE_AUTOMATION;
+    else processEnv.OPENDESIGN_ENABLE_AUTOMATION = priorAutomation;
   }
 }));
