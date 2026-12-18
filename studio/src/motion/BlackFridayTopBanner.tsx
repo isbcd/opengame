@@ -284,6 +284,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       ref={bannerRef}
       className={startedColdRef.current ? `${styles.banner} ${styles.bannerColdReveal}` : styles.banner}
       data-bf-top-banner="true"
+      data-campaign-id={activeCmsNotice?.theme?.preset === 'promo-dark' && !cmsOverride ? activeCmsNotice.tracking?.campaignId : undefined}
       data-tracert-expo=""
       data-tracert-spm-c={spmC}
       aria-label={copy.aria}

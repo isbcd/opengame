@@ -336,3 +336,49 @@
     transform: none;
   }
 }
+
+/* Match the landing and Go promotional strip only while this notice is active. */
+.banner[data-campaign-id="seedance_26_launch"] {
+  --bf-timer-fill: var(--motion-launch-banner-accent);
+  background: var(--motion-launch-banner-shade), var(--motion-launch-banner-base);
+  box-shadow: none;
+}
+
+.banner[data-campaign-id="seedance_26_launch"] .timerSeg {
+  color: var(--motion-launch-banner-ink);
+  box-shadow: none;
+}
+
+.banner[data-campaign-id="seedance_26_launch"] .timerLabel {
+  color: color-mix(in srgb, var(--motion-black-friday-ink-light) 55%, transparent);
+}
+
+.banner[data-campaign-id="seedance_26_launch"] .timerSep {
+  color: var(--motion-launch-banner-link);
+}
+
+.banner[data-campaign-id="seedance_26_launch"] .cta {
+  background: transparent;
+  padding-inline: 0;
+  box-shadow: none;
+  color: var(--motion-launch-banner-link);
+  text-decoration: underline;
+  text-underline-offset: var(--motion-space-4);
+  text-decoration-thickness: 1.5px;
+}
+
+.banner[data-campaign-id="seedance_26_launch"]:hover .cta {
+  color: var(--motion-launch-banner-accent);
+  text-decoration-thickness: 2px;
+}
+
+@container campaign-banner (max-width: 650px) {
+  .banner[data-campaign-id="seedance_26_launch"]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--motion-launch-banner-compact-shade);
+    pointer-events: none;
+  }
+}

@@ -19,6 +19,12 @@
   --motion-creation-home-more-glow: #aab3ad;
   --motion-creation-home-shade: linear-gradient(to right, #08150fd0, #08150f66 30%, #08150f08 57%, #08150f00);
   --motion-black-friday-artwork: #821833;
+  --motion-launch-banner-base: radial-gradient(ellipse 46% 240% at 84% 50%, rgba(146, 98, 255, 0.52) 0%, rgba(96, 52, 218, 0.28) 42%, rgba(4, 2, 19, 0) 78%), #040213;
+  --motion-launch-banner-shade: linear-gradient(90deg, #040213 0%, #040213 46%, rgba(4, 2, 19, 0.45) 74%, rgba(4, 2, 19, 0.18) 100%);
+  --motion-launch-banner-compact-shade: linear-gradient(180deg, #040213eb 0%, #040213bf 55%, #0402138c 100%);
+  --motion-launch-banner-accent: #b58cff;
+  --motion-launch-banner-link: #ceb2ff;
+  --motion-launch-banner-ink: #0d0720;
   --motion-black-friday-night: #0b0605;
   --motion-black-friday-stage-black: #050303;
   --motion-black-friday-ember: #120703;
