@@ -649,6 +649,17 @@ function runPage(html: string, storage: Record<string, string>): string {
 }
 
 describe('legacy host hand-off page hooks', () => {
+  it('carries the drafts when mounted like the API entrypoint', async () => {
+    const f = await fixture({ mountLikeApi: true });
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const { html } = await handOff(f, original.token);
+    const navigated = new URL(runPage(html, { 'motion.home.draft.v1': 'carried home draft' }));
+    assert.equal(navigated.pathname, '/studio/_api/game/auth/legacy-handoff/complete');
+    const payload = decodeDraftCarry(navigated.hash.slice('#og_carry='.length));
+    assert.equal(payload?.drafts['motion.home.draft.v1'], 'carried home draft');
+  });
+
   it('inlines the draft collector source and the product reader and appends their fragment', async () => {
     const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
       carryCollectorSource: CONTRACT_COLLECTOR_SOURCE,
@@ -696,17 +707,6 @@ describe('legacy host hand-off page hooks', () => {
       });
       assert.equal(runPage(await response.text(), {}), `${COMPLETE}?code=abc`, carryCollectorSource.slice(0, 40));
     }
-  });
-
-  it('carries the drafts when mounted like the API entrypoint', async () => {
-    const f = await fixture({ mountLikeApi: true });
-    const { userId, workspaceId } = await f.user();
-    const original = await createBrowserSession(f.store, { userId, workspaceId });
-    const { html } = await handOff(f, original.token);
-    const navigated = new URL(runPage(html, { 'motion.home.draft.v1': 'carried home draft' }));
-    assert.equal(navigated.pathname, '/studio/_api/game/auth/legacy-handoff/complete');
-    const payload = decodeDraftCarry(navigated.hash.slice('#og_carry='.length));
-    assert.equal(payload?.drafts['motion.home.draft.v1'], 'carried home draft');
   });
 
   it('carries browser products with their owner even without drafts', async () => {

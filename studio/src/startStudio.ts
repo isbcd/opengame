@@ -13,6 +13,9 @@ import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
 
+// Draft boot has consumed the fragment before the product library reads the scoped queue.
+import './productCarryBoot';
+
 captureLandingAttribution();
 const uninstallTrackingContextFetch = installTrackingContextFetch();
 import.meta.hot?.dispose(uninstallTrackingContextFetch);

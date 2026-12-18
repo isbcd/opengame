@@ -17,6 +17,7 @@
  * `Referrer-Policy: no-referrer`; the access log records route templates only, never the code. Every route is
  * registered only while `APP_MERGED_SITE_ORIGIN` is set.
  */
+import { ACCOUNT_SCOPE_STORAGE_KEY, PRODUCT_CARRY_COLLECTOR_SOURCE } from '../../shared/studio-products.ts';
 import { Hono, type Env } from 'hono';
 import {
   LEGACY_HANDOFF_CARRY_MAX_CHARS,
@@ -24,7 +25,6 @@ import {
   type LegacyHandoffProductCollector,
 } from './legacy-handoff-carry.ts';
 import { DRAFT_CARRY_COLLECTOR_SOURCE } from '../../shared/draft-carry.ts';
-import { ACCOUNT_SCOPE_STORAGE_KEY, PRODUCT_CARRY_COLLECTOR_SOURCE } from '../../shared/studio-products.ts';
 import type { PublicBase } from '../../shared/public-base.ts';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { createLogger } from '../infra/logger.ts';
@@ -384,6 +384,6 @@ export const legacyHandoffStateCookieValue = encodeStateCookie;
  * host's unsent drafts with B's collector (`shared/draft-carry.ts`) unless the caller passes another source.
  */
 export function mountLegacyHostHandoff<E extends Env>(app: Hono<E>, deps: LegacyHostHandoffDeps): void {
-  const routes = createLegacyHostHandoffRoutes(deps);
+  const routes = createLegacyHostHandoffRoutes({ ...deps, carryCollectorSource: deps.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE });
   if (routes) app.route('/', routes);
 }
