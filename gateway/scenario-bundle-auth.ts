@@ -7,8 +7,10 @@ const MIN_TTL_SEC = 30;
 
 let fallbackEphemeralSecret: Buffer | null = null;
 
-function signingSecret(): Buffer {
+function signingSecret(explicitSecret?: string): Buffer {
   const configured =
+    explicitSecret?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
     process.env.SCENARIO_BUNDLE_SIGNING_SECRET?.trim() ||
     process.env.OPENMOTION_BUNDLE_SIGNING_SECRET?.trim() ||
     process.env.APP_SESSION_SECRET?.trim();
@@ -21,8 +23,14 @@ function signingSecret(): Buffer {
   return fallbackEphemeralSecret;
 }
 
-function computeSignature(bundleId: string, runId: string, ownerScope: string, expiresAt: number): string {
-  return createHmac('sha256', signingSecret())
+function computeSignature(
+  bundleId: string,
+  runId: string,
+  ownerScope: string,
+  expiresAt: number,
+  explicitSecret?: string,
+): string {
+  return createHmac('sha256', signingSecret(explicitSecret))
     .update(`scenario-bundle-v1:${bundleId}:${runId}:${ownerScope}:${expiresAt}`)
     .digest('base64url');
 }
@@ -40,12 +48,13 @@ export function signScenarioBundleDownload(input: {
   ownerScope?: string;
   ttlSec?: number;
   nowMs?: number;
+  secret?: string;
 }): SignedScenarioBundleLink {
   const ttlSeconds = Math.max(MIN_TTL_SEC, Math.min(MAX_TTL_SEC, Math.floor(input.ttlSec ?? SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC)));
   const nowMs = input.nowMs ?? Date.now();
   const expiresAt = nowMs + ttlSeconds * 1000;
   const ownerScope = input.ownerScope?.trim() || 'local';
-  const signature = computeSignature(input.bundleId, input.runId, ownerScope, expiresAt);
+  const signature = computeSignature(input.bundleId, input.runId, ownerScope, expiresAt, input.secret);
   const query = new URLSearchParams({
     expires: String(expiresAt),
     sig: signature,
@@ -69,6 +78,7 @@ export function verifyScenarioBundleDownload(input: {
   expiresParam: string | null;
   sigParam: string | null;
   nowMs?: number;
+  secret?: string;
 }): VerifyScenarioBundleDownloadResult {
   const { bundleId, runId, expiresParam, sigParam } = input;
   if (!expiresParam || !sigParam) {
@@ -82,7 +92,7 @@ export function verifyScenarioBundleDownload(input: {
     return { ok: false, code: 'INVALID_DOWNLOAD_TOKEN', status: 403 };
   }
   const ownerScope = input.ownerScope?.trim() || 'local';
-  const expected = computeSignature(bundleId, runId, ownerScope, expiresAt);
+  const expected = computeSignature(bundleId, runId, ownerScope, expiresAt, input.secret);
   const actualBuf = Buffer.from(sigParam, 'utf8');
   const expectedBuf = Buffer.from(expected, 'utf8');
   if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {

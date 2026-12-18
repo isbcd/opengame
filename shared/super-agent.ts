@@ -378,11 +378,7 @@ export type SuperAgentResourceAttachment = {
   annotation?: SuperAgentBrowserAnnotation;
 };
 
-export function resourceAttachmentKey(
-  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId' | 'runId'>,
-): string {
-  return `${item.kind}:${item.id}:${item.versionId ?? (item.kind === 'workflow' ? item.runId : undefined) ?? ''}`;
-}
+export { resourceAttachmentKey } from './resourceAttachmentKey.ts';
 
 export function formatAttachmentBytes(bytes?: number): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
