@@ -147,7 +147,7 @@ it('virtualizes paginated cloud game templates with bounded DOM, preserves settl
     ...baseGame,
     id: `cloud-tpl-${index + 1}`,
     title: `Cloud Template ${index + 1}`,
-    genre: index % 2 === 0 ? 'puzzle' : 'arcade',
+    genre: 'casual',
     genreId: index % 2 === 0 ? 'puzzle' : 'arcade',
     orientation: (index % 3 === 2 ? 'portrait' : 'landscape') as 'portrait' | 'landscape',
     cover: `/covers/cloud-tpl-${index + 1}.webp`,
@@ -165,12 +165,12 @@ it('virtualizes paginated cloud game templates with bounded DOM, preserves settl
     const offset = Number(url.searchParams.get('offset') || 0);
     const limit = Number(url.searchParams.get('limit') || 24);
     const filtered = category === 'genre:puzzle'
-      ? allGames.filter(g => g.genre === 'puzzle')
+      ? allGames.filter(g => g.genreId === 'puzzle')
       : allGames;
     return Response.json({
       games: filtered.slice(offset, offset + limit),
       total: filtered.length,
-      counts: { all: allGames.length, 'genre:puzzle': allGames.filter(g => g.genre === 'puzzle').length },
+      counts: { all: allGames.length, 'genre:puzzle': allGames.filter(g => g.genreId === 'puzzle').length },
       nextOffset: offset + limit < filtered.length ? offset + limit : null,
       publicationId: 'pub-virtual-1',
     });

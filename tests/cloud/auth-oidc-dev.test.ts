@@ -2157,7 +2157,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     assert.match(staleBrowserCb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
     const staleHtml = await staleBrowserCb.text();
     assert.match(staleHtml, /Sign-in did not finish/);
-    assert.match(staleHtml, /href="\/auth\/login\?prompt=login&amp;returnTo=%2F&amp;tracking=off"/);
+    assert.match(staleHtml, /href="\/auth\/login\?returnTo=%2F&amp;tracking=off"/);
     assert.match(staleHtml, /href="\/"/);
     assert.doesNotMatch(staleHtml, /OIDC login session expired/);
     const staleApiCb = await app.request(staleCbUrl, {

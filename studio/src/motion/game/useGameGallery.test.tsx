@@ -18,7 +18,9 @@ function sampleGalleryPage(id = 'game-1') {
       {
         id,
         title: 'Sky Drift',
-        genre: 'Racing',
+        genre: 'racing',
+        status: 'published',
+        playUrl: '/play/game',
         summary: 'Fast neon drift.',
         source: 'template',
         updatedAt: '2026-12-09T00:00:00.000Z',
@@ -137,7 +139,9 @@ describe('Explore and Game Studio catalog timeouts (OPEND-6700)', () => {
           {
             id: 'community-1',
             title: 'Neon Racer',
-            genre: 'Racing',
+            genre: 'racing',
+            status: 'published',
+            playUrl: '/play/community-1',
             summary: 'Arcade drift.',
             source: 'community',
             updatedAt: '2026-12-09T00:00:00.000Z',
@@ -169,14 +173,18 @@ it.each([null, {}, { games: null }, { games: {} }])('settles an invalid game res
   expect(gallery!).toMatchObject({ pending: false, error: true, settled: true, page: { games: [] } });
   const page = sampleGalleryPage();
   globalThis.fetch = vi.fn(async () => Response.json({
-    games: [null, {}, ...page.games], counts: null, hero: [null], nextOffset: 0,
+    games: [null, {}, { ...page.games[0], status: null }, { ...page.games[0], genre: 'unknown' }, ...page.games], counts: null, hero: [null], nextOffset: 0,
   }));
   await act(async () => gallery.fetchPage());
   expect(gallery!).toMatchObject({ pending: false, error: false, counts: {}, hero: [], page: { games: page.games, total: 1, nextOffset: null } });
 });
 
 it('keeps usable game summaries without timestamps and drops invalid neighbors', async () => {
-  const summary = { id: 'one', title: 'One', source: 'mine', cover: 'cover.webp' };
-  globalThis.fetch = vi.fn(async () => Response.json({ games: [null, {}, summary] }));
+  const summary = { id: 'one', title: 'One', source: 'mine', cover: 'cover.webp', status: 'ready', genre: 'casual', playUrl: '/play/one' };
+  const invalid = [
+    { status: undefined }, { status: 'unknown' }, { genre: undefined }, { genre: 'constructor' },
+    { playUrl: undefined }, { playUrl: {} },
+  ].map(fields => ({ ...summary, ...fields }));
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [null, {}, ...invalid, summary] }));
   expect((await gameApi.catalog()).games).toEqual([{ ...summary, updatedAt: '' }]);
 });

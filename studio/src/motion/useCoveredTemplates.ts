@@ -19,6 +19,14 @@ function coveredTemplatesCacheKey(locale: string, covered: boolean): string {
 export function validTemplateItems(items: GalleryTemplate[] | undefined): boolean {
   return Array.isArray(items) && items.every(item =>
     typeof item?.id === 'string' && typeof item.title === 'string'
+    && [item.subtitle, item.description, item.styleDescription, item.reviewFocus, item.role, item.kind, item.collection,
+      item.author, item.authorName, item.authorAvatarUrl, item.brand, item.brandLogoUrl, item.ratio, item.previewUrl,
+      item.posterUrl, item.sourceUrl, item.mediaFingerprint, item.motionDocumentUrl, item.motionGuideUrl, item.projectFileUrl]
+      .every(value => value == null || typeof value === 'string')
+    && [item.duration, item.width, item.height, item.sortOrder, item.featuredOrder]
+      .every(value => value == null || Number.isFinite(value))
+    && (item.hasHtmlProject == null || typeof item.hasHtmlProject === 'boolean')
+    && (item.variants == null || validTemplateItems(item.variants))
     && Array.isArray(item.tags) && item.tags.every(tag => typeof tag === 'string')
     && [item.uses, item.styles, item.industries, item.creationModels, item.colors, item.searchAliases]
       .every(values => values == null || (Array.isArray(values) && values.every(value => typeof value === 'string'))));

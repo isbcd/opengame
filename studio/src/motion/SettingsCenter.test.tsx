@@ -212,6 +212,20 @@ it('ignores a slow mount GET response that arrives after the user toggles Auto-g
   }
 });
 
+it.each([
+  [true, 'OpenDesign'], [false, 'OpenMotion'],
+] as const)('uses the correct About identity in cloud mode %s', (cloud, product) => {
+  setCachedCloudDisklessMode(cloud);
+  const html = renderToStaticMarkup(
+    <I18nProvider initialLocale="zh-CN">
+      <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+    </I18nProvider>,
+  );
+  expect(html).toContain(`aria-label="关于 ${product}"`);
+  expect(html).toContain(`<h1 class="om-title">关于 ${product}</h1>`);
+  expect(html).toContain(`aria-label="${product}"`);
+});
+
 it('falls back to the liveness probe version when the readiness health check fails in cloud mode (OPEND-6661)', async () => {
   setCachedCloudDisklessMode(true);
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

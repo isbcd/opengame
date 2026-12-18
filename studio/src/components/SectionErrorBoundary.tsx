@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react';
-import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/observability/browser';
+import { captureStudioRenderCrash, rememberStudioCrashFrame } from '../../../packages/observability/browser';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 

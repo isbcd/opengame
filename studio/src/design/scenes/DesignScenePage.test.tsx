@@ -51,12 +51,30 @@ it.each([null, {}, { items: null, skills: null }, { items: [null, {}], skills: [
 
 it('normalizes partial design summaries before preview and cache reuse', async () => {
   const summary = { id: 'one', title: 'Sample', scenario: 'prototype' };
-  await mount({ items: [{ ...summary, tags: null }], skills: [summary] });
+  const malformed = { ...summary, category: {}, entry: {}, examplePrompt: {}, source: [], license: 42, tags: null };
+  await mount({ items: [malformed], skills: [{ ...malformed, scenario: {} }], nextCursor: {} });
   expect(peekCachedDesignTemplates({ scenario: 'prototype', limit: 24 })?.items).toEqual([
-    { ...summary, tags: [], description: '', previewUrl: 'about:blank' },
+    { ...summary, tags: [], description: '', previewUrl: 'about:blank', category: '', entry: '', examplePrompt: null, source: '', license: '' },
   ]);
-  expect(peekCachedDesignSkills()).toEqual([{ ...summary, description: '' }]);
+  expect((await designClient.listTemplates({ scenario: 'prototype', limit: 24 })).nextCursor).toBeNull();
+  expect(peekCachedDesignSkills()).toMatchObject([{ scenario: null, category: '', examplePrompt: null, description: '' }]);
   expect(host.querySelector('.om-design-card-title')?.textContent).toBe('Sample');
+});
+
+it('rejects invalid scenarios and malformed projects while retaining their valid neighbors', async () => {
+  const project = {
+    id: 'one', title: 'Example', scenario: 'prototype', entry: 'index.html', source: 'blank',
+    createdAt: 10, updatedAt: 20, trashedAt: null, revision: '1', previewBase: '/preview/',
+    designSystemId: null, templateId: null, versionId: null, versionLabel: null,
+  };
+  const invalid = [{ scenario: {} }, { scenario: 'unknown' }, { entry: {} }, { source: {} },
+    { updatedAt: [] }, { previewBase: {} }, { versionLabel: 1 }].map(fields => ({ ...project, ...fields }));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    items: [invalid[0], invalid[1], project], projects: [...invalid, project],
+  })));
+  expect((await designClient.listTemplates()).items.map(item => item.id)).toEqual(['one']);
+  expect(peekCachedDesignTemplates()).toBeUndefined();
+  expect(await designClient.listProjects()).toEqual({ projects: [project] });
 });
 
 it('keeps the design brief mounted when the template preview crashes', async () => {

@@ -6,6 +6,11 @@ const readStudioCss = (relativePath: string) =>
   readFileSync(resolve(import.meta.dirname, relativePath), 'utf8');
 
 describe('Studio UI layout regressions', () => {
+  it('keeps design template metadata labels on one line while tag values wrap', () => {
+    const css = readStudioCss('../design/design.css');
+    expect(css).toMatch(/\.om-design-tpl-meta-row > \.om-design-muted\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap;/);
+  });
+
   it('uses the shell surface throughout the pinned sidebar and mobile drawer', () => {
     const css = readStudioCss('./appSidebar.css');
     for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
@@ -16,7 +21,9 @@ describe('Studio UI layout regressions', () => {
   });
 
   it('shares the inline card surface across composers and preserves pending approvals', () => {
-    const css = readStudioCss('../super-agent/superAgent.css');
+    const workspace = readStudioCss('../super-agent/superAgent.css');
+    expect(workspace).toContain("@import './composerInput.css'");
+    const css = readStudioCss('../super-agent/composerInput.css') + '\n' + workspace;
     expect(css).toMatch(/^\.om-sa-composer\s*\{[^}]*background: var\(--design-card\);/m);
     expect(css).not.toMatch(/^\.om-sa-composer\[data-(?:design|motion)-integrated\]\s*\{[^}]*background:/m);
     expect(css).toMatch(/\.om-sa-composer\[data-approval-pending\]:focus-within\s*\{[^}]*background: color-mix\([^;]*--motion-warning-soft/);

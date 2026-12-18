@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { useExploreTemplates } from './ExploreTemplates';
 import { clearSwrScope, setSwrCacheEnabledForTests, writeSwrCache } from './swrCache';
 import { readCachedCoveredTemplates, useCoveredTemplates } from './useCoveredTemplates';
@@ -15,14 +16,27 @@ afterEach(() => {
 it('ignores broken localStorage JSON and malformed cached Explore cards', () => {
   setSwrCacheEnabledForTests(true);
   const key = 'template-catalog:en:1';
-  localStorage.setItem('om:swr:v1:public:' + key, '{');
+  safeLocalStorage()!.setItem('om:swr:v1:public:' + key, '{');
   expect(readCachedCoveredTemplates('en')).toBeNull();
-  expect(localStorage.getItem('om:swr:v1:public:' + key)).toBeNull();
+  expect(safeLocalStorage()!.getItem('om:swr:v1:public:' + key)).toBeNull();
   writeSwrCache('public', key, { items: [null] });
   expect(readCachedCoveredTemplates('en')).toBeNull();
 });
 
-it.each([null, {}, { items: null }, { items: [null] }, { items: [{ id: 'x', title: 'x', tags: null }] }])(
+const card = { id: 'x', title: 'Example', tags: [] };
+
+it.each([
+  { duration: '5' }, { author: {} }, { authorName: [] }, { brand: 2 }, { description: {} },
+  { styleDescription: false }, { ratio: 1 }, { width: '12' }, { height: {} }, { previewUrl: {} },
+  { variants: [{ ...card, duration: '5' }] },
+])('rejects invalid Explore card fields in persisted snapshots for %j', fields => {
+  setSwrCacheEnabledForTests(true);
+  writeSwrCache('public', 'template-catalog:en:1', { items: [{ ...card, ...fields }] });
+  expect(readCachedCoveredTemplates('en')).toBeNull();
+});
+
+it.each([null, {}, { items: null }, { items: [null] }, { items: [{ ...card, tags: null }] },
+  { items: [{ ...card, duration: '5' }] }, { items: [{ ...card, author: {} }] }])(
   'recovers both Explore feeds from %j without caching bad cards', async response => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     setSwrCacheEnabledForTests(true);

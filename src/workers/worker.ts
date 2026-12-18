@@ -399,14 +399,16 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     },
   );
 
+  const MEDIA_GENERATE_REQUEUED = Symbol('media-generate-requeued');
   const mediaGenerateWorker = new Worker(
     QUEUE_NAMES.mediaGenerate,
-    async (job: Job) =>
-      runJobWithLens(QUEUE_NAMES.mediaGenerate, job, () =>
+    async (job: Job, token?: string) => {
+      let scheduledDelay = false;
+      const outcome = await runJobWithLens(QUEUE_NAMES.mediaGenerate, job, () =>
         runWithBullMqJobDuration(QUEUE_NAMES.mediaGenerate, async () => {
           const name = job.name as MediaGenerateJobName;
           const validated = validateMediaGeneratePayload(name, job.data);
-          return processMediaGenerateJob(
+          const result = await processMediaGenerateJob(
             {
               db,
               storage,
@@ -416,12 +418,27 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               gateway: modelGateway,
               library,
               cloudTracking,
+              ...(token
+                ? {
+                    delayJob: async (delayMs: number) => {
+                      await job.moveToDelayed(Date.now() + delayMs, token);
+                      scheduledDelay = true;
+                    },
+                  }
+                : {}),
             },
             name,
             validated,
           );
+          return scheduledDelay ? MEDIA_GENERATE_REQUEUED : result;
         }),
-      ),
+      );
+      if (outcome === MEDIA_GENERATE_REQUEUED) {
+        // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
+        throw new DelayedError();
+      }
+      return outcome;
+    },
     {
       connection: generateConn,
       concurrency,
@@ -458,6 +475,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   for (const worker of allWorkers) {
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
+      if (error instanceof DelayedError) return;
       const logFailure = () => {
         logger.error('Media worker job failed', buildMediaWorkerFailureLogFields(worker.name, job, error));
       };

@@ -1,9 +1,10 @@
 import {
-  designRoutes,
+  designRoutes, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignEditorApp, type DesignExportFormat,
   type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignSkillSummary,
   type DesignSystemSummary, type DesignTemplateSummary, type DesignVersion,
 } from '../../../shared/design-project';
+import { diagnosticFetch } from '../motion/diagnosticRequests';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 export class DesignApiError extends Error {
@@ -108,6 +109,24 @@ function hasDesignIdentity(item: { id: string; title: string }): boolean {
   return typeof item?.id === 'string' && typeof item.title === 'string';
 }
 
+const textOrEmpty = (value: unknown) => typeof value === 'string' ? value : '';
+
+function withDesignScenario<T extends DesignProject | DesignTemplateSummary>(item: T): T[] {
+  if (!hasDesignIdentity(item)) return [];
+  const scenario = normalizeDesignScenario(item.scenario);
+  return isDesignScenario(scenario) ? [{ ...item, scenario }] : [];
+}
+
+function validDesignProject(item: DesignProject): boolean {
+  return typeof item.entry === 'string'
+    && ['blank', 'template', 'import', 'duplicate'].includes(item.source)
+    && Number.isFinite(item.createdAt) && Number.isFinite(item.updatedAt)
+    && (item.trashedAt === null || Number.isFinite(item.trashedAt))
+    && typeof item.revision === 'string' && (item.previewBase === undefined || typeof item.previewBase === 'string')
+    && [item.designSystemId, item.templateId, item.versionId, item.versionLabel]
+      .every(value => value === null || typeof value === 'string');
+}
+
 export const designClient = {
   // Catalog
   listScenarios: () => requestJson<{ scenarios: DesignScenarioCatalogEntry[] }>(designRoutes.catalogScenarios),
@@ -130,13 +149,18 @@ export const designClient = {
     const qs = search.toString();
     const run = requestJson<DesignTemplatesResponse>(`${designRoutes.catalogTemplates}${qs ? `?${qs}` : ''}`).then(res => {
       if (!Array.isArray(res?.items)) return { items: [], nextCursor: null };
-      const items = res.items.filter(hasDesignIdentity).map(item => ({
+      const items = res.items.flatMap(withDesignScenario).map(item => ({
         ...item,
-        description: typeof item.description === 'string' ? item.description : '',
+        description: textOrEmpty(item.description),
+        category: textOrEmpty(item.category),
+        entry: textOrEmpty(item.entry),
+        examplePrompt: typeof item.examplePrompt === 'string' ? item.examplePrompt : null,
+        license: textOrEmpty(item.license),
+        source: textOrEmpty(item.source),
         previewUrl: typeof item.previewUrl === 'string' && item.previewUrl ? item.previewUrl : 'about:blank',
         tags: Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string') : [],
       }));
-      const value = { ...res, items };
+      const value = { items, nextCursor: typeof res.nextCursor === 'string' ? res.nextCursor : null };
       if (items.length === res.items.length && isClientCacheEnabled()) {
         designTemplatesCache.set(key, { value, expiresAt: Date.now() + DESIGN_CATALOG_CACHE_TTL_MS });
       }
@@ -172,7 +196,11 @@ export const designClient = {
     const run = requestJson<DesignSkillsResponse>(`${designRoutes.catalogSkills}${qs ? `?${qs}` : ''}`).then(res => {
       if (!Array.isArray(res?.skills)) return { skills: [] };
       const skills = res.skills.filter(hasDesignIdentity).map(item => ({
-        ...item, description: typeof item.description === 'string' ? item.description : '',
+        ...item,
+        description: textOrEmpty(item.description),
+        category: textOrEmpty(item.category),
+        scenario: isDesignScenario(item.scenario) ? item.scenario : null,
+        examplePrompt: typeof item.examplePrompt === 'string' ? item.examplePrompt : null,
       }));
       const value = { ...res, skills };
       if (skills.length === res.skills.length && isClientCacheEnabled()) {
@@ -193,7 +221,7 @@ export const designClient = {
     if (params.trashed) search.set('trashed', '1');
     const qs = search.toString();
     return requestJson<{ projects: DesignProject[] }>(`${designRoutes.projects}${qs ? `?${qs}` : ''}`).then(res => ({
-      projects: Array.isArray(res?.projects) ? res.projects.filter(hasDesignIdentity) : [],
+      projects: Array.isArray(res?.projects) ? res.projects.flatMap(withDesignScenario).filter(validDesignProject) : [],
     }));
   },
   createProject: (input: { scenario?: DesignScenarioId; title?: string; templateId?: string | null; designSystemId?: string | null; requestId?: string }) =>
@@ -225,6 +253,14 @@ export const designClient = {
     }),
   deleteProject: (id: string) =>
     requestJson<{ deletedId: string }>(`${designRoutes.project(id)}?requestId=${encodeURIComponent(makeRequestId('del'))}`, { method: 'DELETE' }),
+
+  async readSignedPreview(url: string, signal: AbortSignal) {
+    const response = await diagnosticFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) {
+      throw new DesignApiError('PREVIEW_UNAVAILABLE', 'Preview unavailable', response.status);
+    }
+    return response.text();
+  },
 
   // Files & Versions
   readFile: (id: string, path: string, offset = 0) =>
