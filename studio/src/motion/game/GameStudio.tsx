@@ -56,11 +56,7 @@ import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
-import {
-  canPromptGameInteractionSignIn,
-  isConfirmedCloudGuest,
-  openGameInteractionSignIn,
-} from './gameAuthPrompt';
+import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
 import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
@@ -85,6 +81,7 @@ import { generateRandomUuid } from '../../../../tracking/v2/contract.ts';
 import '../monetization/monetizationGate.css';
 import '../sceneDiscovery.css';
 import './gameStudio.css';
+import { publicUrl } from '../../utils/publicBase';
 
 type Menu = 'genre' | 'style' | 'setting';
 type Sort = 'relevance' | 'plays' | 'newest';
@@ -1547,7 +1544,7 @@ function GameProject({
     if (!trailer?.projectId) return;
     reportGameClick('game_detail', 'open_trailer_project', game);
     reportGameAction('open_trailer_project', 'success', game);
-    window.location.assign(trailerProjectHref(trailer.projectId, location.search));
+    window.location.assign(publicUrl(trailerProjectHref(trailer.projectId, location.search)));
   };
   useEffect(() => { reportGameDetailShown(game); }, [game.id]);
   useEffect(() => {

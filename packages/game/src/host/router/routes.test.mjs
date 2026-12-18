@@ -7,7 +7,7 @@ import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
-import { createGameRoute, gamePage, knownPage, updateGamePage } from "./routes.ts";
+import { createGameRoute, gamePage, knownPage, navigateShell, updateGamePage } from "./routes.ts";
 
 function mounted(t, basePath = "/studios/game") {
   const window = new Window({ url: "https://shell.example" + basePath + "?source=feed#stage" });
@@ -56,6 +56,23 @@ test("the router strips only the supplied basename and rejects escaping URLs", a
   await assert.rejects(route.openProject("motion", "x"), /unavailable/);
   controller.abort();
   await assert.rejects(route.go("/"), { name: "AbortError" });
+});
+
+test("cross-product links hand canonical paths to the shell under any Game mount", async (t) => {
+  // The shell owns the public URL of other products; the Studio site shell rewrites these paths.
+  for (const basePath of ["/studios/game", "/studio/game"]) await t.test(basePath, async (t) => {
+    const host = mounted(t, basePath);
+    await host.route.openProject("design", "d 1");
+    await host.route.openProject("motion", "m/1");
+    for (const to of ["/motion/agent?mode=video", "/motion/editor", "/motion/assets/a?version=v", "/settings/brand-kit?brandKit=k"]) {
+      await navigateShell(host, to);
+    }
+    assert.deepEqual(host.chrome.navigate.mock.calls.map(call => call.arguments[0].to), [
+      "/motion/design/projects/d%201", "/motion/editor/m%2F1",
+      "/motion/agent?mode=video", "/motion/editor", "/motion/assets/a?version=v", "/settings/brand-kit?brandKit=k",
+    ]);
+    await assert.rejects(navigateShell(host, "https://outside.example/motion"), /Invalid shell destination/);
+  });
 });
 
 test("focus, portals and background notices stay inside the active Game", (t) => {

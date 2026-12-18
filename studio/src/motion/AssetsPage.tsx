@@ -61,6 +61,7 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
+import { publicUrl } from '../utils/publicBase';
 
 const LazyStudioCommunityShowcase = lazy(() =>
   Promise.all([
@@ -1058,10 +1059,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
     && !leadingPlaceholderTiles && myGames.games?.length === 0;
-  const openAccount = () => {
-    if (chrome?.openAccountSettings) chrome.openAccountSettings();
-    else window.location.assign(workspacePageHref(window.location.href, { settings: 'account', assets: false }));
-  };
+  const openAccount = () => chrome?.openAccountSettings ? chrome.openAccountSettings() : window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
   const libraryToolbar = <AssetGalleryToolbar browser={browser} games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => { setGamesView(true); if (kind === 'trash') setKind('all'); } : undefined} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
     if (next !== kind || gamesView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
     setGamesView(false); setKind(next);

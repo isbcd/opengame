@@ -48,10 +48,7 @@ describe('merged site switched off', () => {
     for (const value of Object.values(actual)) assert.ok(!value.body.includes('od-public-base') && !value.body.includes('od-product-library'));
   });
 
-  /**
-   * While configured, Studio documents also vary on the gateway header and carry the server product library element
-   * (signed-in users on the old host move to the product library too); nothing else changes for the old host.
-   */
+  /** While configured, Studio documents also vary on the gateway header; nothing else changes for the old host. */
   const keyedOnGatewayHeader = (response: Snapshot[string]): Snapshot[string] => response.headers.vary?.includes(STUDIO_COUNTRY_VARY_MARK)
     ? { ...response, headers: { ...response.headers, vary: `${response.headers.vary}, X-OD-Public-Origin` } }
     : response;

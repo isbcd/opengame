@@ -9,6 +9,7 @@ import {
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
+import { inMemorySessionLineageStore, pgSessionLineageStore, type SessionLineageStore } from './session-lineage-store.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   authSessions,
@@ -278,6 +279,7 @@ export interface AuthStore {
   updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
+  readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
 
   // Personal Access Tokens
   createPat(input: {
@@ -440,6 +442,7 @@ export class InMemoryAuthStore implements AuthStore {
   readonly workspaces = new Map<string, WorkspaceRecord>();
   readonly memberships = new Map<string, WorkspaceRole>();
   readonly sessions = new Map<string, AuthSessionRecord>();
+  readonly sessionLineage = inMemorySessionLineageStore(this.sessions, tokenHash => this.revokeSessionByTokenHash(tokenHash));
   readonly pats = new Map<string, PatRecord>();
   readonly oauthClients = new Map<string, OAuthClientRecord>();
   readonly oauthCodes = new Map<string, OAuthAuthCodeRecord>();
@@ -1520,11 +1523,9 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
 
     async touchSession(sessionId) {
-      await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { lastSeenAt: sql`now()` }))
-        .where(eq(authSessions.id, sessionId));
+      await db.update(authSessions).set(asUpdate(authSessions, { lastSeenAt: sql`now()` })).where(eq(authSessions.id, sessionId));
     },
+    sessionLineage: pgSessionLineageStore(db),
 
     async updateSessionWorkspace(sessionId, workspaceId) {
       const rows = await db
@@ -1536,11 +1537,8 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
 
     async revokeSessionById(sessionId) {
-      const rows = await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { revokedAt: sql`now()` }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt)))
-        .returning({ id: authSessions.id });
+      const rows = await db.update(authSessions).set(asUpdate(authSessions, { revokedAt: sql`now()` }))
+        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt))).returning({ id: authSessions.id });
       return rows.length > 0;
     },
 

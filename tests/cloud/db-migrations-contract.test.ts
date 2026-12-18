@@ -9,6 +9,9 @@ import type { CloudError } from '../../src/contracts/errors.ts';
 import { createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { createMigrationPool, runMigrations } from '../../src/db/migrate.ts';
 import { createPgStudioProductStore } from '../../src/services/studio-products.ts';
+import { createBrowserSession, resolveBrowserSession, revokeSessionLineage } from '../../src/auth/session.ts';
+import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
+import { createPgAuthStore, InMemoryAuthCache } from '../../src/auth/store.ts';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 const JOURNAL_PATH = path.join(MIGRATIONS_DIR, 'meta', '_journal.json');
@@ -159,13 +162,74 @@ describe('Database migrations contract', () => {
   );
 });
 
+describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
+  it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL! });
+    const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 6 });
+    try {
+      const store = createPgAuthStore(handle.db);
+      const lineage = store.sessionLineage!;
+      const cache = new InMemoryAuthCache();
+      const sub = `ba_usr_lineage_${randomUUID()}`;
+      const { user, workspace } = await store.projectAmrUserAndWorkspace({
+        oidcSub: sub, appUserId: `app_${sub}`, email: null, displayName: 'Lineage', avatarUrl: null,
+        externalWorkspaceId: `ws_${sub}`, workspaceName: 'Personal', role: 'owner',
+      });
+      const ids = { userId: user.id, workspaceId: workspace.id };
+      const lone = await createBrowserSession(store, ids);
+      assert.equal(sessionLineageRoot((await store.findActiveSessionByTokenHash(lone.tokenHash))!), null, 'no lineage by default');
+      assert.deepEqual(await lineage.revokeByTokenHash(lone.tokenHash), { revoked: true, lineageRoot: null });
+
+      const root = await createBrowserSession(store, ids);
+      assert.equal(await lineage.markRoot(root.sessionId), root.sessionId);
+      assert.equal(await lineage.markRoot(root.sessionId), root.sessionId, 'idempotent');
+      const child = await createBrowserSession(store, { ...ids, ttlSec: 60 });
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), true);
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), false, 'a linked session is not relinked');
+      assert.equal(sessionLineageRoot((await store.findActiveSessionByTokenHash(child.tokenHash))!), root.sessionId);
+      assert.equal(await lineage.countActive(root.sessionId), 2);
+      assert.equal(await lineage.isRevoked(root.sessionId), false);
+      assert.deepEqual(await lineage.listPartners(child.tokenHash), [root.tokenHash]);
+
+      // Concurrent joins are serialized on the root row: with a cap of 4, only two of five racing joins succeed.
+      const racers = await Promise.all(Array.from({ length: 5 }, () => createBrowserSession(store, ids)));
+      const joined = await Promise.all(racers.map(racer => lineage.link(racer.sessionId, root.sessionId, 4)));
+      assert.equal(joined.filter(Boolean).length, 2);
+      assert.equal(await lineage.countActive(root.sessionId), 4);
+      for (const racer of racers) await handle.pool.query('UPDATE auth_sessions SET lineage_root = NULL WHERE id = $1', [racer.sessionId]);
+
+      // Signing the child out ends the root; an unrelated session of the same person stays.
+      const other = await createBrowserSession(store, ids);
+      assert.deepEqual(await revokeSessionLineage(store, cache, { tokenHash: child.tokenHash }), [root.tokenHash]);
+      assert.equal(await store.findActiveSessionByTokenHash(root.tokenHash), null);
+      assert.ok(await store.findActiveSessionByTokenHash(other.tokenHash));
+      assert.equal(await lineage.isRevoked(root.sessionId), true);
+      assert.equal(await lineage.markRoot(root.sessionId), null, 'a revoked session cannot become a root');
+
+      // A member revoked directly in the database ends the other at its next authoritative lookup.
+      const root2 = await createBrowserSession(store, ids);
+      const child2 = await createBrowserSession(store, ids);
+      await lineage.link(child2.sessionId, (await lineage.markRoot(root2.sessionId))!, 16);
+      await handle.pool.query('UPDATE auth_sessions SET revoked_at = now() WHERE id = $1', [root2.sessionId]);
+      assert.equal(await resolveBrowserSession(store, child2.token, { authMode: 'oidc', cache }), null);
+      assert.equal(await store.findActiveSessionByTokenHash(child2.tokenHash), null);
+
+      const { rows } = await handle.pool.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_auth_sessions_lineage_root'`);
+      assert.match(rows[0]!.indexdef, /WHERE \(lineage_root IS NOT NULL\)/);
+    } finally {
+      await handle.close();
+    }
+  });
+});
+
 /**
- * Rollback for `0029_studio_products` (manual, after the application code that uses the table is rolled back):
+ * Rollback for `0030_studio_products` (manual, after the application code that uses the table is rolled back):
  * drop the table and forget the journal row so a later deploy re-creates it.
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at = 1798012800000`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at = 1798099200000`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({

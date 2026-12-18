@@ -1,5 +1,8 @@
+// Must stay first: installs the merged-site URL translation. Tracking wraps fetch later and still sees internal paths.
+import './publicBaseBoot';
 import { captureLandingAttribution } from '../../tracking/browser-attribution';
 import { installTrackingContextFetch } from './utils/trackingContextFetch';
+import { studioPathname } from './utils/publicBase';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { readLocale } from './i18n/localePreference';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
@@ -18,7 +21,7 @@ import.meta.hot?.dispose(unbindPreloadErrorReload);
 
 // Discover the shell, selected dictionary and confirmed landing route together.
 // Mount still waits for localization; the page uses its normal Suspense boundary.
-const locale = parseLocalizedModelHubPath(location.pathname)?.locale ?? readLocale();
+const locale = parseLocalizedModelHubPath(studioPathname())?.locale ?? readLocale();
 const initialShell = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('#root > .motion-loading');
 void import('./main').catch(error => {
   // Vite attempts a bounded reload for vite:preloadError, and a speculative
@@ -37,5 +40,5 @@ void import('./main').catch(error => {
   }, 0);
 });
 if (locale !== 'en') void importLocaleChunk(locale).catch(() => {});
-const landing = initialLandingPage(location);
+const landing = initialLandingPage({ pathname: studioPathname(), search: location.search, hash: location.hash });
 if (landing) void warmModule(landing === 'agent' ? loadSuperAgentPage : loadExplorePage);

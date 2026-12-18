@@ -235,6 +235,17 @@ describe('merged host page fallback', () => {
     expect(navigations).toHaveLength(1);
   });
 
+  it('does not navigate when another tab signs out while the hidden frame runs', async () => {
+    useMergedSite();
+    resetOdSilentSignInForTest();
+    odSilentSignInFrame.run = vi.fn(async () => {
+      optOutOfOdSilentSignIn();
+      return false;
+    });
+    expect(await startOdSilentSignInIfEligible()).toBe(false);
+    expect(navigations).toEqual([]);
+  });
+
   it('never navigates on the application host, after a successful sync or when opted out', async () => {
     await signedOutVisit();
     expect(navigations).toEqual([]);

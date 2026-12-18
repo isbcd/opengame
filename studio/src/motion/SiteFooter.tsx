@@ -25,6 +25,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './siteFooter.css';
+import { studioPathname } from '../utils/publicBase';
 
 const OPEN_DESIGN_SITE = 'https://open-design.ai';
 const openDesignSiteLocalePrefix: Partial<Record<Locale, string>> = {
@@ -113,7 +114,7 @@ function openCommunityPage() {
   const explore = new URL(workspacePageHref(window.location.href, { explore: true, community: null, medium: null }), window.location.origin);
   explore.pathname = HOME_COMMUNITY_PATH;
   const target = explore.pathname + explore.search + explore.hash;
-  if (window.location.pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
+  if (studioPathname().replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
     document.querySelector('main.om-explore')?.scrollTo({ top: 0, behavior: 'smooth' });
     document.querySelectorAll<HTMLElement>(
       'main.om-explore[data-home-community] .om-game-community-main, main.om-explore[data-home-community] .om-game-community-rail',
