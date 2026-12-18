@@ -257,10 +257,25 @@ const AI_THEMES_KEY = 'og.remix-flow.ai-themes.v1';
 const AI_THEMES_PER_TEMPLATE = 6;
 let activeScope = remixScope();
 const scopedKey = (key: string) => activeScope ? key + ':' + activeScope : key;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const read = <T,>(storage: 'sessionStorage' | 'localStorage', key: string, fallback: T): T => {
   try {
     const raw = window[storage].getItem(scopedKey(key));
-    return raw ? { ...fallback, ...(JSON.parse(raw) as T) } : fallback;
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!isRecord(parsed)) return fallback;
+    if (key === SESSION_KEY) {
+      for (const field of ['selections', 'agentEdits', 'heroLibrary']) {
+        const data = parsed[field];
+        const valid = field === 'heroLibrary' ? Array.isArray : isRecord;
+        if (!isRecord(data) || !Object.values(data).every(valid)) delete parsed[field];
+      }
+    } else {
+      for (const [id, item] of Object.entries(parsed)) {
+        if (!isRecord(item) || typeof item.templateId !== 'string') delete parsed[id];
+      }
+    }
+    return { ...fallback, ...parsed };
   } catch { return fallback; }
 };
 const write = (storage: 'sessionStorage' | 'localStorage', key: string, value: unknown) => {

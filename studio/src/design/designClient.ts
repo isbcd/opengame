@@ -104,6 +104,10 @@ export function prefetchDesignScene(scenario?: string): void {
   }
 }
 
+function hasDesignIdentity(item: { id: string; title: string }): boolean {
+  return typeof item?.id === 'string' && typeof item.title === 'string';
+}
+
 export const designClient = {
   // Catalog
   listScenarios: () => requestJson<{ scenarios: DesignScenarioCatalogEntry[] }>(designRoutes.catalogScenarios),
@@ -125,10 +129,18 @@ export const designClient = {
     if (params.cursor) search.set('cursor', params.cursor);
     const qs = search.toString();
     const run = requestJson<DesignTemplatesResponse>(`${designRoutes.catalogTemplates}${qs ? `?${qs}` : ''}`).then(res => {
-      if (isClientCacheEnabled()) {
-        designTemplatesCache.set(key, { value: res, expiresAt: Date.now() + DESIGN_CATALOG_CACHE_TTL_MS });
+      if (!Array.isArray(res?.items)) return { items: [], nextCursor: null };
+      const items = res.items.filter(hasDesignIdentity).map(item => ({
+        ...item,
+        description: typeof item.description === 'string' ? item.description : '',
+        previewUrl: typeof item.previewUrl === 'string' && item.previewUrl ? item.previewUrl : 'about:blank',
+        tags: Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string') : [],
+      }));
+      const value = { ...res, items };
+      if (items.length === res.items.length && isClientCacheEnabled()) {
+        designTemplatesCache.set(key, { value, expiresAt: Date.now() + DESIGN_CATALOG_CACHE_TTL_MS });
       }
-      return res;
+      return value;
     });
     inflightDesignTemplates.set(key, run);
     return run.finally(() => {
@@ -158,10 +170,15 @@ export const designClient = {
     if (params.q) search.set('q', params.q);
     const qs = search.toString();
     const run = requestJson<DesignSkillsResponse>(`${designRoutes.catalogSkills}${qs ? `?${qs}` : ''}`).then(res => {
-      if (isClientCacheEnabled()) {
-        designSkillsCache.set(key, { value: res, expiresAt: Date.now() + DESIGN_CATALOG_CACHE_TTL_MS });
+      if (!Array.isArray(res?.skills)) return { skills: [] };
+      const skills = res.skills.filter(hasDesignIdentity).map(item => ({
+        ...item, description: typeof item.description === 'string' ? item.description : '',
+      }));
+      const value = { ...res, skills };
+      if (skills.length === res.skills.length && isClientCacheEnabled()) {
+        designSkillsCache.set(key, { value, expiresAt: Date.now() + DESIGN_CATALOG_CACHE_TTL_MS });
       }
-      return res;
+      return value;
     });
     inflightDesignSkills.set(key, run);
     return run.finally(() => {
@@ -175,7 +192,9 @@ export const designClient = {
     if (params.scenario) search.set('scenario', params.scenario);
     if (params.trashed) search.set('trashed', '1');
     const qs = search.toString();
-    return requestJson<{ projects: DesignProject[] }>(`${designRoutes.projects}${qs ? `?${qs}` : ''}`);
+    return requestJson<{ projects: DesignProject[] }>(`${designRoutes.projects}${qs ? `?${qs}` : ''}`).then(res => ({
+      projects: Array.isArray(res?.projects) ? res.projects.filter(hasDesignIdentity) : [],
+    }));
   },
   createProject: (input: { scenario?: DesignScenarioId; title?: string; templateId?: string | null; designSystemId?: string | null; requestId?: string }) =>
     requestJson<{ project: DesignProjectDetail }>(designRoutes.projects, {

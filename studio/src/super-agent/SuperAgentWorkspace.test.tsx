@@ -643,6 +643,37 @@ async function renderNewConversation(chatId: string | null, changeChat: (...args
   await flush();
 }
 
+it('keeps the Agent composer interactive when the conversation list fails', async () => {
+  const sidebar = vi.spyOn(await import('./ConversationSidebar'), 'ConversationSidebar')
+    .mockImplementation(() => { throw new Error('sidebar'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await renderNewConversation(null, vi.fn());
+  const editor = getComposerEditor(container);
+  sidebar.mockImplementation(() => <aside>Recovered conversations</aside>);
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(container.textContent).toContain('Recovered conversations');
+  expect(getComposerEditor(container)).toBe(editor);
+});
+
+it('recovers the Agent preview independently of the open conversation', async () => {
+  await renderNewConversation(CHAT_ID, vi.fn());
+  const editor = getComposerEditor(container);
+  const readPreference = vi.spyOn(await import('../motion/game/gameAudioPref'), 'readGameAudioPref')
+    .mockImplementation(() => { throw new Error('viewer initialization'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Artifact Viewer"]')!.click());
+  const retry = '.om-sa-viewer-slot [role="alert"] button';
+  await vi.waitFor(async () => {
+    await flush();
+    expect(container.querySelector(retry)).toBeTruthy();
+  });
+  expect(getComposerEditor(container)).toBe(editor);
+  readPreference.mockRestore();
+  await act(async () => container.querySelector<HTMLButtonElement>(retry)!.click());
+  expect(container.querySelector('.om-sa-viewer')).toBeTruthy();
+  expect(getComposerEditor(container)).toBe(editor);
+});
+
 it('keeps unedited starter prompt, parked studio drafts, and guest draft across embedded/popup/stale-scope auth hydration', async () => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('guest');

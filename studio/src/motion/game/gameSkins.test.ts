@@ -44,6 +44,21 @@ describe('game remix spec', () => {
     expect(readRemixSpec({ id: 'empty', orientation: 'portrait', remix: { skins: [card.remix.skins[0]], params: [] } })).toBeNull();
   });
 
+  it('ignores broken JSON and invalid records when restoring a game session', () => {
+    cloudRuntime.setCachedCloudDisklessMode(true);
+    cloudRuntime.setCloudAuthHint('guest');
+    try {
+      localStorage.setItem('og.remix-flow.copies.v2:cloud:guest', '{');
+      localStorage.setItem('og.remix-flow.ai-themes.v1:cloud:guest', '{"bad":null}');
+      sessionStorage.setItem('og.remix-flow.session.v3:cloud:guest', '{"selections":null,"agentEdits":[],"heroLibrary":{"bad":null}}');
+      expect(getRemixState()).toMatchObject({ copies: {}, aiThemes: {}, selections: {}, agentEdits: {}, heroLibrary: {} });
+    } finally {
+      cloudRuntime.setCachedCloudDisklessMode(null);
+      cloudRuntime.setCloudAuthHint(null);
+      getRemixState();
+    }
+  });
+
   it('rejects writes from a tab whose persisted account scope was already cleared', () => {
     cloudRuntime.setCachedCloudDisklessMode(true);
     cloudRuntime.setCloudAuthHint('authenticated');

@@ -153,3 +153,30 @@ describe('Explore and Game Studio catalog timeouts (OPEND-6700)', () => {
     expect(catalog.games.map(game => game.id)).toEqual(['community-1']);
   });
 });
+
+it.each([null, {}, { games: null }, { games: {} }])('settles an invalid game response and permits manual recovery for %j', async response => {
+  vi.useFakeTimers();
+  globalThis.fetch = vi.fn(async () => Response.json(response));
+  await expect(gameApi.catalog()).rejects.toThrow();
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, 'all', '', 'relevance', 'en');
+    return <div>{Object.keys(gallery.counts).length}</div>;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(gallery!).toMatchObject({ pending: false, error: true, settled: true, page: { games: [] } });
+  const page = sampleGalleryPage();
+  globalThis.fetch = vi.fn(async () => Response.json({
+    games: [null, {}, ...page.games], counts: null, hero: [null], nextOffset: 0,
+  }));
+  await act(async () => gallery.fetchPage());
+  expect(gallery!).toMatchObject({ pending: false, error: false, counts: {}, hero: [], page: { games: page.games, total: 1, nextOffset: null } });
+});
+
+it('keeps usable game summaries without timestamps and drops invalid neighbors', async () => {
+  const summary = { id: 'one', title: 'One', source: 'mine', cover: 'cover.webp' };
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [null, {}, summary] }));
+  expect((await gameApi.catalog()).games).toEqual([{ ...summary, updatedAt: '' }]);
+});
