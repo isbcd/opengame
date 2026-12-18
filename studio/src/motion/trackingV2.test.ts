@@ -514,6 +514,24 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     }
   });
 
+  it('deduplicates design module impressions and preserves the accepted chat link', async () => {
+    const sent: Array<{ properties: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      sent.push(...JSON.parse(String(init?.body)).events);
+      return Response.json({ ok: true });
+    }));
+    configureTrackingV2(v2RuntimeConfig());
+    const view = { page: 'home', scene: 'design', area: 'design_module_deck', element: 'mobile_app' } as const;
+    expect(trackV2ElementViewed(view)).toBe('queued');
+    expect(trackV2ElementViewed(view)).toBe('duplicate');
+    expect(trackV2ElementViewed({ ...view, element: 'image' })).toBe('queued');
+    const submit = { ...view, element: 'generate', option_value: 'mobile_app', entry_id: 'entry_1', chat_id: 'chat_1' };
+    expect(trackV2ElementClicked(submit)).toBe('queued');
+    await flushTrackingV2();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].properties).toMatchObject(submit);
+  });
+
   it('keeps exposure instance keys local and validates dynamic click option slugs', async () => {
     const sent: Array<{ properties: Record<string, unknown> }> = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {

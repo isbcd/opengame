@@ -33,12 +33,13 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
-import { DesignModuleDeck } from './DesignModuleDeck';
+import { DesignModuleDeck, type DesignDeckEntry } from './DesignModuleDeck';
+import type { MotionPick } from './useMotionComposerTracking';
 import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
 import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
+import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import {
   clearCommunityTabRequest,
   consumeCommunityTabRequest,
@@ -150,6 +151,7 @@ export type CuratedReferenceImage = {
 };
 
 export type PickPromptMeta = {
+  motionPick?: MotionPick;
   optionsPatch?: Partial<ModeComposerOptions>;
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
@@ -1190,6 +1192,7 @@ export function ModeResourceShowcase({
   composerText = '',
   modeOptions,
   playingGameId = null,
+  onDesignDeckEntry,
   onChangeModeOptions,
   onToggleAttachment,
   onPlayGame,
@@ -1216,6 +1219,7 @@ export function ModeResourceShowcase({
   composerText?: string;
   modeOptions?: ModeComposerOptions;
   playingGameId?: string | null;
+  onDesignDeckEntry?: (entry: DesignDeckEntry | null) => void;
   onChangeModeOptions?: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onToggleAttachment: (item: SuperAgentResourceAttachment) => boolean | void;
   onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
@@ -2188,6 +2192,39 @@ export function ModeResourceShowcase({
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 
   useEffect(() => {
+    const root = showcaseSectionRef.current;
+    if (!root || !active || mode.id !== 'motion' || !isMotionGraphicsView || routeCtx.suppressed
+      || typeof IntersectionObserver === 'undefined') return;
+    let observer: IntersectionObserver | undefined;
+    const refresh = () => {
+      observer?.disconnect();
+      observer = undefined;
+      if (document.hidden) return;
+      observer = new IntersectionObserver((entries, source) => {
+        if (observer !== source || document.hidden) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue;
+          const templateId = sanitizeV2EntityId(entry.target.getAttribute('data-motion-template'));
+          if (!templateId) continue;
+          trackV2ElementViewed({
+            page: routeCtx.page, scene: routeCtx.scene, area: 'motion_composer', element: 'template',
+            template_id: templateId, position: Number(entry.target.getAttribute('data-motion-position')),
+          }, { studio: routeCtx.studio });
+        }
+      }, { threshold: 0.5 });
+      for (const card of root.querySelectorAll('[data-motion-template]')) observer.observe(card);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      observer?.disconnect();
+      observer = undefined;
+    };
+  }, [active, mode.id, isMotionGraphicsView, resourceItems, visibleCount, isLoading,
+    routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
+
+  useEffect(() => {
     if (!active || mode.id === 'game' || mode.id === 'coding' || routeCtx.suppressed) return;
     trackV2ElementViewed(
       {
@@ -2461,6 +2498,8 @@ export function ModeResourceShowcase({
       <div className="om-sa-mode-composer-group">
         {mode.id === 'design' && (
           <DesignModuleDeck
+            tracking={active && !routeCtx.suppressed ? routeCtx : undefined}
+            onEntry={onDesignDeckEntry}
             isHtml={modeOptions?.designFormat !== 'image'}
             activeScenario={modeOptions?.designScenario ?? 'prototype'}
             onSelectImage={() => {
@@ -2478,7 +2517,7 @@ export function ModeResourceShowcase({
             selectedSceneId={activeMotionSceneId}
             onSelectScene={scene => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
+              onPickPrompt(t(scene.prompt), { motionPick: { source: 'scene', id: scene.id }, optionsPatch: scene.motionOptions, referenceImage: null });
             }}
           />
         )}
@@ -2555,6 +2594,7 @@ export function ModeResourceShowcase({
                     const categoryKey = id.startsWith('genre:') ? id.slice(6) : id;
                     reportGameClick('game_market', 'category_select', null, optionFilter(categoryKey));
                   } else if (mode.id !== 'game' && activeFilter !== id) {
+                    if (mode.id === 'design') onDesignDeckEntry?.(null);
                     trackV2ElementClicked({
                       page: routeCtx.page,
                       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
@@ -2902,7 +2942,7 @@ export function ModeResourceShowcase({
               </Button>
             </div>
           ) : (
-            visibleResources.map(item => {
+            visibleResources.map((item, index) => {
               const isSelected = !item.prompt && selectedKeys.has(resourceKey(item));
               const mediaTemplate = showPromptCue && (item.kind === 'motion-template' || item.kind === 'design-template');
               const actionLabel = item.prompt ? t('Use this prompt') : isSelected ? t('Selected') : t('Attach');
@@ -2913,13 +2953,20 @@ export function ModeResourceShowcase({
                   variant="plain"
                   type="button"
                   className="om-sa-showcase-card"
+                  data-motion-template={item.kind === 'motion-template' ? item.id : undefined}
+                  data-motion-position={item.kind === 'motion-template' ? index + 1 : undefined}
                   data-composer-source
                   aria-pressed={item.prompt ? undefined : isSelected}
                   aria-label={mediaTemplate ? `${actionLabel}: ${resourceDisplayTitle(item, t)}` : undefined}
                   data-selected={isSelected || undefined}
                   onClick={() => {
                     if (item.prompt) {
-                      onPickPrompt(item.prompt, { referenceImage: null });
+                      onPickPrompt(item.prompt, {
+                        referenceImage: null,
+                        ...(item.kind === 'motion-template' ? {
+                          motionPick: { source: 'template', id: item.id, position: index + 1 },
+                        } : {}),
+                      });
                       onApplyTemplate();
                     } else if (onToggleAttachment(item)) {
                       onApplyTemplate();

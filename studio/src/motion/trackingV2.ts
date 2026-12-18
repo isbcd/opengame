@@ -1127,6 +1127,8 @@ export function trackV2ElementClicked(
   if (typeof props.position === 'number' && Number.isInteger(props.position) && props.position >= 1) {
     clean.position = props.position;
   }
+  const chatId = sanitizeV2EntityId(props.chat_id);
+  if (chatId) clean.chat_id = chatId;
   if (props.nav_target) clean.nav_target = props.nav_target;
   const option = sanitizeSnakeEnum(props.option_value);
   if (option) clean.option_value = option;
