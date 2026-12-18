@@ -29,9 +29,12 @@ const INPUT_CODE_RE =
   /^(?:input(?:text|image|video|audio)?(?:sensitivecontentdetected|datainspectionfailed|risk)|inputmoderationblocked|inputpolicy(?:violation|rejected)?|promptblocked|promptpolicyviolation)/;
 const OUTPUT_CODE_RE =
   /^(?:output(?:text|image|video|audio)?(?:sensitivecontentdetected|datainspectionfailed|risk)|outputmoderationblocked|outputpolicy(?:violation|rejected)?|imagesafety)/;
-// Content-safety codes only: billing, membership or media-permission "policy" codes are not rejections.
+// Outage, timeout, config, or validation codes mentioning safety/moderation/policy are never content rejections.
+const NON_POLICY_CODE_RE =
+  /(?:unavailable|timeout|timedout|badgateway|internalerror|serviceerror|networkerror|unreachable|config|invalid(?:request|param|arg|input|enum|config|policy|safety)|missing(?:required)?)/;
+// Content-safety rejection codes only: billing, membership, outage, or validation codes are excluded.
 const GENERIC_POLICY_CODE_RE =
-  /(?:contentpolicy|policyviolation|policyrejected|policyblocked|safety|nsfw|contentfilter|moderation|sensitivecontent|prohibitedcontent|blocklist)/;
+  /(?:contentpolicy|policyviolation|policyrejected|policyblocked|contentblocked|nsfw|contentfilter|sensitivecontent|prohibitedcontent|blocklist|(?:content|image|text|video|audio)safety|safety(?:blocked|rejected|violation|filter|policy|checkfailed|flagged|refused|risk)|^safety$|contentmoderation|moderation(?:blocked|rejected|violation|filter|flagged|refused|failed)|^moderation$)/;
 
 const INPUT_TEXT_RE =
   /\b(?:input(?:text|image|video|audio)?sensitivecontentdetected|input_(?:moderation_blocked|policy_rejected|policy_violation)|prompt_blocked)\b/i;
@@ -47,19 +50,34 @@ function isPolicyRejectionCode(codes: PolicyRejectionSignals['codes']): boolean 
   return (codes ?? []).some((code) => {
     if (typeof code !== 'string' || !code.trim()) return false;
     const normalized = normalizeCode(code);
+    if (!normalized || NON_POLICY_CODE_RE.test(normalized)) return false;
     return INPUT_CODE_RE.test(normalized) || OUTPUT_CODE_RE.test(normalized) || GENERIC_POLICY_CODE_RE.test(normalized);
   });
 }
 
-// Generic content-policy wording in diagnostic text (AMR/Link public codes and messages, provider phrasing).
-const GENERIC_POLICY_TEXT_RE =
-  /\b(?:content[_ ]policy|policy[_ ]violation|(?:content )?safety (?:policy|system)|moderation[_ ]blocked|content[_ ]filter|sensitive[_ ]content|prohibited[_ ]content|nsfw\b)/i;
+// Safety/moderation service outages are upstream failures, not content-policy rejections (aligned with `isSafetyOutageText`).
+const SAFETY_OUTAGE_TEXT_RE =
+  /(?:(?:safety|moderation) (?:system|service) unavailable|service unavailable|temporarily unavailable|unreachable|service error|internal error|bad gateway)/i;
+
+// Structured snake_case policy identifiers in diagnostic text (never space-separated prose like validation messages).
+const POLICY_CODE_IN_TEXT_RE =
+  /\b(?:content_policy(?:_violation|_rejected|_blocked)?|policy_(?:violation|rejected|blocked)|(?:content_)?safety_(?:blocked|rejected|violation|filter)|moderation_(?:blocked|rejected|violation|flagged)|content_filter|sensitive_content|prohibited_content|nsfw)\b/i;
+
+// Explicit natural-language refusal phrasing (aligned with `isExplicitSafetyRejectionText` in `tracking/tool-fields.ts`).
+const EXPLICIT_POLICY_REJECTION_TEXT_RE =
+  /\b(?:(?:rejected|blocked|flagged|disallowed)\s+(?:as\s+a\s+result\s+of|by)\s+(?:(?:our|the)\s+)?(?:(?:content|usage|platform\s+security)\s+)?(?:safety(?:\s+(?:policy|system|filter))?|content\s+policy|moderation(?:\s+(?:policy|system))?)|content\s+policy\s+(?:rejected|blocked)|violat(?:es|ed|ing)\s+(?:(?:our|the)\s+)?(?:content|usage|safety|platform\s+security)\s+polic(?:y|ies)|violat(?:es|ed|ing)\s+policy)\b/i;
 
 /** True when diagnostic text names a content-policy rejection, with or without a stage. */
 function isPolicyRejectionText(text: string | null | undefined): boolean {
   if (typeof text !== 'string' || !text) return false;
   const bounded = text.slice(0, 4096);
-  return GENERIC_POLICY_TEXT_RE.test(bounded) || INPUT_TEXT_RE.test(bounded) || OUTPUT_TEXT_RE.test(bounded);
+  if (SAFETY_OUTAGE_TEXT_RE.test(bounded)) return false;
+  return (
+    INPUT_TEXT_RE.test(bounded)
+    || OUTPUT_TEXT_RE.test(bounded)
+    || POLICY_CODE_IN_TEXT_RE.test(bounded)
+    || EXPLICIT_POLICY_REJECTION_TEXT_RE.test(bounded)
+  );
 }
 
 /** Returns the rejection stage when the signals establish it, otherwise `undefined`. */
@@ -69,11 +87,12 @@ export function policyRejectionStage(signals: PolicyRejectionSignals): PolicyRej
   for (const code of signals.codes ?? []) {
     if (typeof code !== 'string' || !code.trim()) continue;
     const normalized = normalizeCode(code);
+    if (!normalized || NON_POLICY_CODE_RE.test(normalized)) continue;
     if (INPUT_CODE_RE.test(normalized)) input = true;
     else if (OUTPUT_CODE_RE.test(normalized)) output = true;
   }
   const text = typeof signals.text === 'string' ? signals.text.slice(0, 4096) : '';
-  if (!input && !output && text) {
+  if (!input && !output && text && !SAFETY_OUTAGE_TEXT_RE.test(text)) {
     input = INPUT_TEXT_RE.test(text);
     output = OUTPUT_TEXT_RE.test(text);
   }

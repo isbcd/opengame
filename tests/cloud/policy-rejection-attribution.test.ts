@@ -14,7 +14,7 @@ import { AMR_CLIENT_SOURCE_HEADER } from '../../src/services/amr-upstream-header
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { V2_GENERATION_FAILURE_CODES, V2_TURN_FAILURE_CODES } from '../../tracking/v2/enums.ts';
-import { policyRejectionFailureCode, policyRejectionStage } from '../../tracking/v2/policy-rejection.ts';
+import { policyRejectionFailure, policyRejectionFailureCode, policyRejectionStage } from '../../tracking/v2/policy-rejection.ts';
 
 function trackingEnv(): NodeJS.ProcessEnv {
   return {
@@ -235,6 +235,14 @@ describe('Content-policy rejection sub-codes', () => {
     // Timeouts and provider outages stay separate from policy rejections, even on a refused submit.
     assert.equal(classifyMediaGenerationFailure('provider_error', 'upstream', false, { policyPhase: 'submit' }).failureCode, 'upstream_error');
     assert.equal(classifyMediaGenerationFailure('UPSTREAM_TIMEOUT', 'upstream', false, { policyPhase: 'submit' }).failureCode, 'upstream_timeout');
+    for (const outageCode of ['safety_system_unavailable', 'moderation_service_unavailable'] as const) {
+      assert.deepEqual(classifyMediaGenerationFailure(outageCode, 'upstream', false, { policyPhase: 'submit' }), {
+        failureStage: 'upstream',
+        failureCode: 'upstream_error',
+        failureCategory: 'upstream',
+      }, outageCode);
+      assert.equal(policyRejectionFailure({ codes: [outageCode], phase: 'submit' }), undefined, outageCode);
+    }
   });
 
   it('reports input_policy_rejected on generation_finished when AMR refuses the submit for content policy', async () => {
@@ -344,6 +352,69 @@ describe('Content-policy rejection sub-codes', () => {
       activeArtifacts: [],
     });
     assert.equal(settled[0]!.failureCode, 'policy_blocked');
+
+    // Outage and validation messages mentioning safety/policy must not be misattributed as policy rejections.
+    for (const outage of [
+      { code: 'safety_system_unavailable', status: 503, error: 'Content safety system unavailable' },
+      { code: 'provider_error', status: 502, error: 'The safety system returned a bad gateway response.' },
+      { code: 'moderation_service_unavailable', status: 503, error: 'Moderation service unavailable' },
+    ]) {
+      const [event] = extractPilotMediaGenerationEvents({
+        callId: `call-outage-${outage.code}`,
+        tool: 'opendesign_capability_run',
+        args: { requestId: 'req-outage', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
+        output: { ok: false, ...outage },
+        ok: false,
+        durationMs: 120,
+        chatId: 'chat-policy',
+        boundProjects: [],
+        activeArtifacts: [],
+      });
+      assert.equal(event?.failureCode, 'upstream_error', outage.error);
+      assert.equal(event?.failureCategory, 'upstream', outage.error);
+    }
+
+    for (const validation of [
+      { code: 'invalid_request', status: 400, error: 'Missing required safety policy configuration' },
+      { code: 'invalid_request', status: 400, error: 'Invalid parameter: expected a content policy violation enum value' },
+      { code: 'invalid_request', status: 400, error: 'Invalid parameter: content_policy_violation must be boolean' },
+    ]) {
+      const [event] = extractPilotMediaGenerationEvents({
+        callId: `call-val-${validation.error.slice(0, 12)}`,
+        tool: 'opendesign_capability_run',
+        args: { requestId: 'req-val', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
+        output: { ok: false, ...validation },
+        ok: false,
+        durationMs: 90,
+        chatId: 'chat-policy',
+        boundProjects: [],
+        activeArtifacts: [],
+      });
+      assert.equal(event?.failureCode, 'invalid_input', validation.error);
+      assert.equal(event?.failureCategory, 'product', validation.error);
+    }
+
+    // Explicit safety refusals without a dedicated policy error code still classify as policy rejections.
+    for (const refusal of [
+      'Blocked by content safety',
+      'Blocked by safety system: this content is unavailable',
+      'Content is unavailable because it was blocked by the safety system',
+      'The request was rejected by the safety system.',
+    ]) {
+      const [event] = extractPilotMediaGenerationEvents({
+        callId: `call-refusal-${refusal.slice(0, 12)}`,
+        tool: 'opendesign_capability_run',
+        args: { requestId: 'req-refusal', modality: 'image', capabilityId: 'text-to-image', model: 'google/nano-banana-3-lite' },
+        output: { ok: false, code: 'provider_error', error: refusal },
+        ok: false,
+        durationMs: 100,
+        chatId: 'chat-policy',
+        boundProjects: [],
+        activeArtifacts: [],
+      });
+      assert.equal(event?.failureCode, 'input_policy_rejected', refusal);
+      assert.equal(event?.failureCategory, 'policy', refusal);
+    }
   });
 });
 
@@ -364,11 +435,24 @@ describe('turn_finished content-policy classification', () => {
       stage: 'model', code: 'policy_blocked', category: 'policy',
     });
     assert.equal(turn('Blocked by content safety policy').code, 'policy_blocked');
+    assert.equal(turn('Blocked by content safety').code, 'policy_blocked');
+    assert.equal(turn('Blocked by safety system: this content is unavailable').code, 'policy_blocked');
     assert.equal(turn('failed', { pilotFailureCode: 'output_moderation_blocked' }).code, 'output_policy_rejected');
   });
 
   it('leaves non-policy failures on their existing classification', () => {
     assert.deepEqual(turn('Model request failed: upstream returned 500'), { stage: 'model', code: 'model_error', category: 'upstream' });
+    for (const nonPolicyText of [
+      'Content safety system unavailable',
+      'The safety system returned a bad gateway response.',
+      'Missing required safety policy configuration',
+      'Invalid parameter: expected a content policy violation enum value',
+    ]) {
+      assert.deepEqual(turn(nonPolicyText), { stage: 'model', code: 'model_error', category: 'upstream' }, nonPolicyText);
+      assert.equal(policyRejectionFailure({ text: nonPolicyText }), undefined, nonPolicyText);
+    }
+    assert.deepEqual(turn('failed', { pilotFailureCode: 'safety_system_unavailable' }), { stage: 'model', code: 'model_error', category: 'upstream' });
+    assert.deepEqual(turn('failed', { pilotFailureCode: 'moderation_service_unavailable' }), { stage: 'model', code: 'model_error', category: 'upstream' });
     assert.equal(turn('spawn failed', { failedStage: 'initialize' }).code, 'sandbox_start_failed');
     assert.equal(turn('quota', { errorDetail: 'quota_exhausted' }).code, 'insufficient_balance');
     assert.equal(turn('nope', { pilotFailureCode: 'model_not_entitled' }).code, 'entitlement_required');

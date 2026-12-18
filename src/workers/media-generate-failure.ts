@@ -33,9 +33,8 @@ export function classifyMediaGenerationFailure(
   const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
 
   const policyCode = policyRejectionFailure({
-    codes: [rawCode, options?.upstreamCode],
+    codes: [code, rawCode, options?.upstreamCode],
     phase: options?.policyPhase,
-    known: ['POLICY', 'SAFETY', 'NSFW', 'CONTENT_FILTER', 'MODERATION'].some((marker) => code.includes(marker)),
   });
   if (policyCode) return { failureStage: mappedStage, failureCode: policyCode, failureCategory: 'policy' };
   if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {

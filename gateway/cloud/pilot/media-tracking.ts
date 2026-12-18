@@ -478,9 +478,6 @@ function classifyPilotMediaFailure(
     };
   }
 
-  const policyCode = policyRejectionFailure({ codes: [explicitCode, explicitCategory], text: rawErrorText, phase: policyPhase });
-  if (policyCode) return { outcome: 'failure', failureStage: 'upstream', failureCode: policyCode, failureCategory: 'policy' };
-
   if (
     explicitCategory === 'invalid_parameters' ||
     explicitCategory === 'invalid_request' ||
@@ -502,6 +499,9 @@ function classifyPilotMediaFailure(
       failureCategory: 'product',
     };
   }
+
+  const policyCode = policyRejectionFailure({ codes: [explicitCode, explicitCategory], text: rawErrorText, phase: policyPhase });
+  if (policyCode) return { outcome: 'failure', failureStage: 'upstream', failureCode: policyCode, failureCategory: 'policy' };
 
   if (
     explicitCode === 'tier_limit_exceeded' ||

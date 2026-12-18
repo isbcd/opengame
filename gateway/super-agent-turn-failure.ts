@@ -22,7 +22,6 @@ export interface SuperAgentTurnFailure {
 /** Maps a failed turn onto the closed `turn_finished` failure stage, code and category. */
 export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSignals): SuperAgentTurnFailure {
   const rawErrCode = (signals.errorCode ?? '').toUpperCase();
-  const rawErrDetail = (signals.errorDetail ?? '').toLowerCase();
   if (signals.errorDetail === 'quota_exhausted' || signals.errorCode === 'RATE_LIMITED') {
     return {
       stage: 'model',
@@ -36,9 +35,8 @@ export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSign
   }
   // Content-policy refusals can also arrive before any progress, so they win over the runtime-start fallback.
   const policyCode = policyRejectionFailure({
-    codes: [signals.pilotFailureCode, signals.errorCode],
+    codes: [signals.pilotFailureCode, signals.errorCode, signals.errorDetail],
     text: signals.rawError,
-    known: rawErrCode.includes('POLICY') || rawErrDetail.includes('safety'),
   });
   if (policyCode) return { stage: 'model', code: policyCode, category: 'policy' };
   const failedStage = signals.failedStage;
