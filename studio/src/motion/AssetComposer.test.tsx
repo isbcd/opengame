@@ -4189,11 +4189,12 @@ it.each([
 });
 
 it.each([
-  ['free', 'high', '1024x1024', false],
-  ['plus', 'high', '1024x1024', false],
-  ['pro', 'medium', '1536x1024', false],
-  ['max', 'medium', '1024x1024', true],
-] as const)('preserves %s access with active credit for restored %s / %s settings', async (plan, quality, size, covered) => {
+  ['free', 'high', '1024x1024', 1],
+  ['plus', 'high', '1024x1024', 1],
+  ['plus', 'medium', '1024x1024', 2],
+  ['pro', 'medium', '1536x1024', 1],
+  ['max', 'medium', '1024x1024', 1],
+] as const)('preserves %s access with active credit for restored %s / %s settings', async (plan, quality, size, batchCount) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -4204,7 +4205,7 @@ it.each([
   };
   const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
   const draft: AssetDraft = {
-    modality: 'image', model: base.id, prompt: 'Restore my image settings', references: [], parameters: { quality, size },
+    modality: 'image', model: base.id, prompt: 'Restore my image settings', batchCount, references: [], parameters: { quality, size },
   };
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   setCachedCloudDisklessMode(true);
@@ -4230,11 +4231,11 @@ it.each([
       return;
     }
     expect(open).not.toHaveBeenCalled();
-    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      model: base.id, parameters: expect.objectContaining({ quality, size }),
-    }));
-    if (covered) expect(generate.mock.calls[0][0].requireSignupGrant).toBe(true);
-    else expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+    expect(generate).toHaveBeenCalledTimes(batchCount);
+    for (const [request] of generate.mock.calls) {
+      expect(request).toMatchObject({ model: base.id, parameters: expect.objectContaining({ quality, size }) });
+      expect(request).not.toHaveProperty('requireSignupGrant');
+    }
     expect(container.querySelector('[data-testid="trial-low-upgrade-bar"]')).toBeNull();
     expect(container.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
     await openImageSettings();

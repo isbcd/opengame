@@ -60,7 +60,7 @@ import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { attachableReferenceLimit } from './creationModels';
-import { hasIncludedMediaAccess, isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
+import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
@@ -237,7 +237,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const eligibleGrantModel = (model?: typeof preferred) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(selected ?? preferred);
-  const ordinaryMediaAccess = hasIncludedMediaAccess(gateway?.status.providers);
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
   const knownGrantModel = modelId
     ? modelId.startsWith('opendesign:') && signupGrantImageModel(grant, modelId.slice('opendesign:'.length))
@@ -532,9 +531,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     void refreshAccount(true).then(notifyProvidersChanged);
   }, [grantJob, refreshAccount]);
   const isLockedGrantParameter = (field: string, value: string) => Boolean(
-    currentGrantModel && !ordinaryMediaAccess && !signupImageParameters(currentGrantModel, { [field]: value }, false),
+    currentGrantModel && !signupImageParameters(currentGrantModel, { [field]: value }, false),
   );
-  const showGrantWarning = Boolean(!ordinaryMediaAccess && currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
+  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
   useEffect(() => {
     if (!showGrantWarning && !exhaustedGrant) return;
     send('surface_view', {
@@ -629,7 +628,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       // Match MCP funding on the final request, including restored drafts and nested output resolution.
       const coveredByGrant = currentGrantModel && !submittedReferences.length
         && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false));
-      if (currentGrantModel && !coveredByGrant && !ordinaryMediaAccess) {
+      if (currentGrantModel && !coveredByGrant) {
         openGrantPricing('plan_locked');
         return;
       }
@@ -1137,7 +1136,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} signupOffer={guestOffer} />
     : hostedGuest && cloudMediaLocked ? null
     : gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
-    ? <CreationModelPicker signupOffer={guestOffer ?? (ordinaryMediaAccess ? undefined : activeGrant)} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
+    ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
       onLockedModelClick={lockedModel => {

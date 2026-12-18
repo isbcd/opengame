@@ -3,6 +3,7 @@ import type { useAccountSummary } from './AccountSettings';
 import type { AssetDraft } from './AssetComposer';
 import { creationModels } from './creationModels';
 import { guestMediaCatalog, withGuestSignupGrantModels } from './guestMediaCatalog';
+import { hasIncludedMediaAccess } from './imageMenuModels';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 
 // Keep the scene guide, attachment limits and generation controls on the same model.
@@ -18,7 +19,8 @@ export function useCreationModels(
   const grantScene = cloudWeb && destination?.scene.id === 'text-to-image' && destination.studio.id === 'design'
     && draft.modality === 'image' && !draft.target && draft.references.length === 0;
   const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
-  const activeGrant = activeSignupGrant(grant);
+  // Included media uses ordinary authorization even when an earlier signup grant is still active.
+  const activeGrant = hasIncludedMediaAccess(catalog?.status.providers) ? undefined : activeSignupGrant(grant);
   const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
   const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
   const showPlusLocks = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable

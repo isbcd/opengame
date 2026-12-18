@@ -125,7 +125,12 @@ export function creationModels(
     return isModelRunnableOnProvider(model, providers);
   });
 
-  const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
+  // Guest menu shortcuts can carry the desktop account prefix. Match the exact
+  // hosted preview, without changing the variant or enabling a paid route.
+  const previewId = gateway?.mode === 'opendesign' && !providers.length && modelId?.startsWith('account:')
+    ? 'opendesign:' + modelId.slice('account:'.length) : undefined;
+  const pinned = modelId ? compatible.find(model => model.id === modelId)
+    ?? (previewId ? compatible.find(model => model.id === previewId && model.source === 'builtin') : undefined) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
     ? activeCap.executor.recommendedModel
     : undefined;

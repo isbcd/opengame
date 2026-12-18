@@ -943,11 +943,12 @@ describe('Cloud read ownership', () => {
     const models = await gateway.listMediaModels({ workspaceId });
     t.mock.method(gateway, 'listMediaModels', async () => models.map(m => ({ ...m, source: 'live', maxInputImages: 1 })));
     let exhausted = false;
+    let included = false;
     let reads = 0;
     Object.assign(gateway, { getBillingSummary: async () => {
       reads++;
       return {
-        plan: 'free', mediaEntitlement: 'not-included', hasBalance: !exhausted,
+        plan: included ? 'plus' : 'free', mediaEntitlement: included ? 'included' : 'not-included', hasBalance: !exhausted,
         signupGrantUsage: {
           enabled: true, defaultImageModelId: 'mock-image-1',
           models: [{ publicModelId: 'mock-image-1', requestKind: 'image_generations',
@@ -1012,6 +1013,13 @@ describe('Cloud read ownership', () => {
     assert.equal(payload.requireSignupGrant, undefined);
     assert.equal(payload.parentVersionId, versionId);
     assert.equal(enqueue.mock.callCount(), 4);
+    included = true;
+    const paid = await generate({ requestId: 'paid-with-active-grant' });
+    assert.ok(!paid.isError, JSON.stringify(paid));
+    assert.equal((pgClient.rows('jobs')[4].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
+    const explicit = await generate({ requestId: 'explicit-grant-only', requireSignupGrant: true });
+    assert.ok(!explicit.isError, JSON.stringify(explicit));
+    assert.equal((pgClient.rows('jobs')[5].input_payload as Record<string, unknown>).requireSignupGrant, true);
   });
 
   it('isolates project reads across OpenGame workspaces', async (t) => {

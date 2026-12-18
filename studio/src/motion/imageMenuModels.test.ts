@@ -117,3 +117,16 @@ describe('imageMenuModels server display_name precedence', () => {
     expect(openDesignImageModelTier(renamedSeedream55)).toBe('pro');
   });
 });
+
+it('resolves guest account shortcuts to the same preview without aliasing Seedream variants', async () => {
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const { creationModels } = await import('./creationModels');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const scene = mediaEditorDestination('text-to-image');
+  const pick = (id: string) => creationModels(guestMediaCatalog, 'image', id, scene);
+  const flash = pick('account:seedream-5.0-flash');
+  expect(flash.preferred?.id).toBe('opendesign:seedream-5.0-flash');
+  expect(flash.selected).toBeUndefined();
+  expect(pick('account:seedream-5.0').preferred).toBeUndefined();
+  expect(pick('other:seedream-5.0-flash').preferred).toBeUndefined();
+});

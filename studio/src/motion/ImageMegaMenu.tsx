@@ -162,7 +162,11 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
           <MenuBadge label="Soon" />
         </Button>),
       ]} />
-      <ModelMenuColumn families={rows} signupOffer={offer} onOpen={model => onNavigate(sceneDestination(imageScene, destination, model.id))} />
+      <ModelMenuColumn families={rows} signupOffer={offer} onOpen={model => {
+        const preview = guest && model.provider === 'account'
+          ? models.find(item => item.provider === 'opendesign' && item.modelId === model.modelId) : undefined;
+        onNavigate(sceneDestination(imageScene, destination, preview?.id ?? model.id));
+      }} />
     </div>
     {guest && defaultModel && <Button variant="plain" type="button" className="om-image-signup-banner" data-testid="image-menu-login-bonus"
       onClick={() => void startSignupGrantLogin('header_signin', 'explore')}>

@@ -1506,7 +1506,9 @@ function createCloudMediaJobsPort(deps: {
       const rule = signupGrantImageModel(grant, modelId);
       if (grant && rule) {
         const state = signupUsageState(grant);
-        if (state === 'active') {
+        const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
+          && billing.mediaEntitlement === 'not-included');
+        if (state === 'active' && useSignupCredit) {
           const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
           const resolution = options?.fields.find(field => field.key === 'resolution');
           const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
