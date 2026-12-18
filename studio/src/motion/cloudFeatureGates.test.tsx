@@ -259,13 +259,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const header = container.querySelector('.om-home-topnav')!;
     const headerButtons = [...header.querySelectorAll('button')].map(el => el.getAttribute('aria-label') || el.querySelector('.om-app-sidebar-item-label')?.textContent || el.textContent?.trim());
     expect(headerButtons).toContain('Explore');
-    expect(headerButtons).toContain('OpenAds');
     expect(headerButtons).toContain('Image');
     expect(headerButtons).toContain('Video');
     expect(headerButtons).toContain('MCP');
     expect(headerButtons).toContain('Motion Studio');
 
     expect(headerButtons).not.toContain('Workflows');
+    expect(headerButtons).not.toContain('OpenAds');
     expect(headerButtons).not.toContain('Design Studio');
     expect(headerButtons).not.toContain('Game Studio');
     expect(headerButtons).not.toContain('Brand Kit');
@@ -301,9 +301,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const searchTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Search workspace"]')!;
     await act(async () => searchTrigger.click());
     await act(() => vi.dynamicImportSettled());
-    const searchPanel = document.querySelector('.om-workspace-search')!;
-    expect(searchPanel.querySelector('input[type="search"]')).not.toBeNull();
+    const input = container.querySelector<HTMLInputElement>('.om-app-sidebar-head input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Studio');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(() => vi.dynamicImportSettled());
+    const searchPanel = document.querySelector('.om-sidebar-search-results')!;
     const studios = searchPanel.querySelector('[aria-label="Studios"]')!;
     expect(studios.querySelector('button[aria-label="Motion Studio"]')).not.toBeNull();
     expect(searchPanel.textContent).not.toContain('Design Studio');

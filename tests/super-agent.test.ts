@@ -3645,8 +3645,26 @@ test('workspace previews stream large models and resolve companions within the s
     const response = await req(companion.pathname + companion.search);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), mime);
+    if (/^(?:video|audio)\//.test(mime) || (mime.startsWith('image/') && mime !== 'image/svg+xml')) {
+      assert.equal(response.headers.get('content-security-policy'), null, `inline passive media ${name} should not be sandboxed`);
+    } else {
+      assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; sandbox", `non-media ${name} keeps sandbox CSP`);
+    }
     assert.equal(await response.text(), name);
   }
+  await writeFile(path.join(root, 'model/icon.svg'), '<svg/>');
+  const svgUrl = new URL(meta.previewUrl, 'http://localhost');
+  svgUrl.searchParams.set('path', 'model/icon.svg');
+  const svgRes = await req(svgUrl.pathname + svgUrl.search);
+  assert.equal(svgRes.status, 200);
+  assert.equal(svgRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+
+  const mp4DownloadUrl = new URL(meta.previewUrl, 'http://localhost');
+  mp4DownloadUrl.searchParams.set('path', 'model/clip.mp4');
+  mp4DownloadUrl.searchParams.set('download', '1');
+  const mp4DownloadRes = await req(mp4DownloadUrl.pathname + mp4DownloadUrl.search);
+  assert.equal(mp4DownloadRes.status, 200);
+  assert.equal(mp4DownloadRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
   const outside = path.join(store.directory, 'outside');
   await mkdir(outside);
   await writeFile(path.join(outside, 'private.bin'), 'private');

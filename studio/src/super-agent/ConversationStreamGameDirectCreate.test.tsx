@@ -2,6 +2,9 @@
 // Leaderboard actions: Remix stages the reference template with an editable prompt and focuses the
 // composer without auto-sending, while Create-original auto-sends once and clears stale attachments.
 import { act } from 'react';
+import { $createParagraphNode, $createTextNode, $getRoot } from 'lexical';
+import { ComposerHandoff, createComposerHandoff } from './ComposerHandoff';
+import { ComposerPromptEditor } from './ComposerPromptEditor';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -11,6 +14,12 @@ import { bundledCommunityItems } from '../motion/game/gameCommunityFeedData';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ConversationStream } from './ConversationStream';
+
+const uploadFile = vi.hoisted(() => vi.fn());
+vi.mock('./superAgentClient', async importOriginal => ({
+  ...(await importOriginal<typeof import('./superAgentClient')>()),
+  uploadSuperAgentFile: uploadFile,
+}));
 
 vi.mock('../motion/tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 
@@ -22,6 +31,7 @@ const flush = async () => {
 };
 
 beforeEach(() => {
+  uploadFile.mockReset();
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -58,6 +68,7 @@ function renderStream(
   attachments: SuperAgentResourceAttachment[] = [],
   sidebarOpen = false,
   mode: 'game' | 'motion' | null = 'game',
+  handoff: ReturnType<typeof createComposerHandoff> | null = null,
 ): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
@@ -68,7 +79,7 @@ function renderStream(
     releaseSend: () => resolveSend?.(true),
   };
   act(() => {
-    root!.render(
+    const stream = (
       <I18nProvider initialLocale="en">
         <ConversationStream
           active
@@ -107,11 +118,86 @@ function renderStream(
           onOpenMcp={vi.fn()}
           onError={vi.fn()}
         />
-      </I18nProvider>,
+      </I18nProvider>
     );
+    root!.render(handoff ? <ComposerHandoff.Provider value={handoff}>{stream}</ComposerHandoff.Provider> : stream);
   });
   return harness;
 }
+
+async function coldDraft(prompt: string) {
+  const handoff = createComposerHandoff();
+  act(() => {
+    root!.render(
+      <ComposerHandoff.Provider value={handoff}>
+        <ComposerPromptEditor ariaLabel="Message" placeholder="Game"
+          onChange={vi.fn()} onTriggerChange={vi.fn()} />
+      </ComposerHandoff.Provider>,
+    );
+  });
+  await act(async () => {
+    handoff.editor![0].update(() => {
+      const text = $createTextNode(prompt);
+      $getRoot().clear().append($createParagraphNode().append(text));
+      text.selectEnd();
+    });
+  });
+  return handoff;
+}
+
+it.each([['@', 'at'], ['/', 'slash']])('opens the %s menu on the first cold trigger', async (trigger, source) => {
+  const handoff = await coldDraft(trigger);
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(document.querySelector(`.om-sa-mention-menu[data-source="${source}"]`)).toBeTruthy();
+  expect(harness.sends).toHaveLength(0);
+});
+
+it('sends a signed-in cold draft once through the normal Game submit path', async () => {
+  const prompt = 'Build a puzzle game';
+  const handoff = await coldDraft(prompt);
+  handoff.submit = prompt;
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(harness.sends.map(send => send.text)).toEqual([prompt]);
+  await act(async () => { harness.releaseSend(); });
+  await flush();
+  expect(harness.sends).toHaveLength(1);
+});
+
+it.each(['success', 'failed', 'edited'])('waits for retained paste uploads when retrying Send after a cold load failure (%s)', async outcome => {
+  const prompt = 'Build a puzzle game';
+  const handoff = await coldDraft(prompt);
+  // A failed workspace import retains the pasted files. Retrying Send adds the prompt.
+  const file = new File(['sprite'], 'sprite.png', { type: 'image/png' });
+  handoff.files.push(file);
+  handoff.submit = prompt;
+  const attachment = { kind: 'file', id: 'sprite', title: file.name, filePath: file.name, mimeType: file.type, sizeBytes: file.size };
+  let finish!: () => void;
+  uploadFile.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => outcome === 'failed' ? reject(new Error('Upload failed')) : resolve(attachment);
+  }));
+  const harness = renderStream([], false, 'game', handoff);
+  await flush();
+  expect(uploadFile).toHaveBeenCalledTimes(1);
+  expect(harness.sends).toHaveLength(0);
+  if (outcome === 'edited') {
+    await act(async () => {
+      handoff.editor![0].update(() => { $getRoot().clear().append($createParagraphNode().append($createTextNode('New draft'))); });
+    });
+  }
+  await act(async () => { finish(); });
+  await flush();
+  if (outcome === 'success') {
+    expect(harness.sends).toHaveLength(1);
+    expect(harness.sends[0]?.text).toContain(prompt);
+    expect(harness.sends[0]?.meta?.overrideAttachments).toEqual([attachment]);
+    await act(async () => { harness.releaseSend(); });
+    expect(harness.sends).toHaveLength(1);
+  } else {
+    expect(harness.sends).toHaveLength(0);
+  }
+});
 
 async function openShowcaseTab(id: 'leaderboards' | 'assets' | 'news') {
   const tab = container!.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${id}"]`);
@@ -249,16 +335,17 @@ it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example 
   await act(async () => { harness.releaseSend(); });
 });
 
-it('replaces the starter template on Remix while retaining a manually attached file', async () => {
+it('replaces an untouched home prompt on Remix while retaining a manually attached file', async () => {
   const file: SuperAgentResourceAttachment = { kind: 'file', id: 'manual', title: 'hero.png' };
   const home = renderStream([file], false, null);
   await flush();
   const launch = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
-    .find(button => button.textContent?.includes('Launch film'));
+    .find(button => button.textContent?.includes('Product launch film'));
   await act(async () => { launch!.click(); });
   await flush();
   expect(home.attachmentChanges).toEqual([]);
-  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Aesthetics');
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toBe('hero.png');
   const game = renderStream([file]);
   await flush();
   await openShowcaseTab('leaderboards');
@@ -266,7 +353,7 @@ it('replaces the starter template on Remix while retaining a manually attached f
   await flush();
   expect(game.attachmentChanges).toEqual([]);
   expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('hero.png');
-  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).not.toContain('Aesthetics');
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toMatch(/^Make a game based on .+\.$/);
 });
 

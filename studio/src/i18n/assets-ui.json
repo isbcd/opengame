@@ -526,6 +526,7 @@
     "Character reference": "人物参考"
   },
   "ja": {
+    "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
     "Follows first frame": "最初のフレームに合わせる",
     "Aspect ratio follows the first frame.": "縦横比は最初のフレームに合わせます。",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "最初のフレームがある場合、固定の縦横比は選べません。削除するとテキスト動画の縦横比設定に戻ります。",
@@ -718,6 +719,7 @@
     "Character reference": "人物参考"
   },
   "ko": {
+    "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
     "Follows first frame": "첫 프레임에 맞춤",
     "Aspect ratio follows the first frame.": "화면 비율은 첫 프레임을 따릅니다.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "첫 프레임이 첨부되면 고정 비율을 선택할 수 없습니다. 제거하면 텍스트 동영상의 비율 선택이 복원됩니다.",
@@ -910,6 +912,7 @@
     "Character reference": "인물 참조"
   },
   "de": {
+    "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
     "Follows first frame": "Wie das erste Bild",
     "Aspect ratio follows the first frame.": "Das Seitenverhältnis richtet sich nach dem ersten Bild.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "Mit einem ersten Bild sind feste Seitenverhältnisse nicht verfügbar. Entfernen Sie es, um die Auswahl für Text-zu-Video wiederherzustellen.",
@@ -1102,6 +1105,7 @@
     "Character reference": "Figurenreferenz"
   },
   "fr": {
+    "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
     "Follows first frame": "Selon la première image",
     "Aspect ratio follows the first frame.": "Le format suit celui de la première image.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "Les formats fixes sont indisponibles lorsqu’une première image est jointe. Retirez-la pour retrouver votre choix texte-vers-vidéo.",
@@ -1294,6 +1298,7 @@
     "Character reference": "Réf. de personnage"
   },
   "ru": {
+    "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
     "Follows first frame": "По первому кадру",
     "Aspect ratio follows the first frame.": "Соотношение сторон определяется первым кадром.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "При добавленном первом кадре фиксированные пропорции недоступны. Удалите его, чтобы восстановить выбор пропорций для видео из текста.",
@@ -1486,6 +1491,7 @@
     "Character reference": "Референс героя"
   },
   "es": {
+    "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
     "Follows first frame": "Según el primer fotograma",
     "Aspect ratio follows the first frame.": "La relación de aspecto sigue al primer fotograma.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "Las proporciones fijas no están disponibles con un primer fotograma adjunto. Elimínelo para recuperar la proporción de texto a vídeo.",
@@ -1678,6 +1684,7 @@
     "Character reference": "Ref. de personaje"
   },
   "pt-BR": {
+    "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
     "Follows first frame": "Conforme o primeiro quadro",
     "Aspect ratio follows the first frame.": "A proporção segue o primeiro quadro.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "As proporções fixas ficam indisponíveis com um primeiro quadro anexado. Remova-o para restaurar a proporção de texto para vídeo.",
@@ -1882,6 +1889,7 @@
     "Character reference": "Ref. de personagem"
   },
   "it": {
+    "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
     "Follows first frame": "Come il primo fotogramma",
     "Aspect ratio follows the first frame.": "Le proporzioni seguono il primo fotogramma.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "Le proporzioni fisse non sono disponibili con un primo fotogramma allegato. Rimuovilo per ripristinare la scelta per il video da testo.",
@@ -2074,6 +2082,7 @@
     "Character reference": "Rif. personaggio"
   },
   "tr": {
+    "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
     "Follows first frame": "İlk kareye göre",
     "Aspect ratio follows the first frame.": "En boy oranı ilk kareyi izler.",
     "Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.": "İlk kare eklendiğinde sabit oranlar kullanılamaz. Metinden video oranını geri yüklemek için ilk kareyi kaldırın.",

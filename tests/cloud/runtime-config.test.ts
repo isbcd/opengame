@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MOTION_RUNTIME_CONFIG_ROUTE } from '../../shared/spa-routes.ts';
+import { TRAILER_ENDPOINT } from '../../src/contracts/trailer-recording.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
@@ -10,7 +11,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 const runtimeRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 function createApp(previewOrigin?: string, mode?: 'legacy' | 'scoped' | 'drain',
-  trailerRuntime?: Parameters<typeof createApiApp>[0]['trailerRuntime']) {
+  trailerRuntime?: Parameters<typeof createApiApp>[0]['trailerRuntime'], shareOrigin?: string) {
   const config = parseConfig({
     NODE_ENV: 'test',
     TRAILER_RECORDING_MODE: mode,
@@ -19,6 +20,7 @@ function createApp(previewOrigin?: string, mode?: 'legacy' | 'scoped' | 'drain',
     MODEL_GATEWAY_MODE: 'mock',
     APP_PUBLIC_ORIGIN: 'https://motion.example.test',
     PREVIEW_PUBLIC_ORIGIN: previewOrigin,
+    WEB_PUBLISH_PUBLIC_ORIGIN: shareOrigin,
     DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
     REDIS_URL: 'redis://127.0.0.1:6379',
   });
@@ -84,6 +86,30 @@ it('only mounts the private recording handler in scoped and drain modes', async 
   for (const mode of ['scoped', 'drain'] as const) assert.equal((await request(mode)).status, 403);
   assert.equal(calls, 2);
 });
+
+for (const mode of ['scoped', 'drain'] as const) {
+  it(`confines ${mode} trailer requests to the API before dispatch on isolated hosts`, async () => {
+    const calls: string[] = [];
+    const runtime = {
+      async handle(request: Request) {
+        calls.push(request.url);
+        return new Response(null, { status: 204 });
+      },
+    } as NonNullable<Parameters<typeof createApiApp>[0]['trailerRuntime']>;
+    const preview = 'https://preview.example.test';
+    const share = 'https://share.example.test';
+    const app = createApp(preview, mode, runtime, share);
+    const claim = (origin: string) => app.request(origin + TRAILER_ENDPOINT + '/claim', { method: 'POST' });
+    const blocked = await claim(preview);
+    assert.equal(blocked.status, 403);
+    assert.equal((await blocked.json() as { code: string }).code, 'PREVIEW_ORIGIN_ISOLATED');
+    assert.equal((await claim(share)).status, 404);
+    assert.deepEqual(calls, []);
+    const api = 'https://motion.example.test';
+    assert.equal((await claim(api)).status, 204);
+    assert.deepEqual(calls, [api + TRAILER_ENDPOINT + '/claim']);
+  });
+}
 
 it('review: legacy rollback never exposes the cleanup runtime as a worker endpoint', async () => {
   let calls = 0;

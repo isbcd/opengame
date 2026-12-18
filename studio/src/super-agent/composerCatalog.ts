@@ -67,14 +67,18 @@ export function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentRe
   };
 }
 
-export async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
-  const out: SuperAgentResourceAttachment[] = [];
+export async function loadDesignTemplateSummaries(): Promise<DesignTemplateSummary[]> {
+  const out: DesignTemplateSummary[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 10; page += 1) {
     const res = await designClient.listTemplates({ limit: 200, cursor });
-    out.push(...res.items.map(designTemplateToAttachment));
+    out.push(...res.items);
     if (!res.nextCursor) break;
     cursor = res.nextCursor;
   }
   return out;
+}
+
+export async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
+  return (await loadDesignTemplateSummaries()).map(designTemplateToAttachment);
 }

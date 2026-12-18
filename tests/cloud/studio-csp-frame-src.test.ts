@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from '../../shared/community-games.ts';
+import { motionGuidePreviewUrl } from '../../shared/template-motion-guide-document.ts';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../shared/external-playable-feed.ts';
 import { InMemoryAuthCache, InMemoryAuthStore } from '../../src/auth/index.ts';
 import { buildStudioDocumentSecurityHeaders, createApiApp } from '../../src/entrypoints/api.ts';
@@ -78,6 +79,41 @@ describe('Studio document CSP frame-src allowlist', () => {
     ], 'No other connection sources are added');
     assert.ok(!scripts.some(source => source.includes('*')), 'No wildcard script host is introduced');
 
+  });
+
+  it('frames isolated previews and the Prism file fallback without trusting their scripts, styles or bases in Studio', async () => {
+    const previewOrigin = 'https://preview.open-design.ai';
+    const csp = buildStudioDocumentSecurityHeaders({ previewOrigin, enforce: true })['Content-Security-Policy']!;
+    const frames = parseFrameSrcTokens(csp);
+    assert.ok(frames.includes(previewOrigin));
+    assert.ok(frames.includes('https://r.open-design.ai/files/'));
+    assert.ok(!frames.includes('https://r.open-design.ai'));
+    assert.ok(csp.split('; ').includes("base-uri 'self'"));
+    for (const directive of csp.split('; ').filter(part => /^(script|style)-src /.test(part))) {
+      assert.doesNotMatch(directive, /preview\.open-design|r\.open-design|fonts\.googleapis|'unsafe-eval'/);
+    }
+
+    const { app } = createApiApp({
+      config: makeConfig({ STUDIO_CSP_ENFORCE: 'true' }), logger: createLogger({ level: 'error' }),
+      db: {} as never, storage: {} as never, queues: {} as never, eventBus: {} as never,
+      authStore: new InMemoryAuthStore(), authCache: new InMemoryAuthCache(), disableWelcomeBootstrap: true,
+    });
+    const path = new URL(motionGuidePreviewUrl(previewOrigin, 'a'.repeat(64)));
+    assert.equal((await app.request(motionGuidePreviewUrl(previewOrigin, 'invalid'))).status, 400);
+    const response = await app.request(path.href);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type')!, /^text\/html/);
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(response.headers.get('set-cookie'), null);
+    const policy = response.headers.get('content-security-policy')!;
+    assert.match(policy, /sandbox allow-scripts;/);
+    assert.match(policy, /frame-ancestors https:\/\/app\.open-design\.ai/);
+    assert.doesNotMatch(policy, /allow-same-origin|'unsafe-eval'/);
+    for (const directive of ['base-uri', 'script-src', 'style-src', 'frame-src']) {
+      assert.ok(policy.split('; ').some(part => part.startsWith(directive + ' ') && part.includes('https://r.open-design.ai')));
+    }
+    assert.equal((await app.request(path.href, { method: 'POST' })).status, 403);
+    assert.notEqual((await app.request(motionGuidePreviewUrl('https://app.open-design.ai', 'a'.repeat(64)))).status, 200);
   });
 
   it('allows only the exact Turnstile origin for enabled, enforcing embedded-auth documents', () => {
