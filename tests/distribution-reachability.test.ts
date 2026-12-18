@@ -152,8 +152,10 @@ describe('packaged runtime import closure', () => {
       && ((RUNTIME_ROOT_FILES as readonly string[]).includes(file) || /^(?:skills|tracking)\//.test(file) || shippedScripts.has(file)));
     const { reachable, missing } = await followImports(staged, entries);
     assert.ok(reachable.has('mcp.ts') && reachable.has('server.ts') && reachable.has('scripts/install-onboarding.mjs'));
-    // Data files the template presentation reads at runtime (not imports, so listed explicitly).
-    for (const file of ['mcp-ui/template-recommendations/manifest.json', 'mcp-ui/template-recommendations/project-previews/manifest.json']) {
+    // Data files the template presentation and the onboarding script read at runtime (not imports, so
+    // listed explicitly), including the installation contract the onboarding Skill links to.
+    const dataFiles = ['mcp-ui/template-recommendations/manifest.json', 'mcp-ui/template-recommendations/project-previews/manifest.json', 'docs/install.md'];
+    for (const file of dataFiles) {
       assert.ok(staged.has(file), `${file} is staged`);
     }
     assert.deepEqual(missing, [], 'reachable imports missing from desktop/scripts/stage-app.mjs');
