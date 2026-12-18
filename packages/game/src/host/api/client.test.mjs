@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { Window } from 'happy-dom';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { build } from 'vite';
 import { productApiPrefix } from '@opendesignai/contracts';
 import { LEGACY_API_PREFIX } from '../../../../../shared/api-paths.ts';
@@ -61,6 +64,44 @@ test('mounted clients route account operations to the host and isolate late tuni
   } finally {
     detachAccount();
     accountMount.abort();
+  }
+  for (const diskless of [true, false]) {
+    await t.test(diskless ? 'cloud skips unknown account plan refresh' : 'local consumers share plan discovery', async t => {
+      const window = new Window();
+      const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+      for (const [key, value] of Object.entries(globals)) {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+        globalThis[key] = value;
+        t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+      }
+      const root = createRoot(window.document.body);
+      const { host, account } = await mount(t, signedIn());
+      const refresh = t.mock.fn(async () => signedIn());
+      const requests = [];
+      const provider = { id: 'account', available: true, mediaEntitlement: 'unknown' };
+      const detach = ui.bindGameHost({
+        ...host, root: window.document.body, storage: { generation: () => 0 },
+        account: { ...account, diskless: () => diskless, refresh },
+        api: { async request(path) {
+          requests.push(path.split('/models/')[1]);
+          return Response.json(path.includes('/status') ? { providers: [provider] } : { models: [] });
+        } },
+      });
+      function Consumer() {
+        return ui.useMediaCatalog(true, true).catalog?.status.providers[0].id;
+      }
+      try {
+        await act(async () => root.render(createElement('div', null, createElement(Consumer), !diskless && createElement(Consumer))));
+        assert.equal(window.document.body.textContent, diskless ? 'account' : 'accountaccount');
+        assert.deepEqual(refresh.mock.calls.map(call => call.arguments), diskless ? [] : [[true]]);
+        assert.deepEqual(requests, diskless ? ['status', 'catalog'] :
+          ['status', 'catalog', 'status', 'catalog', 'status?refresh=true', 'catalog?refresh=true']);
+      } finally {
+        await act(async () => root.unmount());
+        detach();
+        await window.happyDOM.close();
+      }
+    });
   }
   await t.test('signed previews wait for the mounted account configuration without blocking other reads', async () => {
     const controller = new AbortController();
