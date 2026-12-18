@@ -358,7 +358,7 @@ import {
   lensRequestContextProvider,
 } from '../infra/node-lens.ts';
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
-import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
+import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
@@ -385,6 +385,7 @@ import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
   CloudImportAssetsService,
@@ -621,6 +622,7 @@ interface CloudBridgeModule {
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
     trailerServices?: CloudTrailerServices;
+    rateLimiter?: RateLimitConsumer;
   }): Promise<CloudBridge>;
 }
 
@@ -767,8 +769,6 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
-
-
 /**
  * Loads `gateway/cloud-bridge.ts` once. The module URL is computed so `tsc -p tsconfig.cloud.json`
  * does not follow it into `server.ts`, which is outside the strict cloud type check. With the auth store,
@@ -780,7 +780,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus }): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -799,6 +799,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
       amrPilotAuth,
       ...(pilotTurnTokens ? { pilotTurnTokens } : {}),
       ...(cluster ? { cluster } : {}),
+      ...(clusterDeps?.rateLimiter ? { rateLimiter: clusterDeps.rateLimiter } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
             pilotSession: (sessionKey: string) =>
@@ -1089,17 +1090,14 @@ export async function serveStaticAsset(
 
   // 3. Built Studio assets
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
-    const target = resolveSafeSubpath(path.join(runtimeRoot, 'studio/build'), pathname);
+    const buildRoot = path.join(runtimeRoot, 'studio/build');
+    const target = resolveSafeSubpath(buildRoot, pathname);
     if (!target) return null;
     const response = await readStaticResponse(target, {
       cacheControl: 'public, max-age=31536000, immutable',
       headOnly,
     });
-    if (response) return response;
-    return new Response('Studio bundle asset not found. Run npm run build:studio.', {
-      status: 503,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    return response ?? missingStudioBuildAssetResponse(buildRoot, headOnly);
   }
 
   // 4. Web catalog static metadata & covers + inline-video player assets
@@ -6691,7 +6689,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
 
   // Load the cloud bridge before serving so a wrong deployment mode or working directory stops startup.
   if (isCloudBridgeEnabled(config)) {
-    await loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus });
+    await loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus, rateLimiter });
     logger.info('Cloud bridge enabled', { dataDir: cloudDataRoot(config) });
   }
 
