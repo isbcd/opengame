@@ -83,6 +83,12 @@ describe('public base with a base', () => {
     assert.equal(fromPublic('/agent', base), '/agent');
     assert.equal(fromPublic('https://site.example.test/studio/agent', base), 'https://site.example.test/agent');
     for (const path of ['/', '/agent', '/editor/p?x#y', '/studios/game/editor/1']) assert.equal(fromPublic(toPublic(path, base), base), path);
+    for (const nested of [`/studio/_api/site${API}/x`, '/studio/_api/game/auth/login?x=1', '/studio-assets/game/abc1234/a.js', '/studio/_api/site']) {
+      assert.equal(fromPublic(nested, base), nested, nested);
+    }
+    const nestedAssets = createPublicBase({ ...base, assetPrefix: '/studio/assets/abc' })!;
+    assert.equal(fromPublic('/studio/assets/abc/x.js', nestedAssets), '/studio/assets/abc/x.js');
+    assert.equal(fromPublic('/studio/assets-page', nestedAssets), '/assets-page');
   });
 
   it('routes API and sign-in paths to their prefixes', () => {
@@ -146,7 +152,7 @@ describe('public base element', () => {
       { content: '//evil.test' }, { content: '/stu"dio' }, { 'data-api': '/a b' }, { 'data-auth': '' },
       { 'data-assets': '/x/./y' }, { 'data-origin': 'https://site.example.test/' }, { 'data-origin': 'javascript:alert(1)' },
       { 'data-origin': 'ftp://site.example.test' }, { 'data-origin': null },
-    ]) assert.equal(parsePublicBaseMeta(attributes(overrides)), null, JSON.stringify(overrides));
+    ] as Record<string, string | null>[]) assert.equal(parsePublicBaseMeta(attributes(overrides)), null, JSON.stringify(overrides));
     assert.equal(parsePublicBaseMeta(null), null);
   });
 

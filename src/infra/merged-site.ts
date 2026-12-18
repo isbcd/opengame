@@ -89,8 +89,14 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
   });
 }
 
+/** The Studio document's `Vary`, keyed on the gateway header too while the merged origin is configured. */
+export function mergedSiteVary(config: MergedSiteConfig, vary: string): string {
+  return config.APP_MERGED_SITE_ORIGIN ? `${vary}, X-OD-Public-Origin` : vary;
+}
+
 /** Adds the public base element to a Studio document for merged-host requests; other documents are returned as is. */
 export function injectMergedSiteMeta(html: string, config: MergedSiteConfig, request: Request): string {
   const base = resolveMergedSiteBase(config, request);
-  return base ? html.replace('</head>', `${renderPublicBaseMeta(base)}</head>`) : html;
+  // A function replacement inserts the element literally, whatever `$` sequences the configured values contain.
+  return base ? html.replace('</head>', () => `${renderPublicBaseMeta(base)}</head>`) : html;
 }

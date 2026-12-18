@@ -112,6 +112,14 @@ describe('merged-host requests', () => {
     assert.match(base?.assetPrefix ?? '', /^\/static\/studio\/[0-9a-z]+$/);
   });
 
+  it('inserts the element literally even when a configured value contains replacement patterns', () => {
+    const origin = "https://site$&$'.example.test";
+    const config = mergedConfig({ APP_MERGED_SITE_ORIGIN: origin });
+    const html = injectMergedSiteMeta('<head></head>', config, fromMergedHost({ [MERGED_SITE_ORIGIN_HEADER]: new URL(origin).origin }));
+    assert.equal(html.match(/<\/head>/g)?.length, 1);
+    assert.ok(html.includes(`data-origin="https://site$&amp;$'.example.test"`), html);
+  });
+
   it('adds the element only to merged-host documents', () => {
     const html = '<html><head><title>x</title></head><body></body></html>';
     assert.equal(injectMergedSiteMeta(html, mergedConfig(), new Request('http://internal.test/')), html);
@@ -134,6 +142,7 @@ describe('merged-host Studio documents', () => {
       assert.equal(actual.status, base.status, request.name);
       assert.deepEqual(actual.setCookie, base.setCookie, request.name);
       assert.equal(actual.location, base.location, request.name);
+      if (base.headers.vary?.includes('X-Country-Code')) assert.equal(actual.headers.vary, `${base.headers.vary}, X-OD-Public-Origin`, request.name);
       const isDocument = (base.headers['content-type'] ?? '').startsWith('text/html') && request.method !== 'HEAD' && base.body.includes('</head>');
       if (!isDocument) {
         assert.equal(actual.body, base.body, request.name);

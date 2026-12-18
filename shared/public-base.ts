@@ -190,11 +190,16 @@ export function toPublic(input: string, base: PublicBase | null = readPublicBase
   return join(split, base.pagePrefix + split.pathname);
 }
 
-/** Public page path → internal page path: `/studio/editor/x` → `/editor/x`, `/studio` → `/`. Other paths unchanged. */
+/**
+ * Public page path → internal page path: `/studio/editor/x` → `/editor/x`, `/studio` → `/`. Other paths, including
+ * public API, sign-in and asset paths nested under the page prefix, are unchanged.
+ */
 export function fromPublic(input: string, base: PublicBase | null = readPublicBase()): string {
   if (!base) return input;
   const split = splitPath(input, base);
   if (!split || !hasPrefix(split.pathname, base.pagePrefix)) return input;
+  // API, sign-in and asset prefixes may sit under the page prefix (the defaults do); they are not page paths.
+  if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => hasPrefix(split.pathname, prefix))) return input;
   return join(split, split.pathname.slice(base.pagePrefix.length) || '/');
 }
 
