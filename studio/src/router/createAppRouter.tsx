@@ -10,12 +10,16 @@ import {
 } from 'react-router';
 import { gameShellEnabled, gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
-import { publicUrl, studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
+import { publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
 import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
 import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
 import { LegacyQueryRedirect } from './LegacyQueryRedirect';
 import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
+import { isSpaRoutePath } from '../../../shared/spa-routes';
+
+// Only the SPA routes move under the merged-site page prefix; public-site pages such as /pricing stay at the root.
+registerStudioRoutes(isSpaRoutePath);
 
 export type AppRouteHandle = {
   id: WorkspaceRouteId;
