@@ -56,7 +56,7 @@ export async function prefetchGameEntry(game: GameCard, preloadViewer?: () => vo
     recent.add(key);
     if (recent.size > MAX_RECENT) recent.delete(recent.values().next().value!);
   } catch {
-    // Speculation is best effort. A later click always uses the normal player path.
+    // fail-open: a later click can still load the entry through the normal player path.
   } finally {
     inFlight.delete(key);
   }

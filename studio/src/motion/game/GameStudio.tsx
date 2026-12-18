@@ -1134,13 +1134,7 @@ export function GameStudio({
                   }}
                 />
                 {searchOutcome.fallbackGames.length > 0 && (
-                  <GameMasonry
-                    trialPlayer="studio"
-                    games={searchOutcome.fallbackGames}
-                    active={!opened}
-                    minColumn={280}
-                    render={renderGameTile}
-                  />
+                  <GameMasonry trialPlayer="studio" games={searchOutcome.fallbackGames} active={!opened} minColumn={280} render={renderGameTile} />
                 )}
               </div>
             ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}

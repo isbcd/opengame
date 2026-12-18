@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type FocusEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type FocusEvent, type PointerEvent } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import type { TrialPlayer } from './gameCatalogRuntime';
 import { prefetchGameEntry } from './gameEntryPrefetch';
@@ -21,7 +21,7 @@ function useDwell(active: boolean, player: TrialPlayer, preloadViewer?: () => vo
     }, TRIAL_DWELL_MS);
     pending.current = { element, timer };
   }, [active, cancel, player, preloadViewer]);
-  return { start, cancel };
+  return useMemo(() => ({ start, cancel }), [start, cancel]);
 }
 
 /** Hover and keyboard focus can overlap. Ending one should not cancel the other. */
@@ -31,7 +31,7 @@ export function useTrialPlayIntent(preloadViewer?: () => void, active = true, pl
   const cancel = useCallback(() => {
     pointer.cancel();
     focus.cancel();
-  }, [pointer.cancel, focus.cancel]);
+  }, [pointer, focus]);
 
   const bind = (game: GameCard) => ({
     onPointerEnter: (event: PointerEvent) => {

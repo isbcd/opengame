@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard } from '../../../../shared/game-contract';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import * as tracking from '../tracking';
@@ -11,7 +12,7 @@ import { prefetchGameEntry } from './gameEntryPrefetch';
 import { GameMasonry } from './GameMasonry';
 
 const game = (id: string, overrides: Partial<GameCard> = {}) => ({
-  id, source: 'template', status: 'published', playUrl: `/api/games/${id}/play/index.html`,
+  id, source: 'template', status: 'published', playUrl: apiUrl(`games/${id}/play/index.html`),
   updatedAt: '2026-12-01', ...overrides,
 } as GameCard);
 const links = () => [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="prefetch"]')];
@@ -187,6 +188,24 @@ it('deduplicates completed entries globally, evicts the oldest of 32 and respect
   expect(links()).toHaveLength(0);
   await warm(game('bounded-0'));
   await warm(game('bounded-0', { templatePublicationId: 'published-v2' }));
+});
+
+it('waits for sustained focus before preconnecting to a third-party game without fetching its page', async () => {
+  const origin = 'https://embed.example.org';
+  const card = game('embed', {
+    source: 'community',
+    external: { url: `${origin}/play`, embeddable: true, author: '', model: '', postUrl: '' },
+  });
+  const target = render([card]);
+  const hint = () => document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`);
+  act(() => target.focus());
+  await tick(119);
+  expect(hint()).toBeNull();
+  await tick(1);
+  expect(hint()).toBeTruthy();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(links()).toHaveLength(0);
+  hint()?.remove();
 });
 
 it('does not sign private, multiplayer, unavailable or third-party play URLs', async () => {

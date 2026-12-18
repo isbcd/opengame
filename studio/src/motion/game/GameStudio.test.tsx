@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { currentProductId } from '../../../../shared/product-identity';
@@ -268,7 +269,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     customFetchHandler = url => {
       if (!url.includes(`/games/${templateGame.id}/preview-url`)) return null;
       previewRequests.push(url);
-      return jsonResponse({ url: `/motion-api/games/${templateGame.id}/play/~t/om_gpt_test/index.html?rev=published` });
+      return jsonResponse({ url: apiUrl(`games/${templateGame.id}/play/~t/om_gpt_test/index.html?rev=published`) });
     };
     try {
       await act(async () => {

@@ -5713,17 +5713,8 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   const communityCover = container.querySelector<HTMLButtonElement>(`.om-sa-game-tile-cover[aria-label="Try game: ${sampleCommunity.title}"]`)!;
   expect(communityCover.closest('.om-sa-game-tile')?.querySelector(`a[href="${sampleCommunity.external!.postUrl}"]`)).toBeNull();
   const origin = new URL(sampleCommunity.external!.url).origin;
-  const connectionHint = () => document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`);
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  try {
-    act(() => communityCover.focus());
-    act(() => { vi.advanceTimersByTime(119); });
-    expect(connectionHint()).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(connectionHint()).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-  }
+  await act(async () => communityCover.focus());
+  await vi.waitFor(() => expect(document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)).toBeTruthy());
 
   await act(async () => communityCover.click());
   const gameFrame = () => container.querySelector<HTMLIFrameElement>(`iframe[title="${sampleCommunity.title}"]`);

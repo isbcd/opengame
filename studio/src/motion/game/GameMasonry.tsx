@@ -13,6 +13,7 @@ import {
 import type { GameCard } from '../../../../shared/game-contract';
 import type { TrialPlayer } from './gameCatalogRuntime';
 import { useTrialPlayIntent } from './useTrialPlayIntent';
+import { computeColumnWindow, computeMasonryLayout, rangeSignature, readWindowBounds, type MasonryColumnWindow } from './gameMasonryLayout';
 import { gamePreviewUrl } from './gamePreviewUrl';
 import { findScrollContainer } from '../../utils/scrollActivity';
 import { AssetHoverVideo } from '../AssetHoverVideo';
@@ -21,11 +22,9 @@ function gameCardAt(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-game-preview-id]') : null;
 }
 
+export { computeColumnWindow, computeMasonryLayout } from './gameMasonryLayout';
+export type { MasonryColumnEntry, MasonryColumnLayout, MasonryColumnWindow, MasonryLayout } from './gameMasonryLayout';
 export { interleavePortrait } from '../../../../shared/game-gallery';
-
-function getCoverAspectRatio(game: GameCard) {
-  return game.orientation === 'portrait' ? 3 / 4 : 16 / 9;
-}
 
 export const VIEWPORT_AUTOPLAY_DELAY_MS = 650;
 export const VIEWPORT_AFTER_SCROLL_DELAY_MS = 300;
@@ -38,131 +37,6 @@ export const DEFAULT_GAME_MASONRY_VIRTUALIZE_THRESHOLD = 16;
 
 const HOVER_VIDEO_CLASS_NAME = 'pointer-events-none absolute inset-0 block h-full w-full object-cover';
 
-export interface MasonryColumnEntry {
-  readonly game: GameCard;
-  readonly index: number;
-  readonly aspectRatio: number;
-  readonly top: number;
-  readonly height: number;
-  readonly bottom: number;
-}
-
-export interface MasonryColumnLayout {
-  readonly entries: readonly MasonryColumnEntry[];
-  readonly totalHeight: number;
-}
-
-export interface MasonryLayout {
-  readonly count: number;
-  readonly columnWidth: number;
-  readonly columns: readonly MasonryColumnLayout[];
-  readonly totalHeight: number;
-}
-
-export interface MasonryColumnWindow {
-  readonly indices: readonly number[];
-  readonly paddingTop: number;
-  readonly paddingBottom: number;
-}
-
-/** Places each cover in the shortest column using its declared game orientation and exact aspect-ratio geometry. */
-export function computeMasonryLayout(
-  games: readonly GameCard[],
-  width: number,
-  minColumn: number,
-  gap: number,
-): MasonryLayout {
-  const count = Math.max(1, Math.floor(((width || minColumn * 2) + gap) / (minColumn + gap)));
-  const columnWidth = width > 0 ? (width - gap * (count - 1)) / count : minColumn;
-  const lists: MasonryColumnEntry[][] = Array.from({ length: count }, () => []);
-  const nextTops = Array(count).fill(0) as number[];
-
-  for (let index = 0; index < games.length; index += 1) {
-    const game = games[index];
-    let shortest = 0;
-    for (let c = 1; c < count; c += 1) {
-      if (nextTops[c] < nextTops[shortest]) shortest = c;
-    }
-    const aspectRatio = getCoverAspectRatio(game);
-    const height = columnWidth / aspectRatio;
-    const top = nextTops[shortest];
-    const bottom = top + height;
-    lists[shortest].push({ game, index, aspectRatio, top, height, bottom });
-    nextTops[shortest] = bottom + gap;
-  }
-
-  let totalHeight = 0;
-  const columns: MasonryColumnLayout[] = lists.map(entries => {
-    const colHeight = entries.length > 0 ? entries[entries.length - 1].bottom : 0;
-    if (colHeight > totalHeight) totalHeight = colHeight;
-    return { entries, totalHeight: colHeight };
-  });
-
-  return { count, columnWidth, columns, totalHeight };
-}
-
-/** Binary-searches the column slice intersecting `[windowTop, windowBottom]` and merges any pinned indices (focus/hover). */
-export function computeColumnWindow(
-  column: MasonryColumnLayout,
-  windowTop: number,
-  windowBottom: number,
-  pinnedIndices?: readonly number[],
-): MasonryColumnWindow {
-  const { entries, totalHeight } = column;
-  const n = entries.length;
-  if (n === 0) {
-    return { indices: [], paddingTop: 0, paddingBottom: 0 };
-  }
-
-  // First index whose bottom >= windowTop.
-  let lo = 0;
-  let hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (entries[mid].bottom < windowTop) lo = mid + 1;
-    else hi = mid;
-  }
-  const startIdx = lo;
-
-  // Last index whose top <= windowBottom.
-  lo = startIdx;
-  hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (entries[mid].top <= windowBottom) lo = mid + 1;
-    else hi = mid;
-  }
-  const endIdx = lo - 1;
-
-  const indexSet = new Set<number>();
-  for (let i = startIdx; i <= endIdx; i += 1) indexSet.add(i);
-  if (pinnedIndices && pinnedIndices.length > 0) {
-    for (const idx of pinnedIndices) {
-      if (idx >= 0 && idx < n) indexSet.add(idx);
-    }
-  }
-
-  if (indexSet.size === 0) {
-    return { indices: [], paddingTop: totalHeight, paddingBottom: 0 };
-  }
-
-  const indices = [...indexSet].sort((a, b) => a - b);
-  const first = entries[indices[0]];
-  const last = entries[indices[indices.length - 1]];
-  return {
-    indices,
-    paddingTop: first.top,
-    paddingBottom: Math.max(0, totalHeight - last.bottom),
-  };
-}
-
-function masonryOverscan(viewportHeight: number): { above: number; below: number } {
-  return {
-    above: Math.max(320, Math.round(viewportHeight * 0.5)),
-    below: Math.max(480, Math.round(viewportHeight * 0.75)),
-  };
-}
-
 function computeScrollMargin(listEl: HTMLElement, scrollEl: HTMLElement): number {
   const listRect = listEl.getBoundingClientRect();
   if (scrollEl === document.documentElement || scrollEl === document.body) {
@@ -170,58 +44,6 @@ function computeScrollMargin(listEl: HTMLElement, scrollEl: HTMLElement): number
   }
   const scrollRect = scrollEl.getBoundingClientRect();
   return Math.max(0, Math.round(listRect.top - scrollRect.top + scrollEl.scrollTop));
-}
-
-function readWindowBounds(
-  scrollTop: number,
-  scrollMargin: number,
-  viewportHeight: number,
-  totalHeight: number,
-): { windowTop: number; windowBottom: number } {
-  // Clamp against shrunk list height so a filter reset before the next scroll event never renders an empty frame.
-  const maxScrollTop = Math.max(0, scrollMargin + totalHeight - viewportHeight);
-  const effectiveScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
-  const localTop = effectiveScrollTop - scrollMargin;
-  const localBottom = localTop + viewportHeight;
-  const { above, below } = masonryOverscan(viewportHeight);
-  return {
-    windowTop: localTop - above,
-    windowBottom: localBottom + below,
-  };
-}
-
-function rangeSignature(
-  columns: readonly MasonryColumnLayout[],
-  windowTop: number,
-  windowBottom: number,
-): string {
-  let sig = '';
-  for (let c = 0; c < columns.length; c += 1) {
-    const entries = columns[c].entries;
-    const n = entries.length;
-    if (n === 0) {
-      sig += `${c}:;`;
-      continue;
-    }
-    let lo = 0;
-    let hi = n;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (entries[mid].bottom < windowTop) lo = mid + 1;
-      else hi = mid;
-    }
-    const startIdx = lo;
-    lo = startIdx;
-    hi = n;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (entries[mid].top <= windowBottom) lo = mid + 1;
-      else hi = mid;
-    }
-    const endIdx = lo - 1;
-    sig += `${c}:${startIdx}-${endIdx};`;
-  }
-  return sig;
 }
 
 function reducedMotion() {
@@ -343,7 +165,7 @@ export const GameMasonry = memo(function GameMasonry({
     pointer.current = undefined;
     trialPointer.cancel();
     stopPreview();
-  }, [stopPreview, trialPointer.cancel]);
+  }, [stopPreview, trialPointer]);
 
   const syncHoveredCard = useCallback((card: HTMLElement | null) => {
     const id = card && box.current?.contains(card) ? card.dataset.gamePreviewId : undefined;
@@ -357,7 +179,7 @@ export const GameMasonry = memo(function GameMasonry({
     hoverTimer.current = window.setTimeout(() => {
       if (box.current?.contains(card)) setHoveredPreviewId(id);
     }, HOVER_AUTOPLAY_DELAY_MS);
-  }, [active, gamesById, stopPreview, trialPointer.start, trialPointer.cancel]);
+  }, [active, gamesById, stopPreview, trialPointer]);
 
   const rememberPointer = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return false;
@@ -836,7 +658,7 @@ export const GameMasonry = memo(function GameMasonry({
       }
       return;
     }
-  }, [gamesById, trialFocus.start]);
+  }, [gamesById, trialFocus]);
 
   const handleBlurCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
     trialFocus.cancel();
@@ -844,7 +666,7 @@ export const GameMasonry = memo(function GameMasonry({
     if (!(next instanceof Node) || !box.current?.contains(next)) {
       setFocusedGameId(undefined);
     }
-  }, [trialFocus.cancel]);
+  }, [trialFocus]);
 
   return (
     <div
