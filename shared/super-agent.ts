@@ -376,11 +376,7 @@ export type SuperAgentResourceAttachment = {
   annotation?: SuperAgentBrowserAnnotation;
 };
 
-export function resourceAttachmentKey(
-  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId'>,
-): string {
-  return `${item.kind}:${item.id}:${item.versionId ?? ''}`;
-}
+export { resourceAttachmentKey } from './resourceAttachmentKey.ts';
 
 export function formatAttachmentBytes(bytes?: number): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
@@ -452,8 +448,12 @@ export type SuperAgentLiveMediaJob = {
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
   stage?: string;
+  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
+  concurrencyLimit?: number;
   /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
   startedAt: number;

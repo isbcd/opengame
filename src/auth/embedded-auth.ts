@@ -163,6 +163,11 @@ export function createEmbeddedAuthRoutes(options: {
   const client = options.client ?? new AmrEmbeddedAuthClient(config);
   const limiter = options.limiter ?? new WindowedRateLimiter();
   const expectedOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
+  // Guests have no account summary. Use the configured public console base, never the internal API origin.
+  const consoleBase = new URL(config.OPENDESIGN_CONSOLE_URL);
+  const forgotPasswordUrl = consoleBase.protocol === 'https:'
+    ? consoleBase.origin + consoleBase.pathname.replace(/\/+$/, '') + '/forgot-password'
+    : undefined;
   const isRevoked = async (hash: string) => Boolean(await cache.get(oneTapRevokedBindingCacheKey(hash)));
   const save = async (hash: string, state: Attempt) => {
     if (await isRevoked(hash)) throw expired();
@@ -215,7 +220,7 @@ export function createEmbeddedAuthRoutes(options: {
       await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
       c.header('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
     }
-    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled });
+    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled, forgotPasswordUrl });
   });
   app.post('/cancel', async (c) => {
     const cookies = parseCookies(c.req.header('cookie'));

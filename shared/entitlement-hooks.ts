@@ -1,5 +1,6 @@
 export const ENTITLEMENT_HOOK_IDS = [
   'header_signin',
+  'other_hook',
   'settings_signin',
   'model_hub_signin',
   'template_use',

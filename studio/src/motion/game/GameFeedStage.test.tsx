@@ -81,7 +81,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -143,7 +143,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection="down"
             iframeRef={iframeRef}
             canRemix
@@ -203,6 +203,7 @@ describe('GameFeedStage', () => {
     expect(infoRegion).not.toBeNull();
     expect(infoRegion!.textContent).toContain('Swipe left or right');
     expect(infoRegion!.textContent).toContain('291 games in library');
+    expect(infoRegion!.textContent).not.toContain('Copy pending approval');
     expect(infoRegion!.querySelector('[data-game-news]')?.textContent).toContain('Earnings news');
     expect(infoRegion!.querySelector('.om-gf-info-pill-count')?.textContent).toBe(incrementedLabel);
 
@@ -257,7 +258,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={g}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -305,7 +306,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ orientation: 'landscape', reaction: 0, likes: 0 })}
-              totalPoolCount={295}
+              libraryCount={295}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -399,7 +400,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={295}
+            libraryCount={295}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -469,7 +470,7 @@ describe('GameFeedStage', () => {
           <GameFeedStage
             game={sampleGame()}
             canGoPrevious={false}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -511,7 +512,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -541,7 +542,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame({ id: 'local-arcade', source: 'template', external: undefined })}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -584,7 +585,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'apex-drift-3d', source: 'template', external: undefined })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -636,7 +637,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'feed-first', source: 'template', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -696,7 +697,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ id, source: 'template', external: undefined })}
-                totalPoolCount={120}
+                libraryCount={120}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -743,7 +744,7 @@ describe('GameFeedStage', () => {
     const iframeRef = createRef<HTMLIFrameElement>();
     try {
       await act(async () => root.render(<I18nProvider initialLocale="en">
-        <GameFeedStage game={sampleGame()} totalPoolCount={2} transitionDirection={null} iframeRef={iframeRef}
+        <GameFeedStage game={sampleGame()} libraryCount={2} transitionDirection={null} iframeRef={iframeRef}
           canRemix={canRemix} isSignedIn={false} onNext={() => {}} onPrevious={() => {}} onReplay={() => {}}
           onRemix={onRemix} onSignIn={onSignIn}>
           <iframe ref={iframeRef} title="Feed Runner" src="about:blank" />
@@ -784,7 +785,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'feed-signed-in', source: 'template', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -815,7 +816,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'owned-game', source: 'mine', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -844,7 +845,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'community-game', source: 'community' })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -881,7 +882,6 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={targetGame}
-              totalPoolCount={12}
               transitionDirection={null}
               iframeRef={iframeRef}
               onNext={() => {}}
@@ -897,6 +897,7 @@ describe('GameFeedStage', () => {
 
       expect(new URLSearchParams(window.location.search).has('info')).toBe(false);
       expect(container.querySelector('.om-gf-info-card')).toBeTruthy();
+      expect(container.querySelector('.om-gf-info-card')?.textContent).not.toContain('games in library');
 
       // Unmount and remount the same game; Game info must remain closed now that ?info=news was consumed.
       await act(async () => {
@@ -908,7 +909,6 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={targetGame}
-              totalPoolCount={12}
               transitionDirection={null}
               iframeRef={iframeRef}
               onNext={() => {}}
@@ -1000,7 +1000,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame()}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1093,7 +1093,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1, favorite: true })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1161,7 +1161,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1 })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1241,7 +1241,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1 })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1321,7 +1321,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ source: 'template', likes: 12, reaction: 0, ...overrides })}
-                totalPoolCount={10}
+                libraryCount={10}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -1420,7 +1420,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ source: 'template', likes: 12, reaction: 0, ...overrides })}
-                totalPoolCount={10}
+                libraryCount={10}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -1512,7 +1512,7 @@ describe('resolveViewerReaction', () => {
           <GameStageOverrideContext.Provider value={withReskin ? { stage: null, reskin: { open: reskinOpen, onToggle } } : null}>
             <GameFeedStage
               game={sampleGame()}
-              totalPoolCount={4}
+              libraryCount={4}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix

@@ -124,7 +124,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
 export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
   active: boolean;
   items: DesignTemplateSummary[];
-  onOpenProject: (projectId: string) => void;
+  onOpenProject: (projectId: string, template: DesignTemplateSummary) => void;
   onPreview?: (template: DesignTemplateSummary, index: number) => void;
 }) {
   const { t, locale } = useI18n();
@@ -167,7 +167,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
     try {
       const { project } = await designClient.createProject({ scenario: template.scenario, templateId: template.id });
       setPreviewIdx(null);
-      onOpenProject(project.id);
+      onOpenProject(project.id, template);
     } catch (err) {
       if (err instanceof DesignApiError && err.status === 401 && isCloudWebMode()) {
         promptGuestRemix(template, 'session_expired');

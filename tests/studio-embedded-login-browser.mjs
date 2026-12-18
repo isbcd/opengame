@@ -41,6 +41,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
   try {
     for (const [method, routePath, theme, viewport] of [
       ['password', '/explore', 'dark', { width: 1366, height: 768 }],
+      ['switch', '/studios/game', 'light', { width: 390, height: 844 }],
       ['register', '/studios/game', 'light', { width: 390, height: 844 }],
       ['github', '/studios/game', 'dark', { width: 1366, height: 768 }],
       ['github', '/explore', 'light', { width: 959, height: 800 }],
@@ -93,6 +94,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           }
           if (pathname === '/auth/embedded/begin') return json({
             providers: method === 'apple' ? ['email', 'github', 'apple'] : ['github', 'email', 'google'], attemptId: 'fixture-' + ++beginAttempts,
+            forgotPasswordUrl: idp + '/cloud/forgot-password',
             embeddedEmailEnabled: method !== 'turnstile-missing', turnstile: { enabled: protectedEmail || method === 'turnstile-missing', ...(protectedEmail ? { siteKey: 'fixture-site' } : {}) },
           });
           if (protectedEmail && ['/auth/embedded/start', '/auth/embedded/password'].includes(pathname)) {
@@ -415,10 +417,34 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               await challenge.click();
             }
             await modal.getByRole('button', { name: 'Log in', exact: true }).click();
-            await modal.getByRole('alert').getByText('Incorrect password.').waitFor();
+            await modal.getByRole('alert').getByText('Incorrect password.', { exact: true }).waitFor();
             assert.equal(await password.getAttribute('aria-invalid'), 'true');
+            assert.equal(await password.inputValue(), '');
+            const forgot = modal.getByRole('link', { name: 'Forgot password?' });
+            // The existing hosted fallback keeps its label; only the reset link is new.
+            const another = modal.getByRole('button', { name: 'Continue on OpenDesign' });
+            await forgot.waitFor();
+            await another.waitFor();
+            assert.equal(await modal.getByRole('button', { name: 'Try another way' }).count(), 0);
+            assert.equal(passwordAttempts, 1);
+            if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
+              await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `recovery-${method}-${theme}-${viewport.width}.png`) });
+            }
+            if (protectedEmail) {
+              await challenge.click();
+              await forgot.focus();
+              const opened = context.waitForEvent('page');
+              await page.keyboard.press('Enter');
+              const reset = await opened;
+              await reset.waitForURL(idp + '/cloud/forgot-password');
+              assert.equal(await reset.evaluate(() => document.referrer), '');
+              assert.equal(await reset.evaluate(() => window.opener === null), true);
+              await reset.close();
+              assert.equal(await modal.getByRole('button', { name: 'Log in', exact: true }).isDisabled(), true);
+              assert.equal(startAttempts, 1);
+            }
             if (theme === 'dark') {
-              const errorColor = await modal.getByRole('alert').getByText('Incorrect password.').evaluate(node => getComputedStyle(node).color);
+              const errorColor = await modal.getByRole('alert').getByText('Incorrect password.', { exact: true }).evaluate(node => getComputedStyle(node).color);
               assert.equal(errorColor, 'rgb(255, 122, 89)', 'dark auth error uses the shared error color');
               const border = () => password.evaluate(node => getComputedStyle(node).borderTopColor);
               await closeButton.focus();
@@ -432,18 +458,29 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               assert.notEqual(shadow, 'none', 'focused invalid input has a focus ring');
               assert.notEqual(shadow, 'rgba(74, 222, 128, 0.14) 0px 0px 0px 2px', 'focused invalid input does not show the success-colored focus ring');
             }
-            await password.fill('fixture-password-retry');
-            assert.notEqual(await password.getAttribute('aria-invalid'), 'true', 'editing clears the password error');
-            if (protectedEmail) {
-              assert.equal(await modal.getByRole('button', { name: 'Log in', exact: true }).isDisabled(), true);
-              await challenge.click();
+            if (method === 'switch') {
+              await another.focus();
+              await page.keyboard.press('Enter');
+              await page.waitForURL(idp + '/login');
+              await page.getByRole('link', { name: 'Complete fixture login' }).click();
+              await page.waitForURL(origin + returnTo);
+            } else {
+              await password.fill('fixture-password-retry');
+              assert.notEqual(await password.getAttribute('aria-invalid'), 'true', 'editing clears the password error');
+              if (protectedEmail) {
+                assert.equal(await modal.getByRole('button', { name: 'Log in', exact: true }).isDisabled(), true);
+                await challenge.click();
+              }
+              await modal.getByRole('button', { name: 'Log in', exact: true }).click();
             }
-            await modal.getByRole('button', { name: 'Log in', exact: true }).click();
           }
           await modal.waitFor({ state: 'hidden' });
           if (protectedEmail) assert.equal(seenChallenges.size, registration ? 1 : 3);
-          assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
-          assert.equal(navigations, 0);
+          if (method === 'switch') assert.equal(navigations, 2);
+          else {
+            assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
+            assert.equal(navigations, 0);
+          }
         }
         await page.waitForFunction(({ home, homeInputSelector, prompt }) => {
           const input = document.querySelector(home ? homeInputSelector : '.om-sa-composer-editor');

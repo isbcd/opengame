@@ -93,31 +93,91 @@ function readString(obj: Record<string, unknown> | null, key: string): string | 
   return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
+const THREE_D_CAPABILITY_IDS = new Set(['3d-asset', '3d-world']);
+const VIDEO_CAPABILITY_IDS = new Set([
+  'text-to-video',
+  'image-to-video',
+  'camera-control',
+  'multi-shot',
+  'native-audio',
+  'start-end-frames',
+  'omni-reference',
+  'video-edit',
+  'video-extend',
+  'video-upscale-4k',
+  'motion-control',
+  'lipsync',
+  'digital-human',
+]);
+const AUDIO_CAPABILITY_IDS = new Set([
+  'music',
+  'sound-effects',
+  'speech',
+  'voice-clone',
+  'voice-changer',
+  'dubbing',
+  'stems',
+  'audio-speech',
+  'audio-music',
+  'audio-sound-effects',
+]);
+const IMAGE_CAPABILITY_IDS = new Set([
+  'text-to-image',
+  'image-edit',
+  'remove-background',
+  'image-blend',
+  'relight',
+  'character',
+  'shot-image',
+  'inpainting',
+  'expand-image',
+  'upscale-4k',
+  'batch-set',
+  'image-layers',
+]);
+
 function modalityFromCapabilityId(capabilityId: string | undefined): V2Modality | null {
   if (!capabilityId) return null;
-  const lower = capabilityId.toLowerCase();
-  if (lower === 'asr-transcribe' || lower.includes('transcribe')) return null;
-  if (lower.includes('3d') || lower.includes('world') || lower.includes('mesh') || lower.includes('rig')) {
+  const normalized = capabilityId.trim().toLowerCase().replace(/_/g, '-');
+  if (!normalized) return null;
+  if (normalized === 'asr-transcribe' || normalized.includes('transcribe')) return null;
+  if (THREE_D_CAPABILITY_IDS.has(normalized)) return '3d';
+  if (VIDEO_CAPABILITY_IDS.has(normalized)) return 'video';
+  if (AUDIO_CAPABILITY_IDS.has(normalized)) return 'audio';
+  if (IMAGE_CAPABILITY_IDS.has(normalized)) return 'image';
+  if (
+    normalized.includes('3d') ||
+    normalized.includes('world') ||
+    normalized.includes('mesh') ||
+    normalized.includes('rig')
+  ) {
     return '3d';
   }
   if (
-    lower.includes('audio') ||
-    lower.includes('music') ||
-    lower.includes('speech') ||
-    lower.includes('sound') ||
-    lower.includes('sfx') ||
-    lower.includes('tts')
+    normalized.includes('native-audio') ||
+    normalized.includes('video') ||
+    normalized.includes('motion')
+  ) {
+    return 'video';
+  }
+  if (
+    normalized.includes('audio') ||
+    normalized.includes('music') ||
+    normalized.includes('speech') ||
+    normalized.includes('sound') ||
+    normalized.includes('sfx') ||
+    normalized.includes('tts') ||
+    normalized.includes('voice')
   ) {
     return 'audio';
   }
-  if (lower.includes('video') || lower.includes('motion')) return 'video';
   if (
-    lower.includes('image') ||
-    lower.includes('img') ||
-    lower.includes('sprite') ||
-    lower.includes('texture') ||
-    lower.includes('cutout') ||
-    lower.includes('upscale')
+    normalized.includes('image') ||
+    normalized.includes('img') ||
+    normalized.includes('sprite') ||
+    normalized.includes('texture') ||
+    normalized.includes('cutout') ||
+    normalized.includes('upscale')
   ) {
     return 'image';
   }
@@ -147,7 +207,9 @@ function resolveModalityAndCapability(
 
   if (rawKind === 'image') return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   if (rawKind === 'video') return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
-  if (rawKind === '3d') return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (rawKind === '3d' || rawKind === '3d_generations' || rawKind === 'world_generations') {
+    return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  }
   if (rawKind === 'audio') return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   if (rawKind === 'audio_speech' || rawKind === 'audio_music' || rawKind === 'audio_sound_effects') {
     return { modality: 'audio', capabilityId: explicitCapability ?? rawKind };
@@ -207,7 +269,7 @@ function readKnownModelString(obj: Record<string, unknown> | null): string | und
     const val = readString(obj, key);
     if (val && val.toLowerCase() !== 'unknown') return val;
   }
-  const nestedKeys = ['executor', 'request', 'input', 'parameters', 'options', 'metadata', 'quote'];
+  const nestedKeys = ['executor', 'request', 'input', 'parameters', 'options', 'metadata', 'quote', 'details'];
   for (const nestedKey of nestedKeys) {
     const nested = asRecord(obj[nestedKey]);
     if (!nested) continue;
