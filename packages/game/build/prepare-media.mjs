@@ -15,7 +15,7 @@ const creditedFigures = new Set(["horror", "platformer", "racing", "strategy"].m
 const sources = [
   "packages/design-system/{providers,providers/models,platforms,brand}/*.svg",
   "studio/src/motion/game/{art,community,hero-art}/*.webp",
-  "studio/src/super-agent/art/{brass-screw,game-reference,pegboard,wooden-plank}.webp",
+  "studio/src/super-agent/art/{brass-screw,pegboard,wooden-plank}.webp",
   "studio/src/super-agent/starter-thumbs/{apex-drift-3d,archero-bow-legend,ninja-parkour-run,watermelon-merge-3d}.webp",
   "templates/games/{catch-fish,catch-piggy,snow-dash-runner,ball-match}/cover.webp",
 ];

@@ -2112,16 +2112,6 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/0855679711058b2692d7269a860d1b9dda35cb6b96a3d005e32e862b53309063.webp"
     },
     {
-      "path": "studio/src/super-agent/art/game-reference.webp",
-      "sha256": "0c59aec46de9b1b76282d537df273f2da71f7f1d28c710861c86152cb5f97536",
-      "bytes": 63134,
-      "contentType": "image/webp",
-      "width": 1392,
-      "height": 768,
-      "license": "LICENSE (repository default)",
-      "url": "https://releases.open-design.ai/open-game/media/sha256/0c59aec46de9b1b76282d537df273f2da71f7f1d28c710861c86152cb5f97536.webp"
-    },
-    {
       "path": "studio/src/super-agent/art/pegboard.webp",
       "sha256": "678c91ab493bf40a6cc98a4dc52137a07c31f8a880a7c3f7e6617edde41db151",
       "bytes": 19096,

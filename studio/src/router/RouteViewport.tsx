@@ -702,9 +702,8 @@ export function RouteViewport({
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
             onRequestedGameIdChange={nextGameId => {
-              if (!gameStudioActive && !(page.superAgent && page.superAgentMode === 'game')) return;
-              // Sync `?game=` on `/studios/game` and whenever a `?game=` param is already present.
-              if (!gameStudioActive && !page.gameId) return;
+              // Outside Game Studio, only sync an existing Game-mode selection.
+              if (!gameStudioActive && !(page.superAgent && page.superAgentMode === 'game' && page.gameId)) return;
               if ((page.gameId ?? null) === nextGameId) return;
               navigatePage({ gameId: nextGameId }, true);
             }}
