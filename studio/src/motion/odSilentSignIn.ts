@@ -162,7 +162,8 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(authenticated => {
-    if (!authenticated) startSilentSignInPageFallback();
+    // Recheck: another tab may have signed out while the frame ran.
+    if (!authenticated && !isOdSilentSignInOptedOut()) startSilentSignInPageFallback();
     return authenticated;
   }).finally(() => {
     inflight = null;
