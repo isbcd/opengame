@@ -3,7 +3,10 @@ import { scenarioPromptLocales } from '../../../shared/scenario-prompt-locales';
 import scenarioMediaTitles from '../../../shared/scenario-media-titles.json';
 import { scenarioCategories, scenarioDefinitions, socialPlatforms } from '../../../shared/scenarios';
 import { isKnownMessage, languages, translate } from './messages';
-import scenarioUi from './scenario-ui.json';
+const scenarioUiModules = import.meta.glob<Record<string, string>>('./scenario-ui/*.json', { eager: true, import: 'default' });
+const scenarioUi = Object.fromEntries(
+  Object.entries(scenarioUiModules).map(([path, entries]) => [path.replace(/^\.\/scenario-ui\/|\.json$/g, ''), entries]),
+);
 import studioNavigationUi from './studio-navigation-ui.json';
 import mcpUi from './mcp-ui';
 
@@ -66,7 +69,7 @@ describe('scenario workflow i18n resources', () => {
 
   it('forbids 工程 in zh-CN scenario translations and new navigation/MCP entries', () => {
     for (const [source, value] of Object.entries(scenarioUi['zh-CN'])) {
-      expect(value, `scenario-ui.json: ${source}`).not.toContain('工程');
+      expect(value, `scenario-ui/zh-CN.json: ${source}`).not.toContain('工程');
     }
     const navKeys = [
       'Workflows', 'Topics', 'Campaigns', 'Roles', 'All workflows', 'Topics, campaigns and roles',

@@ -5,7 +5,6 @@ import mvpUi from './mvp-ui.json';
 import errorUi from './error-ui.json';
 import settingsUi from './settings-ui.json';
 import templateUi from './template-ui.json';
-import scenarioUi from './scenario-ui.json';
 import mcpUi from './mcp-ui';
 import studioNavigationUi from './studio-navigation-ui.json';
 import gameStudioUi from './game-studio-ui.json';
@@ -20,6 +19,7 @@ import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { historyEntryLabel } from './historyMessages';
 
 const superAgentUi = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
+const scenarioUi = import.meta.glob<Record<string, string>>('./scenario-ui/*.json', { eager: true, import: 'default' });
 
 describe('editor language resources', () => {
   it('localizes all authentication recovery and embedded sign-in messages in every supported locale', () => {
@@ -215,9 +215,14 @@ describe('editor language resources', () => {
 
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
   const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
-    const entries = [errorUi, templateUi, settingsUi, scenarioUi].map(resource =>
+    const entries = [errorUi, templateUi, settingsUi].map(resource =>
       resource[locale as keyof typeof resource]);
-    const additions: Record<string, string> = Object.assign({}, ...entries, superAgentUi[`./super-agent-ui/${locale}.json`]);
+    const additions: Record<string, string> = Object.assign(
+      {},
+      ...entries,
+      scenarioUi[`./scenario-ui/${locale}.json`],
+      superAgentUi[`./super-agent-ui/${locale}.json`],
+    );
     return { locale, additions };
   });
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {
