@@ -4503,8 +4503,9 @@ export function ConversationStream({
                   preview={starter.preview}
                   film={starterStudio === 'motion' ? {
                     label: starter.label,
-                    covers: index === 0 ? promptStarters.slice(0, 3).reverse().map(item => item.coverUrl) : [starter.coverUrl],
-                    onViewAll: () => listRef.current?.querySelector('.om-sa-showcase-panel')?.scrollIntoView({ block: 'start' }),
+                    covers: starter.preview?.aspect === 'portrait'
+                      ? [...promptStarters.slice(0, 2).map(item => item.coverUrl), starter.coverUrl]
+                      : [starter.coverUrl],
                   } : undefined}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}

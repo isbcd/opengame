@@ -199,12 +199,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       coverUrl: seedanceHeroArt,
       en: {
         label: 'Launch film',
-        hint: '15s dark luxury · beat sync',
+        hint: 'Trace the product in light, reveal features on the beat and close on your logo.',
         prompt: 'Create a 15-second flagship product launch motion film with dramatic rim lighting, beat-synced headline reveals, and a signature logo outro.',
       },
       zh: {
         label: '新品发布',
-        hint: '15s 暗调大片 · 卡点揭晓',
+        hint: '用 15 秒揭晓新品。轮廓光先勾勒产品外形，卖点随节拍逐一亮相，最后定格品牌标志。',
         prompt: '做一支 15 秒旗舰新品发布动效大片，电影级轮廓光、节奏卡点大字揭晓与极具记忆点的品牌 Logo 定格。',
       },
     },
@@ -215,12 +215,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       coverUrl: magi2PlanetArt,
       en: {
         label: '3D intro',
-        hint: '8s orbital reveal · 4K look',
+        hint: 'Pull back from a planet as light sweeps across your 3D title.',
         prompt: 'Create an 8-second 3D orbital brand intro with luminous planetary light sweeps, crisp glassmorphic typography, and smooth camera pull-back.',
       },
       zh: {
         label: '3D 片头',
-        hint: '8s 星球光效 · 电影运镜',
+        hint: '用 8 秒打造科幻片头。镜头从星球表面缓缓拉远，流光扫过，立体标题在星空中浮现。',
         prompt: '做一段 8 秒 3D 科幻星球光效品牌片头，流光扫过、毛玻璃立体标题浮现与丝滑拉远运镜。',
       },
     },
@@ -231,12 +231,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       coverUrl: saVideoArt,
       en: {
         label: 'Social promo',
-        hint: '12s vertical · fast cuts',
+        hint: 'Show highlights in a 12-second vertical reel with pop-up cards and a booking prompt.',
         prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
       },
       zh: {
         label: '社媒短片',
-        hint: '12s 竖屏 · 弹性卡片快切',
+        hint: '用 12 秒竖屏短片展示活动亮点。跟着节拍切换场景，让活动卡片逐张弹出，结尾引导观众预约。',
         prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
       },
     },
@@ -247,12 +247,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       coverUrl: bfHeroArt,
       en: {
         label: 'Data story',
-        hint: '12s animated KPIs · clean',
+        hint: 'Animate the bars in time with the beat and highlight key growth milestones.',
         prompt: 'Create a 12-second animated growth story where revenue bars and trend curves rise on beat with glowing milestone badges popping into view.',
       },
       zh: {
         label: '数据动效',
-        hint: '12s 曲线生长 · 里程碑弹出',
+        hint: '用 12 秒讲清业绩变化。柱状图随节拍升高，关键数字在增长转折点弹出，突出重要里程碑。',
         prompt: '做一段 12 秒业绩增长可视化动效，柱状图与曲线随节拍跃升并弹出关键里程碑数字徽章。',
       },
     },

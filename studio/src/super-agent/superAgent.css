@@ -17119,26 +17119,6 @@
 .om-sa-film-preview-media img { object-fit: cover; }
 .om-sa-film-preview-media video { background: var(--motion-bg); }
 
-.om-sa-film-preview button {
-  border-radius: var(--motion-radius-pill);
-  font-size: var(--motion-text-md);
-  padding-inline: var(--motion-space-14);
-}
-
-.om-sa-film-preview-media button {
-  position: absolute;
-  height: var(--motion-space-28);
-  max-width: calc(100% - var(--motion-space-8));
-  padding-inline: var(--motion-space-10);
-  bottom: var(--motion-space-6);
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--motion-panel);
-  color: var(--motion-strong);
-  border: 1px solid var(--motion-border);
-  white-space: nowrap;
-}
-
 .om-sa-film-preview-copy {
   display: flex;
   flex-direction: column;
@@ -17155,6 +17135,7 @@
 }
 
 .om-sa-film-preview-copy button {
+  border-radius: var(--motion-radius-pill);
   height: 38px;
   padding-inline: var(--motion-space-18);
   font-size: var(--motion-text-body);
@@ -17171,8 +17152,10 @@
 
 @media (max-width: 460px) {
   .om-sa-film-preview:not(.om-sa-film-portrait) {
-    grid-template-columns: 45% minmax(0, 1fr);
+    grid-template-columns: 41% minmax(0, 1fr);
   }
+
+  .om-sa-film-preview-copy p { font-size: var(--motion-text-md); }
 
   .om-sa-film-preview-copy button {
     padding-inline: var(--motion-space-8);

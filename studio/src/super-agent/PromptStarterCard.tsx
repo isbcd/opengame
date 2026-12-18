@@ -12,7 +12,7 @@ export function PromptStarterCard({
   coverUrl, title, preview, film, children, ...props
 }: {
   coverUrl: string;
-  film?: { label: string; covers: string[]; onViewAll: () => void };
+  film?: { label: string; covers: string[] };
   title: string;
   preview?: StudioPromptStarter['preview'];
   'data-active'?: 'true';
@@ -42,12 +42,11 @@ export function PromptStarterCard({
         open={open} onOpenChange={(next, details) => setOpen(next && details.reason !== 'trigger-press')}>
         <div className="om-sa-film-preview-media">
           <PromptPreviewMedia preview={{ ...preview, poster: coverUrl }} coverUrl={coverUrl} />
-          <FilmPreviewActions kind="all" onClick={() => { setOpen(false); film.onViewAll(); }} />
         </div>
         <div className="om-sa-film-preview-copy">
           <strong>{film.label}</strong>
           <p>{title}</p>
-          <FilmPreviewActions kind="use" onClick={() => { setOpen(false); props.onClick(); }} />
+          <UseFilmPrompt onClick={() => { setOpen(false); props.onClick(); }} />
         </div>
       </Popover>
     );
@@ -67,10 +66,10 @@ export function PromptStarterCard({
   );
 }
 
-function FilmPreviewActions({ kind, onClick }: { kind: 'all' | 'use'; onClick: () => void }) {
+function UseFilmPrompt({ onClick }: { onClick: () => void }) {
   const { t } = useI18n();
-  return <Button type="button" variant={kind === 'use' ? 'primary' : 'plain'} onClick={onClick}>
-    {kind === 'use' ? <>{t('Use prompt')}<RemixIcon name="arrow-right-s-line" size={16} /></> : t('View all')}
+  return <Button type="button" variant="primary" onClick={onClick}>
+    {t('Use prompt')}<RemixIcon name="arrow-right-s-line" size={16} />
   </Button>;
 }
 
