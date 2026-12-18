@@ -467,7 +467,9 @@ function renderSignInFailedHtml(options: {
 }): string {
   const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
   const params = new URLSearchParams();
-  if (!options.verified || kind === 'rejected') params.set('prompt', 'login');
+  // Only a rejected account forces the identity provider's sign-in page. An expired or unbound attempt restarts like
+  // an ordinary sign-in, so a still-valid OpenDesign session completes it without asking again.
+  if (kind === 'rejected') params.set('prompt', 'login');
   params.set('returnTo', assertSafeReturnTo(options.verified?.returnTo ?? options.restartDestination));
   // A restart bookmark proves a destination only. Never infer consent from it,
   // a device cookie, or any callback query parameter.
@@ -935,10 +937,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (silent) {
         await deps.oidc.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
       }
-    } catch {
+    } catch (error) {
+      // Record the stage only; the response stays exactly as before.
       new OidcAttempt(silent).failed('start_failed');
-      if (silent) return c.redirect(silentSignInMissLocation(SILENT_SIGNIN_COMPLETE_PATH), 302);
-      return c.json({ code: 'SERVICE_UNAVAILABLE', error: 'Could not start sign-in' }, 500);
+      throw error;
     }
     const { authorizationUrl, txCookieValue, state } = login;
     const headers = new Headers();
@@ -1271,7 +1273,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 500 | 502 | 503);
       }
-      return c.json({ code: 'INTERNAL_ERROR', error: 'Sign-in did not finish' }, 500);
+      throw error;
     }
   });
 
