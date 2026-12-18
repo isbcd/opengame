@@ -2813,6 +2813,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(browserMissingSession.status, 302);
     assert.match(browserMissingSession.headers.get('location')!, /^\/auth\/login\?returnTo=/);
 
+    const campaign = await app.request(
+      '/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1&hook_id=campaign_cta&entry_id=clicked',
+      { headers: { Accept: 'text/html' } },
+    );
+    const campaignLogin = new URL(campaign.headers.get('location')!, PUBLIC_ORIGIN);
+    assert.equal(campaignLogin.searchParams.get('hook_id'), 'campaign_cta');
+    assert.equal(campaignLogin.searchParams.get('entry_id'), 'clicked');
+
     // A cancelled fresh sign-in stops at a recoverable notice instead of restarting authentication.
     const cancelledFreshSignIn = await app.request(
       '/auth/upgrade-handoff?targetPath=%2Fdashboard&requireAuth=1&prompt=login&auth_cancelled=1',

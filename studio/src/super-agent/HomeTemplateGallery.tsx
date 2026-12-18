@@ -4,6 +4,7 @@ import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { SearchInput } from '../components/ui/SearchInput';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -25,6 +26,8 @@ import { mediaEditorDestination, type StudioDestination } from '../motion/studio
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import { useLoadMoreOnScroll } from '../motion/useLoadMoreOnScroll';
 import { useTemplatePlayback } from '../motion/useTemplatePlayback';
+import { newTrackingId } from '../motion/reporting';
+import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from '../motion/trackingV2';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { loadDesignTemplateSummaries } from './composerCatalog';
@@ -133,9 +136,44 @@ type GalleryProps = {
 };
 
 const HOVER_INTENT_MS = 150;
+const SEARCH_TRACK_DEBOUNCE_MS = 400;
 
-function PromptCard({ active, item, kind, onNavigate }: {
-  active: boolean; item: MediaTemplate; kind: 'image' | 'video'; onNavigate: GalleryProps['onNavigate'];
+function mapCategoryToStudio(category: Category): NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'] {
+  if (category === 'game') return 'game';
+  if (category === 'motion' || category === 'video') return 'motion';
+  return 'design';
+}
+
+function mapFilterToV2Category(filter: Filter): Parameters<typeof trackV2SearchFinished>[0]['filter_category'] {
+  switch (filter) {
+    case 'recommended': return 'all';
+    case 'game': return 'game';
+    case 'motion': return 'motion';
+    case 'video': return 'video';
+    case 'prototype':
+    case 'mobile-app': return 'prototype';
+    case 'deck': return 'ppt';
+    default: return 'design';
+  }
+}
+
+function trackGalleryTemplateClick(category: Category, templateId: string | undefined, position: number) {
+  const cleanId = sanitizeV2EntityId(templateId);
+  trackV2ElementClicked(
+    {
+      page: 'home',
+      area: 'template_library',
+      element: 'open_template',
+      option_value: sanitizeSnakeEnum(category) ?? 'other',
+      ...(cleanId ? { template_id: cleanId } : {}),
+      position,
+    },
+    { studio: mapCategoryToStudio(category) },
+  );
+}
+
+function PromptCard({ active, item, kind, position, onNavigate }: {
+  active: boolean; item: MediaTemplate; kind: 'image' | 'video'; position: number; onNavigate: GalleryProps['onNavigate'];
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
@@ -198,6 +236,7 @@ function PromptCard({ active, item, kind, onNavigate }: {
 
   const applyPrompt = () => {
     stopPlayback();
+    trackGalleryTemplateClick(kind, item.id, position);
     const options = item.optionsPatch;
     const model = kind === 'image' ? options?.imageModelId : options?.videoModelId;
     // A model hub denotes a family. Only concrete model IDs can be pinned in the editor URL.
@@ -266,9 +305,12 @@ function MotionCards({ active, items }: { active: boolean; items: GalleryTemplat
   const [priority, setPriority] = useState<string | null>(null);
   const playing = useTemplatePlayback(root, items.map(item => item.id).join('|'), active, true, priority, true);
   return <div ref={setGrid} className="om-home-template-grid">
-    {items.map(item => (
+    {items.map((item, index) => (
       <TemplateGalleryCard key={item.id} template={item} active={playing.has(item.id)} onPriority={setPriority}
-        onSelect={(template, trigger) => openLibrary(trigger, template)} />
+        onSelect={(template, trigger) => {
+          trackGalleryTemplateClick('motion', template.id, index + 1);
+          openLibrary(trigger, template);
+        }} />
     ))}
   </div>;
 }
@@ -341,8 +383,11 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
         retry: games.error ? games.fetchPage : undefined,
         loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
-          {list.slice(0, size).map(game => (
-            <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => onOpenGame(game.id)} />
+          {list.slice(0, size).map((game, index) => (
+            <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
+              trackGalleryTemplateClick('game', game.id, index + 1);
+              onOpenGame(game.id);
+            }} />
           ))}
         </div>,
       };
@@ -353,7 +398,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       return {
         count: list.length,
         grid: <div className="om-home-template-grid">
-          {list.slice(0, size).map(item => <PromptCard key={item.id} active={active} item={item} kind={id} onNavigate={onNavigate} />)}
+          {list.slice(0, size).map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
         </div>,
       };
     }
@@ -371,7 +416,9 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       count: list.length, pending: !designs && !designError,
       retry: designError ? () => setAttempt(n => n + 1) : undefined,
       grid: <div className="om-home-template-grid">
-        <HomeDesignCards active={active} items={list.slice(0, size)} onOpenProject={onOpenProject} />
+        <HomeDesignCards active={active} items={list.slice(0, size)}
+          onPreview={(template, index) => trackGalleryTemplateClick(id, template.id, index + 1)}
+          onOpenProject={onOpenProject} />
       </div>,
     };
   }
@@ -392,6 +439,13 @@ export function HomeTemplateGallery(props: GalleryProps) {
   const near = useNearViewport(section, active, { rootMargin: '360px' });
   const [started, setStarted] = useState(false);
   useEffect(() => { if (near && section) setStarted(true); }, [near, section]);
+  useEffect(() => {
+    if (!active || !started) return;
+    trackV2ElementViewed(
+      { page: 'home', area: 'template_library', element: 'card' },
+      { viewKey: 'home_template_gallery', studio: 'super_agent' },
+    );
+  }, [active, started]);
   const { available, group } = useTemplateGroups(props, active && started, filter, search.trim(), limit);
   const selected = available.some(item => item.id === filter) ? filter : 'recommended';
   const recommended = selected === 'recommended';
@@ -412,6 +466,32 @@ export function HomeTemplateGallery(props: GalleryProps) {
     .map(item => ({ id: item.id, label: title(item), ...group(item.id) }))
     .filter(item => item.count || item.pending || item.retry);
 
+  const trimmedSearch = search.trim();
+  const searchPending = groups.some(item => item.pending);
+  const searchResultCount = groups.reduce((total, item) => total + item.count, 0);
+  const searchStartedAtRef = useRef<number>(Date.now());
+  const lastTrackedSearchRef = useRef<string>('');
+  useEffect(() => {
+    if (!active || !started || !trimmedSearch || searchPending) return;
+    const key = `${selected}::${trimmedSearch}::${searchResultCount}`;
+    if (lastTrackedSearchRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastTrackedSearchRef.current = key;
+      trackV2SearchFinished(
+        {
+          search_id: newTrackingId(),
+          search_scope: 'template',
+          query_text: trimmedSearch,
+          result_count: searchResultCount,
+          filter_category: mapFilterToV2Category(selected),
+          duration_ms: Math.max(0, Date.now() - searchStartedAtRef.current),
+        },
+        { studio: 'super_agent' },
+      );
+    }, SEARCH_TRACK_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, started, trimmedSearch, searchPending, searchResultCount, selected]);
+
   const current = recommended ? undefined : groups[0];
   const hasMore = current && !current.pending && !current.retry && (limit < current.count || Boolean(current.loadMore));
   const loadNext = () => {
@@ -428,10 +508,24 @@ export function HomeTemplateGallery(props: GalleryProps) {
       <div className="om-home-template-heading" ref={setHeading}>
         <h3 id={titleId}>{t('Discover templates')}</h3>
         <SearchInput className="om-home-template-search" aria-label={t('Search templates')} placeholder={t('Search templates')}
-          value={search} onChange={event => { setSearch(event.target.value); setLimit(batch); }}
+          value={search} onChange={event => { searchStartedAtRef.current = Date.now(); setSearch(event.target.value); setLimit(batch); }}
           onKeyDown={event => { if (event.key === 'Escape') setSearch(''); }} />
       </div>
-      <Tabs ref={tabs} variant="rounded" className="gap-0" value={selected} onValueChange={next => choose(next as Filter)}>
+      <Tabs ref={tabs} variant="rounded" className="gap-0" value={selected} onValueChange={next => {
+        const nextFilter = next as Filter;
+        if (nextFilter !== selected) {
+          trackV2ElementClicked(
+            {
+              page: 'home',
+              area: 'template_library',
+              element: 'category_select',
+              option_value: sanitizeSnakeEnum(nextFilter) ?? 'other',
+            },
+            { studio: 'super_agent' },
+          );
+        }
+        choose(nextFilter);
+      }}>
         <div className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
           <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
             <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
@@ -446,7 +540,18 @@ export function HomeTemplateGallery(props: GalleryProps) {
               {recommended && (
                 <div className="om-home-template-group-heading">
                   <h4>{label}</h4>
-                  <Button type="button" variant="plain" className="om-home-template-more" onClick={() => choose(id)}>
+                  <Button type="button" variant="plain" className="om-home-template-more" onClick={() => {
+                    trackV2ElementClicked(
+                      {
+                        page: 'home',
+                        area: 'template_library',
+                        element: 'view_all',
+                        option_value: sanitizeSnakeEnum(id) ?? 'other',
+                      },
+                      { studio: 'super_agent' },
+                    );
+                    choose(id);
+                  }}>
                     {t('More')}<RemixIcon name="arrow-right-s-line" size={16} />
                   </Button>
                 </div>

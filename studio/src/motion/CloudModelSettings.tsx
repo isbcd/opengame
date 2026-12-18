@@ -177,7 +177,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       openAccount();
       return;
     }
-    const loginUrl = buildLoginUrl();
+    const loginUrl = buildLoginUrl(undefined, tracking.reportSignInClick('settings_signin', 'provider_list'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl });
       return;

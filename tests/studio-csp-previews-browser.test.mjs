@@ -1,4 +1,4 @@
-// Run with node --test tests/studio-csp-previews-browser.mjs. All requests are intercepted locally.
+// Run with node --test tests/studio-csp-previews-browser.test.mjs. All requests are intercepted locally.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { designPreviewBody, designPreviewHeaders } from '../design-projects.ts';
 import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/api.ts';
+import { designPreviewBase } from '../src/auth/design-preview-token.ts';
 import { motionGuidePreview } from '../src/routes/motion-guide-preview.ts';
 
 const app = 'https://studio.example.test';
@@ -37,7 +38,7 @@ test('enforced Studio CSP leaves the design deck and Motion guide interactive in
   });
   const project = {
     id: 'project', entry: 'example.html', title: 'Deck', scenario: 'deck', revision: 'b'.repeat(64),
-    files: [{ path: 'example.html', kind: 'html' }], previewBase: preview + '/motion-api/design/raw/project/~t/test/',
+    files: [{ path: 'example.html', kind: 'html' }], previewBase: designPreviewBase(preview, 'project', 'test'),
   };
   const html = await readFile(new URL('example.html', deck), 'utf8');
   const browser = await chromium.launch();

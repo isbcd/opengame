@@ -32,9 +32,11 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
+import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import {
@@ -989,7 +991,7 @@ export function MediaGenerationHistory({
       )}
 
       {(!blankCanvas || alwaysShowHeader) && (
-        <header className="om-gen-header" data-studio-bar={alwaysShowHeader || undefined}>
+        <header className="om-gen-header">
           <div className="om-gen-header-meta">
             {alwaysShowHeader ? (
               <>
@@ -1023,8 +1025,8 @@ export function MediaGenerationHistory({
             ) : (
               <Tooltip label={t('Search assets')} wrap>
                 <IconButton
-                  variant="plain"
-                  className="om-nav-item om-gen-tool-icon"
+                  variant="ghost"
+                  size="lg"
                   aria-label={t('Search assets')}
                   icon={<RemixIcon name="search-line" size={15} />}
                   onClick={() => setSearchOpen(true)}
@@ -1153,7 +1155,7 @@ export function MediaGenerationHistory({
               className="om-button h-auto"
               data-primary
               onClick={() => {
-                const loginUrl = buildLoginUrl();
+                const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
                 if (isDesktopApp()) {
                   void startDesktopBrowserLogin({ loginUrl });
                   return;
@@ -1194,6 +1196,13 @@ export function MediaGenerationHistory({
           </div>
         ) : (
           <div className="om-gen-stream">
+            {visibleJobs.length > 0 && (
+              <ConcurrencyQueueUpgradeBar
+                jobs={visibleJobs}
+                pageName="creative_studio"
+                studioId={modality === 'video' ? 'motion' : 'design'}
+              />
+            )}
             {virtualRows.virtualized ? (
               <div
                 ref={virtualMetrics.containerRef}
