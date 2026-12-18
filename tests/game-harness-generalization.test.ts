@@ -15,6 +15,7 @@ import { readLibraryAsset } from '../gateway/asset-read.ts';
 import { optimizeGlbTexturesForPublish } from '../gateway/glb-optimize.ts';
 import { buildPublishBundle } from '../gateway/web-publish-bundle.ts';
 import { inspectGlb } from '../scripts/game-glb-inspect.mjs';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { WorkspaceStore } from '../workspace.ts';
 
 const execFileAsync = promisify(execFile);
@@ -152,8 +153,11 @@ test('H3: game-glb-inspect reports bounds, texture ratio, alphaMode BLEND, root 
   assert.equal(knight.totalBytes > 100000, true);
 });
 
-test('H1: adaptive validation supports modular solo ESM games without logic.js and catches broken local imports', () =>
-  withWorkspace(async (_workspace, service) => {
+test('H1: adaptive validation supports modular solo ESM games without logic.js and catches broken local imports', t => {
+  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
+  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
+  t.after(() => runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag));
+  return withWorkspace(async (_workspace, service) => {
     const { game } = await service.create({
       prompt: 'Open island 3D sandbox exploration',
       genre: 'casual',
@@ -200,7 +204,8 @@ test('H1: adaptive validation supports modular solo ESM games without logic.js a
     assert.equal(broken.passed, false);
     assert.ok(broken.diagnostics.some(d => d.path === 'src/world.js' && /missing\.js/.test(d.message)));
     assert.ok(broken.diagnostics.some(d => d.path === 'src/world.js' && /evil\.example/.test(d.message)));
-  }));
+  });
+});
 
 test('H2: validateGameScript supports screenshot & action inputs and gamePlaytestAssertions flattens runSelfTests & sandbox phases', () => {
   const script = validateGameScript([
@@ -704,8 +709,11 @@ test('H5: HumanoidRigController eliminates 30Hz leg flicker, 1-frame joint snaps
   rig.dispose();
 });
 
-test('H6: validate detects 3D kinematics anti-patterns, opts into HumanoidRigController.js via runtimeKits, and playtest validates burst + kinematics assertions', () =>
-  withWorkspace(async (_workspace, service) => {
+test('H6: validate detects 3D kinematics anti-patterns, opts into HumanoidRigController.js via runtimeKits, and playtest validates burst + kinematics assertions', t => {
+  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
+  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
+  t.after(() => runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag));
+  return withWorkspace(async (_workspace, service) => {
     const { game: blank3d } = await service.create({
       prompt: '3D third-person wuxia sword boss duel without kits',
       genre: 'casual',
@@ -843,4 +851,5 @@ export function mountActor(gltf) { const rig = createHumanoidRig(gltf, { height:
     });
     assert.equal(assertionsWithKinematics.find(a => a.name === 'kinematics:hero:noWalkFlicker')?.passed, false);
     assert.equal(assertionsWithKinematics.find(a => a.name === 'kinematics:hero:smoothBoneMotion')?.passed, true);
-  }));
+  });
+});

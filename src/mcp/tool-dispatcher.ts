@@ -306,8 +306,8 @@ function pilotGameToolError(error: unknown): unknown {
   if (isCloudError(error) || error instanceof ToolInputError || !(error instanceof Error)) return error;
   const { status, code, applied } = error as Error & { status?: unknown; code?: unknown; applied?: unknown };
   if (typeof status !== 'number' || !Number.isInteger(status) || status < 400 || status > 599) return error;
-  // 503: the Shelf revision is not visible yet, or the game runtime is busy. Nothing ran; the call can be retried.
-  const retryable = status === 503;
+  // 503: the Shelf revision is not visible yet, or the game runtime is busy (except when explicitly disabled).
+  const retryable = status === 503 && code !== 'GAME_LOGIC_RUNTIME_DISABLED';
   return new CloudError(cloudCodeForStatus(status), error.message, {
     status,
     applied: typeof applied === 'boolean' ? applied : retryable || status < 500 ? false : 'unknown',

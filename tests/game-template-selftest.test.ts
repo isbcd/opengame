@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GameError, GameProjects, normalizeSelfTestAssertions } from '../game-projects.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 const templates = fileURLToPath(new URL('../templates/games/', import.meta.url));
 const checkpoints = {
@@ -121,6 +122,9 @@ test('Strict reports fail independently of the Studio authoring gate', async t =
 });
 
 test('Source templates ship working browser self-tests and deterministic rule checkpoints', async t => {
+  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
+  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
+  t.after(() => runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag));
   const workspace = await mkdtemp(path.join(tmpdir(), 'opengame-template-rules-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const service = new GameProjects(workspace, templates);

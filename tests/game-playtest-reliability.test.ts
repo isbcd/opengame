@@ -33,6 +33,7 @@ import { pluginRoot } from '../hyperframes.ts';
 import { handler } from '../server.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from '../shared/phase1-tools.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { ToolInputError } from '../shared/tool-input-error.ts';
 import { toolFailureDimensions, toolFailureFields, trackingError } from '../tracking/tool-fields.ts';
 import { fixture } from './fixtures.ts';
@@ -348,7 +349,10 @@ test('playtest and simulate schemas accept defaults, wrap 1D single-player scrip
   });
 });
 
-test('detail/validate report hasLogicModule and simulate/locateCard emit structured GAME_* error codes', async () => {
+test('detail/validate report hasLogicModule and simulate/locateCard emit structured GAME_* error codes', async t => {
+  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
+  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
+  t.after(() => runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag));
   await withWorkspace(async (service, workspace) => {
     const created = await service.create({ prompt: 'Simple single-player canvas dodge game', multiplayer: false });
     const id = created.game.id;
@@ -463,6 +467,7 @@ test('schema-telemetry contract: every gameTools input field path is registered 
     'GAME_NO_VISUAL_RESPONSE',
     'GAME_NO_LOGIC_MODULE',
     'GAME_LOGIC_RUNTIME_ERROR',
+    'GAME_LOGIC_RUNTIME_DISABLED',
     'GAME_SCRIPT_INVALID',
     'GAME_VALIDATION_FAILED',
   ]) {
@@ -470,7 +475,10 @@ test('schema-telemetry contract: every gameTools input field path is registered 
   }
 });
 
-test('end-to-end stdio MCP propagates structured GAME_* codes, invalid_field telemetry, and simulate defaults', () => fixture(async store => {
+test('end-to-end stdio MCP propagates structured GAME_* codes, invalid_field telemetry, and simulate defaults', t => fixture(async store => {
+  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
+  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
+  t.after(() => runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag));
   const events: any[] = [];
   const context = { runtimeRoot: pluginRoot };
   const server = createServer(async (req, res) => {
