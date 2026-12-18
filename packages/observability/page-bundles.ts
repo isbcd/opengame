@@ -22,10 +22,10 @@ export function createPageBundleFilter() {
   const seen = new Set<string>();
   if (typeof document !== 'undefined') {
     const selector = 'script[src], link[rel~="modulepreload"], link[rel~="stylesheet"], link[rel~="preload"][as="style"]';
-    for (const node of document.querySelectorAll(selector)) {
+    document.querySelectorAll(selector).forEach(node => {
       const url = bundleUrl(node.getAttribute('src') ?? node.getAttribute('href'));
       if (url) initial.add(url);
-    }
+    });
   }
 
   return (event: ErrorEvent): boolean => {

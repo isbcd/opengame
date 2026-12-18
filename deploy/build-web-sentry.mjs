@@ -2,11 +2,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 // The image builder checks out a detached HEAD and passes the revision as an OCI
 // label, which isn't accessible to a Dockerfile RUN step. Never copy Git config.
-const [dsn, environment, revision] = process.argv.slice(2);
+const [dsn, environment, revision, managedDsn] = process.argv.slice(2);
 const head = new URL('../.git/HEAD', import.meta.url);
 const commit = revision?.trim() || (existsSync(head) ? readFileSync(head, 'utf8').trim() : '');
 const config = {
-  dsn: dsn?.trim(),
+  dsn: (dsn === 'managed' ? managedDsn : dsn)?.trim(),
+  managed: dsn === 'managed',
   environment: environment?.trim(),
   commit: /^[a-f0-9]{12,40}$/i.test(commit) ? commit.toLowerCase().slice(0, 12) : undefined,
 };

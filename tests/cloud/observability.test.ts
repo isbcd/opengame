@@ -50,6 +50,7 @@ import {
   registerGameRequestContextBridge,
   withGameRequestHeaders,
 } from '../../gateway/cloud/shelf/request-context.ts';
+import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { VERSION } from '../../shared/version.ts';
 
 const TEST_DSN = 'https://publickey@sentry.example.invalid/42';
@@ -412,7 +413,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     await copyFile('deploy/build-web-sentry.mjs', script);
     await writeFile(path.join(root, '.git/HEAD'), 'AABBCC112233445566778899aabbccddeeff0011\n');
     const build = (dsn: string, commit = '', environment = '') => execFileSync(process.execPath,
-      [script, dsn, environment, commit], { cwd: root });
+      [script, dsn, environment, commit, TEST_DSN], { cwd: root });
     const render = async (deployment?: string, hostname = 'apps.example.com') => {
       const api = createStubApiDeps(root, {
         APP_PRODUCT: 'opengame', APP_PUBLIC_ORIGIN: 'https://' + hostname,
@@ -426,6 +427,19 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build('', 'abcdef123456');
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    build('managed');
+    const testDomain = new URL(prismPublicOrigin('dev')).hostname.slice(2);
+    for (const env of ['production', 'test', 'lane']) {
+      assert.ok(!(await render(env, 'apps.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+      assert.ok(!(await render(env, 'opengame-topic.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    }
+    assert.ok(!(await render('production', 'apps.open-design.ai.example.com')).includes(TEST_DSN));
+    assert.ok((await render('production', 'apps.open-design.ai')).includes(TEST_DSN));
+    assert.ok((await render('test', 'apps.open-design.' + testDomain)).includes(TEST_DSN));
+    assert.ok((await render('test', 'opengame-topic.' + testDomain)).includes(TEST_DSN));
+    assert.ok((await render('test', 'opengame-topic.open-design.' + testDomain)).includes(TEST_DSN));
+    build('');
+    assert.ok(!(await render('production', 'apps.open-design.ai')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build(TEST_DSN, 'not-a-sha');
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build(TEST_DSN);

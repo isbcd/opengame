@@ -186,12 +186,14 @@ RUN if [ -n "${APP_COMMIT}" ]; then \
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
 # -----------------------------------------------------------------------------
 FROM prod-base AS api
-# Public browser ingestion endpoint. Pass an empty value to disable web reporting.
-ARG OPENGAME_SENTRY_DSN=https://82deeb244ba18f9298d7f1c3199d9693@o4507205453414400.ingest.us.sentry.io/4512621233307648
+# The managed public endpoint is restricted to first-party cloud origins.
+# Self-hosters can supply their own public DSN or pass an empty value to disable.
+ARG OPENGAME_SENTRY_DSN=managed
+ARG MANAGED_WEB_DSN=https://82deeb244ba18f9298d7f1c3199d9693@o4507205453414400.ingest.us.sentry.io/4512621233307648
 ARG OPENGAME_SENTRY_ENVIRONMENT=
 RUN --mount=type=bind,target=/source \
     if [ "$APP_PRODUCT" = opengame ]; then \
-      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$APP_COMMIT"; \
+      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$APP_COMMIT" "$MANAGED_WEB_DSN"; \
     fi
 COPY --chown=node:node template-library/ ./template-library/
 COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts

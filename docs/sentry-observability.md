@@ -6,8 +6,9 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
 
 - **Decoupled from `@openmotion/tracking`**: `tracking/` remains a zero-dependency, closed-schema product analytics package; `@openmotion/observability` owns engineering stability and APM signals.
 - **Default-off & zero-cost when unconfigured**:
-  - No DSN, organization slug, or internal endpoint is hardcoded in the repository.
-  - When `SENTRY_WEB_DSN` is unset, `api` injects no bootstrap script into Studio HTML and `@openmotion/observability/browser` never dynamically imports `@sentry/react` (zero extra JS downloaded, zero outbound requests).
+  - OpenGame service images use the `OPENGAME_SENTRY_DSN` build argument. Its default, `managed`, enables the public cloud DSN only on the managed HTTPS origins identified by `APP_PUBLIC_ORIGIN` and the deployment environment. Self-hosted origins remain off. Pass your own public DSN at build time to opt in or pass `--build-arg OPENGAME_SENTRY_DSN=` to disable reporting on every origin.
+  - OpenGame requires a detached checkout or a full `APP_COMMIT` build argument. It uses `OPENGAME_SENTRY_ENVIRONMENT` or the deployment's `SENTRY_ENVIRONMENT` (production, test or lane) and reports `opengame@<first 12 SHA characters>`. It ignores the runtime web DSN and release.
+  - For OpenMotion, when `SENTRY_WEB_DSN` is unset, `api` injects no bootstrap script into Studio HTML and `@openmotion/observability/browser` never dynamically imports `@sentry/react` (zero extra JS downloaded, zero outbound requests).
 - **Pure OSI dependency tree**:
   - Only `@sentry/react` (MIT) is in root `devDependencies` (never installed into `prod-base` Node containers via `npm ci --omit=dev`).
   - Deterministic Debug ID injection is implemented directly in [`packages/observability/vite.ts`](../packages/observability/vite.ts) with zero external build-plugin dependencies; SourceMap upload is performed externally in release CI via `sentry-cli` so no non-OSI CLI package enters `package-lock.json`.
