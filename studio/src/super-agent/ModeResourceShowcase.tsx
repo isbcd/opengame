@@ -1,4 +1,6 @@
 import { embeddedEditors } from '../gameHostBoundary/editor';
+import { AssetHoverVideo } from '../motion/AssetHoverVideo';
+import { useTemplatePlaybackActive, useTemplatePlaybackStore, type TemplatePlaybackStore } from '../motion/useTemplatePlayback';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -823,7 +825,7 @@ export function buildCinemaCardsByCategory(
   return dedupe([...cinema, ...seedance, ...videoScenes]);
 }
 
-type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string };
+type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string; hoverVideoUrl?: string };
 
 function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
   return {
@@ -832,6 +834,7 @@ function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
     title: tpl.title,
     subtitle: tpl.brand || tpl.subtitle || tpl.collection || 'Motion',
     previewUrl: tpl.posterUrl,
+    hoverVideoUrl: tpl.previewUrl,
     tags: tpl.tags,
     prompt: [tpl.description?.trim(), tpl.styleDescription?.trim()].filter(Boolean).join('\n\n') || tpl.title,
   };
@@ -858,6 +861,13 @@ function ShowcaseActionCue({ label, selected = false }: { label: string; selecte
 }
 
 type FilterOption = { id: string; label: string; count?: number };
+
+function MotionHoverPreview({ item, playback }: { item: ShowcaseResource; playback: TemplatePlaybackStore }) {
+  const playing = useTemplatePlaybackActive(playback, item.id);
+  return playing && item.hoverVideoUrl
+    ? <AssetHoverVideo src={item.hoverVideoUrl} className="pointer-events-none absolute inset-0 size-full object-cover" />
+    : null;
+}
 
 function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperAgentResourceAttachment; active?: boolean; children?: ReactNode }) {
   const { t } = useI18n();
@@ -2170,6 +2180,13 @@ export function ModeResourceShowcase({
     ? assetPage ? resourceItems : resourceItems.slice(0, visibleCount)
     : [];
 
+  const motionPlayback = useTemplatePlaybackStore(
+    showcaseSectionRef,
+    visibleResources.filter(item => item.hoverVideoUrl).map(item => item.id).join(','),
+    active && isMotionGraphicsView && visibleResources.some(item => item.hoverVideoUrl),
+    true, true, 1,
+  );
+
   function prefillGameBrief(prompt: string) {
     onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true });
     onApplyTemplate();
@@ -2899,6 +2916,15 @@ export function ModeResourceShowcase({
               return (
                 <Button
                   key={resourceKey(item)}
+                  data-playback-id={item.hoverVideoUrl ? item.id : undefined}
+                  onPointerEnter={item.hoverVideoUrl ? event => {
+                    if (event.pointerType !== 'touch') motionPlayback.setPriority(item.id);
+                  } : undefined}
+                  onPointerLeave={item.hoverVideoUrl ? () => motionPlayback.setPriority(null) : undefined}
+                  onFocus={item.hoverVideoUrl ? event => {
+                    if (event.currentTarget.matches(':focus-visible')) motionPlayback.setPriority(item.id);
+                  } : undefined}
+                  onBlur={item.hoverVideoUrl ? () => motionPlayback.setPriority(null) : undefined}
                   variant="plain"
                   type="button"
                   className="om-sa-showcase-card"
@@ -2917,6 +2943,7 @@ export function ModeResourceShowcase({
                   }}
                 >
                   <ResourceShowcaseThumb item={item} active={active}>
+                    {item.hoverVideoUrl && <MotionHoverPreview item={item} playback={motionPlayback} />}
                     {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
                   </ResourceShowcaseThumb>
                   {!mediaTemplate && (
