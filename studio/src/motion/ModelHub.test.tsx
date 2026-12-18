@@ -210,7 +210,7 @@ it('falls back from videoHd to video and then poster when non-X lightbox streams
 it('provides self-contained text prompts for every Seedance 2.6 remix', () => {
   const cases = findModelHub('seedance-2-6')!.cases!;
   const wrappers = /seedance\s*2\.[05]\b|^prompt\s*[:：\n]|[⬇👇⤵]/iu;
-  const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|uploaded image|reference images?|参考图/i;
+  const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|(?:start(?:ing)?|initial|reference|uploaded|supplied|provided)[ -]+(?:images?|frames?)\b|参考图|参考帧|首帧/i;
   for (const { id, prompt } of cases) {
     expect(prompt?.trim(), id).toBeTruthy();
     expect(prompt, id).not.toMatch(wrappers);

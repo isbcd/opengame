@@ -187,6 +187,8 @@ it.each([
   ['sd26-w1-ap-SD687', 'sd26-w1-ap-sd687'],
   ['sd26-w1-lp--on-d581d036c3b0', 'sd26-w1-lp-on-d581d036c3b0'],
   ['sd26-hfl-532', 'sd26-hfl-532'],
+  ['sd26-hfl-573', 'sd26-hfl-573'],
+  ['sd26-as-91adc46c8167', 'sd26-as-91adc46c8167'],
   ['sd26-unknown', null],
 ] as const)('handles the campaign remix link %s once without losing the route or history state', async (remix, expected) => {
   const original = window.location.href;
@@ -213,7 +215,7 @@ it.each([
     const [item, prompt, hubId, aspect] = onRemix.mock.calls[0];
     expect(item.id).toBe(expected);
     expect(prompt).toBe(item.prompt.trim());
-    expect(prompt).not.toMatch(/@|seedance\s*2\.5/i);
+    expect(prompt).not.toMatch(/@|seedance\s*2\.5|start image|首帧/i);
     expect(hubId).toBe('seedance-2-6');
     expect(aspect).toBeTruthy();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(path + '#keep');
