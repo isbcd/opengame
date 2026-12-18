@@ -18,6 +18,7 @@ import { createGameTracking } from "./host/tracking";
 import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
+import { applyHostApiPrefix } from "./host/api/paths";
 import { createGameRoute, knownPage, relativeGamePath } from "./host/router/routes";
 import { gameI18n, isLocale, translate, useI18n } from "./host/i18n";
 import "./mount.css";
@@ -46,7 +47,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   let host: BoundGameHost | undefined;
   let project: ReturnType<typeof activeGameProject> | undefined;
   let workspace: typeof import("./GameWorkspace") | undefined;
-  const cleanups: Array<() => void> = [];
+  // Read the optional field without requiring a newer contracts release.
+  const cleanups: Array<() => void> = [applyHostApiPrefix((ctx as MountContext & { apiPrefix?: unknown }).apiPrefix)];
 
   async function dispose() {
     const failures: unknown[] = [];

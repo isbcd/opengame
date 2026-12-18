@@ -770,6 +770,41 @@ for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%
   });
 }
 
+for (const apiPrefix of [undefined, "/studio/_api/game"]) {
+  test(`the packaged mount sends every gateway request through ${apiPrefix ?? "the product default"}`, async (t) => {
+    const basePath = apiPrefix ? "/studio/game" : productBasePath(manifest.name);
+    const prefix = apiPrefix ?? productApiPrefix(manifest.name);
+    const window = browser(t, basePath + "/editor/trial?templatePublicationId=release");
+    const element = window.document.body.appendChild(window.document.createElement("div"));
+    const host = createFakeHost({ product: manifest.name, basePath, state: { account: { state: "signed-out" } } });
+    const context = apiPrefix ? { ...host.context(), apiPrefix } : host.context();
+    assert.equal("apiPrefix" in context, Boolean(apiPrefix));
+    const { mount } = await import(entry);
+    const start = release.requests.length;
+    let handle;
+    await act(async () => { handle = await mount(element, context); });
+    try {
+      await act(async () => { await delay(100); });
+      const paths = release.requests.slice(start).map(url => url.pathname);
+      assert.ok(paths.includes(prefix + "/games/trial/card"), paths.join(", "));
+      for (const path of paths) assert.ok(path.startsWith(prefix + "/"), path);
+    } finally {
+      await act(async () => handle.unmount());
+    }
+    // A later mount without the field falls back to the product default.
+    const card = productApiPrefix(manifest.name) + "/games/trial/card";
+    const next = createFakeHost({ product: manifest.name, basePath, state: { account: { state: "signed-out" } } });
+    const again = release.requests.length;
+    await act(async () => { handle = await mount(element, next.context()); });
+    try {
+      await act(async () => { await delay(100); });
+      assert.ok(release.requests.slice(again).some(url => url.pathname === card));
+    } finally {
+      await act(async () => handle.unmount());
+    }
+  });
+}
+
 test("the artifact scan rejects shared runtimes and browser side effects in lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);
   writeFileSync(join(directory, "App.js"), "export {};");
