@@ -1,5 +1,6 @@
 // Development only. Reuse the cloud's loopback sign-in contract. The browser
 // owns the exchange and its HttpOnly session, even across Vite restarts.
+import { safeSessionStorage } from './src/utils/safeStorage.ts';
 import {
   DESKTOP_HANDOFF_EXCHANGE_PATH,
   DESKTOP_HANDOFF_START_PATH,
@@ -68,11 +69,14 @@ export async function finishDevLogin(callback: URL, storage: Storage, exchange: 
 export async function runDevLogin() {
   const current = new URL(location.href);
   const { target, returnTo } = document.body.dataset;
+  const storage = safeSessionStorage();
   if (current.pathname === DEV_CALLBACK_PATH) {
     history.replaceState(null, '', DEV_CALLBACK_PATH);
-    location.replace(await finishDevLogin(current, sessionStorage, fetch));
+    if (!storage) throw new Error('Sign-in requires session storage');
+    location.replace(await finishDevLogin(current, storage, fetch));
   } else if (target && returnTo) {
+    if (!storage) throw new Error('Sign-in requires session storage');
     const forceLogin = current.searchParams.get('prompt') === 'login';
-    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), sessionStorage, forceLogin));
+    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), storage, forceLogin));
   }
 }

@@ -35,7 +35,7 @@ async function openImageSettings() {
   return trigger;
 }
 function imageOptions(group: string) {
-  return [...document.querySelectorAll<HTMLButtonElement>(`.om-image-settings-popover [role="group"][aria-label="${group}"] button`)];
+  return [...document.querySelectorAll<HTMLButtonElement>(`.om-sa-creation-settings [role="group"][aria-label="${group}"] button`)];
 }
 
 const reference = (id: string) => ({ reference: { assetId: id, versionId: 'v1' }, name: id });
@@ -85,7 +85,12 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
     const cta = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(cta.textContent).toContain('Sign in for free images');
     expect(container.querySelectorAll('.om-creation-submit-button')).toHaveLength(1);
-    expect(container.textContent).toContain('signup-image');
+    const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+    expect(picker.textContent).toContain('signup-image');
+    expect(picker.querySelector('[data-testid="picker-free-badge"]')).toBeTruthy();
+    await act(async () => picker.click());
+    expect(document.querySelector('[role="option"] [data-testid="picker-free-badge"]')).toBeTruthy();
+    await act(async () => picker.click());
     await act(async () => cta.click());
     expect(login).toHaveBeenCalledExactlyOnceWith('studio_generate', 'creative_studio');
     expect(listeners).not.toHaveBeenCalled();
