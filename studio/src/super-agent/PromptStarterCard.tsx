@@ -51,12 +51,12 @@ export function PromptStarterCard({
   );
   if (!preview) return card;
   if (film) {
-    const portrait = preview.aspect === 'portrait';
+    const portrait = preview.aspect === 'portrait' || preview.aspect === '4:5';
     return (
       <Popover trigger={card} openOnHover arrow side="top" aria-label={film.label}
         className={portrait ? 'om-sa-film-preview om-sa-film-portrait' : 'om-sa-film-preview'} initialFocus={false} finalFocus={false}
         open={open} onOpenChange={(next, details) => setOpen(next && details.reason !== 'trigger-press')}>
-        <div className="om-sa-film-preview-media">
+        <div className="om-sa-film-preview-media" data-aspect={preview.aspect}>
           <PromptPreviewMedia preview={{ ...preview, poster: coverUrl }} coverUrl={coverUrl} />
         </div>
         <div className="om-sa-film-preview-copy">

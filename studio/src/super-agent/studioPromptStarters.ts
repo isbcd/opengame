@@ -64,7 +64,7 @@ export interface StudioPromptStarter {
   projectTemplate?:
     | { kind: 'motion-template'; id: string; title: string }
     | { kind: 'design-template'; id: string; title: string; scenario: DesignScenarioId };
-  preview?: { poster?: string; video?: string; aspect: 'portrait' | 'landscape' | 'desktop' | 'mobile' };
+  preview?: { poster?: string; video?: string; aspect: 'portrait' | '4:5' | 'landscape' | 'desktop' | 'mobile' };
 }
 
 interface LocalizedFeaturedCard extends Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> {

@@ -840,7 +840,26 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
       onSendResult: true,
     });
     await flush();
+    const layouts = container!.querySelectorAll<HTMLButtonElement>('.om-sa-layout-toggle button');
+    expect(layouts).toHaveLength(3);
+    const covers = container!.querySelectorAll<HTMLElement>('.om-sa-motion-cover');
+    expect(covers).toHaveLength(5);
+    expect(container!.querySelectorAll('.om-sa-motion-cover span')).toHaveLength(5);
+    expect(container!.querySelector('.om-sa-motion-tabs')).toBeNull();
+    expect(container!.querySelector('.om-sa-motion-covers button, .om-sa-motion-covers [aria-pressed]')).toBeNull();
+    const starters = () => container!.querySelector('.om-sa-prompt-starters')?.textContent;
+    const initial = starters();
+    await act(async () => { covers[2].click(); });
+    expect(starters()).toBe(initial);
+    await act(async () => { layouts[0].click(); });
+    expect(container!.querySelector('.om-sa-motion-covers')).toBeNull();
+    expect(container!.querySelectorAll('.om-sa-motion-tab')).toHaveLength(5);
+    await act(async () => { layouts[2].click(); });
+    expect(container!.querySelectorAll('.om-sa-motion-cover')).toHaveLength(5);
+    expect(container!.querySelectorAll('.om-sa-motion-cover img')).toHaveLength(5);
+    expect(container!.querySelector('.om-sa-motion-covers :is(button, span, svg)')).toBeNull();
     const tabs = container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
+    expect(tabs[0].getAttribute('aria-pressed')).toBe('true');
     expect(tabs).toHaveLength(5);
     expect(container!.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(4);
     await act(async () => { tabs[2].click(); });
@@ -849,7 +868,7 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
     await act(async () => { launch.click(); });
     await flush();
     await act(async () => { tabs[1].click(); });
-    expect(container!.querySelector('.om-sa-prompt-starter-card')?.textContent).toContain('Music night');
+    expect(container!.querySelector('.om-sa-prompt-starter-card')?.textContent).toContain('App promo');
     expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('HyperOS');
     expect(motionCreates).toHaveLength(2);
     await clickSend();

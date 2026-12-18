@@ -135,7 +135,7 @@ export type ModeComposerOptions = {
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
   motionDuration: `${number}s`;
-  motionFps: '25fps' | '30fps' | '60fps';
+  motionFps: '24fps' | '25fps' | '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
   // Slides & Docs
@@ -3838,6 +3838,9 @@ export function ModeComposerControls({
   const renderMotionParamsPopover = () => {
     const durations = MOTION_DURATIONS.some(value => value === options.motionDuration)
       ? MOTION_DURATIONS : [...MOTION_DURATIONS, options.motionDuration];
+    const frameRates = options.motionFps === '24fps'
+      ? ['24fps', '25fps', '30fps', '60fps'] as const
+      : ['25fps', '30fps', '60fps'] as const;
     const motionSummary = `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
     const renderChoices = <T extends string,>(
       label: string,
@@ -3897,10 +3900,8 @@ export function ModeComposerControls({
             motionAspect => onChange({ motionAspect }), undefined, true)}
           {renderChoices(t('Duration'), durations, options.motionDuration,
             motionDuration => onChange({ motionDuration }), durationLabel)}
-          {renderChoices(t('Frame rate'), ['25fps', '30fps', '60fps'] as const, options.motionFps,
+          {renderChoices(t('Frame rate'), frameRates, options.motionFps,
             motionFps => onChange({ motionFps }))}
-          {renderChoices(t('Style'), ['kinetic', 'product', 'editorial', 'minimal'] as const, options.motionStyle,
-            motionStyle => onChange({ motionStyle }), style => t(MOTION_STYLE_LABELS[style]))}
         </div>
       </Popover>
     );

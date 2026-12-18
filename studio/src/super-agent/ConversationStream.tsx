@@ -157,6 +157,7 @@ import {
 import {
   findSuperAgentMode,
   ModeResourceShowcase,
+  type MotionLayout,
   type PickPromptMeta,
   type SuperAgentCreationModeId,
 } from './ModeResourceShowcase';
@@ -1206,6 +1207,7 @@ export function ConversationStream({
   const initialStarterIndex = isHomeComposer || motionTabs ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   // Keep the full list for resolving a draft's attached project when browsing other scenes.
+  const [motionLayout, setMotionLayout] = useState<MotionLayout>('cards');
   const activeScene = motionTabs?.[starterPlaceholderIndex]?.scene;
   const visibleStarters = activeScene
     ? promptStarters.filter(card => card.motionScene === activeScene)
@@ -3237,6 +3239,19 @@ export function ConversationStream({
     />
   ) : null;
 
+  const selectMotionScene = (index: number) => {
+    const tab = motionTabs?.[index];
+    if (!tab) return;
+    if (!starterTemplate && !text.trim() && activeScene !== tab.scene) {
+      if (tab.scene === 'social') changeLandingOptions({ motionAspect: '9:16' });
+      else if (activeScene === 'social' && modeOptions.motionAspect === '9:16') {
+        changeLandingOptions({ motionAspect: '16:9' });
+      }
+    }
+    setStarterPlaceholderIndex(index);
+    focusEditor();
+  };
+
   return (
     <section
       className="om-sa-stream"
@@ -3513,6 +3528,9 @@ export function ConversationStream({
               browseGameTemplates={browseGameTemplates}
               browseGameNews={browseGameNews}
               mode={activeMode}
+              motionLayout={motionTabs && hasModeLanding ? {
+                variant: motionLayout, onChange: setMotionLayout, tabs: motionTabs,
+              } : undefined}
               attachments={attachments}
               composerText={exampleDraftRef.current?.source === 'appended' ? exampleDraftRef.current.text : text}
               modeOptions={modeOptions}
@@ -3908,7 +3926,7 @@ export function ConversationStream({
           {(!hasModeLanding || activeMode?.id === 'coding') && remixBorderGlow && (
             <span className="om-sa-remix-glow" data-testid="composer-remix-glow" aria-hidden="true" />
           )}
-          {motionTabs && hasModeLanding && (
+          {motionTabs && hasModeLanding && motionLayout !== 'cards' && (
             <div className="om-sa-motion-tabs" role="group" aria-label={t('Motion graphics')}>
               {motionTabs.map((tab, index) => (
                 <Button
@@ -3918,16 +3936,7 @@ export function ConversationStream({
                   className="om-sa-motion-tab"
                   aria-pressed={starterPlaceholderIndex === index}
                   disabled={sending || hasPendingApproval}
-                  onClick={() => {
-                    if (!starterTemplate && !text.trim() && activeScene !== tab.scene) {
-                      if (tab.scene === 'social') changeLandingOptions({ motionAspect: '9:16' });
-                      else if (activeScene === 'social' && modeOptions.motionAspect === '9:16') {
-                        changeLandingOptions({ motionAspect: '16:9' });
-                      }
-                    }
-                    setStarterPlaceholderIndex(index);
-                    focusEditor();
-                  }}
+                  onClick={() => selectMotionScene(index)}
                 >
                   <RemixIcon name={tab.icon} size={17} />
                   {tab.label}

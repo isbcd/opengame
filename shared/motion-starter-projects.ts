@@ -139,11 +139,22 @@ export const motionStarterProjects = [
     height: 1080,
     posterTime: 2,
   },
+  {
+    id: 'starter-cash-app',
+    title: 'Cash App｜竖版产品应用',
+    label: '应用推广',
+    description: 'Cash App banking, adapted to 9:16 from motion-55c5fe84-fe5f-4be0-aadf-42fbb1c9b9db.',
+    duration: 12,
+    width: 1080,
+    height: 1920,
+    posterTime: 2.7,
+    sourceUrl: 'https://buck.co/work/cash-app-visual-identity',
+  },
 ].map((project, index) => ({
   ...project,
   sortOrder: 100 + index,
   author: 'OpenMotion',
-  sourceUrl: 'https://github.com/nexu-io/openmotion/tree/main/template-library/' + project.id,
+  sourceUrl: project.sourceUrl ?? 'https://github.com/nexu-io/openmotion/tree/main/template-library/' + project.id,
 }));
 
 // Reuse the licensed renderer already shipped with the welcome project.

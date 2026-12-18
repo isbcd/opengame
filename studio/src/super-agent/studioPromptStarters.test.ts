@@ -123,8 +123,9 @@ describe('studioPromptStarters', () => {
         expect(group).toHaveLength(4);
         for (const card of group) {
           expect(card.projectTemplate?.kind).toBe('motion-template');
-          expect(card.motionOptions?.motionAspect).toBe(scene === 'social' ? '9:16' : '16:9');
-          expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : 'landscape');
+          const fourFive = ['图标变形', '大字排版', 'Icon morph', 'Big type'].includes(card.label);
+          expect(card.motionOptions?.motionAspect).toBe(scene === 'social' ? '9:16' : fourFive ? '4:5' : '16:9');
+          expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : fourFive ? '4:5' : 'landscape');
           expect(card.preview?.video).toBeTruthy();
           if (scene === 'social') {
             expect(card.prompt).toContain('9:16');

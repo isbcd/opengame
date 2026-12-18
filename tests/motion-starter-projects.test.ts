@@ -16,6 +16,10 @@ test('Motion shortcuts resolve to editable projects with matching canvas dimensi
     const project = await catalog.get(card.projectTemplate!.id);
     if (project.kind === 'prism') {
       assert.ok(project.hasHtmlProject, project.id);
+      const directory = path.join(root, project.id);
+      await catalog.copy(project, directory, process.cwd());
+      const html = await readFile(path.join(directory, 'index.html'), 'utf8');
+      assert.match(html, /data-composition-id/, project.id);
       continue;
     }
     const directory = path.join(root, project.id);
@@ -30,8 +34,8 @@ test('Motion shortcuts resolve to editable projects with matching canvas dimensi
     assert.ok(cloud?.hasHtmlProject, project.id);
     assert.equal(cloud.metadata.ratio, card.motionOptions?.motionAspect);
   }
-  // Keep the retired music teaser available to existing drafts.
-  for (const project of motionStarterProjects.filter(item => item.id !== 'starter-tracks')) {
-    assert.ok(motionCards.some(card => card.projectTemplate?.id === project.id), project.id);
+  // Retired starters must remain available to existing drafts.
+  for (const project of motionStarterProjects) {
+    assert.ok((await getBuiltinTemplateSource(project.id))?.hasHtmlProject, project.id);
   }
 });

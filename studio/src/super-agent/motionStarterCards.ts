@@ -15,7 +15,7 @@ type Example = {
   en: string;
   prompt: string;
   promptEn: string;
-  catalog?: { title: string; duration: number; fps: 25 | 30 | 60; video: string; poster: string };
+  catalog?: { title: string; duration: number; fps: 24 | 25 | 30 | 60; aspect?: '4:5'; video: string; poster: string };
 };
 
 const projects = [
@@ -41,10 +41,10 @@ function example({ scene, id, zh, en, prompt, promptEn, catalog }: Example): Mot
     projectTemplate: { kind: 'motion-template', id, title: project.title },
     filmFrames: portrait ? filmFrames(media) : undefined,
     coverUrl: catalog?.poster ?? media + '.jpg',
-    preview: { video: catalog?.video ?? media + '.mp4', aspect: portrait ? 'portrait' : 'landscape' },
+    preview: { video: catalog?.video ?? media + '.mp4', aspect: portrait ? 'portrait' : catalog?.aspect ?? 'landscape' },
     motionOptions: {
       motionEngine: 'motion',
-      motionAspect: portrait ? '9:16' : '16:9',
+      motionAspect: portrait ? '9:16' : catalog?.aspect ?? '16:9',
       motionDuration: `${duration}s`,
       motionFps: `${catalog?.fps ?? 30}fps`,
       motionStyle: scene === 'type' ? 'kinetic' : scene === 'logo' ? 'minimal' : 'product',
@@ -106,12 +106,18 @@ export const motionCards: MotionCard[] = [
   }),
   example({
     scene: 'social',
-    id: 'starter-salsa',
-    zh: '音乐快闪',
-    en: 'Music night',
-    prompt: '用橙色背景和旋转唱片预告舞会，让粉色花瓣依次绽放，跟着节拍弹出活动名称和时间。',
-    promptEn:
-      'Spin a vinyl record on orange. Open pink petals on the beat and bring in the dance night title and time.',
+    id: 'starter-cash-app',
+    zh: '应用推广',
+    en: 'App promo',
+    prompt: '以手机为中心，用黑、灰和荧光绿切换场景。放大余额和储蓄进度，再逐行强调免月费。',
+    promptEn: 'Frame a phone against black, gray and neon green. Zoom into savings progress and emphasize zero monthly fees line by line.',
+    catalog: {
+      title: 'Cash App｜竖版产品应用',
+      duration: 12,
+      fps: 30,
+      video: 'https://r.open-design.ai/files/8ec233de3ccd5515b74e9e145b2d65a25c8cf49ce93d1c54a32e684b6a94fef2',
+      poster: '/motion-starters/starter-cash-app.jpg',
+    },
   }),
   {
     id: 'motion-featured-reel',
@@ -233,63 +239,110 @@ export const motionCards: MotionCard[] = [
   }),
   example({
     scene: 'logo',
-    id: 'starter-pieces',
+    id: 'motion-d3b9d255-d01d-4f27-a62e-6b68189721a1',
     zh: '几何拼合',
     en: 'Assembly',
-    prompt: '让四色几何模块从四角旋转飞入，带回弹拼合成标志，再淡入品牌名并旋转定格。',
-    promptEn:
-      'Fly four colored pieces in from the corners. Snap them together, reveal the wordmark and spin to a stop.',
+    prompt: '把原标志拆成彩色几何单元，让它们转动、对齐，拼成新标志，再展开品牌名。',
+    promptEn: 'Break the mark into colored units. Rotate and align them into a new symbol, then reveal the wordmark.',
+    catalog: {
+      title: '标志聚合揭晓 · 8.0 秒',
+      duration: 8,
+      fps: 30,
+      video: 'https://r.open-design.ai/files/8a3c76257e369383ab48a6c4a4b309c04f62dbcdcdb819539051ee7e7109a1d1',
+      poster: 'https://r.open-design.ai/files/4566774864dc54d74fe6ffb920264f3bb00892d4807d22c070fb8027acac0963',
+    },
   }),
   example({
     scene: 'logo',
-    id: 'starter-halo',
+    id: 'motion-dbb8ef9c-613d-4725-9328-a0c3700baa9e',
     zh: '光效揭晓',
     en: 'Halo reveal',
-    prompt: '用深紫色背景衬托两道发光圆环，让它们交错旋转，依次浮现品牌名和标语。',
-    promptEn: 'Cross two glowing rings over deep violet. Rotate them as the brand name and tagline fade in.',
+    prompt: '让品牌文字逐词浮现，玻璃棱镜从左向右展开，一束折射光掠过字面后定格。',
+    promptEn: 'Reveal the wordmark one word at a time. Extend a glass prism from left to right and sweep light across the letters.',
+    catalog: {
+      title: '玻璃棱镜上的 Framer',
+      duration: 3.87,
+      fps: 30,
+      video: 'https://r.open-design.ai/files/82812625f09a43e3aaaad487bba7d26f38f8c6500d0b66572a5f571c77ec709b',
+      poster: 'https://r.open-design.ai/files/66b4b2a34b3a9ad425b123bfe98bb2eda5b6121bff0f090875cdf55be879efda',
+    },
   }),
   example({
     scene: 'logo',
-    id: 'starter-cube',
+    id: 'motion-0dbe4710-8f5a-4cd2-9f05-530371fa899d',
     zh: '立体旋转',
     en: '3D spin',
-    prompt: '让紫色立方体从远处旋转靠近，展示各面的图形，再减速对齐正面，落下品牌名。',
-    promptEn:
-      'Spin a violet cube toward the camera, reveal the symbols on its faces and settle above the brand name.',
+    prompt: '让石膏立方体缓慢旋转，镜头拉远，沿白色细缝拆开各面，在中心留下立体字母 H。',
+    promptEn: 'Rotate a plaster cube as the camera pulls back. Split its faces along thin seams to reveal a sculpted H.',
+    catalog: {
+      title: '石膏方块拆出 H',
+      duration: 4.625,
+      fps: 24,
+      video: 'https://r.open-design.ai/files/b9be09b4c13d15b4a2138ebc5da606460ecb0d60139c0b26e85e596d40e58528',
+      poster: 'https://r.open-design.ai/files/cdf94202663f0937c36f9e8ba9a0d82b05e6e5eb9c7541e39528bd7e970a95ad',
+    },
   }),
   example({
     scene: 'logo',
-    id: 'starter-arrow',
+    id: 'motion-68d80741-c336-41ca-848e-7e6103e021e6',
     zh: '图标变形',
     en: 'Icon morph',
-    prompt: '让荧光绿光点从下方升起，拉伸分成三条圆角线段，折出指向右上角的箭头。',
-    promptEn: 'Raise a neon dot, stretch it into three rounded strokes and fold them into a forward arrow.',
+    prompt: '让图标围绕同一中心连续变形，用凹口、镂空和分块的变化，让一个符号自然过渡到下一个。',
+    promptEn: 'Morph icons around a shared center. Animate notches, cutouts and segments to transform one symbol into the next.',
+    catalog: {
+      title: '图标动效 · 10.3 秒',
+      duration: 10.27,
+      fps: 30,
+      aspect: '4:5',
+      video: 'https://r.open-design.ai/files/c760b04fcf65655c3c81dd85470708619e1873dfbc2353db84495b77a8a019e4',
+      poster: 'https://r.open-design.ai/files/62db2b81fd6f8b68c07967c85aca82da3cb449d8cbb1ca0ea9e10119398422d3',
+    },
   }),
   example({
     scene: 'type',
-    id: 'starter-type',
+    id: 'motion-d4b9bf2f-fae1-4311-b063-ca942de2254a',
     zh: '打字效果',
     en: 'Typewriter',
-    prompt: '在深色背景上用闪烁光标逐字打出介绍语，再隐藏前缀，放大绿色产品名。',
-    promptEn: 'Type an introduction with a blinking cursor, fade the prefix and enlarge the green product name.',
+    prompt: '在输入框里逐字打出字体和引号的排版规则，随后切到完整网页，展示规则应用后的效果。',
+    promptEn: 'Type font and quotation rules into a prompt, then reveal the finished web page with those rules applied.',
+    catalog: {
+      title: 'Framer Skills',
+      duration: 30,
+      fps: 30,
+      video: 'https://r.open-design.ai/files/67c9fa093076dcfa7073dbf29318a58b675321563c23feec0a12cca18894278a',
+      poster: 'https://r.open-design.ai/files/d10a8bbd905cef2cea2d47cc58372051f079f3c6e2c95633fce92369851b9dc6',
+    },
   }),
   example({
     scene: 'type',
-    id: 'starter-highlight',
+    id: 'motion-cfd6f6b6-2f3f-4e53-957d-1e87cfebe777',
     zh: '关键词强调',
     en: 'Highlight',
-    prompt: '让两行衬线标题从下方浮现，用荧光笔划过第二行关键词，变换强调色后轻轻推近。',
-    promptEn:
-      'Raise a two-line serif headline, swipe a highlighter across the key phrase and slowly zoom in as the color shifts.',
+    prompt: '让文案跟着节拍逐组出现，每次放大一个关键词，用菱形和色块衔接下一句。',
+    promptEn: 'Bring in phrases on the beat. Enlarge one key word at a time and use diamonds and color shifts between phrases.',
+    catalog: {
+      title: 'TIDAL｜文字主视觉 15 秒版',
+      duration: 15.18,
+      fps: 24,
+      video: 'https://r.open-design.ai/files/c9eedb6b83b863b2e7c9efd7dd4139831271a32fe98e15cd1ac5e186ec90f614',
+      poster: 'https://r.open-design.ai/files/677ed3b3f81636deeb353cdacd4f5f3e0f751d6772833c3ac5678af53b8d3b7d',
+    },
   }),
   example({
     scene: 'type',
-    id: 'starter-bold',
+    id: 'motion-9b6da843-20d6-40cc-994e-8e1d38561b5c',
     zh: '大字排版',
     en: 'Big type',
-    prompt: '让三行粗体大字从两侧交替切入，拉宽中间的关键词，配合蓝红背景切换错位排版。',
-    promptEn:
-      'Cut three bold lines in from opposite sides. Stretch the central word and stagger the lines as blue turns red.',
+    prompt: '从超大字形的局部特写拉回完整短句，再把动作词拆成一列，沿同一条轴线滑动对齐。',
+    promptEn: 'Pull back from oversized letterforms to a full phrase, then split the verbs into a moving column and align them.',
+    catalog: {
+      title: '排字动效 · 3.5 秒',
+      duration: 3.52,
+      fps: 60,
+      aspect: '4:5',
+      video: 'https://r.open-design.ai/files/4adfba61d495d4bb8381ee0e0b918c00102c9c2d07e2e2853705d889d61b500e',
+      poster: 'https://r.open-design.ai/files/649c78f29a48ec5ec1d03d10c47194fcbec16c28c8376dbbd8a4ab51cd6a4494',
+    },
   }),
   example({
     scene: 'type',
