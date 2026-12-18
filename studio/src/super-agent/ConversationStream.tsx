@@ -4500,6 +4500,9 @@ export function ConversationStream({
                 <PromptStarterCard
                   key={starter.id}
                   coverUrl={starter.coverUrl}
+                  filmCovers={starterStudio === 'motion'
+                    ? (index === 0 ? promptStarters.slice(0, 3).reverse().map(item => item.coverUrl) : [starter.coverUrl])
+                    : undefined}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}
                   onClick={() => applyStarterPrompt(starter, index + 1)}
@@ -4522,7 +4525,7 @@ export function ConversationStream({
                     {isStarterActive && <span>{t('Run')}</span>}
                     <RemixIcon name="arrow-up-line" size={13} />
                   </span>
-                  {index === 0 && !starterHandDismissed && (
+                  {starterStudio !== 'motion' && index === 0 && !starterHandDismissed && (
                     <span className="om-sa-starter-guide-hand" aria-hidden="true">
                       <img src={guideHandUrl} alt="" />
                     </span>

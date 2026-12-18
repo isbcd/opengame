@@ -6,9 +6,10 @@ import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import type { StudioPromptStarter } from './studioPromptStarters';
 
 export function PromptStarterCard({
-  coverUrl, title, preview, children, ...props
+  coverUrl, title, preview, filmCovers, children, ...props
 }: {
   coverUrl: string;
+  filmCovers?: string[];
   title: string;
   preview?: StudioPromptStarter['preview'];
   'data-active'?: 'true';
@@ -19,7 +20,13 @@ export function PromptStarterCard({
   const [open, setOpen] = useState(false);
   const card = (
     <Button type="button" variant="plain" className="om-sa-prompt-starter-card" title={preview ? undefined : title} {...props}>
-      <img className="om-sa-prompt-starter-thumb" src={coverUrl} alt="" width={28} height={28} decoding="async" />
+      {filmCovers ? (
+        <span className="om-sa-starter-film" aria-hidden="true">
+          {filmCovers.map(src => <img key={src} src={src} alt="" decoding="async" />)}
+        </span>
+      ) : (
+        <img className="om-sa-prompt-starter-thumb" src={coverUrl} alt="" width={28} height={28} decoding="async" />
+      )}
       {children}
     </Button>
   );
