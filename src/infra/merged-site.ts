@@ -87,18 +87,32 @@ function assetBuildSegment(config: MergedSiteConfig): string {
  * whenever the switches are off). Only an exact, single header value equal to the configured origin counts.
  */
 export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request): PublicBase | null {
-  if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
+  const base = configuredMergedSiteBase(config);
+  if (!base) return null;
   const announced = request.headers.get(MERGED_SITE_ORIGIN_HEADER)?.trim();
-  const origin = new URL(config.APP_MERGED_SITE_ORIGIN).origin;
-  if (announced !== origin) return null;
+  return announced === base.origin ? base : null;
+}
+
+/**
+ * The merged host's public base from configuration alone, for server-to-server targets that do not depend on the
+ * request (the application host's sign-in hand-off page links to it). Null while the switches are off.
+ */
+export function configuredMergedSiteBase(config: MergedSiteConfig): PublicBase | null {
+  if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
   return createPublicBase({
-    origin,
+    origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
     pagePrefix: config.APP_MERGED_SITE_PAGE_PREFIX,
     apiPrefix: config.APP_MERGED_SITE_API_PREFIX,
     authPrefix: config.APP_MERGED_SITE_AUTH_PREFIX,
     assetPrefix: `${config.APP_MERGED_SITE_ASSET_PREFIX}/${assetBuildSegment(config)}`,
   });
 }
+
+/**
+ * Response header a merged-host route sets when its `Location` is deliberately an application-host URL (the sign-in
+ * hand-off start): the translation middleware then leaves the `Location` as is and removes the header.
+ */
+export const MERGED_SITE_KEEP_LOCATION_HEADER = 'x-merged-site-keep-location';
 
 /** The Studio document's `Vary`, keyed on the gateway header too while the merged origin is configured. */
 export function mergedSiteVary(config: MergedSiteConfig, vary: string): string {
