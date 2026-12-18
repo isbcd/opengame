@@ -1,7 +1,7 @@
 import { apiUrl } from '../../../../shared/api-paths';
 import type { SuperAgentResourceCatalog } from '../../../../shared/super-agent';
 
-export const sampleResources: SuperAgentResourceCatalog = {
+export const createSampleResources = (swatches: string[]): SuperAgentResourceCatalog => ({
   counts: {
     assets: 2,
     brandKits: 1,
@@ -38,7 +38,7 @@ export const sampleResources: SuperAgentResourceCatalog = {
       kind: 'brand-kit',
       title: 'Vercel',
       subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
+      swatches,
     },
   ],
-};
+});

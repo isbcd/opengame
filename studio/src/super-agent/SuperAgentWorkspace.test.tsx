@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
-import { sampleResources } from './fixtures/workspaceResources';
+import { createSampleResources } from './fixtures/workspaceResources';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -134,6 +134,7 @@ class MockEventSource {
 }
 
 const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const sampleResources = createSampleResources(['#000000', '#ffffff']);
 
 const sampleChat: SuperAgentChat = {
   id: CHAT_ID,
@@ -7651,15 +7652,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
       previewUrl: '/motion-api/design/raw/dproj-custom-1/index.html',
     },
   ];
-  const brandKits = [
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ];
+  const brandKits = sampleResources.items.filter(item => item.kind === 'brand-kit');
   const designSkills = [
     {
       id: 'design-editorial',
