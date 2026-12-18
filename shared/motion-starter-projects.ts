@@ -109,6 +109,16 @@ export const motionStarterProjects = [
     height: 1080,
     posterTime: 2,
   },
+  {
+    id: 'starter-dive',
+    title: 'Wave Dive Club',
+    label: '社媒推广',
+    description: 'A vertical dive club reel with animated tour cards and a booking invitation.',
+    duration: 12,
+    width: 1080,
+    height: 1920,
+    posterTime: 2,
+  },
 ].map((project, index) => ({
   ...project,
   sortOrder: 100 + index,

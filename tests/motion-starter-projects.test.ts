@@ -30,7 +30,8 @@ test('Motion shortcuts resolve to editable projects with matching canvas dimensi
     assert.ok(cloud?.hasHtmlProject, project.id);
     assert.equal(cloud.metadata.ratio, card.motionOptions?.motionAspect);
   }
-  for (const project of motionStarterProjects) {
+  // Keep the retired music teaser available to existing drafts.
+  for (const project of motionStarterProjects.filter(item => item.id !== 'starter-tracks')) {
     assert.ok(motionCards.some(card => card.projectTemplate?.id === project.id), project.id);
   }
 });

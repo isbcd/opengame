@@ -122,15 +122,24 @@ export const motionCards: MotionCard[] = [
     promptEn:
       'Spin a vinyl record on orange. Open pink petals on the beat and bring in the dance night title and time.',
   }),
-  example({
-    scene: 'social',
-    id: 'starter-tracks',
-    zh: '新品预告',
-    en: 'Studio teaser',
-    prompt: '让红色录音灯闪动，五条彩色音轨从左到右依次展开，播放头扫过起伏的波形，揭晓音乐工作室。',
-    promptEn:
-      'Pulse a red recording light. Build five colored tracks and sweep the playhead across the waves to reveal Studio.',
-  }),
+  {
+    id: 'motion-featured-reel',
+    motionScene: 'social',
+    projectTemplate: { kind: 'motion-template', id: 'starter-dive', title: 'Wave Dive Club' },
+    coverUrl: '/motion-starters/starter-dive.jpg',
+    preview: { video: '/editor-assets/motion-social-reel.mp4', aspect: 'portrait' },
+    motionOptions: { motionEngine: 'motion', motionAspect: '9:16', motionDuration: '12s', motionFps: '30fps', motionStyle: 'kinetic' },
+    zh: {
+      label: '社媒推广',
+      hint: '用 12 秒竖屏短片展示活动亮点。跟着节拍切换场景，让活动卡片逐张弹出，结尾引导观众预约。',
+      prompt: '做一支 12 秒 9:16 高转化竖屏社媒推广短片，动态字幕卡点、弹性活动卡片弹出与强引导结尾 CTA。',
+    },
+    en: {
+      label: 'Social promo',
+      hint: 'Show highlights in a 12-second vertical reel with pop-up cards and a booking prompt.',
+      prompt: 'Make a 12-second high-energy 9:16 vertical promo reel with kinetic captions, elastic event card pop-ins, and a punchy call-to-action end frame.',
+    },
+  },
   example({
     scene: 'social',
     id: 'starter-wallet',
