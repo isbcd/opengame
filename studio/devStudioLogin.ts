@@ -5,6 +5,7 @@ import {
   DESKTOP_HANDOFF_START_PATH,
   isValidDesktopLoopbackRedirectUri,
 } from '../shared/desktop-auth-handoff.ts';
+import { safeSessionStorage } from './src/utils/safeStorage.ts';
 
 export const DEV_CALLBACK_PATH = '/__dev-auth/callback';
 const ATTEMPT_KEY = 'studio.dev.sign-in';
@@ -68,11 +69,13 @@ export async function finishDevLogin(callback: URL, storage: Storage, exchange: 
 export async function runDevLogin() {
   const current = new URL(location.href);
   const { target, returnTo } = document.body.dataset;
+  const storage = safeSessionStorage();
+  if (!storage) throw new Error('Session storage is unavailable');
   if (current.pathname === DEV_CALLBACK_PATH) {
     history.replaceState(null, '', DEV_CALLBACK_PATH);
-    location.replace(await finishDevLogin(current, sessionStorage, fetch));
+    location.replace(await finishDevLogin(current, storage, fetch));
   } else if (target && returnTo) {
     const forceLogin = current.searchParams.get('prompt') === 'login';
-    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), sessionStorage, forceLogin));
+    location.replace(await beginDevLogin(target, location.origin + DEV_CALLBACK_PATH, decodeURIComponent(returnTo), storage, forceLogin));
   }
 }
