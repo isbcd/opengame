@@ -135,8 +135,9 @@ const isProductListImported = (scope: string) => Boolean(safeLocalStorage()?.get
  * Products of the account `scope` still to be imported: carried ones of the same scope, then the browser list unless
  * it was imported before. Deduplicated by id; the server keeps its own copy of a product it already has.
  */
-export function productsToImport(scope: string): StudioProduct[] {
+export function productsToImport(scope: string, carriedOnly = false): StudioProduct[] {
   const carried = readCarried().find(item => item.scope === scope)?.products ?? [];
+  if (carriedOnly) return carried;
   const local = isProductListImported(scope) ? [] : readProducts().map(item => normalizeStudioProduct(item)).filter((item): item is StudioProduct => item !== null);
   return [...new Map([...local, ...carried].map(item => [item.id, item])).values()];
 }
@@ -148,5 +149,9 @@ export function markProductsImported(scope: string): void {
   } catch {
     // fail-open: without the marker the next import repeats; it is keyed by product id and changes nothing.
   }
+  clearCarriedProducts(scope);
+}
+
+export function clearCarriedProducts(scope: string): void {
   writeStoredList(HANDOFF_PRODUCTS_STORAGE_KEY, readCarried().filter(item => item.scope !== scope));
 }

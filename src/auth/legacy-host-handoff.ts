@@ -19,13 +19,12 @@
  */
 import { Hono, type Env } from 'hono';
 import {
-  collectLegacyHandoffProducts,
   LEGACY_HANDOFF_CARRY_MAX_CHARS,
-  STUB_CARRY_COLLECTOR_SOURCE,
   type LegacyHandoffCarryCollectorSource,
   type LegacyHandoffProductCollector,
 } from './legacy-handoff-carry.ts';
 import { DRAFT_CARRY_COLLECTOR_SOURCE } from '../../shared/draft-carry.ts';
+import { ACCOUNT_SCOPE_STORAGE_KEY, PRODUCT_CARRY_COLLECTOR_SOURCE } from '../../shared/studio-products.ts';
 import type { PublicBase } from '../../shared/public-base.ts';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { createLogger } from '../infra/logger.ts';
@@ -84,7 +83,7 @@ export interface LegacyHostHandoffDeps {
       options?: { bypassCache?: boolean },
     ): Promise<AuthContext>;
   };
-  /** Page hooks: B's `DRAFT_CARRY_COLLECTOR_SOURCE` and C's product list reader; they default to stubs. */
+  /** Optional overrides for the inline draft and product collectors. */
   readonly carryCollectorSource?: LegacyHandoffCarryCollectorSource;
   readonly collectProducts?: LegacyHandoffProductCollector;
   readonly now?: () => number;
@@ -180,17 +179,26 @@ function escapeHtmlAttr(value: string): string {
  */
 export function renderLegacyHandoffPage(
   target: string,
-  hooks: { carryCollectorSource: LegacyHandoffCarryCollectorSource; collectProducts: LegacyHandoffProductCollector },
+  hooks: Pick<LegacyHostHandoffDeps, 'carryCollectorSource' | 'collectProducts'> = {},
+  expectedScope?: string,
 ): Response {
   const nonce = randomBase64Url(18);
+  const readProducts = hooks.collectProducts
+    ? `(${hooks.collectProducts.toString()})(window.localStorage)`
+    : `(${PRODUCT_CARRY_COLLECTOR_SOURCE})(window)`;
   const script = `(function () {
   var target = ${serializeScriptJson(target)};
   var fragment = '';
   try {
     var products = [];
-    try { products = (${hooks.collectProducts.toString()})(window.localStorage); } catch (e) { products = []; }
+    try {
+      var expected = ${serializeScriptJson(expectedScope ?? '')};
+      if (!expected || window.localStorage.getItem(${serializeScriptJson(ACCOUNT_SCOPE_STORAGE_KEY)}) === expected) {
+        products = ${readProducts};
+      }
+    } catch (e) { products = []; }
     if (!Array.isArray(products)) products = [];
-    var carried = (${hooks.carryCollectorSource})(window, { products: products });
+    var carried = (${hooks.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: products });
     var value = carried && typeof carried.value === 'string' ? carried.value : '';
     if (value && value.length <= ${LEGACY_HANDOFF_CARRY_MAX_CHARS} && /^[A-Za-z0-9_-]+$/.test(value)) fragment = '#og_carry=' + value;
   } catch (e) {
@@ -220,10 +228,6 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const appOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
   const secureMergedCookie = isHttpsOrigin(mergedBase.origin);
   const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
-  const hooks = {
-    carryCollectorSource: deps.carryCollectorSource ?? STUB_CARRY_COLLECTOR_SOURCE,
-    collectProducts: deps.collectProducts ?? collectLegacyHandoffProducts,
-  };
   const sessionOptions = { authMode: deps.config.AUTH_MODE, cache };
 
   async function amrAccountActive(auth: AuthContext, bypassCache: boolean): Promise<boolean> {
@@ -295,7 +299,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // fail-closed: without a stored code the merged host falls back to normal sign-in.
       return noSession('code_store_failed');
     }
-    return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, hooks);
+    return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, deps, `${record.userId}:${record.workspaceId}`);
   });
 
   app.all(LEGACY_HANDOFF_COMPLETE_PATH, async (c) => {
@@ -380,6 +384,6 @@ export const legacyHandoffStateCookieValue = encodeStateCookie;
  * host's unsent drafts with B's collector (`shared/draft-carry.ts`) unless the caller passes another source.
  */
 export function mountLegacyHostHandoff<E extends Env>(app: Hono<E>, deps: LegacyHostHandoffDeps): void {
-  const routes = createLegacyHostHandoffRoutes({ ...deps, carryCollectorSource: deps.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE });
+  const routes = createLegacyHostHandoffRoutes(deps);
   if (routes) app.route('/', routes);
 }

@@ -11,7 +11,7 @@ import { SERVER_PRODUCT_LIBRARY_META_NAME, STUDIO_PRODUCT_LIMITS, studioProducts
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, subscribePrivateSwrIdentity } from '../motion/swrCache';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { studioApiFetch } from '../utils/studioApiFetch';
-import { markProductsImported, productsToImport, readProducts, saveProduct } from './productLibrary';
+import { clearCarriedProducts, markProductsImported, productsToImport, readProducts, saveProduct } from './productLibrary';
 
 type ProductList = { products: StudioProduct[] };
 type ImportResult = ProductList & { overLimit?: number };
@@ -51,8 +51,8 @@ async function requestLibrary<T>(child: string | undefined, init: RequestInit = 
 }
 
 /** Imports what this browser still holds for the account; returns the library afterwards, or null if nothing was sent. */
-async function importBrowserProducts(scope: string): Promise<StudioProduct[] | null> {
-  const pending = productsToImport(scope);
+async function importBrowserProducts(scope: string, carriedOnly = false): Promise<StudioProduct[] | null> {
+  const pending = productsToImport(scope, carriedOnly);
   if (!pending.length) return null;
   let list: StudioProduct[] | null = null;
   let rejected = 0;
@@ -64,8 +64,18 @@ async function importBrowserProducts(scope: string): Promise<StudioProduct[] | n
   }
   // A full library leaves products behind; keep them pending so a later load imports them once there is room.
   // Invalid products can never be imported and do not hold the marker back.
-  if (!rejected && libraryScope() === scope) markProductsImported(scope);
+  if (!rejected) {
+    if (carriedOnly) clearCarriedProducts(scope);
+    else if (libraryScope() === scope) markProductsImported(scope);
+  }
   return list;
+}
+
+/** Import only the old host's scoped list. The destination browser list may belong to another account. */
+export async function importHandoffProducts(scope: string): Promise<void> {
+  if (!serverProductLibraryEnabled()) return;
+  const products = await importBrowserProducts(scope, true);
+  if (products) setSnapshot(scope, products);
 }
 
 async function loadLibrary(scope: string): Promise<StudioProduct[]> {

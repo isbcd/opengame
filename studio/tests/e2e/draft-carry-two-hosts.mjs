@@ -3,12 +3,12 @@
 // Start a local cloud backend that serves `studio/build` with the merged-site switch on, for example:
 //   APP_PUBLIC_ORIGIN=http://old.localhost:4191 APP_MERGED_SITE_ORIGIN=http://new.localhost:4192 TRUST_PROXY_HOPS=1 \
 //   APP_COMMIT=e2e0001 AUTH_MODE=dev PORT=4190 node --experimental-strip-types src/entrypoints/api.ts
-// then run:
+// then run with the same local test database and dev configuration as the backend:
 //   node studio/tests/e2e/draft-carry-two-hosts.mjs [--backend http://127.0.0.1:4190] [--out <screenshot dir>]
 //
 // The script starts two local hosts in front of that backend:
-// - old.localhost:4191 passes every request through, except `/auth/legacy-handoff`, which serves a stand-in for the
-//   A path handoff page: nonce CSP, `frame-ancestors 'none'`, the real `DRAFT_CARRY_COLLECTOR_SOURCE`, then a same-tab
+// - old.localhost:4191 passes every request through, except `/auth/legacy-handoff`, which serves the
+//   production handoff page with the draft and product collectors, then a same-tab
 //   jump to the merged host's complete URL with `#og_carry`.
 // - new.localhost:4192 plays the merged host gateway: it strips the `/studio` page, API, auth and asset prefixes and
 //   sets `x-od-public-origin`, so the backend injects the `od-public-base` meta. The `start` and `complete` handoff
@@ -18,9 +18,14 @@ import { mkdirSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import { DRAFT_CARRY_COLLECTOR_SOURCE } from '../../../shared/draft-carry.ts';
+import { renderLegacyHandoffPage } from '../../../src/auth/legacy-host-handoff.ts';
+import { createBrowserSession } from '../../../src/auth/session.ts';
+import { createPgAuthStore } from '../../../src/auth/store.ts';
+import { parseConfig } from '../../../src/infra/config.ts';
+import { createDbHandle } from '../../../src/db/client.ts';
+import { ACCOUNT_SCOPE_STORAGE_KEY, STUDIO_PRODUCTS_STORAGE_KEY, studioProductsApiPath } from '../../../shared/studio-products.ts';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -53,32 +58,14 @@ function forward(req, res, path, extraHeaders = {}) {
   req.pipe(upstream);
 }
 
-function handoffPage(returnTo) {
-  const nonce = randomBytes(16).toString('base64');
-  const complete = `${NEW_ORIGIN}${AUTH_PREFIX}/auth/legacy-handoff/complete?code=stub&returnTo=${encodeURIComponent(returnTo)}`;
-  const script = `(function () {
-    var result = (${DRAFT_CARRY_COLLECTOR_SOURCE})(window, {});
-    document.documentElement.setAttribute('data-og-carry-dropped', String(result.dropped));
-    location.replace(${JSON.stringify(complete)} + (result.value ? '#og_carry=' + result.value : ''));
-  })();`;
-  return {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
-      'referrer-policy': 'no-referrer',
-      'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
-    },
-    body: `<!doctype html><meta charset="utf-8"><title>Signing you in</title><script nonce="${nonce}">${script}</script>`,
-  };
-}
-
-const oldHost = http.createServer((req, res) => {
+const oldHost = http.createServer(async (req, res) => {
   const url = new URL(req.url, OLD_ORIGIN);
   if (url.pathname === '/auth/legacy-handoff') {
     if (req.method !== 'GET' || req.headers['sec-fetch-dest'] !== 'document') { res.writeHead(400); res.end(); return; }
-    const page = handoffPage(url.searchParams.get('returnTo') ?? '/studio/');
-    res.writeHead(200, page.headers);
-    res.end(page.body);
+    const returnTo = url.searchParams.get('returnTo') ?? '/studio/';
+    const page = renderLegacyHandoffPage(`${NEW_ORIGIN}${AUTH_PREFIX}/auth/legacy-handoff/complete?code=stub&returnTo=${encodeURIComponent(returnTo)}`);
+    res.writeHead(200, Object.fromEntries(page.headers));
+    res.end(await page.text());
     return;
   }
   forward(req, res, req.url);
@@ -130,7 +117,7 @@ async function storageProbe(context, page) {
       const out = {};
       for (const isLocal of [false, true]) {
         const { entries } = await cdp.send('DOMStorage.getDOMStorageItems', { storageId: id(origin, isLocal) });
-        for (const [key, value] of entries) if (CARRIED.includes(key)) out[key] = value;
+        for (const [key, value] of entries) if (CARRIED.includes(key) || key === ACCOUNT_SCOPE_STORAGE_KEY) out[key] = value;
       }
       return out;
     },
@@ -209,7 +196,10 @@ try {
   await storage.write(OLD_ORIGIN, false, PENDING, JSON.stringify({ returnTo: '/agent', action: 'create_brief', idempotencyKey: 'e2e-idem-1', instruction: 'Product launch film for a ceramic mug', homeDraftSnapshot: 'A 30-second teaser for a ceramic mug', savedAt: now }));
   await storage.write(OLD_ORIGIN, true, HOME, 'A 30-second teaser for a ceramic mug');
   await storage.write(OLD_ORIGIN, true, CONVERSATION, 'Slow the intro down and add warm captions');
+  const product = { id: randomUUID(), name: 'Ceramic mug', images: [], description: 'Blue glaze', url: '', createdAt: now };
+  await storage.write(OLD_ORIGIN, true, STUDIO_PRODUCTS_STORAGE_KEY, JSON.stringify([product]));
   const before = await storage.read(OLD_ORIGIN);
+  assert.ok(before[ACCOUNT_SCOPE_STORAGE_KEY], 'the old host has a signed-in account scope');
   for (const key of CARRIED) assert.ok(before[key], `original host has ${key}`);
   await screenshotWithInspector(page, '02-old-host-all-drafts.png', 'original host storage before the handoff', CARRIED.map(key => `${key} = ${before[key].slice(0, 140)}`));
 
@@ -217,6 +207,13 @@ try {
   //    (`startSilentSignInPageFallback` in odSilentSignIn.ts) calls `expectDraftCarry()`; local dev auth is always
   //    signed in, so the e2e writes the same marker into this tab's sessionStorage instead.
   await page.goto(`${NEW_ORIGIN}/studio/agent`, { waitUntil: 'networkidle' });
+  const libraryUrl = `${NEW_ORIGIN}/studio/_api/site${studioProductsApiPath()}`;
+  const hasProduct = async () => {
+    const response = await context.request.get(libraryUrl);
+    assert.equal(response.status(), 200);
+    return (await response.json()).products.some(item => item.id === product.id && item.name === product.name);
+  };
+  assert.equal(await hasProduct(), false, 'the browser-only product is absent before handoff');
   await storage.write(NEW_ORIGIN, false, 'og:draft-carry-expected', String(Date.now()));
   await page.goto(`${NEW_ORIGIN}${AUTH_PREFIX}/auth/legacy-handoff/start?returnTo=${encodeURIComponent('/studio/agent')}`);
   await page.waitForURL(url => url.origin === NEW_ORIGIN && url.pathname === '/studio/agent');
@@ -246,6 +243,28 @@ try {
   const restoredPrompt = await page.locator('textarea:visible').first().inputValue();
   assert.equal(restoredPrompt, imagePrompt, 'Image composer prompt restored on the merged host');
   await screenshotWithInspector(page, '06-new-host-image-draft.png', `${STUDIO}: Image composer prompt restored`, [`prompt = ${restoredPrompt}`]);
+
+  // Query the real library through the gateway, then switch the browser to a different database-backed session.
+  await until(hasProduct, 'carried product is stored in the merged library');
+  const { DATABASE_URL: connectionString, AUTH_MODE } = parseConfig();
+  assert.equal(AUTH_MODE, 'dev');
+  assert.ok(connectionString && ['localhost', '127.0.0.1'].includes(new URL(connectionString).hostname), 'use a local test database');
+  const handle = createDbHandle({ connectionString });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const other = await store.upsertOidcUserAndWorkspace({ oidcSub: 'handoff-other', displayName: 'Other owner' });
+    const session = await createBrowserSession(store, { userId: other.user.id, workspaceId: other.workspace.id, ttlSec: 60 });
+    await context.addCookies([{ name: 'om_session', value: session.token, url: NEW_ORIGIN, httpOnly: true }]);
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.equal((await storage.read(NEW_ORIGIN))[ACCOUNT_SCOPE_STORAGE_KEY], `${other.user.id}:${other.workspace.id}`);
+    assert.equal(await hasProduct(), false, 'a different account cannot see the imported product');
+    await context.clearCookies({ name: 'om_session' });
+    assert.equal(await hasProduct(), true, 'the original owner still has the product');
+    const cleanup = await context.request.delete(`${libraryUrl}/${product.id}`, { headers: { Origin: NEW_ORIGIN } });
+    assert.equal(cleanup.status(), 204);
+  } finally {
+    await handle.pool.end();
+  }
 
   // 4. A crafted carry link in a tab that did not start a handoff is discarded.
   const crafted = base64url({ v: 1, drafts: { [HOME]: 'planted by a link' } });

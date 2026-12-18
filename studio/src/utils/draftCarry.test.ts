@@ -391,9 +391,11 @@ describe('draft carry write-back on the merged host', () => {
   it('hands carried products to their owner once', () => {
     addMeta();
     const products = [{ id: 'p1', name: 'Mug' }];
-    land(`/studio/explore#og_carry=${collectDraftCarry(oldHost(), { products }).value}`);
+    const host = oldHost();
+    host.localStorage.setItem(SCOPE, ACCOUNT);
+    land(`/studio/explore#og_carry=${collectDraftCarry(host, { products }).value}`);
     expect(applyDraftCarry({ now: NOW }).status).toBe('applied');
-    expect(takeCarriedProducts()).toEqual(products);
+    expect(takeCarriedProducts()).toEqual({ scope: ACCOUNT, products });
     expect(takeCarriedProducts()).toBeNull();
   });
 
