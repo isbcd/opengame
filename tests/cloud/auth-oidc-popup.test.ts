@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { describe, it } from 'node:test';
+import { createRequire } from 'node:module';
+import { describe, it, type TestContext } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { Hono } from 'hono';
 import { SignJWT, createLocalJWKSet, exportJWK } from 'jose';
 import {
@@ -35,7 +37,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-async function createOidcHarness(options: { failTokenExchange?: boolean; configOverrides?: Record<string, string | undefined> } = {}) {
+async function createOidcHarness(options: { motionLane?: boolean; failTokenExchange?: boolean; configOverrides?: Record<string, string | undefined> } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicJwk = await exportJWK(publicKey);
   const kid = 'popup-test-kid-1';
@@ -44,6 +46,7 @@ async function createOidcHarness(options: { failTokenExchange?: boolean; configO
   publicJwk.use = 'sig';
   const jwks = createLocalJWKSet({ keys: [publicJwk] });
 
+  let subject = 'popup-user-sub-1';
   let latestNonce = '';
   let latestIdToken = '';
   const config = makeConfig(options.configOverrides);
@@ -71,7 +74,7 @@ async function createOidcHarness(options: { failTokenExchange?: boolean; configO
           return new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 500 });
         }
         latestIdToken = await new SignJWT({
-          sub: 'popup-user-sub-1',
+          sub: subject,
           email: 'player@example.test',
           name: 'Popup Player',
           nonce: latestNonce,
@@ -89,26 +92,29 @@ async function createOidcHarness(options: { failTokenExchange?: boolean; configO
   );
 
   const app = new Hono<AuthEnv>();
-  app.route('/', createAuthRoutes({ config, store, cache, oidc }));
+  app.route('/', createAuthRoutes({ config, store, cache, oidc, motionLane: options.motionLane }));
 
-  async function authorizeLogin(path: string) {
-    const res = await app.request(path);
-    assert.equal(res.status, 302);
-    const location = res.headers.get('location')!;
+  async function authorizeLogin(path: string, run?: (res: Response) => Promise<string>, cookie?: string) {
+    const res = await app.request(path, cookie ? { headers: { Cookie: cookie } } : {});
+    assert.equal(res.status, run ? 200 : 302);
+    const location = run ? await run(res) : res.headers.get('location')!;
     const authorize = new URL(location);
     latestNonce = authorize.searchParams.get('nonce') ?? '';
     const state = authorize.searchParams.get('state') ?? '';
     return { res, authorize, state };
   }
 
-  async function startLogin(path: string) {
-    const { res, authorize, state } = await authorizeLogin(path);
+  async function startLogin(path: string, run?: (res: Response) => Promise<string>, cookie?: string) {
+    const { res, authorize, state } = await authorizeLogin(path, run, cookie);
     const txCookie = extractCookieValue(res.headers.getSetCookie(), 'om_oidc_tx');
     assert.ok(txCookie, 'om_oidc_tx cookie must be set');
     return { state, txCookie, authorize };
   }
 
-  return { app, config, store, cache, startLogin, authorizeLogin, getLatestIdToken: () => latestIdToken };
+  return {
+    app, config, store, cache, startLogin, authorizeLogin, getLatestIdToken: () => latestIdToken,
+    selectSubject(value: string) { subject = value; },
+  };
 }
 
 function extractCookieValue(setCookieHeaders: string[], name: string): string | null {
@@ -118,6 +124,165 @@ function extractCookieValue(setCookieHeaders: string[], name: string): string | 
   }
   return null;
 }
+
+describe('Same-origin account switch handoff', () => {
+  const origin = 'https://game-ogsd.example.test';
+  const pending = 'om:account-switch-pending';
+  const completed = 'om:account-change';
+  const lane = { motionLane: true, configOverrides: { APP_PUBLIC_ORIGIN: origin } };
+
+  // The pinned jsdom package ships no declarations. Keep its test adapter local to this suite.
+  const { JSDOM }: {
+    JSDOM: new (html: string, options: { url: string }) => {
+      window: Pick<Window, 'close' | 'frames' | 'addEventListener'> & { StorageEvent: typeof StorageEvent };
+    };
+  } = createRequire(import.meta.url)('jsdom');
+
+  function browser(t: TestContext) {
+    const dom = new JSDOM('<iframe></iframe>', { url: origin });
+    t.after(() => dom.window.close());
+    const other = dom.window;
+    const sender = other.frames[0];
+    const storage = sender.localStorage;
+    const changes: StorageEvent[] = [];
+    const messages: { type: string }[] = [];
+    const remote: string[] = [];
+    sender.addEventListener('storage', event => changes.push(event));
+    other.addEventListener('storage', event => remote.push(event.key!));
+    async function run(response: Response) {
+      const nonce = /script-src 'nonce-([^']+)'/.exec(response.headers.get('content-security-policy') ?? '')?.[1];
+      assert.ok(nonce);
+      const source = /<script nonce="([^"]+)">([\s\S]*?)<\/script>/.exec(await response.text());
+      assert.ok(source);
+      assert.equal(source[1], nonce);
+      let destination = '';
+      const window = {
+        localStorage: storage, dispatchEvent: sender.dispatchEvent.bind(sender),
+        location: { origin, replace(url: string) { destination = url; } },
+        opener: { postMessage(data: { type: string }) { messages.push(data); } },
+      };
+      runInNewContext(source[2], { crypto, window, StorageEvent: other.StorageEvent });
+      return destination;
+    }
+    return { run, storage, changes, remote, other, messages };
+  }
+
+  it('signals both documents, then writes the completed revision before removing the matching pending id', async t => {
+    const { app, startLogin } = await createOidcHarness(lane);
+    const { run, storage, changes, other, remote } = browser(t);
+    const { state, txCookie, authorize } = await startLogin('/auth/login?switch=1&returnTo=%2Fexplore%23work', run);
+    assert.equal(authorize.searchParams.get('prompt'), 'login');
+    const raw = storage.getItem(pending)!;
+    const { id, at } = JSON.parse(raw);
+    assert.ok(id && id !== state && Number.isSafeInteger(at));
+    assert.deepEqual(JSON.parse(raw), { v: 1, id, at, via: 'switch' });
+    assert.equal(storage.getItem(completed), null);
+    const response = await app.request(`/auth/callback?code=ok&state=${state}`, {
+      headers: { Cookie: `om_oidc_tx=${txCookie}` },
+    });
+    assert.ok(extractCookieValue(response.headers.getSetCookie(), SESSION_COOKIE_NAME));
+    const delivered = new Promise<void>(resolve => other.addEventListener('storage', e => {
+      if (e.key === pending && e.newValue === null) resolve();
+    }));
+    assert.equal(await run(response), '/explore#work');
+    assert.equal(changes.length, 3);
+    const refreshed = changes[1].newValue!;
+    assert.equal(JSON.parse(refreshed).via, 'login');
+    assert.equal(JSON.parse(refreshed).id, id);
+    assert.deepEqual(changes.map(e => [e.key, e.oldValue, e.newValue, e.storageArea === storage]), [
+      [pending, null, raw, true], [pending, raw, refreshed, true], [pending, refreshed, null, true],
+    ]);
+    const revision = JSON.parse(storage.getItem(completed)!);
+    assert.ok(revision.revision);
+    assert.deepEqual(revision, { revision: revision.revision, signedOut: false });
+    assert.equal(storage.getItem(pending), null);
+    await delivered;
+    assert.deepEqual(remote, [pending, pending, completed, pending]);
+  });
+
+  it('handles direct login and removes only the pending signal on a same-user switch after revocation', async t => {
+    const { app, startLogin, selectSubject } = await createOidcHarness(lane);
+    const { run, storage, messages, changes } = browser(t);
+    const first = await startLogin('/auth/login', run);
+    assert.equal(JSON.parse(storage.getItem(pending)!).via, 'login');
+    storage.removeItem(pending);
+    const initial = await app.request(`/auth/callback?code=ok&state=${first.state}`, {
+      headers: { Cookie: `om_oidc_tx=${first.txCookie}` },
+    });
+    const token = extractCookieValue(initial.headers.getSetCookie(), SESSION_COOKIE_NAME);
+    await run(initial);
+    const revision = storage.getItem(completed);
+    assert.ok(revision);
+    const retry = await startLogin('/auth/login?switch=1', run, `${SESSION_COOKIE_NAME}=${token}`);
+    assert.ok(storage.getItem(pending));
+    const same = await app.request(`/auth/callback?code=ok&state=${retry.state}`, {
+      headers: { Cookie: `om_oidc_tx=${retry.txCookie}` },
+    });
+    const beforeRetry = changes.length;
+    await run(same);
+    assert.deepEqual(changes.slice(beforeRetry).map(e => e.newValue), [null]);
+    assert.equal(storage.getItem(pending), null);
+    assert.equal(storage.getItem(completed), revision);
+
+    const nextToken = extractCookieValue(same.headers.getSetCookie(), SESSION_COOKIE_NAME);
+    selectSubject('popup-user-sub-2');
+    const popup = await startLogin('/auth/login?popup=1&popup_id=attempt_1234', run, `${SESSION_COOKIE_NAME}=${nextToken}`);
+    await run(await app.request(`/auth/callback?code=ok&state=${popup.state}`, {
+      headers: { Cookie: `om_oidc_tx=${popup.txCookie}` },
+    }));
+    assert.equal(storage.getItem(pending), null);
+    assert.ok(storage.getItem(completed));
+    assert.notEqual(storage.getItem(completed), revision);
+    assert.deepEqual(messages.map(m => m.type), ['om:account-switch-start', AUTH_POPUP_MESSAGE_TYPE]);
+  });
+
+  it('cleans up cancelled and failed browser and popup callbacks without announcing an account change', async t => {
+    const { app, startLogin } = await createOidcHarness({ ...lane, failTokenExchange: true });
+    const { run, storage, messages, changes } = browser(t);
+    for (const path of ['/auth/login', '/auth/login?popup=1&popup_id=attempt_1234']) {
+      for (const result of ['error=access_denied', 'error=server_error', 'code=failed']) {
+        const { state, txCookie } = await startLogin(path, run);
+        assert.ok(storage.getItem(pending));
+        const response = await app.request(`/auth/callback?${result}&state=${state}`, {
+          headers: { Accept: 'text/html', Cookie: `om_oidc_tx=${txCookie}` },
+        });
+        const before = changes.length;
+        const target = await run(response);
+        assert.deepEqual(changes.slice(before).map(e => e.newValue), [null]);
+        if (path === '/auth/login' && result === 'error=access_denied') assert.equal(target, '/?auth_cancelled=1');
+        assert.equal(storage.getItem(pending), null);
+        assert.equal(storage.getItem(completed), null);
+      }
+    }
+    assert.equal(messages.filter(m => m.type === 'om:account-switch-start').length, 3);
+  });
+
+  it('ignores stale callback writes and deletions, skips silent login, and keeps navigation working without storage', async t => {
+    const { app, startLogin } = await createOidcHarness(lane);
+    const { run, storage, changes } = browser(t);
+    for (const result of ['code=ok', 'error=access_denied']) {
+      const { state, txCookie } = await startLogin('/auth/login', run);
+      const late = await app.request(`/auth/callback?${result}&state=${state}`, {
+        headers: { Cookie: `om_oidc_tx=${txCookie}` },
+      });
+      await startLogin('/auth/login?switch=1', run);
+      const current = storage.getItem(pending);
+      const count = changes.length;
+      assert.equal(await run(late.clone()), result === 'code=ok' ? '/' : '/?auth_cancelled=1');
+      assert.equal(storage.getItem(pending), current);
+      assert.equal(storage.getItem(completed), null);
+      assert.equal(changes.length, count);
+      const source = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(await late.text())![1];
+      let redirected = false;
+      runInNewContext(source, { window: {
+        get localStorage() { throw Error('blocked'); },
+        location: { replace() { redirected = true; } },
+      } });
+      assert.ok(redirected);
+    }
+    assert.equal((await app.request('/auth/login?prompt=none')).status, 302);
+  });
+});
 
 describe('Popup OIDC Login & Callback Flow', () => {
   it('preserves the same-origin subscription handoff after fresh full-page sign-in', async () => {
