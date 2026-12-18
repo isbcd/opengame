@@ -103,5 +103,65 @@ describe('workflow task reconciliation', () => {
     expect(snapshot.sync).toBe('error');
     expect(snapshot.working).toBe(false);
     expect(refresh).not.toHaveBeenCalled();
+    expect(readAgentTask(runId)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(readScenarioAgentChat).toHaveBeenCalledOnce();
+  });
+
+  it('stops polling and clears the stale task locator on permanent 404 responses', async () => {
+    vi.mocked(readScenarioAgentChat).mockRejectedValue(Object.assign(new Error('HTTP_404'), { status: 404 }));
+    await render();
+    expect(snapshot.sync).toBe('error');
+    expect(snapshot.task).toBeNull();
+    expect(snapshot.pending).toBe(false);
+    expect(readAgentTask(runId)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(readScenarioAgentChat).toHaveBeenCalledOnce();
+  });
+
+  it('preserves terminal chat state without looping when final workflow refresh fails', async () => {
+    vi.mocked(readScenarioAgentChat).mockResolvedValue(response('idle'));
+    refresh.mockRejectedValueOnce(new Error('workflow unavailable'));
+    await render();
+    expect(snapshot.sync).toBe('error');
+    expect(snapshot.task?.state).toBe('idle');
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(readScenarioAgentChat).toHaveBeenCalledOnce();
+  });
+
+  it('pauses polling while hidden and resumes when the document becomes visible', async () => {
+    const originalHidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    let hiddenValue = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenValue });
+    const listeners: Array<() => void> = [];
+    const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener) => {
+      if (type === 'visibilitychange' && typeof listener === 'function') {
+        listeners.push(() => listener(new Event('visibilitychange')));
+      }
+    });
+    const emitVisibility = () => { for (const fn of listeners) fn(); };
+    try {
+      vi.mocked(readScenarioAgentChat).mockResolvedValue(response('running'));
+      await render();
+      expect(readScenarioAgentChat).toHaveBeenCalledTimes(1);
+      hiddenValue = true;
+      emitVisibility();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+      expect(readScenarioAgentChat).toHaveBeenCalledTimes(1);
+      hiddenValue = false;
+      await act(async () => { emitVisibility(); });
+      expect(readScenarioAgentChat).toHaveBeenCalledTimes(2);
+    } finally {
+      addSpy.mockRestore();
+      if (originalHidden) Object.defineProperty(Document.prototype, 'hidden', originalHidden);
+      else delete (document as { hidden?: boolean }).hidden;
+    }
+  });
+
+  it('stops automatic polling after bounded consecutive transient failures', async () => {
+    vi.mocked(readScenarioAgentChat).mockRejectedValue(new Error('temporary network outage'));
+    await render();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(readScenarioAgentChat).toHaveBeenCalledTimes(5);
   });
 });

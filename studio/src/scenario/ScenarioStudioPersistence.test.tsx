@@ -217,6 +217,16 @@ describe('Studio source and style persistence', () => {
     expect(host.querySelector('[aria-label="Commerce deliverable goal"] [aria-pressed="true"]')?.textContent).toContain('Product explainer carousel');
   });
 
+  it('requires new-draft confirmation before replacing an existing product when trying a sample', async () => {
+    run = fixture('run-a', { productName: 'Existing Tote', salePrice: '$99', idea: 'Waterproof weekender' });
+    await render();
+    await click('Try sample');
+    expect(run!.brief.productName).toBe('Existing Tote');
+    expect(host.querySelector('[aria-label="Confirm product change"]')).toBeTruthy();
+    await click('Keep old draft & create new');
+    expect(createDraft).toHaveBeenCalledWith(expect.objectContaining({ productSource: 'sample' }));
+  });
+
   it('does not map custom parameters to the first preset and rejects unsafe URL schemes', () => {
     expect(restoredStudioStyle(scenarioStudio('black-friday').styleOptions, { tone: 'custom' })).toBeNull();
     for (const url of ['javascript:alert(1)', 'https://user:password@example.com', 'ftp://example.com', 'https://example.com/' + 'a'.repeat(2000)]) expect(parseQuickProductUrl(url, 'black-friday', false)).toBeNull();

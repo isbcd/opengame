@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { brand } from '../../packages/design-system/index.js';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { getAuthContext, type AuthEnv } from '../auth/index.ts';
@@ -197,6 +198,49 @@ export async function runCloudScenario(
 
 const bundleIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const CLOUD_BUNDLE_DOWNLOAD_TTL_SEC = 600;
+const CLOUD_BUNDLE_LINK_MAX_BODY_BYTES = 64 * 1024;
+
+async function readBoundedOptionalJsonBody(
+  req: Request,
+  maxBytes: number,
+): Promise<{ body: Record<string, unknown> } | { error: 'BODY_TOO_LARGE' | 'INVALID_BODY'; status: 400 | 413 }> {
+  const declared = Number(req.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { error: 'BODY_TOO_LARGE', status: 413 };
+  }
+  if (!req.body) return { body: {} };
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {
+          // fail-open: Stream may already be closed when aborting an oversized payload.
+        });
+        return { error: 'BODY_TOO_LARGE', status: 413 };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return { body: {} };
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? { body: parsed as Record<string, unknown> }
+      : { error: 'INVALID_BODY', status: 400 };
+  } catch {
+    // fail-open: Return explicit 400 INVALID_BODY matching local scenarioHttp behavior.
+    return { error: 'INVALID_BODY', status: 400 };
+  }
+}
 
 async function resolveAuthorizedScenarioBundle(c: Context<AuthEnv>, stores: ScenarioStoresByOwner) {
   const auth = getAuthContext(c);
@@ -223,8 +267,11 @@ export function scenarioBundleDownloadLinkHandler(
     const resolved = await resolveAuthorizedScenarioBundle(c, stores);
     if ('error' in resolved) return resolved.error;
     const { auth, meta } = resolved;
-    // fail-open: Optional JSON body may be empty or non-JSON; treat as empty object.
-    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const parsed = await readBoundedOptionalJsonBody(c.req.raw, CLOUD_BUNDLE_LINK_MAX_BODY_BYTES);
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, parsed.status, { 'Cache-Control': 'no-store' });
+    }
+    const body = parsed.body;
     const requestedRunId = typeof body?.runId === 'string' ? body.runId.trim() : '';
     if (requestedRunId && requestedRunId !== meta.runId) {
       return c.json({ error: 'RUN_BUNDLE_MISMATCH' }, 403, { 'Cache-Control': 'no-store' });
@@ -310,6 +357,14 @@ export function registerScenarioBundleRoutes(
   storage: Pick<StoragePort, 'presignGet'>,
   signingSecret?: string,
 ) {
-  app.post('/motion-api/scenarios/bundles/:bundleId/download-link', authMiddleware, scenarioBundleDownloadLinkHandler(stores, storage, signingSecret));
+  app.post(
+    '/motion-api/scenarios/bundles/:bundleId/download-link',
+    authMiddleware,
+    bodyLimit({
+      maxSize: CLOUD_BUNDLE_LINK_MAX_BODY_BYTES,
+      onError: c => c.json({ error: 'BODY_TOO_LARGE' }, 413, { 'Cache-Control': 'no-store' }),
+    }),
+    scenarioBundleDownloadLinkHandler(stores, storage, signingSecret),
+  );
   app.on(['GET', 'HEAD'], '/motion-api/scenarios/bundles/:bundleId/file', authMiddleware, scenarioBundleHandler(stores, signingSecret));
 }

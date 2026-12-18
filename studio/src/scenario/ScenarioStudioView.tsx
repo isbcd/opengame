@@ -663,16 +663,17 @@ export function ScenarioStudioView({
       toast.showToast(isZh ? '未识别到有效商品信息，请粘贴商品名称、卖点或商品 JSON' : 'No recognizable product fields found.', 'error', 'feedback');
       return;
     }
-    update({ ...patch, productSource: 'manual' });
+    pendingProduct.current = null;
     setShowPasteHelper(false);
     setPastedStoreRaw('');
-    toast.showToast(isZh ? '已结构化填入商品信息' : 'Product details structured into brief', 'info', 'feedback');
+    void applySource({ ...patch, productSource: 'manual' }, false);
   };
 
   const applySource = async (patch: Record<string, string>, confirmed = false) => {
     const replacesFacts = ['productName', 'idea', 'salePrice'].some(key => Boolean(patch[key]))
       && ['productName', 'idea', 'salePrice', 'originalPrice'].some(key => Boolean(latest.current[key]));
-    if (!confirmed && (replacesFacts || needsProductDraft(run, latest.current, patch.pageUrl ?? '', Boolean(visualSeed)))) {
+    const nextUrlForGuard = patch.pageUrl?.trim() ? patch.pageUrl : '__different_product__';
+    if (!confirmed && (replacesFacts || needsProductDraft(run, latest.current, nextUrlForGuard, Boolean(visualSeed)))) {
       setPendingSource(patch);
       return;
     }
@@ -698,8 +699,10 @@ export function ScenarioStudioView({
       } finally { setChangingSource(false); }
       return;
     }
-    setQuickUrl(patch.pageUrl ?? '');
-    urlEdited.current = false;
+    if (patch.productSource !== 'manual' || 'pageUrl' in patch) {
+      setQuickUrl(patch.pageUrl ?? '');
+      urlEdited.current = false;
+    }
     update(patch);
     const saved = await flush();
     if (saved) {
