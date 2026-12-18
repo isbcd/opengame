@@ -27,7 +27,7 @@ import { HorizontalRail } from '../motion/HorizontalRail';
 import { GamepadIcon } from '../icons/GamepadIcon';
 import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
-import { cinemaTemplates } from '../motion/cinemaTemplates';
+import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
@@ -552,6 +552,8 @@ type CuratedShowcaseCard = {
   title: string;
   subtitle: string[];
   seconds?: number;
+  cinemaTemplate?: CinemaTemplate;
+  videoScene?: 'video-camera-control' | 'video-multi-shot';
   poster: string;
   posterPosition?: string;
   prompt: string;
@@ -559,7 +561,7 @@ type CuratedShowcaseCard = {
   referenceImage?: CuratedReferenceImage;
 };
 
-function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShowcaseCard[] {
+export function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShowcaseCard[] {
   const gpt: CuratedShowcaseCard[] = gptImageStory.cases.map((item, idx) => {
     const isEdit = item.destination.scene.id === 'image-edit';
     return {
@@ -702,7 +704,7 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
   return [...primary, ...secondary];
 }
 
-function buildCinemaCardsByCategory(
+export function buildCinemaCardsByCategory(
   category: string,
   isZh: boolean,
   modeId?: SuperAgentCreationModeId,
@@ -724,6 +726,7 @@ function buildCinemaCardsByCategory(
       title: copy.title,
       subtitle: [tpl.model.name, tpl.aspect],
       seconds: tpl.duration,
+      cinemaTemplate: tpl,
       poster: tpl.poster,
       prompt: copy.prompt,
       optionsPatch: { ...videoOptionsPatch, videoModelId: tpl.model.id, videoParams: {} },
@@ -753,6 +756,7 @@ function buildCinemaCardsByCategory(
   const videoScenes: CuratedShowcaseCard[] = (['video-camera-control', 'video-multi-shot'] as const).flatMap(sceneKey =>
     sceneExamples[sceneKey].map((ex, idx) => ({
       id: `${sceneKey}-${idx}`,
+      videoScene: sceneKey,
       title: ex.title,
       subtitle: [sceneKey === 'video-camera-control' ? 'Camera control' : 'Multi-shot'],
       poster: ex.poster,

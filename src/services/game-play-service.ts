@@ -640,6 +640,8 @@ export interface GamePreviewUrlResult {
 export interface ServeGamePlayFileInput {
   readonly gameId: string;
   readonly templatePublicationId?: string;
+  readonly pathRevisionPinned?: boolean;
+  readonly previewTokenInUrl?: boolean;
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
@@ -1014,10 +1016,16 @@ export class GamePlayService {
       && !isEntry
       && !input.previewToken
       && !input.isolatedPreview;
+    const isPinnedPublicTemplateAsset =
+      resolved.entry.kind === 'template'
+      && !isEntry
+      && Boolean(input.templatePublicationId)
+      && !input.previewToken;
+    const isHotCacheableTemplateAsset = isPublicTemplateAsset || isPinnedPublicTemplateAsset;
     const readRevision = input.templatePublicationId || resolved.entry.kind === 'share' || isPublicTemplateAsset
       ? resolved.entry.revision
       : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined));
-    const publicAssetCacheKey = isPublicTemplateAsset
+    const publicAssetCacheKey = isHotCacheableTemplateAsset
       ? `${gameId}\0${input.templatePublicationId ?? resolved.entry.templatePublicationId ?? ''}\0${readRevision ?? ''}\0${normalizedPath}`
       : null;
 
@@ -1150,19 +1158,34 @@ export class GamePlayService {
     // short-TTL edge caching; HTML entries, SVG documents, private projects, revocable shares, and
     // tokenized URLs remain strictly non-edge-cacheable.
     const isCdnCacheablePinnedTemplateAsset =
+      isPinnedPublicTemplateAsset &&
+      !executable;
+    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+    // Revision-pinned non-HTML, non-executable private project subresources are content-immutable
+    // only when the URL itself pins that revision and agrees with any preview token:
+    // 1. URL-embedded preview token (`/~t/<token>/...` or `?gpt=<token>`), binding revision and auth
+    //    into the URL cache key; or
+    // 2. Session-authenticated `/.revision/<rev>/...` without a preview token, which emits
+    //    `Vary: Cookie, Authorization` to prevent cross-session cache reuse.
+    // Header-only preview tokens on unversioned URLs stay strictly `no-store`.
+    const hasMatchingUrlPreviewToken =
+      Boolean(input.previewToken?.rev && input.previewTokenInUrl) &&
+      (!input.pathRevisionPinned || input.query.rev === input.previewToken?.rev);
+    const isSessionPinnedProjectAsset = Boolean(input.pathRevisionPinned) && !input.previewToken;
+    const isRevisionPinnedProjectAsset =
       !isEntry &&
       !executable &&
-      resolved.entry.kind === 'template' &&
-      Boolean(input.templatePublicationId) &&
-      !input.previewToken;
-    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+      resolved.entry.kind === 'project' &&
+      (hasMatchingUrlPreviewToken || isSessionPinnedProjectAsset);
     const cacheControl = isCdnCacheablePinnedTemplateAsset
       ? 'public, max-age=86400, s-maxage=604800, immutable'
       : isPublicTemplateAsset && !executable
         ? PUBLIC_TEMPLATE_ASSET_CACHE_CONTROL
-        : isEntry || resolved.entry.kind === 'project'
-          ? 'no-store'
-          : 'private, max-age=300';
+        : isRevisionPinnedProjectAsset
+          ? 'private, max-age=3600, immutable'
+          : isEntry || resolved.entry.kind === 'project'
+            ? 'no-store'
+            : 'private, max-age=300';
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mime,
       // Keep edge-injected analytics scripts out of sandboxed game documents.
@@ -1170,6 +1193,7 @@ export class GamePlayService {
       // Private drafts, revocable shares, HTML entries, executable SVGs, and tokenized URLs must never
       // be cached at shared CDN edges. Public catalog template assets are safe to edge-cache.
       ...(isEdgeCacheableTemplateAsset ? {} : EDGE_NO_STORE_HEADERS),
+      ...(isRevisionPinnedProjectAsset && isSessionPinnedProjectAsset ? { Vary: 'Cookie, Authorization' } : {}),
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',

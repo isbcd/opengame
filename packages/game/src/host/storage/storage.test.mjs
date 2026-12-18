@@ -288,15 +288,18 @@ test("SWR is memory-only, invalidates private entries on account changes and exp
 test("storage invalidation distinguishes departing accounts from guest sign-in and mount changes", async t => {
   const f = fixture(t);
   const changes = [];
+  const initial = cache.getPrivateAccountLeaveEpoch();
   t.after(cache.subscribePrivateStorageInvalidation(leaving => changes.push(leaving)));
   const first = await f.mount();
   f.switchTo('["b","team"]');
   f.switchTo(null);
+  assert.equal(cache.getPrivateAccountLeaveEpoch(), initial + 2);
   f.switchTo('["c","team"]');
   f.switchTo('["c","team"]');
   await first.storage.flush();
   first.close();
   assert.deepEqual(changes, [false, true, true, false, false]);
+  assert.equal(cache.getPrivateAccountLeaveEpoch(), initial + 2);
 });
 
 test("a drawn theme waits for quota admission and late draws cannot write across owners or mounts", async t => {

@@ -742,6 +742,16 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/86aa438b06173660b2328684386182b4b856d4eca6519942141baf36f8bb0375.svg"
     },
     {
+      "path": "packages/design-system/providers/models/chatglm-color.svg",
+      "sha256": "6e935f6ccad7a776edef259b33bbbfe5b51d6486318d4a0f423708ffe2a27287",
+      "bytes": 2485,
+      "contentType": "image/svg+xml",
+      "width": 12,
+      "height": 12,
+      "license": "packages/design-system/providers/NOTICE.md",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/6e935f6ccad7a776edef259b33bbbfe5b51d6486318d4a0f423708ffe2a27287.svg"
+    },
+    {
       "path": "packages/design-system/providers/models/elevenlabs.svg",
       "sha256": "2509f0268416088c73d6353938ea3530918891f1d5aa476598a22024fed18aa5",
       "bytes": 155,
@@ -780,6 +790,26 @@
       "height": 160,
       "license": "packages/design-system/providers/NOTICE.md",
       "url": "https://releases.open-design.ai/open-game/media/sha256/cec819b14b90618340cbf57ed1563595921738d14880b9ff0e79e9469a9c1ac9.svg"
+    },
+    {
+      "path": "packages/design-system/providers/models/hunyuan-color.svg",
+      "sha256": "510e7bb438506b5aadfaf8b9551d1606efd5b4171161a64a64204c72a453658a",
+      "bytes": 1115,
+      "contentType": "image/svg+xml",
+      "width": 12,
+      "height": 12,
+      "license": "packages/design-system/providers/NOTICE.md",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/510e7bb438506b5aadfaf8b9551d1606efd5b4171161a64a64204c72a453658a.svg"
+    },
+    {
+      "path": "packages/design-system/providers/models/muse-color.svg",
+      "sha256": "c39c74b14ec4c5be771f75a45bf9d34c2e5fd99fe7aefedcb0fd409c3e6ac621",
+      "bytes": 2058,
+      "contentType": "image/svg+xml",
+      "width": 12,
+      "height": 12,
+      "license": "packages/design-system/providers/NOTICE.md",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c39c74b14ec4c5be771f75a45bf9d34c2e5fd99fe7aefedcb0fd409c3e6ac621.svg"
     },
     {
       "path": "packages/design-system/providers/models/nano-banana-color.svg",
@@ -1050,6 +1080,16 @@
       "height": 12,
       "license": "packages/design-system/providers/NOTICE.md",
       "url": "https://releases.open-design.ai/open-game/media/sha256/841382cf03f135e5eb3ac8e34f94165c74a74d402ec2af315f7b3ecf97d7ef6e.svg"
+    },
+    {
+      "path": "packages/design-system/providers/xiaomi-mark.svg",
+      "sha256": "9c93dcac2d1e160ce292a1807a4340541978a3d7231f3971a19447dac9e040af",
+      "bytes": 1734,
+      "contentType": "image/svg+xml",
+      "width": 12,
+      "height": 12,
+      "license": "packages/design-system/providers/NOTICE.md",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/9c93dcac2d1e160ce292a1807a4340541978a3d7231f3971a19447dac9e040af.svg"
     },
     {
       "path": "packages/design-system/providers/xiaomimimo.svg",

@@ -8,9 +8,11 @@ const caches = new WeakMap<GameHost["account"], Record<Scope, Cache>>();
 // The catalogue and Super Agent subscribe once at module evaluation, across remounts.
 const listeners = new Set<(leavingAccount: boolean) => void>();
 let epoch = 0;
+let accountLeaveEpoch = 0;
 
 function notifyInvalidation(leavingAccount = false) {
   epoch++;
+  if (leavingAccount) accountLeaveEpoch++;
   const snapshot = Array.from(listeners);
   for (const listener of snapshot) {
     try { listener(leavingAccount); }
@@ -39,6 +41,7 @@ export function installCache(account: GameHost["account"], signal: AbortSignal) 
   }, { once: true });
 }
 
+export const getPrivateAccountLeaveEpoch = () => accountLeaveEpoch;
 export const getPrivateCacheEpoch = () => epoch;
 // Mounted cache invalidation only happens on owner changes and mount boundaries.
 export const getPrivateStorageEpoch = getPrivateCacheEpoch;

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../../../../studio/src/i18n/I18n";
 import { RemixIcon } from "../../../../../studio/src/icons/RemixIcons";
@@ -27,4 +27,10 @@ export function WorkspaceBack({ fallback, inline = false, onBack }: {
       aria-label={t("Back")} title={t("Back")} icon={<RemixIcon name="arrow-left-line" size={16} />} />
   );
   return inline ? button : <div className="om-page-back-row">{button}</div>;
+}
+
+// Mounted routes request Game mode. Keep the composer if the workspace briefly
+// falls back to Create, without loading the standalone grid or its global CSS.
+export function CreationHome({ composer }: { composer: ReactNode }) {
+  return composer;
 }

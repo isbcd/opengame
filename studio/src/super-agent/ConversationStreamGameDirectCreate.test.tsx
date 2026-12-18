@@ -335,16 +335,17 @@ it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example 
   await act(async () => { harness.releaseSend(); });
 });
 
-it('replaces the starter template on Remix while retaining a manually attached file', async () => {
+it('replaces an untouched home prompt on Remix while retaining a manually attached file', async () => {
   const file: SuperAgentResourceAttachment = { kind: 'file', id: 'manual', title: 'hero.png' };
   const home = renderStream([file], false, null);
   await flush();
   const launch = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
-    .find(button => button.textContent?.includes('Launch film'));
+    .find(button => button.textContent?.includes('Product launch film'));
   await act(async () => { launch!.click(); });
   await flush();
   expect(home.attachmentChanges).toEqual([]);
-  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Aesthetics');
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toBe('hero.png');
   const game = renderStream([file]);
   await flush();
   await openShowcaseTab('leaderboards');
@@ -352,7 +353,7 @@ it('replaces the starter template on Remix while retaining a manually attached f
   await flush();
   expect(game.attachmentChanges).toEqual([]);
   expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('hero.png');
-  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).not.toContain('Aesthetics');
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toMatch(/^Make a game based on .+\.$/);
 });
 

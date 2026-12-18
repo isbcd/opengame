@@ -56,6 +56,7 @@ function renderEditor(props: Partial<React.ComponentProps<typeof ConversationPro
           ref={ref}
           ariaLabel="Message Super Agent"
           placeholder="Ask Super Agent…"
+          example={props.example}
           onChange={snap => {
             snapshots.push(snap);
             props.onChange?.(snap);
@@ -82,6 +83,71 @@ function renderEditor(props: Partial<React.ComponentProps<typeof ConversationPro
 }
 
 describe('ComposerPromptEditor', () => {
+  it('cannot undo a studio switch into the previous prompt', async () => {
+    const { ref, editable } = renderEditor();
+    await act(async () => ref.current!.setPlainText('Draft a game.'));
+    await act(async () => ref.current!.setStructuredContent('A short film.', [], [], { resetHistory: true }));
+    const editor = getNearestEditorFromDOMNode(editable)!;
+    await act(async () => { editor.dispatchCommand(UNDO_COMMAND, undefined); });
+    expect(ref.current!.getSnapshot().text).toBe('A short film.');
+  });
+
+  it('fills the visible example with plain Tab once, leaving an editable and undoable draft', async () => {
+    const onSubmit = vi.fn();
+    const example = { text: 'Make a tiny arcade game.', hint: 'Press Tab to fill in', onAccept: vi.fn() };
+    const { ref, editable } = renderEditor({ example, onSubmit });
+    await act(async () => ref.current!.focus());
+    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe(example.text);
+    expect(container!.querySelector('.om-sa-example-hint')?.textContent).toBe(example.hint);
+    expect(container!.querySelector('.om-sa-example-hint kbd')?.textContent).toBe('Tab');
+    const pressTab = async (options: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...options });
+      await act(async () => { editable.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(await pressTab({ shiftKey: true })).toBe(false);
+    expect(await pressTab({ ctrlKey: true })).toBe(false);
+    expect(await pressTab({ isComposing: true })).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('');
+    expect(await pressTab()).toBe(true);
+    expect(ref.current!.getSnapshot().text).toBe(example.text);
+    expect(container!.querySelector('.om-sa-example-hint')).toBeNull();
+    expect(await pressTab()).toBe(false);
+    expect(example.onAccept).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    const editor = getNearestEditorFromDOMNode(editable)!;
+    editor.getEditorState().read(() => {
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection)) throw new Error('Expected a text caret');
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor.offset).toBe(example.text.length);
+    });
+    await act(async () => { editor.dispatchCommand(UNDO_COMMAND, undefined); });
+    expect(ref.current!.getSnapshot().text).toBe('');
+  });
+
+  it('keeps Tab navigation for general hints', async () => {
+    const { ref, editable } = renderEditor();
+    await act(async () => ref.current!.focus());
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    await act(async () => { editable.dispatchEvent(tab); });
+    expect(tab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('');
+  });
+
+  it('never replaces an inline reference with the example on Tab', async () => {
+    const example = { text: 'A sample prompt', hint: 'Press Tab to fill in', onAccept: vi.fn() };
+    const { ref, editable } = renderEditor({ example });
+    const file: SuperAgentResourceAttachment = { id: 'hero', kind: 'file', title: 'hero.png', filePath: 'hero.png' };
+    await act(async () => ref.current!.insertMention(file));
+    const original = ref.current!.getSnapshot();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    await act(async () => { editable.dispatchEvent(tab); });
+    expect(tab.defaultPrevented).toBe(false);
+    expect(example.onAccept).not.toHaveBeenCalled();
+    expect(ref.current!.getSnapshot()).toEqual(original);
+  });
+
   it('appends an undoable catalog prompt after an inline attachment with the caret at the end', async () => {
     const { ref, editable } = renderEditor();
     const file: SuperAgentResourceAttachment = { id: 'hero', kind: 'file', title: 'hero.png', filePath: 'hero.png' };
@@ -269,20 +335,28 @@ describe('ComposerPromptEditor', () => {
   it('forwards menu keyboard shortcuts when mentionMenuOpen and submits on Enter otherwise', async () => {
     const onMenuKey = vi.fn();
     const onSubmit = vi.fn();
+    const example = { text: 'Sample', hint: 'Press Tab to fill in' };
     const { ref, editable } = renderEditor({
       mentionMenuOpen: true,
+      example,
       onMenuKey,
       onSubmit,
     });
+    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe(example.text);
+    expect(container!.querySelector('.om-sa-example-hint')).toBeNull();
+    expect(editable.getAttribute('aria-description')).toBe(example.text);
+    expect(editable.hasAttribute('aria-keyshortcuts')).toBe(false);
 
     await act(async () => {
       ref.current!.focus();
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
-    expect(onMenuKey.mock.calls.map(c => c[0])).toEqual(['down', 'up', 'confirm', 'escape']);
+    expect(onMenuKey.mock.calls.map(c => c[0])).toEqual(['down', 'up', 'confirm', 'confirm', 'escape']);
+    expect(ref.current!.getSnapshot().text).toBe('');
     expect(onSubmit).not.toHaveBeenCalled();
 
     // Re-render with menu closed and verify Enter submits
@@ -293,6 +367,7 @@ describe('ComposerPromptEditor', () => {
             ref={ref}
             ariaLabel="Message Super Agent"
             placeholder="Ask Super Agent…"
+            example={example}
             mentionMenuOpen={false}
             onChange={() => {}}
             onTriggerChange={() => {}}
@@ -301,6 +376,8 @@ describe('ComposerPromptEditor', () => {
         </I18nProvider>,
       );
     });
+    expect(container!.querySelector('.om-sa-example-hint')?.textContent).toBe(example.hint);
+    expect(editable.getAttribute('aria-keyshortcuts')).toBe('Tab');
     await act(async () => {
       ref.current!.focus();
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));

@@ -244,9 +244,16 @@ function EditorPlugins({
   return null;
 }
 
+type ComposerExample = {
+  text: string;
+  hint: string;
+  onAccept?: () => void;
+};
+
 export type ComposerPromptEditorProps = {
   ariaLabel: string;
   placeholder: string;
+  example?: ComposerExample;
   disabled?: boolean;
   mentionMenuOpen?: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
@@ -262,13 +269,16 @@ export type ComposerPromptEditorProps = {
 // The workspace adds menu navigation, structured editing and clipboard commands
 // to the same editor. History and input handling are live from the first key.
 export function ComposerPromptEditor({
-  editorRef, children, ariaLabel, placeholder, disabled = false, mentionMenuOpen = false,
+  editorRef, children, ariaLabel, placeholder, example, disabled = false, mentionMenuOpen = false,
   onMenuKey, onChange, onTriggerChange, onSubmit, onPasteFiles, onRestoreMentions,
 }: ComposerPromptEditorProps) {
   const handoff = useContext(ComposerHandoff);
   const [transfer] = useState(() => handoff && !handoff.consumed ? handoff : null);
   const [existing] = useState(() => transfer?.editor);
   const [isEmpty, setIsEmpty] = useState(true);
+
+  const visibleExample = isEmpty && !disabled ? example : undefined;
+  const tabExample = mentionMenuOpen ? undefined : visibleExample;
 
   const [initialConfig] = useState(
     () => ({
@@ -293,13 +303,26 @@ export function ComposerPromptEditor({
             aria-label={ariaLabel}
             aria-multiline="true"
             aria-disabled={disabled ? 'true' : undefined}
-            data-placeholder={placeholder}
+            aria-keyshortcuts={tabExample ? 'Tab' : undefined}
+            aria-description={tabExample ? `${tabExample.text} ${tabExample.hint}` : visibleExample?.text}
+            data-placeholder={example?.text ?? placeholder}
             spellCheck
           />
         }
         placeholder={
           <div className="om-sa-composer-placeholder" aria-hidden="true">
-            {placeholder}
+            {visibleExample ? (
+              <>
+                <span className="om-sa-example-text">{visibleExample.text}</span>
+                {tabExample && (
+                  <span className="om-sa-example-hint">
+                    {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>
+                      part === 'Tab' ? <kbd className="ui-kbd" key={index}>{part}</kbd> : part
+                    )}
+                  </span>
+                )}
+              </>
+            ) : placeholder}
           </div>
         }
         ErrorBoundary={LexicalErrorBoundary}

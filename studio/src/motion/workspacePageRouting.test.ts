@@ -570,6 +570,18 @@ it.each(['/studios/game', '/agent?mode=game'])('round-trips News with overlays a
   expect(readWorkspacePage(url.search, '', url.pathname).gameNews).toBeUndefined();
 });
 
+it.each(['/agent', '/explore?entry=workspace'])('keeps the sidebar for image and video links from %s', source => {
+  for (const scene of ['text-to-image', 'image-to-video'] as const) {
+    const target = new URL(workspacePageHref(`http://localhost${source}`, {
+      studio: mediaEditorDestination(scene, 'selected-model'),
+    }), 'http://localhost');
+    expect(target.pathname).toBe(`/create/${scene}`);
+    expect(readWorkspacePage(target.search, '', target.pathname).studio).toMatchObject({
+      workspaceRail: true, model: 'selected-model', scene: { id: scene },
+    });
+  }
+});
+
 it('round-trips ?tab=community and ?hub= on image/video generators, keeps them across model changes, and drops mismatched modalities', () => {
   const imageHref = workspacePageHref('http://localhost/explore', {
     studio: mediaEditorDestination('text-to-image'),

@@ -810,8 +810,9 @@ export function firstSendRequestId(ref: { current: { id: string; key: string } |
 }
 
 /** Keep the selected publication and retry key together for the lifetime of one copy action. */
-export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublicationId'>) {
-  const { id, templatePublicationId } = game;
+export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublicationId'> & { source?: GameCard['source'] }) {
+  const { id } = game;
+  let resolvedPublicationId = game.templatePublicationId;
   let requestId: string | undefined;
   let previousOptions: string | undefined;
   let result: Promise<GameCreated> | undefined;
@@ -823,10 +824,30 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
       if (signature !== previousOptions) {
         previousOptions = signature;
         result = undefined;
-        requestId = options.requestId ?? (templatePublicationId ? crypto.randomUUID() : undefined);
+        requestId = options.requestId ?? (resolvedPublicationId ? crypto.randomUUID() : undefined);
       }
       if (!result) {
-        const pending = gameApi.remix(id, templatePublicationId ? { ...options, templatePublicationId, requestId } : options);
+        const callSignature = signature;
+        const pending = (async () => {
+          let publicationId = resolvedPublicationId;
+          let callRequestId = requestId;
+          if (!publicationId && getCachedCloudDisklessMode() && game.source !== 'mine') {
+            // Only a successful lookup can confirm that a bundled starter has no publication to pin.
+            const card = await gameApi.cloudCard(id);
+            if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
+              publicationId = card.templatePublicationId;
+              resolvedPublicationId = publicationId;
+              if (!callRequestId) {
+                callRequestId = options.requestId ?? crypto.randomUUID();
+                if (previousOptions === callSignature) requestId = callRequestId;
+              }
+            }
+          }
+          return gameApi.remix(
+            id,
+            publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options,
+          );
+        })();
         result = pending;
         void pending.catch(() => { if (result === pending) result = undefined; });
       }

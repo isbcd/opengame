@@ -476,7 +476,7 @@ export function ConversationSidebar({
             </div>
           ) : !conversations.length && !externalTasks.length ? (
             <p className="om-sa-chat-empty">
-              {t('Start a new conversation to create sites, games, films, or media.')}
+              {t('Your creative tasks will appear here.')}
             </p>
           ) : (
             recentEntries.map(entry => (entry.kind === 'chat' ? renderRow(entry.chat) : renderExternalRow(entry.task)))

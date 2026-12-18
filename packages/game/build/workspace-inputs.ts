@@ -10,6 +10,8 @@ const motion = resolve(root, "studio/src/motion");
 const communityFeed: CommunityFeedItem[] = JSON.parse(readFileSync(resolve(root, "shared/game-community-feed.json"), "utf8"));
 
 export const gameDefines = {
+  // The mounted Game package does not serve the standalone Create preview videos.
+  __STUDIO_PREVIEW_URLS__: "{}",
   __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(communityFeed.filter(isDisplayableCommunityItem).map(item => item.id)),
   __OD_MOUNTED_PRODUCT__: JSON.stringify(manifest.od.tracking.product),
 };

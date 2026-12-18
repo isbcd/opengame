@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
+      daily_sdk: ${{ steps.daily.outputs.trusted }}
       full: ${{ steps.scope.outputs.full }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
       # Pilot PRs use the Game runner for the third shard because they skip cloud.
@@ -32,6 +33,24 @@ jobs:
       - name: Record job start
         id: timing
         run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      # Resolve the target from GitHub metadata before running any checked-out code.
+      - name: Verify protected daily SDK target
+        id: daily
+        if: github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.base_ref, 'daily/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_BASE_REF" =~ ^daily/([0-9]{6})$ ]] || exit 0
+          # Require QA-only updates, PRs and the normal CI gate. Exclude frozen lanes.
+          gh api "repos/nexu-io/opengame/rules/branches/daily%2F${BASH_REMATCH[1]}" |
+            jq -e 'any(.[]; .type=="update" and .ruleset_id==29571411) and
+              any(.[]; .type=="pull_request" and .ruleset_id==29571432) and
+              any(.[]; .type=="required_status_checks" and .ruleset_id==29571432 and
+                any(.parameters.required_status_checks[]; .context=="standalone")) and
+              all(.[]; .ruleset_id!=29571429)' >/dev/null
+          echo 'trusted=true' >> "$GITHUB_OUTPUT"
       - name: Checkout the merge tree and its parents without LFS media
         uses: actions/checkout@v6.0.2
         with:
@@ -139,9 +158,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Only main and cloud/main pushes and same-repository PRs to the listed bases may read the SDK archives.
+    # Same-repository PRs into main, cloud/main, the OpenDesign 2.0 integration branch, pilot/mfe, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
@@ -158,7 +177,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: /usr/bin/python3 -I {0}
         working-directory: ${{ runner.temp }}
@@ -901,7 +920,7 @@ jobs:
             }
           }
           NODE
-      - name: Checkout CI timing script
+      - name: Checkout CI timing and policy files
         if: always() && github.event.pull_request.draft != true
         uses: actions/checkout@v6.0.2
         with:
@@ -924,10 +943,6 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
-      - name: Check real batch argument handling and shim resolution
-        if: "!cancelled() && needs.policy.outputs.full == 'true'"
-        timeout-minutes: 5
-        run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Fetch main base and PR commits for internal SDK check
         shell: bash
         if: github.event.pull_request.draft != true && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
@@ -944,11 +959,15 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: node .github/scripts/check-internal-sdk.mjs
+      - name: Check real batch argument handling and shim resolution
+        if: "!cancelled() && needs.policy.outputs.full == 'true'"
+        timeout-minutes: 5
+        run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Report workflow timing and warn on PR budget overruns
         if: always() && github.event.pull_request.draft != true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          JOB_START_EPOCH: ${{ steps.windows.outputs.start }}
+          WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}
           PR_CRITICAL_PATH_BUDGET_SECONDS: '600'
           PR_TOTAL_RUNNER_BUDGET_SECONDS: '2700'
         run: node .github/scripts/ci-timing.mjs --workflow-budget

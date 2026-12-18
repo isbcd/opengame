@@ -124,6 +124,39 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('daily SDK access requires a same-repository PR and active QA protection', async t => {
+  const policy = jobBody(await readFile(ciPath, 'utf8'), 'policy');
+  const step = stepBody(policy, 'Verify protected daily SDK target');
+  assert(policy.includes('daily_sdk: ${{ steps.daily.outputs.trusted }}'));
+  assert(policy.indexOf('id: daily') < policy.indexOf('uses: actions/checkout'));
+  assert(step.includes("if: github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.base_ref, 'daily/')"));
+  const dir = await mkdtemp(path.join(tmpdir(), 'daily-sdk-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const rules = [
+    { type: 'update', ruleset_id: 29571411 },
+    { type: 'pull_request', ruleset_id: 29571432 },
+    { type: 'required_status_checks', ruleset_id: 29571432, parameters: { required_status_checks: [{ context: 'standalone' }] } },
+  ];
+  const verify = async (ref, response) => {
+    const output = path.join(dir, 'output');
+    await writeFile(output, '');
+    const mock = 'gh() { [[ "$*" == "api repos/nexu-io/opengame/rules/branches/daily%2F261216" ]] || exit 2; echo "$RULES"; }';
+    const result = spawnSync('bash', ['-c', mock + '\n' + step.split('        run: |\n')[1]], {
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_BASE_REF: ref, RULES: JSON.stringify(response) },
+    });
+    return [result.status, await readFile(output, 'utf8')];
+  };
+  assert.deepEqual(await verify('daily/261216', rules), [0, 'trusted=true\n']);
+  for (const ref of ['daily/26121', 'daily/2612167', 'daily/261216/extra', 'daily/------', 'other/261216']) {
+    assert.deepEqual(await verify(ref, rules), [0, '']);
+  }
+  for (const invalid of [[], ...rules.map(r => rules.filter(x => x !== r)), [...rules, { ruleset_id: 29571429 }], { message: 'Forbidden' }]) {
+    const [status, output] = await verify('daily/261216', invalid);
+    assert.notEqual(status, 0);
+    assert.equal(output, '');
+  }
+});
+
 test('Harness verifies pull requests into main and pilot/mfe', async () => {
   const harness = await readFile(new URL('harness.yml', ciPath), 'utf8');
   assert(harness.includes('types: [opened, synchronize, reopened, ready_for_review]'));
@@ -196,10 +229,16 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
     assert(step.includes(`run: *${anchor}`));
     assert(stepBody(jobBody(ci, 'policy'), name).includes(`run: &${anchor} node .github/scripts/motion-scan.mjs`));
   }
-  for (const name of ['Require every validation lane', 'Checkout CI timing script',
+  for (const name of ['Require every validation lane', 'Checkout CI timing and policy files',
     'Report workflow timing and warn on PR budget overruns']) {
     assert(stepBody(gate, name).includes('github.event.pull_request.draft != true'));
   }
+  const sdkFetch = stepBody(gate, 'Fetch main base and PR commits for internal SDK check');
+  const condition = step => step.match(/^        if: (.+)$/m)?.[1];
+  const nonDraft = 'github.event.pull_request.draft != true';
+  assert.equal(condition(sdkFetch), `${nonDraft} && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'`);
+  assert.match(sdkFetch, /^        shell: bash$/m);
+  assert.equal(condition(stepBody(gate, 'Check internal SDK policy')), nonDraft);
 });
 
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
@@ -238,7 +277,7 @@ test('CI computes scope once without credentials and gates each full job before 
   assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
     "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
   ]);
-  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   // The environment and fetch step share the same condition on ready and synchronize.
@@ -319,7 +358,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
   assert(shim.includes("needs.policy.outputs.full == 'true'"));
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
-  assert(gate.includes('JOB_START_EPOCH: ${{ steps.windows.outputs.start }}'));
+  assert(gate.includes('WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}'));
   const smoke = stepBody(checks, 'Studio regression on the shared install');
   assert(stepBody(checks, 'Build standalone Chromium test image').includes('id: image'));
   assert(smoke.includes('"${{ steps.image.outcome }}" == success'));

@@ -54,7 +54,7 @@
   },
   ".github/scripts/ci-timing.mjs": {
     "od/no-process-env": {
-      "count": 24
+      "count": 25
     }
   },
   ".github/scripts/motion-registry-smoke.mjs": {
@@ -1040,7 +1040,7 @@
   },
   "gateway/cloud/pilot/instructions.ts": {
     "od/no-product-token": {
-      "count": 1
+      "count": 2
     }
   },
   "gateway/cloud/pilot/media-tracking.ts": {
@@ -4259,7 +4259,7 @@
   },
   "src/auth/oidc.ts": {
     "od/no-swallowed-catch": {
-      "count": 1
+      "count": 2
     }
   },
   "src/auth/pat.ts": {
@@ -4289,9 +4289,6 @@
     }
   },
   "src/auth/routes.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-error-message-match": {
       "count": 1
     },
@@ -5794,7 +5791,7 @@
   },
   "studio/src/components/renders/RenderQueueItem.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 10
+      "count": 12
     }
   },
   "studio/src/components/renders/RenderQueueItem.tsx": {
@@ -6988,6 +6985,9 @@
     }
   },
   "studio/src/motion/BlackFridayTopBanner.tsx": {
+    "od/no-product-token": {
+      "count": 3
+    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }
@@ -7100,7 +7100,7 @@
       "count": 4
     },
     "od/no-shell-imports-product": {
-      "count": 1
+      "count": 2
     },
     "od/no-window-bus": {
       "count": 2
@@ -7469,6 +7469,9 @@
     }
   },
   "studio/src/motion/Magi2LaunchModal.tsx": {
+    "od/no-product-token": {
+      "count": 3
+    },
     "od/no-swallowed-catch": {
       "count": 6
     },
@@ -7754,6 +7757,11 @@
       "count": 5
     }
   },
+  "studio/src/motion/PlacementShadowHtml.tsx": {
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   "studio/src/motion/PluginsPage.test.tsx": {
     "no-unused-vars": {
       "count": 1
@@ -7885,7 +7893,7 @@
   },
   "studio/src/motion/SidebarUpgradeCard.test.tsx": {
     "od/no-raw-storage": {
-      "count": 4
+      "count": 5
     }
   },
   "studio/src/motion/SidebarUpgradeCard.tsx": {
@@ -8151,7 +8159,7 @@
       "count": 1
     },
     "od/no-product-token": {
-      "count": 14
+      "count": 18
     },
     "od/no-raw-storage": {
       "count": 2
@@ -8188,7 +8196,7 @@
       "count": 2
     },
     "od/no-window-bus": {
-      "count": 6
+      "count": 7
     }
   },
   "studio/src/motion/WorkspaceSearch.test.tsx": {
@@ -8229,7 +8237,7 @@
       "count": 15
     },
     "od/no-shell-imports-product": {
-      "count": 1
+      "count": 2
     },
     "od/no-swallowed-catch": {
       "count": 2
@@ -8421,7 +8429,7 @@
   },
   "studio/src/motion/cinemaTemplatesData.ts": {
     "od/no-cjk-literal": {
-      "count": 270
+      "count": 271
     }
   },
   "studio/src/motion/cloudFeatureGates.test.tsx": {
@@ -9079,6 +9087,25 @@
       "count": 2
     }
   },
+  "studio/src/motion/globalPlacementsClient.test.tsx": {
+    "od/no-raw-storage": {
+      "count": 2
+    }
+  },
+  "studio/src/motion/globalPlacementsClient.ts": {
+    "od/no-product-token": {
+      "count": 1
+    },
+    "od/no-raw-fetch": {
+      "count": 1
+    },
+    "od/no-raw-storage": {
+      "count": 3
+    },
+    "od/no-swallowed-catch": {
+      "count": 8
+    }
+  },
   "studio/src/motion/googleOneTap.test.tsx": {
     "od/no-product-literal": {
       "count": 1
@@ -9109,7 +9136,7 @@
   },
   "studio/src/motion/guestEntryFlow.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 11
+      "count": 13
     },
     "od/no-raw-storage": {
       "count": 2
@@ -10470,12 +10497,15 @@
       "count": 1
     },
     "od/no-product-token": {
-      "count": 19
+      "count": 21
     },
     "od/no-shell-imports-product": {
       "count": 1
     },
     "od/no-swallowed-catch": {
+      "count": 1
+    },
+    "react-hooks/exhaustive-deps": {
       "count": 1
     }
   },
@@ -11010,13 +11040,13 @@
       "count": 4
     },
     "od/no-product-token": {
-      "count": 15
+      "count": 16
     },
     "od/no-swallowed-catch": {
       "count": 16
     },
     "react-hooks/exhaustive-deps": {
-      "count": 4
+      "count": 5
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 2
@@ -11029,7 +11059,10 @@
   },
   "studio/src/super-agent/ConversationStreamGameScaffoldGuard.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 12
+      "count": 14
+    },
+    "react/globals": {
+      "count": 1
     }
   },
   "studio/src/super-agent/ConversationStreamGuestSignIn.test.tsx": {
@@ -11037,7 +11070,7 @@
       "count": 1
     },
     "od/no-raw-storage": {
-      "count": 19
+      "count": 21
     }
   },
   "studio/src/super-agent/DesignModuleDeck.tsx": {
@@ -11177,6 +11210,22 @@
       "count": 1
     }
   },
+  "studio/src/super-agent/HomeTemplateGallery.test.tsx": {
+    "od/no-api-path-literal": {
+      "count": 1
+    },
+    "od/no-window-bus": {
+      "count": 2
+    }
+  },
+  "studio/src/super-agent/HomeTemplateGallery.tsx": {
+    "od/no-product-token": {
+      "count": 3
+    },
+    "od/no-swallowed-catch": {
+      "count": 1
+    }
+  },
   "studio/src/super-agent/HostAppHandoff.tsx": {
     "od/no-product-token": {
       "count": 3
@@ -11307,19 +11356,19 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 138
+      "count": 139
     },
     "od/no-locale-branch": {
       "count": 5
     },
     "od/no-raw-storage": {
-      "count": 10
+      "count": 17
     },
     "od/no-swallowed-catch": {
       "count": 1
     },
     "od/no-window-bus": {
-      "count": 12
+      "count": 13
     },
     "react-hooks/exhaustive-deps": {
       "count": 1
@@ -11556,6 +11605,11 @@
       "count": 1
     }
   },
+  "studio/src/super-agent/homeFeaturedMedia.ts": {
+    "od/no-cjk-literal": {
+      "count": 4
+    }
+  },
   "studio/src/super-agent/launchHost.ts": {
     "od/no-api-path-literal": {
       "count": 1
@@ -11579,7 +11633,10 @@
   },
   "studio/src/super-agent/studioPromptStarters.ts": {
     "od/no-cjk-literal": {
-      "count": 189
+      "count": 177
+    },
+    "od/no-locale-branch": {
+      "count": 1
     }
   },
   "studio/src/super-agent/superAgentClient.ts": {
@@ -12724,6 +12781,9 @@
     "od/no-product-token": {
       "count": 19
     },
+    "od/no-swallowed-catch": {
+      "count": 1
+    },
     "unicorn/no-useless-spread": {
       "count": 1
     }
@@ -12972,7 +13032,7 @@
   },
   "tests/ci-scope.test.mjs": {
     "od/no-process-env": {
-      "count": 2
+      "count": 3
     }
   },
   "tests/cloud-attachments.test.ts": {
@@ -13174,6 +13234,11 @@
   "tests/cloud/auth-oidc-dev.test.ts": {
     "od/no-api-path-literal": {
       "count": 1
+    }
+  },
+  "tests/cloud/auth-oidc-popup.test.ts": {
+    "od/no-api-path-literal": {
+      "count": 3
     }
   },
   "tests/cloud/catalog-cas.test.ts": {
@@ -14937,7 +15002,7 @@
       "count": 1
     },
     "od/no-process-env": {
-      "count": 3
+      "count": 5
     },
     "od/no-product-token": {
       "count": 2
@@ -15015,7 +15080,7 @@
       "count": 1
     },
     "od/no-product-token": {
-      "count": 1
+      "count": 2
     },
     "od/no-raw-fetch": {
       "count": 3

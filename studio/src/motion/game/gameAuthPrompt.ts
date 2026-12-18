@@ -52,7 +52,7 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions):
       autoResume: true,
     });
     void startDesktopBrowserLogin({
-      loginUrl: buildLoginUrl(returnTo, { hookId: 'header_signin' }),
+      loginUrl: buildLoginUrl(returnTo, { hookId: 'community_signin' }),
       returnTo,
     })
       .then((result) => {
@@ -72,7 +72,7 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions):
 
   openEntitlementModal({
     mode: 'guest',
-    hookId: 'header_signin',
+    hookId: 'community_signin',
     returnTo,
     preferPopup: true,
     pendingRedirectDraft,

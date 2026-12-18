@@ -1,6 +1,7 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
+  { from: "studio/src/super-agent/CreationHome.tsx", to: "./workspace.tsx", exports: ["CreationHome"] },
   { from: "studio/src/motion/soundPresets.ts", to: "./samples.ts", exports: ["deterministicWaveform", "resampleWaveform"] },
   { from: "studio/src/motion/brandStoryData.ts", to: "./samples.ts", exports: ["groupBrandSeries", "rankDiscoverySeries"] },
   { from: "studio/src/motion/cinemaTemplates.ts", to: "./samples.ts", exports: ["cinemaTemplates"] },

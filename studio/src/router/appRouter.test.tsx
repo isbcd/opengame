@@ -12,6 +12,7 @@ import {
 } from './createAppRouter';
 import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
 import { resolveLegacyQueryRedirect } from './LegacyQueryRedirect';
+import { initialLandingPage } from './initialExplore';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
@@ -602,8 +603,11 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 
     // Phase 4c — core surfaces and legacy root/editor entrypoints
-    expect(resolveLegacyQueryRedirect('/', '')).toBe('/explore');
-    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/explore?embed=1');
+    expect(resolveLegacyQueryRedirect('/', '')).toBe('/agent');
+    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/agent?embed=1');
+    expect(resolveLegacyQueryRedirect('/', '?utm_source=campaign')).toBe('/agent?utm_source=campaign');
+    expect(resolveLegacyQueryRedirect('/', '?template=product-promo')).toBe('/explore?template=product-promo');
+    expect(resolveLegacyQueryRedirect('/', '?community=product-films')).toBe('/explore?community=product-films');
     expect(resolveLegacyQueryRedirect('/', '?page=explore&community=product-films&medium=image')).toBe(
       '/explore?community=product-films&medium=image',
     );
@@ -634,6 +638,15 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=model-hub')).toBeNull();
     expect(resolveLegacyQueryRedirect('/', '?page=unknown')).toBeNull();
     expect(resolveLegacyQueryRedirect('/mcp-setup', '?host=claude')).toBeNull();
+  });
+
+  it('preloads Create for a fresh visit and respects explicit destinations', () => {
+    const root = { pathname: '/', search: '', hash: '' };
+    expect(initialLandingPage(root)).toBe('agent');
+    expect(initialLandingPage({ ...root, pathname: '/explore' })).toBe('explore');
+    expect(initialLandingPage({ ...root, search: '?page=explore' })).toBe('explore');
+    expect(initialLandingPage({ ...root, hash: '#project/p1' })).toBeNull();
+    expect(initialLandingPage({ ...root, search: '?templates=1' })).toBeNull();
   });
 
   it('replaces the bookmark and returns to the previous entry on Back', async () => {

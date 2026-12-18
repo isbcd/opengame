@@ -206,7 +206,7 @@ export async function fetchWorkflowAttemptJobs({
   return jobs;
 }
 
-async function runWorkflowBudgetCli(windowsStart) {
+async function runWorkflowBudgetCli() {
   const eventName = process.env.GITHUB_EVENT_NAME || '';
   const criticalPathBudgetSeconds = Number(process.env.PR_CRITICAL_PATH_BUDGET_SECONDS || '600');
   const totalRunnerBudgetSeconds = Number(process.env.PR_TOTAL_RUNNER_BUDGET_SECONDS || '2700');
@@ -230,6 +230,7 @@ async function runWorkflowBudgetCli(windowsStart) {
     return;
   }
 
+  const windowsStart = Number(process.env.WINDOWS_START_EPOCH);
   const windowsSeconds = windowsStart > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - windowsStart) : 0;
   const result = evaluateWorkflowBudget({
     windowsSeconds,
@@ -269,15 +270,14 @@ async function runWorkflowBudgetCli(windowsStart) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const startEpochSeconds = Number(process.env.JOB_START_EPOCH);
   if (process.argv.includes('--workflow-budget')) {
-    await runWorkflowBudgetCli(startEpochSeconds);
+    await runWorkflowBudgetCli();
   } else {
     const result = evaluateBudget({
       jobLabel: process.env.JOB_LABEL || process.env.GITHUB_JOB || 'ci-job',
       eventName: process.env.GITHUB_EVENT_NAME || '',
       runnerOs: process.env.RUNNER_OS || '',
-      startEpochSeconds,
+      startEpochSeconds: process.env.JOB_START_EPOCH,
       prBudgetSeconds: process.env.PR_BUDGET_SECONDS || '600',
     });
     if (!result.skipped) {

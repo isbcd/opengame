@@ -13,6 +13,10 @@ export function omitStudioSamples(): Plugin {
     enforce: "pre",
     resolveId(id, importer) {
       if (!importer || !consumers.has(normalizePath(importer))) return;
+      // The Create homepage is standalone-only. The Game tab uses its locked starter thumbnail.
+      if (normalizePath(importer) === agent + "/studioPromptStarters.ts" &&
+          (id === "../../../templates/games/apex-drift-3d/cover.webp" || id === "./starter-thumbs/velar.webp" ||
+           id === "./art/home-launch.webp" || /^\.\/art\/example-(?:aesthetics|brand|detail)\.webp$/.test(id))) return omitted;
       if (/^\.\.\/(?:motion\/scene-art|scenario\/stage-art)\/[\w/-]+\.webp$/.test(id) ||
           id === "../motion/bf-upgrade-background.webp" ||
           id === "../motion/black-friday-modal/magi2-planet-poster.webp" ||

@@ -2,6 +2,7 @@ import { serializeLexicalEditorState, serializeSelectionSlice, type ComposerSnap
 import { resourceAttachmentKey } from '../../../shared/resourceAttachmentKey';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {
+  $addUpdateTag,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
@@ -44,6 +45,7 @@ export type ConversationPromptEditorHandle = {
     text: string,
     segments?: SuperAgentPromptSegment[],
     attachments?: SuperAgentResourceAttachment[],
+    options?: { resetHistory?: boolean },
   ) => void;
   insertMention: (
     item: SuperAgentResourceAttachment,
@@ -59,6 +61,13 @@ function appendLinesToParagraphs(root: ReturnType<typeof $getRoot>, text: string
     if (line) para.append($createTextNode(line));
     root.append(para);
   });
+}
+
+function $replacePlainText(text: string) {
+  const root = $getRoot();
+  root.clear();
+  appendLinesToParagraphs(root, text);
+  root.selectEnd();
 }
 
 function removeAdjacentMentionOnBackspace(): boolean {
@@ -102,9 +111,11 @@ function removeAdjacentMentionOnDelete(): boolean {
 }
 
 function ConversationCommands({
-  mentionMenuOpen, onMenuKey, onCancelEdit,
-}: Pick<ComposerPromptEditorProps, 'mentionMenuOpen' | 'onMenuKey'> & { onCancelEdit?: () => void }) {
+  example, mentionMenuOpen, onMenuKey, onCancelEdit,
+}: Pick<ComposerPromptEditorProps, 'example' | 'mentionMenuOpen' | 'onMenuKey'> & { onCancelEdit?: () => void }) {
   const [editor] = useLexicalComposerContext();
+  const exampleRef = useRef(example);
+  exampleRef.current = example;
   const mentionMenuOpenRef = useRef(mentionMenuOpen);
   mentionMenuOpenRef.current = mentionMenuOpen;
   const onMenuKeyRef = useRef(onMenuKey);
@@ -136,9 +147,19 @@ function ConversationCommands({
       editor.registerCommand(
         KEY_TAB_COMMAND,
         event => {
-          if (!mentionMenuOpenRef.current) return false;
-          event?.preventDefault();
-          onMenuKeyRef.current?.('confirm');
+          if (mentionMenuOpenRef.current) {
+            event?.preventDefault();
+            onMenuKeyRef.current?.('confirm');
+            return true;
+          }
+          const current = exampleRef.current;
+          if (!current || !event || event.defaultPrevented || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+            || event.isComposing || event.keyCode === 229 || editor.isComposing() || !editor.isEditable()
+            || $getRoot().getTextContentSize() !== 0) return false;
+          event.preventDefault();
+          $addUpdateTag(HISTORY_PUSH_TAG);
+          $replacePlainText(current.text);
+          current.onAccept?.();
           return true;
         },
         COMMAND_PRIORITY_HIGH,
@@ -314,23 +335,21 @@ export const ConversationPromptEditor = forwardRef<
       setPlainText(text: string) {
         const editor = editorRef.current;
         if (!editor) return;
-        editor.update(() => {
-          const root = $getRoot();
-          root.clear();
-          appendLinesToParagraphs(root, text);
-          root.selectEnd();
-        });
+        editor.update(() => $replacePlainText(text));
       },
-      setStructuredContent(text, segments, attachments = []) {
+      setStructuredContent(text, segments, attachments = [], options) {
         const editor = editorRef.current;
         if (!editor) return;
+        const resetHistory = options?.resetHistory;
+        const keepFocus = !resetHistory || editor.getRootElement() === document.activeElement;
         const byKey = new Map(attachments.map(item => [resourceAttachmentKey(item), item]));
         editor.update(() => {
           const root = $getRoot();
           root.clear();
           if (!segments?.length) {
             appendLinesToParagraphs(root, text);
-            root.selectEnd();
+            if (keepFocus) root.selectEnd();
+            else $setSelection(null);
             return;
           }
           let para = $createParagraphNode();
@@ -354,8 +373,11 @@ export const ConversationPromptEditor = forwardRef<
               });
             }
           }
-          para.selectEnd();
-        });
+          if (keepFocus) para.selectEnd();
+          else $setSelection(null);
+        }, resetHistory ? { discrete: true } : undefined);
+        // Undo must stay inside the studio that owns this draft.
+        if (resetHistory) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
       },
       insertMention(item, opts) {
         const editor = editorRef.current;
@@ -446,7 +468,7 @@ export const ConversationPromptEditor = forwardRef<
     <MentionView.Provider value={MentionDecoratorView}>
       <MentionEditorContext.Provider value={mentionContextValue}>
         <ComposerPromptEditor {...props} editorRef={editorRef}>
-          <ConversationCommands mentionMenuOpen={props.mentionMenuOpen} onMenuKey={props.onMenuKey}
+          <ConversationCommands example={props.disabled ? undefined : props.example} mentionMenuOpen={props.mentionMenuOpen} onMenuKey={props.onMenuKey}
             onCancelEdit={onCancelEdit} />
         </ComposerPromptEditor>
       </MentionEditorContext.Provider>
