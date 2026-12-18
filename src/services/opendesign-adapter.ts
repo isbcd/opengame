@@ -131,7 +131,49 @@ function parseErrorBody(rawText: string): Record<string, unknown> {
   }
 }
 
-function readErrorDetails(body: Record<string, unknown>) {
+const MAX_RETRY_AFTER_PARSE_MS = 24 * 60 * 60_000;
+const RESET_INSTANT_RE = /\b(?:resets?(?:\s+at)?|try again after)\s+(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2}))/i;
+
+export function parseGatewayRetryAfterMs(headerValue: string | null | undefined, nowMs = Date.now()): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const sec = Number(trimmed);
+    if (!Number.isFinite(sec) || sec <= 0) return undefined;
+    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.max(1, Math.round(sec * 1000)));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isFinite(dateMs)) return undefined;
+  const deltaMs = Math.round(dateMs - nowMs);
+  return deltaMs > 0 ? Math.min(MAX_RETRY_AFTER_PARSE_MS, deltaMs) : undefined;
+}
+
+function readBodyRetryAfterMs(body: Record<string, unknown>, error?: Record<string, unknown>, nowMs = Date.now()): number | undefined {
+  const rawMs = error?.retry_after_ms ?? error?.retryAfterMs ?? body.retry_after_ms ?? body.retryAfterMs;
+  if (typeof rawMs === 'number' && Number.isFinite(rawMs) && rawMs > 0) {
+    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawMs));
+  }
+  const rawSec = error?.retry_after ?? body.retry_after;
+  if (typeof rawSec === 'number' && Number.isFinite(rawSec) && rawSec > 0) {
+    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawSec * 1000));
+  }
+  const message = [error?.message, body.message, typeof body.error === 'string' ? body.error : undefined].find(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
+  if (message) {
+    const match = RESET_INSTANT_RE.exec(message);
+    if (match?.[1]) {
+      const resetMs = Date.parse(match[1]);
+      if (Number.isFinite(resetMs) && resetMs > nowMs) {
+        return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(resetMs - nowMs));
+      }
+    }
+  }
+  return undefined;
+}
+
+function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: number) {
   const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
     ? body.error as Record<string, unknown>
     : undefined;
@@ -139,15 +181,17 @@ function readErrorDetails(body: Record<string, unknown>) {
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
   const status = error?.status ?? body.status;
+  const retryAfterMs = headerRetryAfterMs ?? readBodyRetryAfterMs(body, error);
   return {
     rawCode,
     status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   };
 }
 
-function httpGatewayError(status: number, body: Record<string, unknown> = {}): GatewayError {
-  const details = readErrorDetails(body);
+function httpGatewayError(status: number, body: Record<string, unknown> = {}, headerRetryAfterMs?: number): GatewayError {
+  const details = readErrorDetails(body, headerRetryAfterMs);
   const error = classifyGatewayError({
     ...details,
     status,
@@ -360,7 +404,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     if (!response.ok) {
-      throw httpGatewayError(response.status, parseErrorBody(rawText));
+      const retryAfterHeader = typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
+      throw httpGatewayError(response.status, parseErrorBody(rawText), parseGatewayRetryAfterMs(retryAfterHeader));
     }
 
     if (!rawText.trim()) return {};

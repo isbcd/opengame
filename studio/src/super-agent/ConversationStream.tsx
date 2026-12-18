@@ -455,6 +455,7 @@ export function ConversationStream({
   onSendGamePrompt,
   latestRemixedGame = null,
   onSurpriseMe,
+  onGameLibraryCount,
   onPreloadGameFeed,
   onRetryLoad,
   onOpenSidebar,
@@ -565,6 +566,7 @@ export function ConversationStream({
   onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void;
+  onGameLibraryCount?: (count: number | undefined) => void;
   onPreloadGameFeed?: () => void;
   onRetryLoad: () => void;
   onOpenSidebar: () => void;
@@ -3510,6 +3512,7 @@ export function ConversationStream({
               onRemixGame={onRemixGame}
               latestRemixedGame={latestRemixedGame}
               onSurpriseMe={onSurpriseMe}
+              onGameLibraryCount={onGameLibraryCount}
               onPreloadGameFeed={onPreloadGameFeed}
               composer={landingComposer}
               designInspiration={designIntegratedComposer ? randomInspiration : null}

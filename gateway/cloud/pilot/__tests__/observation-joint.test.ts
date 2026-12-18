@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { SuperAgentChat } from '../../../../shared/super-agent.ts';
+import { resolveInternalSdk } from '../../internal-sdk.ts';
 import { createPilotClient } from '../client.ts';
 import { pilotInputRequestId, runPilotTurn } from '../run.ts';
 
@@ -35,7 +36,7 @@ test('Gateway and installed SDK send ordinary and controlled turns through Pilot
   if (!root) return t.skip('Pass the path to a built AMR checkout to run this integration test');
   const amr = resolve(root);
   const pilot = join(amr, 'services/pilot');
-  const entry = new URL(import.meta.resolve('@powerformer-internal/pilot-sdk'));
+  const entry = resolveInternalSdk('@powerformer-internal/pilot-sdk');
   console.info('OpenGame', revision(process.cwd()), 'AMR', revision(amr));
   console.info('SDK SHA256', createHash('sha256').update(await readFile(entry)).digest('hex'));
 

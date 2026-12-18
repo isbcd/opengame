@@ -224,7 +224,7 @@ export interface GameFeedStageProps {
   nextGames?: readonly GameCard[];
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
-  totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice?: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
@@ -279,7 +279,7 @@ export function GameFeedStage({
   nextGames,
   previousGame,
   canGoPrevious = true,
-  totalPoolCount,
+  libraryCount,
   transitionDirection,
   cycledNotice = false,
   iframeRef,
@@ -1349,9 +1349,11 @@ export function GameFeedStage({
               <span className="om-gf-info-badge">
                 {t(game.orientation === 'portrait' ? 'Portrait' : 'Landscape')}
               </span>
-              <span className="om-gf-info-badge">
-                {t('{count} games in library', { count: totalPoolCount })}
-              </span>
+              {libraryCount !== undefined && (
+                <span className="om-gf-info-badge">
+                  {t('{count} games in library', { count: libraryCount })}
+                </span>
+              )}
             </div>
 
             {localizedDesc && <p className="om-gf-info-desc">{localizedDesc}</p>}
