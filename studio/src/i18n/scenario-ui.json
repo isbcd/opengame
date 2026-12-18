@@ -1020,8 +1020,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "为 {productName} 策划大促活动：活动价 {salePrice}（原价 {originalPrice}，{discountPercent}），优惠码 {promoCode}，活动时间 {saleWindow}。面向 {audience}，重点突出 {idea}，行动号召 {cta}。",
     "Sale promo Skills and references": "促销专项 Skills 与参考素材",
     "Sale promo Skills and stage references": "促销专项 Skills 与阶段参考",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "选择一个促销专项 Skill 或活动参考，用于指导 30 秒带货短片制作。",
-    "Products saved on the previous site stay in that browser and are not listed here.": "在原站点保存的产品仍留在那个浏览器中，不会显示在这里。"
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "选择一个促销专项 Skill 或活动参考，用于指导 30 秒带货短片制作。"
   },
   "ja": {
     "Supported formats · {formats}": "対応形式 · {formats}",
@@ -2044,8 +2043,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "{productName}のプロモーション企画を作成：{salePrice}（通常{originalPrice}、{discountPercent}）、コード{promoCode}、期間{saleWindow}。{audience}向けに{idea}を訴求し、CTAは{cta}。",
     "Sale promo Skills and references": "セール販促スキルと参考素材",
     "Sale promo Skills and stage references": "セール販促スキルと段階別リファレンス",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30秒の販促動画の方向性に合うセールスキルまたは参考素材を選びます。",
-    "Products saved on the previous site stay in that browser and are not listed here.": "以前のサイトで保存した商品はそのブラウザに残り、ここには表示されません。"
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30秒の販促動画の方向性に合うセールスキルまたは参考素材を選びます。"
   },
   "ko": {
     "Supported formats · {formats}": "지원 형식 · {formats}",
@@ -3068,8 +3066,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "{productName} 프로모션 캠페인 기획: 특가 {salePrice}(정가 {originalPrice}, {discountPercent}), 코드 {promoCode}, 기간 {saleWindow}. {audience} 대상으로 {idea}를 강조하고 CTA는 {cta}로 구성합니다.",
     "Sale promo Skills and references": "세일 프로모션 스킬 및 레퍼런스",
     "Sale promo Skills and stage references": "세일 프로모션 스킬 및 단계별 레퍼런스",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30초 세일 영상 제작을 안내할 세일 스킬 또는 캠페인 레퍼런스를 선택하세요.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "이전 사이트에서 저장한 상품은 해당 브라우저에 남아 있으며 여기에는 표시되지 않습니다."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30초 세일 영상 제작을 안내할 세일 스킬 또는 캠페인 레퍼런스를 선택하세요."
   },
   "de": {
     "Supported formats · {formats}": "Unterstützte Formate · {formats}",
@@ -4092,8 +4089,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Starte eine Aktionskampagne für {productName} zum Preis von {salePrice} (vorher {originalPrice}, {discountPercent}) mit Code {promoCode} im Zeitraum {saleWindow}. Fokus auf {idea} für {audience}, mit CTA {cta}.",
     "Sale promo Skills and references": "Aktions-Skills und Referenzen",
     "Sale promo Skills and stage references": "Aktions-Skills und Phasen-Referenzen",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Wähle einen Aktions-Skill oder eine Kampagnenreferenz für deinen 30-Sekunden-Verkaufsfilm.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Auf der bisherigen Website gespeicherte Produkte bleiben in jenem Browser und werden hier nicht angezeigt."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Wähle einen Aktions-Skill oder eine Kampagnenreferenz für deinen 30-Sekunden-Verkaufsfilm."
   },
   "fr": {
     "Supported formats · {formats}": "Formats pris en charge · {formats}",
@@ -5116,8 +5112,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Lancez une campagne promo pour {productName} à {salePrice} (au lieu de {originalPrice}, {discountPercent}) avec le code {promoCode} pendant {saleWindow}. Mettez l’accent sur {idea} pour {audience}, avec le CTA {cta}.",
     "Sale promo Skills and references": "Skills et références promo",
     "Sale promo Skills and stage references": "Skills promo et références par étape",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Choisissez un Skill promo ou une référence de campagne pour guider votre vidéo de 30 s.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Les produits enregistrés sur l’ancien site restent dans ce navigateur et n’apparaissent pas ici."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Choisissez un Skill promo ou une référence de campagne pour guider votre vidéo de 30 s."
   },
   "ru": {
     "Supported formats · {formats}": "Поддерживаемые форматы · {formats}",
@@ -6140,8 +6135,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Запустите промокампанию для {productName} по цене {salePrice} (вместо {originalPrice}, {discountPercent}) с промокодом {promoCode} в период {saleWindow}. Сделайте акцент на {idea} для {audience}, с призывом {cta}.",
     "Sale promo Skills and references": "Промо-скиллы и референсы",
     "Sale promo Skills and stage references": "Промо-скиллы и поэтапные референсы",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Выберите промо-скилл или референс кампании для вашего 30-секундного ролика.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Товары, сохранённые на прежнем сайте, остаются в том браузере и здесь не отображаются."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Выберите промо-скилл или референс кампании для вашего 30-секундного ролика."
   },
   "es": {
     "Supported formats · {formats}": "Formatos compatibles · {formats}",
@@ -7164,8 +7158,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Lanza una campaña promocional para {productName} a {salePrice} (antes {originalPrice}, {discountPercent}) con el código {promoCode} durante {saleWindow}. Destaca {idea} para {audience}, con CTA {cta}.",
     "Sale promo Skills and references": "Skills y referencias promocionales",
     "Sale promo Skills and stage references": "Skills promocionales y referencias por etapa",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Elige una Skill promocional o una referencia de campaña para guiar tu vídeo de 30 s.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Los productos guardados en el sitio anterior se quedan en ese navegador y no aparecen aquí."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Elige una Skill promocional o una referencia de campaña para guiar tu vídeo de 30 s."
   },
   "pt-BR": {
     "Supported formats · {formats}": "Formatos compatíveis · {formats}",
@@ -8188,8 +8181,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Lance uma campanha promocional para {productName} por {salePrice} (de {originalPrice}, {discountPercent}) com o cupom {promoCode} em {saleWindow}. Foque em {idea} para {audience}, com CTA {cta}.",
     "Sale promo Skills and references": "Skills e referências promocionais",
     "Sale promo Skills and stage references": "Skills promocionais e referências por etapa",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Escolha uma Skill promocional ou referência de campanha para orientar seu vídeo de 30 s.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Os produtos salvos no site anterior ficam naquele navegador e não aparecem aqui."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Escolha uma Skill promocional ou referência de campanha para orientar seu vídeo de 30 s."
   },
   "it": {
     "Supported formats · {formats}": "Formati supportati · {formats}",
@@ -9212,8 +9204,7 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "Lancia una campagna promozionale per {productName} a {salePrice} (invece di {originalPrice}, {discountPercent}) con codice {promoCode} dal {saleWindow}. Punta su {idea} per {audience}, con CTA {cta}.",
     "Sale promo Skills and references": "Skill e riferimenti promozionali",
     "Sale promo Skills and stage references": "Skill promozionali e riferimenti per fase",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Scegli una Skill promozionale o un riferimento di campagna per guidare il tuo video di 30 s.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "I prodotti salvati sul sito precedente restano in quel browser e non compaiono qui."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "Scegli una Skill promozionale o un riferimento di campagna per guidare il tuo video di 30 s."
   },
   "tr": {
     "Supported formats · {formats}": "Desteklenen biçimler · {formats}",
@@ -10236,7 +10227,6 @@
     "Launch a promo campaign for {productName} priced at {salePrice} (was {originalPrice}, {discountPercent}) with code {promoCode} during {saleWindow}. Focus on {idea} for {audience}, with CTA {cta}.": "{productName} için {saleWindow} döneminde {promoCode} koduyla {salePrice} (eski fiyat {originalPrice}, {discountPercent}) promosyon kampanyası başlatın. {audience} için {idea} odaklı, CTA: {cta}.",
     "Sale promo Skills and references": "Promosyon Skill’leri ve referanslar",
     "Sale promo Skills and stage references": "Promosyon Skill’leri ve aşama referansları",
-    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30 saniyelik satış videonuza yön vermek için bir promosyon Skill’i veya kampanya referansı seçin.",
-    "Products saved on the previous site stay in that browser and are not listed here.": "Önceki sitede kaydedilen ürünler o tarayıcıda kalır ve burada listelenmez."
+    "Choose a sale Skill or campaign reference to guide your 30s sales film.": "30 saniyelik satış videonuza yön vermek için bir promosyon Skill’i veya kampanya referansı seçin."
   }
 }

@@ -18,6 +18,9 @@ import {
   createMergedSiteTestRuntime,
 } from './merged-site-harness.ts';
 
+/** The Studio document handler's Vary ends with the country headers. */
+const STUDIO_COUNTRY_VARY_MARK = 'X-Country-Code';
+
 type Snapshot = Record<string, Awaited<ReturnType<typeof captureResponse>>>;
 
 describe('merged site switched off', () => {
@@ -44,7 +47,12 @@ describe('merged site switched off', () => {
     for (const value of Object.values(actual)) assert.ok(!value.body.includes('od-public-base'));
   });
 
-  it('serves the same bytes to old-host requests while the merged origin is configured', async () => {
+  /** While configured, Studio documents also vary on the gateway header; nothing else changes for the old host. */
+  const keyedOnGatewayHeader = (response: Snapshot[string]): Snapshot[string] => response.headers.vary?.includes(STUDIO_COUNTRY_VARY_MARK)
+    ? { ...response, headers: { ...response.headers, vary: `${response.headers.vary}, X-OD-Public-Origin` } }
+    : response;
+
+  it('serves the same bytes to old-host requests while the merged origin is configured, besides the document Vary', async () => {
     const app = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
     const expected = JSON.parse(await readFile(SNAPSHOT_PATH, 'utf8')) as Snapshot;
     const forged: Record<string, Record<string, string>> = {
@@ -56,7 +64,7 @@ describe('merged site switched off', () => {
     };
     for (const request of SNAPSHOT_REQUESTS) {
       for (const [variant, extra] of Object.entries(forged)) {
-        assert.deepEqual(await captureResponse(app, request, extra), expected[`${request.name} (plain)`], `${request.name} (${variant})`);
+        assert.deepEqual(await captureResponse(app, request, extra), keyedOnGatewayHeader(expected[`${request.name} (plain)`]), `${request.name} (${variant})`);
       }
     }
   });
