@@ -245,6 +245,7 @@ function EditorPlugins({
 }
 
 type ComposerExample = {
+  placeholderPrefix?: string;
   text: string;
   hint: string;
   onAccept?: () => void;
@@ -277,6 +278,7 @@ export function ComposerPromptEditor({
   const [existing] = useState(() => transfer?.editor);
   const [isEmpty, setIsEmpty] = useState(true);
 
+  const exampleLabel = example ? (example.placeholderPrefix ?? '') + example.text : undefined;
   const visibleExample = isEmpty && !disabled ? example : undefined;
   const tabExample = mentionMenuOpen ? undefined : visibleExample;
 
@@ -304,8 +306,8 @@ export function ComposerPromptEditor({
             aria-multiline="true"
             aria-disabled={disabled ? 'true' : undefined}
             aria-keyshortcuts={tabExample ? 'Tab' : undefined}
-            aria-description={tabExample ? `${tabExample.text} ${tabExample.hint}` : visibleExample?.text}
-            data-placeholder={example?.text ?? placeholder}
+            aria-description={visibleExample ? (tabExample ? `${exampleLabel} ${tabExample.hint}` : exampleLabel) : undefined}
+            data-placeholder={exampleLabel ?? placeholder}
             spellCheck
           />
         }
@@ -313,7 +315,7 @@ export function ComposerPromptEditor({
           <div className="om-sa-composer-placeholder" aria-hidden="true">
             {visibleExample ? (
               <>
-                <span className="om-sa-example-text">{visibleExample.text}</span>
+                <span className="om-sa-example-text">{exampleLabel}</span>
                 {tabExample && (
                   <span className="om-sa-example-hint">
                     {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>

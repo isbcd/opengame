@@ -4284,6 +4284,7 @@ export function ConversationStream({
               })()}
               example={examplePrompt ? {
                 text: examplePrompt,
+                placeholderPrefix: motionTabs?.[starterPlaceholderIndex]?.placeholderPrefix,
                 hint: t('Press Tab to fill in'),
                 onAccept: () => {
                   const placeholderIdx = starterPlaceholderIndex % placeholderPrompts.length;
