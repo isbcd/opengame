@@ -6,7 +6,7 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
 
 - **Decoupled from `@openmotion/tracking`**: `tracking/` remains a zero-dependency, closed-schema product analytics package; `@openmotion/observability` owns engineering stability and APM signals.
 - **Default-off & zero-cost when unconfigured**:
-  - OpenGame service images use the `OPENGAME_SENTRY_DSN` build argument. Its default, `managed`, enables the public cloud DSN only on the managed HTTPS origins identified by `APP_PUBLIC_ORIGIN` and the deployment environment. Self-hosted origins remain off. Pass your own public DSN at build time to opt in or pass `--build-arg OPENGAME_SENTRY_DSN=` to disable reporting on every origin.
+  - OpenGame service images use the `OPENGAME_SENTRY_DSN` build argument. The default, `managed`, selects the public cloud DSN. Both the default and an explicit public DSN require `APP_DEPLOYMENT_MODE=cloud` and a managed HTTPS origin in `APP_PUBLIC_ORIGIN` matching the deployment environment. Self-hosted, local and desktop builds do not initialize this browser reporter. To change the cloud endpoint, pass a public DSN at build time. Pass `--build-arg OPENGAME_SENTRY_DSN=` to disable it.
   - OpenGame requires a detached checkout or a full `APP_COMMIT` build argument. It uses `OPENGAME_SENTRY_ENVIRONMENT` or the deployment's `SENTRY_ENVIRONMENT` (production, test or lane) and reports `opengame@<first 12 SHA characters>`. It ignores the runtime web DSN and release.
   - For OpenMotion, when `SENTRY_WEB_DSN` is unset, `api` injects no bootstrap script into Studio HTML and `@openmotion/observability/browser` never dynamically imports `@sentry/react` (zero extra JS downloaded, zero outbound requests).
 - **Pure OSI dependency tree**:

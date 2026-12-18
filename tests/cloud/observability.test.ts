@@ -414,9 +414,9 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     await writeFile(path.join(root, '.git/HEAD'), 'AABBCC112233445566778899aabbccddeeff0011\n');
     const build = (dsn: string, commit = '', environment = '') => execFileSync(process.execPath,
       [script, dsn, environment, commit, TEST_DSN], { cwd: root });
-    const render = async (deployment?: string, hostname = 'apps.example.com') => {
+    const render = async (deployment?: string, hostname = 'apps.open-design.ai', mode = 'cloud') => {
       const api = createStubApiDeps(root, {
-        APP_PRODUCT: 'opengame', APP_PUBLIC_ORIGIN: 'https://' + hostname,
+        APP_PRODUCT: 'opengame', APP_DEPLOYMENT_MODE: mode, APP_PUBLIC_ORIGIN: 'https://' + hostname,
         SENTRY_WEB_DSN: LOOPBACK_DSN, SENTRY_RELEASE: 'legacy@version', SENTRY_ENVIRONMENT: deployment,
       });
       const html = await (await api.app.request('/')).text();
@@ -429,6 +429,9 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build('managed');
     const testDomain = new URL(prismPublicOrigin('dev')).hostname.slice(2);
+    for (const mode of ['local', 'hybrid']) {
+      assert.ok(!(await render('production', 'apps.open-design.ai', mode)).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    }
     for (const env of ['production', 'test', 'lane']) {
       assert.ok(!(await render(env, 'apps.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
       assert.ok(!(await render(env, 'opengame-topic.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
@@ -444,10 +447,12 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     assert.ok(!(await render('production')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     build(TEST_DSN);
     assert.ok(!(await render()).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    assert.ok(!(await render('production', 'apps.example.com')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
+    assert.ok(!(await render('production', 'apps.open-design.ai', 'local')).includes(RUNTIME_CONFIG_GLOBAL_KEY));
     for (const [env, host, expected] of [
-      ['production', 'apps.example.com', 'production'],
-      ['test', 'apps.example.com', 'test'],
-      ['test', 'opengame-topic.example.com', 'lane'],
+      ['production', 'apps.open-design.ai', 'production'],
+      ['test', 'apps.open-design.' + testDomain, 'test'],
+      ['test', 'opengame-topic.' + testDomain, 'lane'],
     ]) {
       const html = await render(env, host);
       assert.ok(html.includes(TEST_DSN));
@@ -456,7 +461,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
       assert.ok(!html.includes('"dist":'));
     }
     build(TEST_DSN, '123456789abc', 'lane');
-    const overridden = await render('test');
+    const overridden = await render(undefined, 'opengame-topic.' + testDomain);
     assert.ok(overridden.includes('"environment":"lane"'));
     assert.ok(overridden.includes('"release":"opengame@123456789abc"'));
   });

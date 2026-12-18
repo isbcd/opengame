@@ -12,6 +12,7 @@ interface StudioOrigins {
 }
 
 export function studioWebObservability(config: AppConfig, root: string, { isGame, origin, previewOrigin }: StudioOrigins) {
+  if (isGame && config.APP_DEPLOYMENT_MODE !== 'cloud') return null;
   const product = config.APP_PRODUCT;
   const input = isGame ? readWebSentryBuild(root, product, config.SENTRY_ENVIRONMENT, origin) : {
     dsn: config.SENTRY_WEB_DSN,
@@ -50,7 +51,7 @@ function readWebSentryBuild(root: string, product: string, deployment: string | 
     // have an opengame-<lane> host in the deployment's configured public origin.
     const environment = build.environment || (deployment === 'test' && origin.hostname.startsWith(`${product}-`) ? 'lane' : deployment);
     if (environment !== 'production' && environment !== 'test' && environment !== 'lane') return {};
-    if (build.managed && !isManagedOrigin(origin, product, environment)) return {};
+    if (!isManagedOrigin(origin, product, environment)) return {};
     return { dsn: build.dsn, environment, release: `${product}@${build.commit}` };
   } catch (error) {
     // Local and source installs have no image metadata.
