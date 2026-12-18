@@ -1,5 +1,7 @@
 // Must stay first: installs the merged-site URL translation. Tracking wraps fetch later and still sees internal paths.
 import './publicBaseBoot';
+// Then write back drafts carried from the original host and clear `#og_carry`, before anything reads the address bar.
+import './draftCarryBoot';
 import { captureLandingAttribution } from '../../tracking/browser-attribution';
 import { installTrackingContextFetch } from './utils/trackingContextFetch';
 import { studioPathname } from './utils/publicBase';
