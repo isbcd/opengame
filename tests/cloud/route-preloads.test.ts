@@ -102,6 +102,42 @@ test('renderRoutePreloadHints emits locale namespace modulepreloads for non-Engl
     acceptLanguage: 'en-US,en;q=0.9,zh-CN;q=0.5',
   });
   assert.doesNotMatch(enAgentHtml, /locale-zh-CN/);
+
+  // Localized model-hub paths override Accept-Language to match studio/src/main.tsx.
+  const hubManifest: RoutePreloadManifest = {
+    locales: {
+      'zh-CN': {
+        core: '/editor-assets/locale-zh-CN-core-aaa111.js',
+        'model-hub': '/editor-assets/locale-zh-CN-model-hub-fff666.js',
+        game: '/editor-assets/locale-zh-CN-game-ccc333.js',
+      },
+      ja: {
+        core: '/editor-assets/locale-ja-core-111.js',
+        'model-hub': '/editor-assets/locale-ja-model-hub-222.js',
+        game: '/editor-assets/locale-ja-game-333.js',
+      },
+    },
+  };
+  const zhPathEnHeader = renderRoutePreloadHints(hubManifest, null, '', {
+    acceptLanguage: 'en-US,en;q=0.9',
+    pathname: '/zh-CN/models/nano-banana-3',
+  });
+  assert.match(zhPathEnHeader, /locale-zh-CN-core-aaa111\.js/);
+  assert.match(zhPathEnHeader, /locale-zh-CN-model-hub-fff666\.js/);
+  assert.match(zhPathEnHeader, /locale-zh-CN-game-ccc333\.js/);
+
+  const zhPathJaHeader = renderRoutePreloadHints(hubManifest, null, '', {
+    acceptLanguage: 'ja,en;q=0.8',
+    pathname: '/zh-CN/models/nano-banana-3',
+  });
+  assert.match(zhPathJaHeader, /locale-zh-CN-model-hub-fff666\.js/);
+  assert.doesNotMatch(zhPathJaHeader, /locale-ja-/);
+
+  const enPathZhHeader = renderRoutePreloadHints(hubManifest, null, '', {
+    acceptLanguage: 'zh-CN,zh;q=0.9',
+    pathname: '/en/models/nano-banana-3',
+  });
+  assert.doesNotMatch(enPathZhHeader, /locale-zh-CN-/);
 });
 
 test('resolvePreloadLocaleNamespaces matches client resolveInitialI18nNamespaces across routes', () => {
