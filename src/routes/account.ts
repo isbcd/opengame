@@ -99,6 +99,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.get('/resolution-cap', async (c) => {
     const auth = getAuthContext(c);
     const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
+    // fail-open: an unavailable billing summary returns `cap: null`, like an unknown plan.
     const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => null);
     const cap = billing && !billing.unavailable
       ? imageResolutionCapForPlan(billing.plan, c.req.query('modelId'))

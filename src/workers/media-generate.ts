@@ -276,9 +276,10 @@ function isHardNonQueueableErrorCode(code: string): boolean {
   );
 }
 
-function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
+function classifyPreSubmitBusyError(error: unknown, cancelled: boolean): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  if (error instanceof Error && (error.name === 'TimeoutError' || error.message === 'COMMAND_CANCELLED')) {
+  // A cancelled command aborts this signal before its COMMAND_CANCELLED error reaches here.
+  if (cancelled || (error instanceof Error && error.name === 'TimeoutError')) {
     return { canRequeue: false };
   }
   const outcomeUnknown =
@@ -1040,7 +1041,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             )
             .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
         } catch {
-          // Best-effort rollback; outer error path still surfaces failure.
+          // fail-open: best-effort rollback; the outer error path still surfaces the failure.
         }
         deps.logger.warn('Failed to schedule delayed media requeue; falling back to terminal failure', {
           jobId,
@@ -1126,7 +1127,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         remoteId = submitted.remoteTaskId;
       } catch (submitErr) {
         if (currentStage === 'upstream') {
-          const requeued = await tryCooperativeBusyRequeue(classifyPreSubmitBusyError(submitErr));
+          const requeued = await tryCooperativeBusyRequeue(classifyPreSubmitBusyError(submitErr, abortController.signal.aborted));
           if (requeued) return requeued;
         }
         throw submitErr;

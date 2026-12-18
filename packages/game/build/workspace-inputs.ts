@@ -30,4 +30,6 @@ export const workspaceInputs = new Set([
   "p2Deferred.ts", "useCoveredTemplates.ts", "templateCollectionRoutes.ts", "templateCollections.ts",
   "templateDiscovery.ts", "templateDiscoveryTaxonomy.ts", "templatePurposeAliases.json",
   "waveform.ts",
+  "MediaModelPopover.tsx", "mediaModelPopover.css",
+  "monetization/ConcurrencyQueueUpgradeBar.tsx", "monetization/monetizationGate.css",
 ].map((name) => normalizePath(resolve(motion, name))));

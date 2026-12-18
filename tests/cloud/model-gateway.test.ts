@@ -12,6 +12,7 @@ import {
   createPat,
   type AuthEnv,
 } from '../../src/auth/index.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
@@ -1609,7 +1610,7 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     app.use('/motion-api/*', createAuthMiddleware({ config, store: authStore }));
     app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
 
-    const path = '/motion-api/account/resolution-cap';
+    const path = apiUrl('account/resolution-cap');
     assert.equal((await app.request(path)).status, 401);
     for (const [plan, modelId, cap, unavailable] of [
       ['plus', 'nano-banana-2-lite', '1K', false],
