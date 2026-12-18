@@ -23,10 +23,7 @@ import {
   generateDeterministicPng,
   generateDeterministicWav,
 } from '../../src/services/mock-model-adapter.ts';
-import {
-  GatewayError,
-  createPlatformModelGateway,
-} from '../../src/services/model-gateway.ts';
+import { GatewayError, createPlatformModelGateway } from '../../src/services/model-gateway.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 
 async function streamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffer> {

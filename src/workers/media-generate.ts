@@ -278,7 +278,6 @@ function isHardNonQueueableErrorCode(code: string): boolean {
 
 function classifyPreSubmitBusyError(error: unknown, cancelled: boolean): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  // A cancelled command aborts this signal before its COMMAND_CANCELLED error reaches here.
   if (cancelled || (error instanceof Error && error.name === 'TimeoutError')) {
     return { canRequeue: false };
   }
