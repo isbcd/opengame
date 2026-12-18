@@ -12960,6 +12960,10 @@
   padding-inline: 2px;
 }
 
+.om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-motion-integrated] .om-sa-composer-editor {
+  min-height: 76px;
+}
+
 .om-sa-composer-top-bar.om-sa-design-inner-head,
 .om-sa-composer[data-motion-integrated] > .om-sa-composer-top-bar {
   margin: 0;
