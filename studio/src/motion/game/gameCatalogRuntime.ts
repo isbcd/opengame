@@ -1,3 +1,4 @@
+import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
@@ -6,7 +7,7 @@ import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, 
 import { apiRelativePath, apiUrl } from '../../../../shared/api-paths';
 import { gameFetch, gameResourceUrl } from '../../gameHostBoundary/api';
 import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
-import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
+import { gameGenreLabels, gameGenres, gameSettings, gameStyles, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
@@ -857,16 +858,6 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
 }
 const inflightGameCatalog = new Map<string, Promise<GameCatalog>>();
 
-export function isGameCardSummary(game: GameCard): boolean {
-  return typeof game?.id === 'string' && typeof game.title === 'string'
-    && genreIds.has(game.genre)
-    && ['draft', 'building', 'ready', 'published', 'failed'].includes(game.status)
-    && typeof game.playUrl === 'string'
-    && (game.cover == null || typeof game.cover === 'string')
-    && (game.source === 'template' || game.source === 'community' || game.source === 'mine')
-    && [game.tags, game.badges, game.tagIds].every(tags => tags == null || (Array.isArray(tags) && tags.every(tag => typeof tag === 'string')));
-}
-
 export const gameApi = {
   randomTrial: (request: GameTrialRequest) => motionApi<SelectRandomGameFeedResult>('/games/random-trial', json(request)),
   catalog: async (locale?: string) => {
@@ -877,22 +868,13 @@ export const gameApi = {
       if (existing) return existing;
     }
     const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}` : '/games';
-    const run = (async () => {
-      const catalog = await retryOnTimeout(
-        () => runWithRequestTimeout(
-          signal => motionApi<GameCatalog>(path, { signal }),
-          DEFAULT_READ_TIMEOUT_MS,
-        ),
-        { retries: 1 },
-      );
-      // Let callers retain their last good or bundled catalog on a malformed refresh.
-      if (!Array.isArray(catalog?.games)) throw new Error('Invalid game catalog');
-      const games = catalog.games
-        .filter(game => isGameCardSummary(game) && (game.source !== 'template' || isListedGameTemplate(game.id)))
-        // Partial summaries can still supply covers and trailers. Sort undated games last.
-        .map(game => typeof game.updatedAt === 'string' ? game : { ...game, updatedAt: '' });
-      return { ...catalog, games };
-    })();
+    const run = retryOnTimeout(
+      () => runWithRequestTimeout(
+        signal => motionApi<GameCatalog>(path, { signal }),
+        DEFAULT_READ_TIMEOUT_MS,
+      ),
+      { retries: 1 },
+    ).then(normalizeGameCatalog);
     if (cloud) return run;
     inflightGameCatalog.set(localeKey, run);
     return run.finally(() => {

@@ -1065,15 +1065,11 @@ export function AppSidebar({
     actions.onOpenGame?.(gameId);
     actions.onAfterNavigate?.();
   }, []);
-  const handleNewTaskFromList = useCallback(() => {
-    taskActionsRef.current.openContextNewTask();
-  }, []);
+  const handleNewTaskFromList = useCallback(() => taskActionsRef.current.openContextNewTask(), []);
   const handleNotifyFromList = useCallback((message: string, tone?: 'info' | 'error') => {
     taskActionsRef.current.onNotify?.(message, tone);
   }, []);
-  const handleTasksPointerEnter = useCallback(() => {
-    scheduleCloseFlyout(70);
-  }, [scheduleCloseFlyout]);
+  const handleTasksPointerEnter = useCallback(() => scheduleCloseFlyout(70), [scheduleCloseFlyout]);
 
   const modalityIcons: Record<Modality, string> = {
     image: 'image-line',

@@ -974,9 +974,7 @@ export function GameStudio({
 
   const openGameRef = useRef(open);
   openGameRef.current = open;
-  const handleOpenGameTile = useCallback((game: GameCard) => {
-    openGameRef.current(game);
-  }, []);
+  const handleOpenGameTile = useCallback((game: GameCard) => openGameRef.current(game), []);
   const renderGameTile = useCallback(
     (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
       <GameTile
@@ -991,6 +989,9 @@ export function GameStudio({
     ),
     [handleOpenGameTile, locale, sharePlayStatsEnabled],
   );
+
+  const renderGrid = (games: GameCard[]) =>
+    <GameMasonry games={games} active={!opened} minColumn={280} render={renderGameTile} />;
 
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
@@ -1119,7 +1120,7 @@ export function GameStudio({
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
           <SectionErrorBoundary resetKey={category}>
-            {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
+            {row.games.length ? renderGrid(row.games)
               : searchQuery.trim() ? (
                 <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
                   <GameSearchRecovery
@@ -1135,14 +1136,7 @@ export function GameStudio({
                       commitSearchQuery(topic);
                     }}
                   />
-                  {searchOutcome.fallbackGames.length > 0 && (
-                    <GameMasonry
-                      games={searchOutcome.fallbackGames}
-                      active={!opened}
-                      minColumn={280}
-                      render={renderGameTile}
-                    />
-                  )}
+                  {searchOutcome.fallbackGames.length > 0 && renderGrid(searchOutcome.fallbackGames)}
                 </div>
               ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
           </SectionErrorBoundary>

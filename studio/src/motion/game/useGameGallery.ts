@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GameGalleryPage, GameHeroCover } from '../../../../shared/game-gallery';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
-import { communityGames, isGameCardSummary } from './gameCatalogRuntime';
+import { communityGames } from './gameCatalogRuntime';
+import { isGameCardSummary } from './gameCatalogValidation';
 
 const covers = new Map(communityGames.map(game => [game.id, game.cover]));
 const empty: GameGalleryPage = { games: [], counts: {}, total: 0, nextOffset: null };

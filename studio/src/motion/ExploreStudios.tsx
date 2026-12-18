@@ -76,10 +76,7 @@ function DeferredNewsColumn({ onOpen }: { onOpen: () => void }) {
   useEffect(() => {
     if (shouldLoad) return;
     const node = placeholderRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setShouldLoad(true);
-      return;
-    }
+    if (!node || typeof IntersectionObserver === 'undefined') return setShouldLoad(true);
     const rect = node.getBoundingClientRect();
     const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
     // In headless DOM environments without layout (happy-dom/jsdom) rects are 0x0 and IO never fires.
@@ -87,42 +84,25 @@ function DeferredNewsColumn({ onOpen }: { onOpen: () => void }) {
       setShouldLoad(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          setShouldLoad(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '600px 0px' },
-    );
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      setShouldLoad(true);
+      observer.disconnect();
+    }, { rootMargin: '600px 0px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [shouldLoad]);
 
-  if (!shouldLoad) {
-    return (
-      <section
-        ref={placeholderRef}
-        className="om-home-card om-home-news"
-        aria-labelledby="om-home-news-title"
-        style={{ minHeight: 220 }}
-      />
-    );
-  }
-  return (
-    <Suspense
-      fallback={
-        <section
-          className="om-home-card om-home-news"
-          aria-labelledby="om-home-news-title"
-          style={{ minHeight: 220 }}
-        />
-      }
-    >
-      <NewsColumn onOpen={onOpen} />
-    </Suspense>
+  const placeholder = (
+    <section
+      ref={placeholderRef}
+      className="om-home-card om-home-news"
+      aria-labelledby="om-home-news-title"
+      style={{ minHeight: 220 }}
+    />
   );
+  if (!shouldLoad) return placeholder;
+  return <Suspense fallback={placeholder}><NewsColumn onOpen={onOpen} /></Suspense>;
 }
 
 type ExploreArea = Parameters<typeof reportCreativeClick>[1];

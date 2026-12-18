@@ -188,3 +188,10 @@ it('keeps usable game summaries without timestamps and drops invalid neighbors',
   globalThis.fetch = vi.fn(async () => Response.json({ games: [null, {}, ...invalid, summary] }));
   expect((await gameApi.catalog()).games).toEqual([{ ...summary, updatedAt: '' }]);
 });
+
+it('filters withdrawn templates without hiding community games with the same ID', async () => {
+  const template = sampleGalleryPage('school-tycoon-3d').games[0];
+  const community = { ...template, source: 'community' };
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [template, community] }));
+  expect((await gameApi.catalog()).games).toEqual([community]);
+});

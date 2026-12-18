@@ -4160,13 +4160,8 @@ export function SuperAgentWorkspace({
         onRename={(id, title) => handleRename(id, title)}
         onDelete={id => void handleDelete(id)}
         onCollapse={() => setSidebarOpen(false)}
-        onOpenAgentSettings={() => {
-          if (!agentStatus.ready && runtimesDir && !runtimesDir.localDirectAvailable) {
-            openRuntimes();
-          } else {
-            onOpenAgentSettings();
-          }
-        }}
+        onOpenAgentSettings={!agentStatus.ready && runtimesDir && !runtimesDir.localDirectAvailable
+          ? openRuntimes : onOpenAgentSettings}
       />
     </SectionErrorBoundary>
   );

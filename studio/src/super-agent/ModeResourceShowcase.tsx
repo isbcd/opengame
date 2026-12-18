@@ -1969,9 +1969,7 @@ export function ModeResourceShowcase({
       return;
     }
     const isSelected = isSelectedGameTemplate(game);
-    onChangeModeOptions?.({
-      gameTemplate: isSelected ? null : game,
-    });
+    onChangeModeOptions?.({ gameTemplate: isSelected ? null : game });
     if (!isSelected) {
       onApplyTemplate({ remix: true });
       onFocusComposer?.();
@@ -2201,39 +2199,33 @@ export function ModeResourceShowcase({
     );
   }, [active, mode.id, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
 
-  function renderGameNews() {
-    return (
-      <Suspense
-        fallback={(
-          <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
-            <Skeleton className="om-sa-showcase-skeleton" />
-          </div>
-        )}
-      >
-        <SectionErrorBoundary resetKey={locale}>
-          <LazyGameCommunityFeed
-            suppressed={!active || routeCtx.suppressed}
-            signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-            onRequireSignIn={() => {
-              trackV2ElementClicked({
-                page: routeCtx.page,
-                scene: 'community',
-                area: 'game_community',
-                element: 'sign_in',
-                hook_id: 'onboarding_signin',
-                entry_id: newTrackingId(),
-              }, { studio: routeCtx.studio, workType: routeCtx.workType });
-              void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
-            }}
-            games={publishedGameTemplates}
-            getGameTitle={game => localizedGameTitle(game, locale)}
-            onPlayGame={game => playShowcaseGame(game)}
-            onCreate={({ prompt }) => prefillGameBrief(prompt)}
-          />
-        </SectionErrorBoundary>
-      </Suspense>
-    );
-  }
+  const renderGameNews = () => <Suspense fallback={
+    <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
+      <Skeleton className="om-sa-showcase-skeleton" />
+    </div>
+  }>
+    <SectionErrorBoundary resetKey={locale}>
+      <LazyGameCommunityFeed
+        suppressed={!active || routeCtx.suppressed}
+        signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
+        onRequireSignIn={() => {
+          trackV2ElementClicked({
+            page: routeCtx.page,
+            scene: 'community',
+            area: 'game_community',
+            element: 'sign_in',
+            hook_id: 'onboarding_signin',
+            entry_id: newTrackingId(),
+          }, { studio: routeCtx.studio, workType: routeCtx.workType });
+          void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
+        }}
+        games={publishedGameTemplates}
+        getGameTitle={game => localizedGameTitle(game, locale)}
+        onPlayGame={game => playShowcaseGame(game)}
+        onCreate={({ prompt }) => prefillGameBrief(prompt)}
+      />
+    </SectionErrorBoundary>
+  </Suspense>;
 
   function renderShowcaseTabs(templates: ReactNode) {
     if (mode.id !== 'game') return templates;
