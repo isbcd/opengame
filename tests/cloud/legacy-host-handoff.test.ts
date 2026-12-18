@@ -1,0 +1,714 @@
+/**
+ * Merged-site sign-in hand-off from the application host: the three routes, their security checks, the sign-in
+ * lineage the handed-off session joins, and the server-side capabilities (billing proof, sign-out id_token) it carries.
+ */
+import assert from 'node:assert/strict';
+import { readFile, rm } from 'node:fs/promises';
+import { after, before, describe, it } from 'node:test';
+import { Hono } from 'hono';
+import {
+  AmrIdentityClient,
+  createAuthRoutes,
+  createBrowserSession,
+  InMemoryAuthCache,
+  InMemoryAuthStore,
+  SESSION_COOKIE_NAME,
+  type AuthEnv,
+  type OidcService,
+} from '../../src/auth/index.ts';
+import {
+  createLegacyHostHandoffRoutes,
+  legacyHandoffCodeKey,
+  legacyHandoffReturnTo,
+  legacyHandoffStateCookieValue,
+  LEGACY_HANDOFF_STATE_COOKIE,
+  renderLegacyHandoffPage,
+} from '../../src/auth/legacy-host-handoff.ts';
+import {
+  amrPilotSessionCacheKey,
+  oidcEndSessionOnLogoutCacheKeyForHash,
+  oidcIdTokenCacheKeyForHash,
+  oneTapSessionBindingCacheKey,
+  oneTapSessionProofCacheKey,
+  resolveBrowserSession,
+  revokeBrowserSession,
+  sessionCacheKey,
+} from '../../src/auth/session.ts';
+import {
+  copySessionCapabilities,
+  MAX_SESSION_LINEAGE_MEMBERS,
+  revokeSessionLineage,
+  sessionProofExpiresAtMs,
+  stopLineagePilotSessions,
+  stopPilotSessionsOnLogout,
+} from '../../src/auth/session-lineage.ts';
+import { sha256Hex } from '../../src/auth/store.ts';
+import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import { configuredMergedSiteBase, MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { LEGACY_HANDOFF_CARRY_MAX_CHARS } from '../../src/auth/legacy-handoff-carry.ts';
+import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
+import {
+  captureResponse,
+  createMergedSiteTestApp,
+  createMergedSiteTestRuntime,
+  OLD_HOST_HEADER_VARIANTS,
+} from './merged-site-harness.ts';
+
+const APP = 'https://apps.example.test';
+const SITE = 'https://site.example.test';
+const AMR_API_URL = 'https://amr-api.example.test';
+const AMR_ONE_TAP_URL = 'http://amr-api.internal.example.test:8080';
+const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: SITE };
+const NAV = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+const COMPLETE = `${SITE}/studio/_api/game/auth/legacy-handoff/complete`;
+const HOUR = 3600;
+
+function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
+  return parseConfig({
+    NODE_ENV: 'test',
+    WORKER_ROLE: 'api',
+    APP_PUBLIC_ORIGIN: APP,
+    APP_MERGED_SITE_ORIGIN: SITE,
+    TRUST_PROXY_HOPS: '1',
+    AUTH_MODE: 'oidc',
+    OIDC_ISSUER: 'https://idp.example.test/oauth',
+    OIDC_CLIENT_ID: 'handoff-test-client',
+    OIDC_CLIENT_SECRET: 'handoff-test-secret',
+    SESSION_SECRET: '0'.repeat(32),
+    MODEL_GATEWAY_MODE: 'mock',
+    OPENDESIGN_API_URL: AMR_API_URL,
+    OPENDESIGN_ONE_TAP_INTERNAL_URL: AMR_ONE_TAP_URL,
+    OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: 'one-tap-internal-token',
+    OPENDESIGN_INTERNAL_API_TOKEN: 'internal-token',
+    OPENDESIGN_CONSOLE_URL: 'https://site.example.test/cloud',
+    OPENDESIGN_PRICING_URL: 'https://site.example.test/pricing',
+    DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/handoff',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+    ...overrides,
+  });
+}
+
+/** A proof shaped like AMR's (`otsp_<base64url JSON>.<sig>`); only AMR checks the signature. */
+function proof(expMs: number, authUserId = 'ba_usr_1', appUserId = 'usr_app_1'): string {
+  const payload = Buffer.from(JSON.stringify({ v: 1, authUserId, appUserId, iat: expMs - 7 * 86_400_000, exp: expMs })).toString('base64url');
+  return `otsp_${payload}.c2ln`;
+}
+
+interface Fixture {
+  readonly store: InMemoryAuthStore;
+  readonly cache: InMemoryAuthCache;
+  readonly app: Hono<AuthEnv>;
+  readonly ticketProofs: string[];
+  readonly endSessionHints: string[];
+  readonly stoppedPilotSessions: string[];
+  amrStatus: 'active' | 'banned';
+  user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
+}
+
+async function fixture(options: { config?: AppConfig; withoutAmr?: boolean } = {}): Promise<Fixture> {
+  const config = options.config ?? makeConfig();
+  const store = new InMemoryAuthStore();
+  const cache = new InMemoryAuthCache();
+  const state: Fixture = {
+    store,
+    cache,
+    app: new Hono<AuthEnv>(),
+    ticketProofs: [],
+    endSessionHints: [],
+    stoppedPilotSessions: [],
+    amrStatus: 'active',
+    async user(sub = 'ba_usr_1') {
+      const projected = await store.projectAmrUserAndWorkspace({
+        oidcSub: sub,
+        appUserId: sub === 'ba_usr_1' ? 'usr_app_1' : `app_${sub}`,
+        email: `${sub}@example.test`,
+        displayName: sub,
+        avatarUrl: null,
+        externalWorkspaceId: `ws_${sub}`,
+        workspaceName: 'Personal',
+        role: 'owner',
+      });
+      return { userId: projected.user.id, workspaceId: projected.workspace.id };
+    },
+  };
+  const amrIdentity = options.withoutAmr ? undefined : new AmrIdentityClient({
+    apiUrl: AMR_API_URL,
+    internalToken: 'internal-token',
+    oneTapApiUrl: AMR_ONE_TAP_URL,
+    oneTapInternalToken: 'one-tap-internal-token',
+    cache,
+    fetcher: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const identity = /\/api\/internal\/identity\/([^/?]+)/.exec(url);
+      if (identity) {
+        const sub = decodeURIComponent(identity[1]!);
+        if (state.amrStatus === 'banned') return Response.json({ active: false, status: 'banned', authUserId: sub });
+        return Response.json({
+          active: true, status: 'active', authUserId: sub, appUserId: sub === 'ba_usr_1' ? 'usr_app_1' : `app_${sub}`,
+          email: `${sub}@example.test`, name: sub, image: null,
+          workspace: {
+            workspaceId: `ws_${sub}`, workspaceName: 'Personal', workspaceType: 'personal', workspaceMemberId: 'wm',
+            role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
+          },
+        });
+      }
+      if (url === `${AMR_ONE_TAP_URL}/api/internal/auth/one-tap/handoff-ticket`) {
+        state.ticketProofs.push(String((JSON.parse(String(init?.body)) as { sessionProof: string }).sessionProof));
+        return Response.json({ ticket: 'ht_1', handoffUrl: `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_1`, expiresAt: '2099-01-01T00:00:00.000Z' });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch,
+  });
+  const oidc = {
+    async endSession(idToken: string) {
+      state.endSessionHints.push(idToken);
+      return { ended: true };
+    },
+  } as unknown as OidcService;
+  installMergedSite(state.app, config);
+  const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
+  if (handoff) state.app.route('/', handoff);
+  state.app.route('/', createAuthRoutes({
+    config, store, cache, amrIdentity, oidc,
+    // Wired like the API entrypoint: the bridge stops the signed-out session's turns, then its lineage's.
+    onBrowserLogout: stopPilotSessionsOnLogout(
+      () => Promise.resolve({ stopPilotSession: async (key: string) => { state.stoppedPilotSessions.push(key); } }),
+      store,
+    ),
+  }));
+  return state;
+}
+
+function cookieValue(response: Response, name: string): { value: string; header: string } | null {
+  for (const header of response.headers.getSetCookie()) {
+    const match = new RegExp(`^${name}=([^;]*)`).exec(header);
+    if (match) return { value: decodeURIComponent(match[1]!), header };
+  }
+  return null;
+}
+
+/** Runs start → application-host page → complete like a browser; each step can be altered. */
+async function handOff(f: Fixture, oldToken: string | null, options: {
+  returnTo?: string;
+  mergedCookies?: string[];
+  alterCode?: (code: string) => string;
+  alterStateCookie?: (value: string) => string | null;
+  beforeComplete?: () => Promise<void>;
+} = {}) {
+  const start = await f.app.request(`/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
+    headers: { ...GATEWAY, ...NAV },
+  });
+  assert.equal(start.status, 302);
+  const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+  const pageUrl = new URL(start.headers.get('location')!);
+  const page = await f.app.request(pageUrl.pathname + pageUrl.search, {
+    headers: { ...NAV, ...(oldToken ? { cookie: `${SESSION_COOKIE_NAME}=${oldToken}` } : {}) },
+  });
+  let completeUrl: URL;
+  let html = '';
+  if (page.status === 302) {
+    completeUrl = new URL(page.headers.get('location')!);
+  } else {
+    assert.equal(page.status, 200);
+    html = await page.text();
+    completeUrl = new URL(/var target = "([^"]+)"/.exec(html)![1]!);
+  }
+  const code = completeUrl.searchParams.get('code');
+  if (code && options.alterCode) completeUrl.searchParams.set('code', options.alterCode(code));
+  await options.beforeComplete?.();
+  const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
+  const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(stateValue)}`] : [])];
+  assert.equal(completeUrl.origin + completeUrl.pathname, COMPLETE);
+  const complete = await f.app.request(`/auth/legacy-handoff/complete${completeUrl.search}`, {
+    headers: { ...GATEWAY, ...NAV, ...(cookies.length ? { cookie: cookies.join('; ') } : {}) },
+  });
+  return { start, state, pageUrl, page, html, code, completeUrl, complete, session: cookieValue(complete, SESSION_COOKIE_NAME) };
+}
+
+async function signedIn(f: Fixture, token: string): Promise<string | null> {
+  const resolved = await resolveBrowserSession(f.store, token, { authMode: 'oidc', cache: f.cache });
+  return resolved?.auth.userId ?? null;
+}
+
+describe('legacy host hand-off', () => {
+  it('signs the visitor in on the merged host with a new session that expires with the original one', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId, ttlSec: 3 * HOUR });
+    const run = await handOff(f, original.token);
+
+    // Start: state cookie scoped to the public hand-off path, fixed application-host target, nothing cached.
+    assert.equal(run.pageUrl.origin, APP);
+    assert.equal(run.pageUrl.pathname, '/auth/legacy-handoff');
+    assert.equal(run.pageUrl.searchParams.get('returnTo'), '/studio/editor/p1?tab=2');
+    assert.match(run.pageUrl.searchParams.get('sh')!, /^[a-f0-9]{64}$/);
+    assert.match(run.state.header, /; Path=\/studio\/_api\/game\/auth\/legacy-handoff; Max-Age=120; HttpOnly; SameSite=Lax; Secure$/);
+    assert.equal(run.start.headers.get('cache-control'), 'no-store');
+    assert.equal(run.start.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(run.start.headers.get('x-merged-site-keep-location'), null);
+
+    // Application-host page: a nonce CSP page (not a redirect) that cannot be framed and leaks no referrer.
+    const csp = run.page.headers.get('content-security-policy')!;
+    const nonce = /'nonce-([^']+)'/.exec(csp)![1]!;
+    assert.match(csp, /default-src 'none'; script-src 'nonce-[^']+'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'/);
+    assert.ok(run.html.includes(`<script nonce="${nonce}">`));
+    assert.equal(run.page.headers.get('x-frame-options'), 'DENY');
+    assert.equal(run.page.headers.get('cache-control'), 'no-store');
+    assert.equal(run.page.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(run.code!, /^[A-Za-z0-9_-]{43}$/);
+
+    // Complete: new token on the merged host's session path, no-store and no-referrer, back to returnTo.
+    assert.equal(run.complete.status, 302);
+    assert.equal(run.complete.headers.get('location'), '/studio/editor/p1?tab=2');
+    assert.equal(run.complete.headers.get('cache-control'), 'no-store');
+    assert.equal(run.complete.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(cookieValue(run.complete, LEGACY_HANDOFF_STATE_COOKIE)!.header, /Path=\/studio\/_api\/game\/auth\/legacy-handoff; Max-Age=0/);
+    const issued = run.session!;
+    assert.notEqual(issued.value, original.token);
+    assert.match(issued.header, /; Path=\/studio; Max-Age=(\d+); HttpOnly; SameSite=Lax; Secure$/);
+    const maxAge = Number(/Max-Age=(\d+)/.exec(issued.header)![1]);
+    assert.ok(maxAge <= 3 * HOUR && maxAge >= 3 * HOUR - 5, `Max-Age ${maxAge} inherits the remaining lifetime`);
+    const row = await f.store.findActiveSessionByTokenHash(sha256Hex(issued.value));
+    assert.ok(row && row.expiresAt.getTime() <= original.expiresAt.getTime());
+    assert.equal(sessionLineageRoot(row), original.sessionId);
+    assert.equal(sessionLineageRoot((await f.store.findActiveSessionByTokenHash(original.tokenHash))!), original.sessionId);
+    assert.equal(await signedIn(f, issued.value), userId);
+    // The original session keeps working (application-host tabs keep saving).
+    assert.equal(await signedIn(f, original.token), userId);
+  });
+
+  it('consumes a code once, within 60 seconds, only with the matching state cookie', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+
+    const first = await handOff(f, original.token);
+    assert.ok(first.session);
+    const replay = await f.app.request(`/auth/legacy-handoff/complete${first.completeUrl.search}`, {
+      headers: { ...GATEWAY, ...NAV, cookie: `${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(first.state.value)}` },
+    });
+    assert.equal(replay.status, 302);
+    assert.equal(cookieValue(replay, SESSION_COOKIE_NAME), null, 'a replayed code creates no session');
+
+    const expired = await handOff(f, original.token, {
+      beforeComplete: async () => {
+        // The code record carries its own deadline; simulate the 60 seconds passing.
+        const key = [...(f.cache as unknown as { store: Map<string, { value: string }> }).store.keys()].find(k => k.startsWith('om:auth:legacy-handoff:'))!;
+        const record = JSON.parse((await f.cache.get(key))!);
+        await f.cache.set(key, JSON.stringify({ ...record, expiresAt: Date.now() - 1 }), 60);
+      },
+    });
+    assert.equal(expired.session, null, 'an expired code creates no session');
+
+    const otherState = await handOff(f, original.token, {
+      alterStateCookie: value => value.replace(/^[^.]+/, 'B'.repeat(43)),
+    });
+    assert.equal(otherState.session, null, 'a different state cookie creates no session');
+    assert.equal(otherState.complete.headers.get('location'), '/studio/editor/p1?tab=2#', 'failures drop the carried fragment');
+
+    const noState = await handOff(f, original.token, { alterStateCookie: () => null });
+    assert.equal(noState.session, null, 'a code redeemed in another browser (no state cookie) creates no session');
+    assert.equal(noState.complete.headers.get('location'), '/studio#');
+
+    const otherReturn = await handOff(f, original.token, {
+      alterStateCookie: value => legacyHandoffStateCookieValue(value.split('.')[0]!, '/studio/other'),
+    });
+    assert.equal(otherReturn.session, null, 'a code bound to another returnTo creates no session');
+
+    const unused = await handOff(f, original.token, { alterCode: () => 'D'.repeat(43) });
+    assert.ok(await f.cache.get(legacyHandoffCodeKey(sha256Hex(unused.code!))));
+    const withError = await f.app.request(`/auth/legacy-handoff/complete?code=${unused.code}&error=no_session`, {
+      headers: { ...GATEWAY, ...NAV, cookie: `${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(unused.state.value)}` },
+    });
+    assert.equal(cookieValue(withError, SESSION_COOKIE_NAME), null);
+    assert.equal(await f.cache.get(legacyHandoffCodeKey(sha256Hex(unused.code!))), null, 'a code sent with error is still consumed');
+
+    const forged = await handOff(f, original.token, { alterCode: () => 'C'.repeat(43) });
+    assert.equal(forged.session, null);
+    const pending = await f.cache.get(legacyHandoffCodeKey(sha256Hex(forged.code!)));
+    assert.ok(pending, 'a guessed code redeems nothing; the issued one simply expires');
+    assert.ok(JSON.parse(pending).expiresAt <= Date.now() + 60_000);
+  });
+
+  it('rejects frames, fetches and non-GET methods, and serves each route on its own host only', async () => {
+    const f = await fixture();
+    const sh = 'a'.repeat(64);
+    for (const [path, headers] of [
+      ['/auth/legacy-handoff/start', GATEWAY],
+      [`/auth/legacy-handoff?sh=${sh}`, {}],
+      ['/auth/legacy-handoff/complete?code=x', GATEWAY],
+    ] as const) {
+      const framed = await f.app.request(path, { headers: { ...headers, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' } });
+      assert.equal(framed.status, 403, `${path} in a frame`);
+      assert.match(framed.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
+      const fetched = await f.app.request(path, { headers: { ...headers, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } });
+      assert.equal(fetched.status, 403, `${path} fetched`);
+      const posted = await f.app.request(path, { method: 'POST', headers: { ...headers, ...NAV, origin: SITE } });
+      assert.equal(posted.status, 405, `${path} posted`);
+      assert.equal(posted.headers.get('allow'), 'GET');
+    }
+    assert.equal((await f.app.request('/auth/legacy-handoff/start', { headers: NAV })).status, 404, 'start without the gateway');
+    assert.equal((await f.app.request('/auth/legacy-handoff/complete?code=x', { headers: NAV })).status, 404, 'complete without the gateway');
+    assert.equal((await f.app.request(`/auth/legacy-handoff?sh=${sh}`, { headers: { ...GATEWAY, ...NAV } })).status, 404, 'page through the merged host');
+    assert.equal((await f.app.request('/auth/legacy-handoff?sh=nope', { headers: NAV })).status, 403, 'page without a state hash');
+  });
+
+  it('accepts only relative paths under /studio as returnTo, before and after redemption', async () => {
+    const base = configuredMergedSiteBase(makeConfig())!;
+    for (const ok of ['/studio', '/studio/', '/studio/editor/p1?tab=2&x=%20']) assert.equal(legacyHandoffReturnTo(ok, base), ok);
+    for (const bad of [
+      'https://evil.example.test/studio/x', '//evil.example.test/studio', '/\\evil.example.test', '/studio/../auth/logout',
+      '/studio/%2e%2e/x', '/studio%2fx', '/studio/x#frag', '/other', '/studioX', '/studio/_api/game/auth/logout',
+      '/studio/_api/site/motion-api/x', '/studio/x\n', 'studio/x', '', null,
+    ]) {
+      assert.equal(legacyHandoffReturnTo(bad, base), null, String(bad));
+    }
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const outside = await handOff(f, original.token, { returnTo: 'https://evil.example.test/studio' });
+    assert.equal(outside.pageUrl.searchParams.get('returnTo'), '/studio');
+    assert.equal(outside.complete.headers.get('location'), '/studio', 'a successful hand-off keeps the fragment');
+    // The application-host page re-validates its own returnTo parameter.
+    const tampered = await f.app.request(`/auth/legacy-handoff?sh=${'a'.repeat(64)}&returnTo=${encodeURIComponent('//evil.example.test')}`, {
+      headers: { ...NAV, cookie: `${SESSION_COOKIE_NAME}=${original.token}` },
+    });
+    const record = JSON.parse((await f.cache.get(legacyHandoffCodeKey(sha256Hex(
+      new URL(/var target = "([^"]+)"/.exec(await tampered.text())![1]!).searchParams.get('code')!,
+    ))))!) as { returnTo: string };
+    assert.equal(record.returnTo, '/studio');
+  });
+
+  it('keeps an existing merged-host session, whether it is the same person or another', async () => {
+    const f = await fixture();
+    const alice = await f.user('ba_usr_1');
+    const bob = await f.user('ba_usr_2');
+    const original = await createBrowserSession(f.store, { ...alice });
+    const aliceMerged = await createBrowserSession(f.store, { ...alice });
+    const bobMerged = await createBrowserSession(f.store, { ...bob });
+
+    const same = await handOff(f, original.token, { mergedCookies: [`${SESSION_COOKIE_NAME}=${aliceMerged.token}`] });
+    assert.equal(same.session, null);
+    assert.equal(same.complete.headers.get('location'), '/studio/editor/p1?tab=2', 'the same person keeps the carried drafts');
+    const other = await handOff(f, original.token, { mergedCookies: [`${SESSION_COOKIE_NAME}=${bobMerged.token}`] });
+    assert.equal(other.session, null);
+    assert.equal(other.complete.headers.get('location'), '/studio/editor/p1?tab=2#', "another person's page never inherits the fragment");
+    assert.equal(await signedIn(f, bobMerged.token), bob.userId, 'the other person stays signed in on the merged host');
+    assert.equal(sessionLineageRoot((await f.store.findActiveSessionByTokenHash(original.tokenHash))!), null, 'nothing linked');
+  });
+
+  it('ends in normal sign-in when the application host has no session or the account is inactive', async () => {
+    const f = await fixture();
+    const none = await handOff(f, null);
+    assert.equal(none.page.status, 302);
+    assert.equal(none.page.headers.get('location'), `${COMPLETE}?error=no_session`);
+    assert.equal(none.complete.headers.get('location'), '/studio/editor/p1?tab=2#');
+    assert.equal(none.session, null);
+
+    const { userId, workspaceId } = await f.user();
+    const revoked = await createBrowserSession(f.store, { userId, workspaceId });
+    await revokeBrowserSession(f.store, { tokenHash: revoked.tokenHash }, f.cache);
+    assert.equal((await handOff(f, revoked.token)).page.headers.get('location'), `${COMPLETE}?error=no_session`);
+
+    const active = await createBrowserSession(f.store, { userId, workspaceId });
+    f.amrStatus = 'banned';
+    assert.equal((await handOff(f, active.token)).page.headers.get('location'), `${COMPLETE}?error=no_session`);
+
+    // Banned between the page and the redemption: re-checked at completion without the identity cache.
+    f.amrStatus = 'active';
+    const late = await handOff(f, active.token, { beforeComplete: async () => { f.amrStatus = 'banned'; } });
+    assert.equal(late.session, null);
+
+    // Signed out on the application host between the page and the redemption.
+    f.amrStatus = 'active';
+    const signedOut = await handOff(f, active.token, {
+      beforeComplete: async () => { await revokeBrowserSession(f.store, { tokenHash: active.tokenHash }, f.cache); },
+    });
+    assert.equal(signedOut.session, null);
+  });
+
+  it('carries the billing proof and sign-out id_token server-side so billing and sign-out need no new sign-in', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId, ttlSec: 5 * HOUR });
+    const proofValue = proof(Date.now() + 2 * HOUR * 1000);
+    await f.cache.set(oneTapSessionProofCacheKey(original.tokenHash), proofValue, 5 * HOUR);
+    await f.cache.set(oidcIdTokenCacheKeyForHash(original.tokenHash), 'id-token-1', 5 * HOUR);
+    await f.cache.set(oidcEndSessionOnLogoutCacheKeyForHash(original.tokenHash), '1', 5 * HOUR);
+    await f.cache.set(amrPilotSessionCacheKey(original.tokenHash), '{"authUserId":"ba_usr_1"}', 5 * HOUR);
+
+    const run = await handOff(f, original.token);
+    const token = run.session!.value;
+    const tokenHash = sha256Hex(token);
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(tokenHash)), proofValue);
+    assert.equal(await f.cache.get(oidcIdTokenCacheKeyForHash(tokenHash)), 'id-token-1');
+    assert.equal(run.html.includes(proofValue) || run.html.includes('id-token-1'), false, 'nothing reaches the browser');
+
+    // Billing on the merged host: the AMR hand-off ticket is minted with the carried proof, no fresh sign-in.
+    const billing = await f.app.request('/auth/upgrade-handoff?billing=plan', {
+      headers: { ...GATEWAY, cookie: `${SESSION_COOKIE_NAME}=${token}` },
+    });
+    assert.equal(billing.status, 302);
+    assert.equal(billing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_1`);
+    assert.deepEqual(f.ticketProofs, [proofValue]);
+
+    // Sign-out on the merged host: end-session with the carried id_token hint, and the original session ends too.
+    const logout = await f.app.request('/auth/logout', {
+      method: 'POST', headers: { ...GATEWAY, origin: SITE, cookie: `${SESSION_COOKIE_NAME}=${token}` },
+    });
+    assert.equal(logout.status, 200);
+    assert.deepEqual(f.endSessionHints, ['id-token-1']);
+    assert.equal(await signedIn(f, token), null);
+    assert.equal(await signedIn(f, original.token), null, 'one sign-in: the application-host session ends with it');
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(original.tokenHash)), null);
+    assert.deepEqual(new Set(f.stoppedPilotSessions), new Set([tokenHash, original.tokenHash]), 'Pilot turns of both sessions stop');
+  });
+
+  it('carries no proof when the original has none or it expired, and still signs in', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const run = await handOff(f, original.token);
+    assert.ok(run.session);
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(run.session.value))), null);
+    const billing = await f.app.request('/auth/upgrade-handoff?billing=plan', {
+      headers: { ...GATEWAY, cookie: `${SESSION_COOKIE_NAME}=${run.session.value}`, accept: 'application/json' },
+    });
+    assert.equal((await billing.json() as { code: string }).code, 'REAUTH_REQUIRED', 'same as any session without a proof');
+
+    const cache = new InMemoryAuthCache();
+    await cache.set(oneTapSessionProofCacheKey('old'), proof(Date.now() - 1000), 60);
+    assert.deepEqual(await copySessionCapabilities(cache, 'old', 'new', HOUR), []);
+    await cache.set(oneTapSessionProofCacheKey('old'), proof(Date.now() + 120_000), 60);
+    await cache.set(oneTapSessionBindingCacheKey('old'), '{"bindingHash":"b"}', 60);
+    assert.deepEqual(await copySessionCapabilities(cache, 'old', 'new', HOUR), ['session_proof', 'one_tap_binding']);
+    assert.equal(sessionProofExpiresAtMs('not-a-proof'), null);
+  });
+
+  it('ends the whole lineage when either side signs out, switches accounts or is revoked in the database', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+
+    // Sign-out on the application host ends the merged-host session.
+    const a = await createBrowserSession(f.store, { userId, workspaceId });
+    const aMerged = (await handOff(f, a.token)).session!.value;
+    const logout = await f.app.request('/auth/logout', { method: 'POST', headers: { origin: APP, cookie: `${SESSION_COOKIE_NAME}=${a.token}` } });
+    assert.equal(logout.status, 200);
+    assert.equal(await signedIn(f, aMerged), null);
+    assert.ok(f.stoppedPilotSessions.includes(sha256Hex(aMerged)));
+
+    // Account switch on the merged host ends the application-host session.
+    const b = await createBrowserSession(f.store, { userId, workspaceId });
+    const bMerged = (await handOff(f, b.token)).session!.value;
+    await f.cache.set(sessionCacheKey(b.tokenHash), JSON.stringify({ id: 'stale' }), 60);
+    await revokeBrowserSession(f.store, { rawToken: bMerged }, f.cache);
+    assert.equal(await f.cache.get(sessionCacheKey(b.tokenHash)), null, 'the partner cache entry is evicted');
+    assert.equal(await signedIn(f, b.token), null);
+
+    // Revoked directly in the database: the partner notices at its next authoritative lookup.
+    const c = await createBrowserSession(f.store, { userId, workspaceId });
+    const cMerged = (await handOff(f, c.token)).session!.value;
+    f.store.sessions.get(c.sessionId)!.revokedAt = new Date();
+    await f.cache.del(sessionCacheKey(sha256Hex(cMerged)));
+    assert.equal(await signedIn(f, cMerged), null);
+
+    // Two hand-offs from one session share the lineage; natural expiry of a member does not end the others.
+    const d = await createBrowserSession(f.store, { userId, workspaceId });
+    const d1 = (await handOff(f, d.token)).session!.value;
+    const d2 = (await handOff(f, d.token)).session!.value;
+    f.store.sessions.get((await f.store.findActiveSessionByTokenHash(sha256Hex(d1)))!.id)!.expiresAt = new Date(Date.now() - 1);
+    await f.cache.del(sessionCacheKey(d.tokenHash));
+    assert.equal(await signedIn(f, d.token), userId);
+    assert.deepEqual(new Set(await revokeSessionLineage(f.store, f.cache, { tokenHash: d.tokenHash })), new Set([sha256Hex(d1), sha256Hex(d2)]));
+    assert.equal(await signedIn(f, d2), null);
+
+    // A session outside any lineage revokes only itself.
+    const lone = await createBrowserSession(f.store, { userId, workspaceId });
+    const other = await createBrowserSession(f.store, { userId, workspaceId });
+    assert.deepEqual(await revokeSessionLineage(f.store, f.cache, { tokenHash: lone.tokenHash }), []);
+    assert.equal(await signedIn(f, other.token), userId);
+  });
+
+  it('caps a lineage at 16 active sessions', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    for (let i = 1; i < MAX_SESSION_LINEAGE_MEMBERS; i += 1) assert.ok((await handOff(f, original.token)).session, `member ${i + 1}`);
+    assert.equal((await handOff(f, original.token)).session, null);
+    assert.equal(await f.store.sessionLineage.countActive(original.sessionId), MAX_SESSION_LINEAGE_MEMBERS);
+  });
+
+  it('enforces the cap when several joins race', async () => {
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: 'ba_usr_race', appUserId: 'app_race', email: null, displayName: 'Race', avatarUrl: null,
+      externalWorkspaceId: 'ws_race', workspaceName: 'Personal', role: 'owner',
+    });
+    const ids = { userId: user.id, workspaceId: workspace.id };
+    const root = await createBrowserSession(store, ids);
+    await store.sessionLineage.markRoot(root.sessionId);
+    const joiners = await Promise.all(Array.from({ length: 5 }, () => createBrowserSession(store, ids)));
+    const results = await Promise.all(joiners.map(s => store.sessionLineage.link(s.sessionId, root.sessionId, 3)));
+    assert.equal(results.filter(Boolean).length, 2);
+    assert.equal(await store.sessionLineage.countActive(root.sessionId), 3);
+  });
+
+  it('does not write the code to the access log', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const lines: string[] = [];
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; }) as typeof process.stdout.write;
+    let code: string | null = null;
+    try {
+      code = (await handOff(f, original.token)).code;
+    } finally {
+      process.stdout.write = write;
+    }
+    assert.ok(code);
+    assert.ok(lines.some(line => line.includes('Legacy sign-in hand-off finished')));
+    assert.ok(!lines.join('').includes(code));
+  });
+});
+
+describe('sign-out hook for Pilot turns', () => {
+  it('stops the session itself, then its lineage only when given a lineage store, and nothing without a bridge', async () => {
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: 'ba_usr_hook', appUserId: 'app_hook', email: null, displayName: 'Hook', avatarUrl: null,
+      externalWorkspaceId: 'ws_hook', workspaceName: 'Personal', role: 'owner',
+    });
+    const root = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    const child = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    await store.sessionLineage.link(child.sessionId, (await store.sessionLineage.markRoot(root.sessionId))!, 16);
+    const stopped: string[] = [];
+    const bridge = () => Promise.resolve({ stopPilotSession: async (key: string) => { stopped.push(key); } });
+    await stopPilotSessionsOnLogout(bridge)(child.tokenHash);
+    assert.deepEqual(stopped, [child.tokenHash], 'merged site off: only the signed-out session, as before');
+    stopped.length = 0;
+    await stopPilotSessionsOnLogout(bridge, store)(child.tokenHash);
+    assert.deepEqual(stopped, [child.tokenHash, root.tokenHash]);
+    stopped.length = 0;
+    await stopPilotSessionsOnLogout(() => null, store)(child.tokenHash);
+    await stopPilotSessionsOnLogout(() => Promise.resolve(null), store)(child.tokenHash);
+    assert.equal(stopped.length, 0);
+    // The signed-out session's own stop failing still stops the linked sessions, then reports the failure.
+    const failingOwn = () => Promise.resolve({ stopPilotSession: async (key: string) => {
+      stopped.push(key);
+      if (key === child.tokenHash) throw new Error('bridge down');
+    } });
+    await assert.rejects(stopPilotSessionsOnLogout(failingOwn, store)(child.tokenHash), /bridge down/);
+    assert.deepEqual(stopped, [child.tokenHash, root.tokenHash]);
+    stopped.length = 0;
+    // One failing stop does not skip the others.
+    const third = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    await store.sessionLineage.link(third.sessionId, root.sessionId, 16);
+    const partners = await stopLineagePilotSessions(store, root.tokenHash, async key => {
+      stopped.push(key);
+      if (key === child.tokenHash) throw new Error('bridge down');
+    });
+    assert.deepEqual(new Set(partners), new Set([child.tokenHash, third.tokenHash]));
+    assert.equal(stopped.length, 2);
+  });
+});
+
+/**
+ * Stand-in with the contract of B's `DRAFT_CARRY_COLLECTOR_SOURCE` (`shared/draft-carry.ts`, #1241):
+ * `(win, { products }) => { value }`, the value being base64url of `{ v: 1, drafts, products? }`.
+ */
+const CONTRACT_COLLECTOR_SOURCE = `function collectOgCarry(win, options) {
+  var drafts = {};
+  var scope = win.localStorage.getItem('om:swr:v1:private-scope');
+  if (scope) drafts['om:swr:v1:private-scope'] = scope;
+  var home = win.localStorage.getItem('motion.home.draft.v1');
+  if (home) drafts['motion.home.draft.v1'] = home;
+  var payload = { v: 1, drafts: drafts };
+  if (options.products.length) payload.products = options.products;
+  if (!home && !options.products.length) return { value: '' };
+  var bytes = new TextEncoder().encode(JSON.stringify(payload));
+  var binary = '';
+  for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return { value: btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '') };
+}`;
+
+function runPage(html: string, storage: Record<string, string>): string {
+  const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)![1]!;
+  const store = { getItem: (key: string) => storage[key] ?? null };
+  let navigated = '';
+  new Function('window', script)({ localStorage: store, sessionStorage: store, location: { replace: (url: string) => { navigated = url; } } });
+  return navigated;
+}
+
+describe('legacy host hand-off page hooks', () => {
+  it('inlines the draft collector source and the product reader and appends their fragment', async () => {
+    const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
+      carryCollectorSource: CONTRACT_COLLECTOR_SOURCE,
+      collectProducts: function collect(local: Storage) { return JSON.parse(local.getItem('products') || '[]'); },
+    });
+    const navigated = runPage(await response.text(), {
+      'motion.home.draft.v1': '你好 draft', 'om:swr:v1:private-scope': 'u1:w1', products: '[{"id":"p1"}]',
+    });
+    assert.ok(navigated.startsWith(`${COMPLETE}?code=abc#og_carry=`));
+    const carried = JSON.parse(Buffer.from(new URL(navigated).hash.slice('#og_carry='.length), 'base64url').toString('utf8'));
+    assert.deepEqual(carried, {
+      v: 1, drafts: { 'om:swr:v1:private-scope': 'u1:w1', 'motion.home.draft.v1': '你好 draft' }, products: [{ id: 'p1' }],
+    });
+  });
+
+  it('still navigates without a fragment when a hook throws or returns something unusable', async () => {
+    for (const carryCollectorSource of [
+      'function collect() { throw new Error("storage blocked"); }',
+      'function collect() { return { value: "not base64url!" }; }',
+      `function collect() { return { value: "${'a'.repeat(LEGACY_HANDOFF_CARRY_MAX_CHARS + 1)}" }; }`,
+      'function collect() { return null; }',
+    ]) {
+      const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
+        carryCollectorSource,
+        collectProducts: function collect() { throw new Error('blocked'); },
+      });
+      assert.equal(runPage(await response.text(), {}), `${COMPLETE}?code=abc`, carryCollectorSource.slice(0, 40));
+    }
+  });
+
+  it('uses stubs by default, which carry nothing', async () => {
+    const f = await fixture();
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const { html } = await handOff(f, original.token);
+    assert.match(runPage(html, { 'motion.home.draft.v1': 'x' }), /^https:\/\/site\.example\.test\/studio\/_api\/game\/auth\/legacy-handoff\/complete\?code=[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe('legacy host hand-off switched off', () => {
+  let runtimeRoot = '';
+  before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
+  after(() => rm(runtimeRoot, { recursive: true, force: true }));
+
+  it('registers nothing: the hand-off paths answer exactly as on the base commit', async () => {
+    const expected = JSON.parse(await readFile(new URL('./fixtures/merged-site/legacy-handoff-default-off.snapshot.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    const app = createMergedSiteTestApp(runtimeRoot);
+    const cookie = `${SESSION_COOKIE_NAME}=${'x'.repeat(43)}`;
+    const requests = [
+      { name: 'legacy hand-off start', path: '/auth/legacy-handoff/start?returnTo=%2Fstudio%2Fagent', headers: NAV },
+      { name: 'legacy hand-off page', path: `/auth/legacy-handoff?sh=${'a'.repeat(64)}&returnTo=%2Fstudio%2Fagent`, headers: { ...NAV, cookie } },
+      { name: 'legacy hand-off complete', path: `/auth/legacy-handoff/complete?code=${'b'.repeat(43)}`, headers: { ...NAV, cookie: 'om_legacy_handoff=x' } },
+      { name: 'legacy hand-off complete without a session', path: '/auth/legacy-handoff/complete?error=no_session', headers: NAV },
+    ];
+    const actual: Record<string, unknown> = {};
+    for (const request of requests) {
+      for (const [variant, extra] of Object.entries(OLD_HOST_HEADER_VARIANTS)) {
+        actual[`${request.name} (${variant})`] = await captureResponse(app, request, extra);
+      }
+    }
+    assert.deepEqual(actual, expected);
+  });
+
+  it('creates no routes without the merged origin or an atomic cache', () => {
+    const store = new InMemoryAuthStore();
+    assert.equal(createLegacyHostHandoffRoutes({ config: makeConfig({ APP_MERGED_SITE_ORIGIN: undefined }), store, cache: new InMemoryAuthCache() }), null);
+    const noGetdel = { get: async () => null, set: async () => {}, del: async () => {} };
+    assert.equal(createLegacyHostHandoffRoutes({ config: makeConfig(), store, cache: noGetdel }), null);
+  });
+});

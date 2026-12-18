@@ -8,6 +8,7 @@ import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-base.ts';
 import {
+  MERGED_SITE_KEEP_LOCATION_HEADER,
   publicLocation,
   publicServerPath,
   publicSetCookie,
@@ -124,7 +125,9 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     allowMergedHostFraming(headers, appOrigin, mergedOrigin);
     if (!base) return;
     const location = headers.get('Location');
-    if (location) headers.set('Location', publicLocation(location, base, appOrigin));
+    const keepLocation = headers.has(MERGED_SITE_KEEP_LOCATION_HEADER);
+    headers.delete(MERGED_SITE_KEEP_LOCATION_HEADER);
+    if (location && !keepLocation) headers.set('Location', publicLocation(location, base, appOrigin));
     publicReportEndpoints(headers, base, appOrigin);
     const cookies = headers.getSetCookie();
     if (cookies.length > 0) {
