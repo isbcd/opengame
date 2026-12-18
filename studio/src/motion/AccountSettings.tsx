@@ -4,28 +4,19 @@ import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
 import { parseSignupGrant } from '../../../shared/signup-grant';
 import {
-  dispatchCloudSignOutAccountChanged,
-  hasDocumentCloudAuthMeta,
-  isCloudSignOutDispatch,
-  isKnownCloudGuest,
-  markInitialAccountHydrationEvent,
-  resolvePendingCloudDisklessMode,
-  setCloudAuthHint,
-  useCloudDisklessMode,
-  useIsKnownCloudGuest,
+  dispatchCloudSignOutAccountChanged, hasDocumentCloudAuthMeta, isCloudSignOutDispatch, isKnownCloudGuest, markInitialAccountHydrationEvent,
+  resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import {
-  beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout,
-  resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible,
-} from './odSilentSignIn';
+import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
+import { announceOdSessionChange, noteOdSessionAccount, subscribeOdSessionChanges } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -325,6 +316,7 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     markOdSilentSignInResolved();
     // A cached summary or focus refresh cannot undo a lane logout.
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
+    noteOdSessionAccount(value.userId);
   }
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
@@ -624,6 +616,16 @@ export function markHostedAccountSignedOut(): void {
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
 
+/** Rejects summary reads from the previous account generation and makes the mounted hooks read the session again. */
+function rereadHostedAccount(): void {
+  hostedAccountChange++;
+  invalidateCloudAccountSummary();
+  invalidateCloudBillingSummary();
+  publishHostedAccount(null);
+}
+// Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
+subscribeOdSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
+
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
     suppressOneTapAfterConfirmedLogout();
@@ -642,10 +644,7 @@ subscribeRemoteAccountChange(change => {
   } else {
     // Reject summary reads that started in the previous tab-local account generation,
     // including reads pending when the storage event arrives before the React hooks.
-    hostedAccountChange++;
-    invalidateCloudAccountSummary();
-    invalidateCloudBillingSummary();
-    publishHostedAccount(null);
+    rereadHostedAccount();
   }
 });
 
@@ -670,6 +669,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
+  announceOdSessionChange('logout');
   // The hosted web root is the existing guest landing. Replace the private
   // page only after the session and client-side account state are retired.
   if (!isDesktopApp()) redirectAfterLogout();

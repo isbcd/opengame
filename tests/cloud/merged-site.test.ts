@@ -4,10 +4,12 @@ import { after, before, describe, it } from 'node:test';
 import { Hono } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { resolveApiCorsAllowedOrigins } from '../../src/entrypoints/api-origins.ts';
-import { installMergedSite, publicLocation } from '../../src/entrypoints/merged-site-middleware.ts';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import {
   MERGED_SITE_ORIGIN_HEADER,
+  publicLocation,
+  publicSetCookie,
   renderMergedSiteDocument,
   resolveMergedSiteBase,
   rewriteMergedSiteDocument,
@@ -145,7 +147,7 @@ describe('merged-host Studio documents', () => {
   before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
   after(() => rm(runtimeRoot, { recursive: true, force: true }));
 
-  it('move static files, preloads, redirects and report endpoints under the public prefixes and keep cookies', async () => {
+  it('move static files, preloads, redirects, report endpoints and cookie paths under the public prefixes', async () => {
     const app = createMergedSiteTestApp(runtimeRoot, ENABLED);
     const expected = JSON.parse(await readFile(SNAPSHOT_PATH, 'utf8')) as Record<string, Awaited<ReturnType<typeof captureResponse>>>;
     const base = resolveMergedSiteBase(mergedConfig({ APP_COMMIT: 'abcdef0' }), fromMergedHost())!;
@@ -155,7 +157,7 @@ describe('merged-host Studio documents', () => {
       const actual = await captureResponse(app, request, { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN });
       const old = expected[`${request.name} (plain)`];
       assert.equal(actual.status, old.status, request.name);
-      assert.deepEqual(actual.setCookie, old.setCookie, request.name);
+      assert.deepEqual(actual.setCookie, old.setCookie.map(cookie => publicSetCookie(cookie, base, '/studio')), request.name);
       locations[request.name] = actual.location;
       if (old.headers.vary?.includes('X-Country-Code')) assert.equal(actual.headers.vary, `${old.headers.vary}, X-OD-Public-Origin`, request.name);
       const isDocument = (old.headers['content-type'] ?? '').startsWith('text/html') && request.method !== 'HEAD' && old.body.includes('</head>');
@@ -180,6 +182,7 @@ describe('merged-host Studio documents', () => {
     assert.deepEqual(locations, {
       ...Object.fromEntries(SNAPSHOT_REQUESTS.map(request => [request.name, expected[`${request.name} (plain)`].location])),
       'legacy agent redirect': '/studio/agent?mode=game',
+      login: `https://idp.example.test/oauth/authorize?state=fixed-state&return=%2Fagent&redirect_uri=${encodeURIComponent(`${MERGED_ORIGIN}/studio/_api/game/auth/callback`)}`,
     });
   });
 });

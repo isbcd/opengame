@@ -116,6 +116,35 @@ export function publicServerPath(path: string, base: PublicBase): string {
   return toPublic(path, base);
 }
 
+/** Redirect or link target as the merged host's browser must see it; foreign and relative targets stay unchanged. */
+export function publicLocation(location: string, base: PublicBase, appOrigin: string): string {
+  if (location.startsWith('/') && !location.startsWith('//') && !location.startsWith('/\\')) {
+    return publicServerPath(location, base);
+  }
+  let url: URL;
+  try {
+    url = new URL(location);
+  } catch {
+    // fail-open: a relative or malformed target is the handler's own value and is forwarded as is.
+    return location;
+  }
+  if (url.origin !== appOrigin) return location;
+  return base.origin + publicServerPath(url.pathname + url.search + url.hash, base);
+}
+
+/**
+ * A `Set-Cookie` value scoped to the merged host's paths: `Path=/` becomes the session path and other paths move
+ * under the public prefix that serves them (for example `Path=/auth` under the sign-in prefix). Cookies are host-only,
+ * so the application host's cookies are unaffected.
+ */
+export function publicSetCookie(cookie: string, base: PublicBase, sessionPath: string): string {
+  return cookie.replace(/(;\s*Path=)([^;]*)/i, (_, lead: string, path: string) => {
+    const value = path.trim();
+    if (value === '/') return lead + sessionPath;
+    return lead + (value.startsWith('/') ? publicServerPath(value, base) : value);
+  });
+}
+
 /** Root-relative references in element attributes and CSS `url()` of the Studio document. */
 const DOCUMENT_REFERENCE = /(\s(?:src|href)=["']|url\(\s*["']?)(\/(?![/\\])[^"'()\s>]*)/g;
 
@@ -132,6 +161,17 @@ export function rewriteMergedSiteDocument(html: string, base: PublicBase): strin
   });
   // A function replacement inserts the element literally, whatever `$` sequences the configured values contain.
   return rewritten.replace('</head>', () => `${renderPublicBaseMeta(base)}</head>`);
+}
+
+/** Root-relative references in attributes, CSS `url()` and `<meta http-equiv="refresh">` targets of a server page. */
+const PAGE_REFERENCE = /(\s(?:src|href)=["']|url\(\s*["']?|content=["']\d+;\s*url=)(\/(?![/\\])[^"'()\s>]*)/gi;
+
+/**
+ * A small server-rendered page (sign-in notices and hand-offs) for the merged host: every root-relative link, file
+ * and refresh target moves to its public path. Helpers are idempotent, so already public paths stay as they are.
+ */
+export function rewriteMergedSitePage(html: string, base: PublicBase): string {
+  return html.replace(PAGE_REFERENCE, (_, lead: string, path: string) => lead + publicServerPath(path, base));
 }
 
 /** The Studio document for a request: rewritten for the merged host, otherwise returned as is. */
