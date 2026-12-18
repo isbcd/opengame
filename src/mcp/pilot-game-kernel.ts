@@ -471,10 +471,21 @@ export function pilotGameOperation(name: string, raw: Args) {
     validateInput(bridge.inputSchema, args);
   } catch (error) {
     if (!(error instanceof ToolInputError) || !recoverableTools.has(name)) throw error;
+    const rawMessage = error.message.replace(/^INVALID_ARGUMENT: /, '');
+    if (error.invalid_field === 'unknown_field') {
+      const match = /\barguments\.([A-Za-z0-9_$-]+)((?:[.[\]][^\s;:]*)?)/.exec(rawMessage);
+      if (!match) throw error;
+      const topKey = match[1];
+      if (Object.hasOwn(fields, topKey)) throw error;
+      const mappedTop = topKey === 'id' ? 'projectId' : topKey === 'action' ? 'params.subAction' : 'params.' + topKey;
+      const mappedPath = mappedTop + (match[2] ?? '');
+      const message = rawMessage.replace('arguments.' + topKey + (match[2] ?? ''), 'arguments.' + mappedPath);
+      throw new ToolInputError(message, mappedPath, error.validation_rule);
+    }
     const key = error.invalid_field.split(/[.[]/)[0];
-    if (key === 'unknown_field' || Object.hasOwn(fields, key)) throw error;
+    if (Object.hasOwn(fields, key)) throw error;
     const path = key === 'id' ? 'projectId' : key === 'action' ? 'params.subAction' : 'params.' + key;
-    const message = error.message.replace(/^INVALID_ARGUMENT: /, '').replace('arguments.' + key, 'arguments.' + path);
+    const message = rawMessage.replace('arguments.' + key, 'arguments.' + path);
     throw new ToolInputError(message, path + error.invalid_field.slice(key.length), error.validation_rule);
   }
   return { bridge, args, result, gameId };

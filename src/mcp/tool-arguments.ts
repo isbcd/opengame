@@ -9,12 +9,29 @@ export function isArgumentObject(value: unknown): value is Args {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function decimalSignature(text: string): { sign: string; digits: string; exp: number } | null {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return null;
+  const sign = match[1] === '-' ? '-' : '';
+  const intPart = match[2];
+  const fracPart = match[3] ?? '';
+  const rawExp = match[4] ? Number.parseInt(match[4], 10) : 0;
+  if (!Number.isSafeInteger(rawExp)) return null;
+  const combined = intPart + fracPart;
+  const firstNonZero = combined.search(/[1-9]/);
+  if (firstNonZero === -1) return { sign: '', digits: '0', exp: 0 };
+  const trimmed = combined.slice(firstNonZero).replace(/0+$/, '');
+  const exp = intPart.length - firstNonZero - 1 + rawExp;
+  return { sign, digits: trimmed, exp };
+}
+
 function safeNumber(value: number, source: string): boolean {
   if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) return false;
   const canonical = String(value);
   if (source === canonical) return true;
-  const prefix = Number.isInteger(value) ? canonical + '.' : canonical;
-  return !canonical.includes('e') && source.startsWith(prefix) && /^0+$/.test(source.slice(prefix.length));
+  const srcSig = decimalSignature(source);
+  const canSig = decimalSignature(canonical);
+  return Boolean(srcSig && canSig && srcSig.sign === canSig.sign && srcSig.digits === canSig.digits && srcSig.exp === canSig.exp);
 }
 
 // JSON.parse alone silently keeps the last duplicate key, including escaped spellings of "action".
@@ -43,47 +60,72 @@ function parseContainer(text: string, field: string): unknown {
   return parsed;
 }
 
+function schemaTypes(schema: Args): readonly string[] {
+  if (typeof schema.type === 'string') return [schema.type];
+  if (Array.isArray(schema.type)) return schema.type.filter((item): item is string => typeof item === 'string');
+  return [];
+}
+
 // Only coerce values with an explicit schema. Preserve free text, paths and opaque payloads verbatim.
 export function normalizeArgument(schema: unknown, raw: unknown, field = 'arguments'): unknown {
   if (!isArgumentObject(schema)) return raw;
+  const types = schemaTypes(schema);
+  const hasType = (expected: string) => types.includes(expected);
   let value = raw;
   if (typeof raw === 'string') {
     const text = raw.trim();
     if (Array.isArray(schema.enum)) return text;
-    if (schema.type === 'boolean' && /^(true|false)$/i.test(text)) return text.toLowerCase() === 'true';
-    if (schema.type === 'integer' || schema.type === 'number') {
+    if (hasType('boolean') && /^(true|false)$/i.test(text)) return text.toLowerCase() === 'true';
+    if (hasType('integer') || hasType('number')) {
       const n = Number(text);
-      if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text) && safeNumber(n, text)) return n;
+      if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text) && safeNumber(n, text)) return n;
     }
-    if (schema.type === 'string' && (schema.pattern || field.endsWith('Id')
+    if (hasType('string') && (schema.pattern || field.endsWith('Id')
       || field === 'params.subAction' || field === 'params.action')) return text;
-    if ((schema.type === 'object' && text.startsWith('{')) || (schema.type === 'array' && text.startsWith('['))) {
+    if ((hasType('object') && text.startsWith('{')) || (hasType('array') && text.startsWith('['))) {
       value = parseContainer(text, field);
     }
   }
-  if (Array.isArray(schema.oneOf) && isArgumentObject(value) && typeof value.type === 'string') {
-    const type = value.type.trim();
-    const variant = schema.oneOf.find(item => item.properties?.type?.enum?.includes(type));
-    if (variant) return normalizeArgument(variant, value, field);
+  if (Array.isArray(schema.oneOf)) {
+    if (isArgumentObject(value) && typeof value.type === 'string') {
+      const type = value.type.trim();
+      const variant = schema.oneOf.find(item => item.properties?.type?.enum?.includes(type));
+      if (variant) return normalizeArgument(variant, value, field);
+    } else if (typeof raw === 'string') {
+      for (const variant of schema.oneOf) {
+        const coerced = normalizeArgument(variant, raw, field);
+        if (coerced !== raw) return coerced;
+      }
+    }
   }
-  if (schema.type === 'array' && Array.isArray(value)) {
+  if (hasType('array') && Array.isArray(value)) {
     return value.map((item, index) => normalizeArgument(schema.items, item, `${field}[${index}]`));
   }
-  if (schema.type !== 'object' || !isArgumentObject(value) || !isArgumentObject(schema.properties)) return value;
+  if (!hasType('object') || !isArgumentObject(value)) return value;
 
-  const properties = schema.properties;
+  const properties = isArgumentObject(schema.properties) ? schema.properties : null;
+  const additionalSchema = isArgumentObject(schema.additionalProperties) ? schema.additionalProperties : null;
+  if (!properties && !additionalSchema) return value;
+
   const out = { ...value };
   for (const key of Object.keys(value)) {
-    const canonical = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-    if (!Object.hasOwn(properties, canonical)) continue;
-    const path = field === 'arguments' ? canonical : `${field}.${canonical}`;
-    if (canonical !== key) {
-      if (Object.hasOwn(out, canonical)) {
-        throw new ToolInputError(`Pass only ${path}, without ${key}.`, path, 'invalid_combination');
+    const exactMatch = properties && Object.hasOwn(properties, key) ? key : null;
+    const camel = exactMatch ?? key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    if (properties && Object.hasOwn(properties, camel)) {
+      const path = field === 'arguments' ? camel : `${field}.${camel}`;
+      if (camel !== key) {
+        if (Object.hasOwn(out, camel)) {
+          throw new ToolInputError(`Pass only ${path}, without ${key}.`, path, 'invalid_combination');
+        }
+        delete out[key];
       }
-      delete out[key];
+      out[camel] = normalizeArgument(properties[camel], value[key], path);
+      continue;
     }
-    out[canonical] = normalizeArgument(properties[canonical], value[key], path);
+    if (additionalSchema) {
+      const path = field === 'arguments' ? key : `${field}.${key}`;
+      out[key] = normalizeArgument(additionalSchema, value[key], path);
+    }
   }
   return out;
 }

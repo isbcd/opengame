@@ -5,6 +5,7 @@ import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { McpToolDispatcher } from '../../src/mcp/index.ts';
 import { pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { normalizeArgument } from '../../src/mcp/tool-arguments.ts';
 import type { V2ToolCallFinishedProps } from '../../tracking/v2/contract.ts';
 import { callTool, GAME_ID, project, setup } from './mcp-pilot-turn.fixture.ts';
 
@@ -58,6 +59,16 @@ describe('MCP argument recovery and failure attribution', () => {
         delay_ms: '100', actions: '[{"type":"wait","ms":"50"}]',
       } }],
       ['studio_action', { ...project, action: 'trailer', params: '{"sub_action":" status "}' }],
+      ['project_write', { ...project, action: 'update_meta', params: {
+        gameplay_screenshots: '["assets/shot-1.png"]',
+        ads: '{"placements":[]}',
+      } }],
+      ['studio_action', { ...project, action: 'tune', params: {
+        sub_action: 'commit', patch: '{"gravity":"900","damping":"0.0000001","doubleJump":"true"}',
+      } }],
+      ['studio_action', { ...project, action: 'tune', params: {
+        sub_action: 'mechanic_verify', params: '{"speed":"1.5"}',
+      } }],
     ] as const;
     for (const [name, args] of cases) {
       const result = await callTool(app, token, 'opendesign_' + name, args);
@@ -69,8 +80,16 @@ describe('MCP argument recovery and failure attribution', () => {
       { id: GAME_ID, selfTestReport: { outcome: 'verified', checks: [{ name: 'true', pass: true }] } },
       { id: GAME_ID, delayMs: 100, actions: [{ type: 'wait', ms: 50 }] },
       { id: GAME_ID, action: 'status' },
+      { id: GAME_ID, gameplayScreenshots: ['assets/shot-1.png'], ads: { placements: [] } },
+      { id: GAME_ID, action: 'commit', patch: { gravity: 900, damping: 1e-7, doubleJump: true } },
+      { id: GAME_ID, action: 'mechanic_verify', params: { speed: 1.5 } },
     ]);
     assert.equal(bridgeCalls[3].call.write, false);
+    assert.equal(normalizeArgument({ type: 'number' }, '0.0000001'), 1e-7);
+    assert.deepEqual(
+      normalizeArgument({ type: 'object', additionalProperties: { type: 'number' } }, '{"a":0.0000001}'),
+      { a: 1e-7 },
+    );
   });
 
   it('rejects ambiguous, lossy or missing arguments with actionable field paths before any operation', async () => {
@@ -97,6 +116,8 @@ describe('MCP argument recovery and failure attribution', () => {
       ['studio_action', { ...project, action: 'tune', params: { sub_action: 'commit', subAction: 'get' } }, /only params.subAction/],
       ['studio_action', { ...project, action: 'capture_cover', params: { delayMs: 'soon' } }, /params.delayMs must be an integer/],
       ['studio_action', { ...project, action: 'trailer', params: { subAction: 'delete' } }, /params.subAction must be one of/],
+      ['studio_action', { ...project, action: 'trailer', params: { subAction: 'start', extra: 'x' } }, /unknown arguments\.params\.extra/],
+      ['studio_action', { ...project, action: 'tune', params: { subAction: 'mechanic_verify', params: { speed: 'bad' } } }, /arguments\.params\.params\.speed must be a finite number/],
     ];
     for (const [name, args, expected] of cases) {
       const { result } = await callTool(app, token, 'opendesign_' + name, args);
