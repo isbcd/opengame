@@ -128,6 +128,11 @@ class FakePilot {
     this.notify();
   }
 
+  emitDraft(text: string, tools: unknown[] = [], reset = false) {
+    this.drafts.push({ kind: 'draft', text, tools: tools as any, reset });
+    this.notify();
+  }
+
   finish(requestId: string, state: Held['state'], reason: string | null = null, revisions?: Record<string, string>) {
     this.inputs.set(requestId, {
       state, reason, finalCursor: state === 'completed' ? this.events_.at(-1)?.cursor ?? '0' : null, ...(revisions ? { revisions } : {}),
@@ -439,6 +444,40 @@ test('pilot turn: disables processing idle watchdog when no SSE stream is attach
   await delay(120);
   assert.equal(sseSubscribes, 0, 'no SSE consumer should be attached when startCursor is undefined');
   assert.equal(pilot.cancels, 0, 'healthy processing turn without SSE tracking must not be cancelled');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot turn: synthetic SDK reconnect-reset drafts do not defeat the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 60;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Repeatedly emit the exact empty reset draft yielded by @powerformer-internal/pilot-sdk on 15s SSE reconnects.
+  const resetTimer = setInterval(() => {
+    pilot.emitDraft('', [], true);
+  }, 15);
+  try {
+    const outcome = await running;
+    assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+    assert.equal(pilot.cancels, 1, 'stalled turn must still be cancelled despite empty reconnect reset drafts');
+  } finally {
+    clearInterval(resetTimer);
+  }
+});
+
+test('pilot turn: substantive changing draft progress resets the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 80;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  for (let i = 1; i <= 4; i += 1) {
+    await delay(30);
+    pilot.emitDraft(`Generating chunk ${i}`, [], false);
+  }
+  assert.equal(pilot.cancels, 0, 'changing draft tokens must keep resetting the idle watchdog');
   pilot.finish(sendId, 'completed');
   assert.deepEqual(await running, { state: 'idle' });
 });

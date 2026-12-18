@@ -72,8 +72,12 @@ export const PILOT_SEND_DEADLINE_MS = 45_000;
 export const PILOT_QUEUE_DEADLINE_MS = 60_000;
 const PILOT_QUEUE_CHECK_MS = 5_000;
 
-/** Max silence (no SSE updates and no pending user approval) while an input is `processing` before probing/cancelling. */
-export const PILOT_PROCESSING_IDLE_TIMEOUT_MS = 10 * 60_000;
+/**
+ * Max silence (no substantive SSE progress and no pending user approval) while an input is `processing`
+ * before probing/cancelling. Kept strictly above `LONG_MCP_TOOL_TIMEOUT_MS` (10m) so a timed-out
+ * synchronous Cloud MCP tool can return its structured 504 error to Pilot in-turn before cancellation.
+ */
+export const PILOT_PROCESSING_IDLE_TIMEOUT_MS = 12 * 60_000;
 
 /** After Stop, how long Pilot gets to report the input's final state before the turn is ended locally. */
 export const PILOT_STOP_CONFIRM_MS = 10_000;
@@ -606,8 +610,26 @@ export async function followPilotTurn(input: {
   };
   let target: string | null = null;
   let lastActivityAt = Date.now();
+  let lastDraftSignature = '';
   const markActivity = () => {
     lastActivityAt = Date.now();
+  };
+  const recordStreamProgress = (update: { kind: 'settled' } | { kind: 'draft'; text: string; tools: readonly unknown[]; reset?: boolean }) => {
+    if (update.kind === 'settled') {
+      lastDraftSignature = '';
+      markActivity();
+      return;
+    }
+    if (update.reset && !update.text && update.tools.length === 0) {
+      // Pilot SDK yields synthetic empty reset drafts on every 15s SSE idle reconnect;
+      // ignore empty reconnect resets so the processing idle watchdog still fires on stalled turns.
+      return;
+    }
+    const signature = JSON.stringify([update.text, update.tools]);
+    if (signature !== lastDraftSignature) {
+      lastDraftSignature = signature;
+      markActivity();
+    }
   };
   const stop = new AbortController();
   const streamSignal = AbortSignal.any([signal, stop.signal]);
@@ -625,7 +647,7 @@ export async function followPilotTurn(input: {
             sseOutcome = signal.aborted ? 'aborted' : 'completed';
             return;
           }
-          markActivity();
+          recordStreamProgress(update);
           await translator.apply(update);
           if (update.kind === 'settled') {
             shown(update.event.cursor);
