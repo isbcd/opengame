@@ -278,7 +278,8 @@ export function ComposerPromptEditor({
   const [existing] = useState(() => transfer?.editor);
   const [isEmpty, setIsEmpty] = useState(true);
 
-  const exampleLabel = example ? (example.placeholderPrefix ?? '') + example.text : undefined;
+  const prefix = example?.placeholderPrefix ? example.placeholderPrefix + ' ' : '';
+  const exampleLabel = example ? prefix + example.text : undefined;
   const visibleExample = isEmpty && !disabled ? example : undefined;
   const tabExample = mentionMenuOpen ? undefined : visibleExample;
 
@@ -315,7 +316,10 @@ export function ComposerPromptEditor({
           <div className="om-sa-composer-placeholder" aria-hidden="true">
             {visibleExample ? (
               <>
-                <span className="om-sa-example-text">{exampleLabel}</span>
+                <span className="om-sa-example-text">
+                  {prefix && <span className="om-sa-example-prefix">{prefix}</span>}
+                  {visibleExample.text}
+                </span>
                 {tabExample && (
                   <span className="om-sa-example-hint">
                     {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>

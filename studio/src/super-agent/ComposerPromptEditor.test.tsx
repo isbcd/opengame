@@ -92,6 +92,17 @@ describe('ComposerPromptEditor', () => {
     expect(ref.current!.getSnapshot().text).toBe('A short film.');
   });
 
+  it('shows guidance without inserting it into the Tab-filled prompt', async () => {
+    const example = { placeholderPrefix: '【上传你的 Logo】', text: '让线条汇聚成标志。', hint: '按 Tab 快速填入' };
+    const { ref, editable } = renderEditor({ example });
+    await act(async () => ref.current!.focus());
+    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe('【上传你的 Logo】 让线条汇聚成标志。');
+    await act(async () => {
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(ref.current!.getSnapshot().text).toBe(example.text);
+  });
+
   it('fills the visible example with plain Tab once, leaving an editable and undoable draft', async () => {
     const onSubmit = vi.fn();
     const example = { text: 'Make a tiny arcade game.', hint: 'Press Tab to fill in', onAccept: vi.fn() };

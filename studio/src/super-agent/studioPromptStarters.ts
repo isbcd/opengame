@@ -553,27 +553,31 @@ export function getMotionSceneTabs(locale: string) {
   return [
     {
       scene: 'explain' as const, icon: 'slideshow-line', label: zh ? '产品讲解' : 'Explainer',
-      placeholderPrefix: zh ? '上传图片或粘贴产品链接，' : '',
+      placeholderPrefix: zh ? '【上传图片或粘贴产品链接】' : '[Upload an image or paste a product link]',
       prompt: zh ? '用三步演示产品的核心功能，放大关键操作，用简短字幕说明每一步的效果。'
         : 'Show the core feature in three steps. Zoom in on each action and caption the result.',
     },
     {
       scene: 'social' as const, icon: 'smartphone-line', label: zh ? '社媒宣传' : 'Social promo',
+      placeholderPrefix: zh ? '【上传图片或视频素材】' : '[Upload images or videos]',
       prompt: zh ? '用 9:16 竖屏卡片快切展示活动亮点，开头用一句提问吸引观众，结尾引导预约。'
         : 'In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.',
     },
     {
       scene: 'launch' as const, icon: 'film-line', label: zh ? '产品发布' : 'Product launch',
+      placeholderPrefix: zh ? '【上传产品图片或粘贴官网链接】' : '[Upload a product image or paste a website link]',
       prompt: zh ? '从材质特写拉远到新品全貌，依次展示三个卖点，最后定格在产品名和发布日期。'
         : 'Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.',
     },
     {
       scene: 'logo' as const, icon: 'sparkling-line', label: zh ? 'logo动画' : 'Logo animation',
+      placeholderPrefix: zh ? '【上传你的 Logo】' : '[Upload your logo]',
       prompt: zh ? '让几何线条从四周汇聚成品牌 logo，沿轮廓扫过一道柔光，最后居中定格。'
         : 'Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.',
     },
     {
       scene: 'type' as const, icon: 'font-size', label: zh ? '文字动效' : 'Kinetic type',
+      placeholderPrefix: zh ? '【输入文案或粘贴一段文字】' : '[Type or paste your text]',
       prompt: zh ? '让黑白高对比大字跟随鼓点逐词入场，用缩放和错位排版突出关键词。'
         : 'Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.',
     },

@@ -14603,6 +14603,11 @@
   text-overflow: ellipsis;
 }
 
+.om-sa-example-prefix {
+  color: light-dark(var(--motion-neutral-n8), var(--motion-neutral-n6));
+  font-weight: var(--motion-weight-regular);
+}
+
 .om-sa-example-hint {
   flex: none;
 }
