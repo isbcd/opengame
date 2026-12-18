@@ -1,3 +1,8 @@
+/* ============================================================================
+   Editorial Deliverables Showcase (Full-Width Completed View & Carrier Sections)
+   ============================================================================ */
+
+.om-ads-workspace[data-layout="showcase"],
 .om-ads-workspace[data-layout="split"] {
   display: flex;
   align-items: flex-start;
