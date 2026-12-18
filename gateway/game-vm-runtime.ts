@@ -15,11 +15,11 @@ export const GAME_LOGIC_RUNTIME_DISABLED_CODE = 'GAME_LOGIC_RUNTIME_DISABLED';
 
 /**
  * In-process Node.js `vm` execution of untrusted game `logic.js` is disabled by default.
- * It can only be opted into for non-cloud local development or unit tests via
- * `APP_ALLOW_UNSAFE_IN_PROCESS_VM_RUNTIME=true`, and is never permitted in `cloud` mode.
+ * It can only be opted into in `local` mode for development or unit tests via
+ * `APP_ALLOW_UNSAFE_IN_PROCESS_VM_RUNTIME=true`, and is unconditionally refused in `cloud` and `hybrid` modes.
  */
 export function isInProcessGameVmRuntimeEnabled(): boolean {
-  return runtimeEnv.deploymentMode() !== 'cloud'
+  return runtimeEnv.deploymentMode() === 'local'
     && runtimeEnv.bool('allowUnsafeInProcessVmRuntime', false);
 }
 

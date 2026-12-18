@@ -268,18 +268,20 @@ test('in-process GameRuntime is disabled by default and every entry point fails 
   });
 });
 
-test('cloud deployment mode refuses in-process GameRuntime even when APP_ALLOW_UNSAFE_IN_PROCESS_VM_RUNTIME is set', async t => {
+test('cloud and hybrid deployment modes refuse in-process GameRuntime even when APP_ALLOW_UNSAFE_IN_PROCESS_VM_RUNTIME is set', async t => {
   const prevFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
   const prevMode = runtimeEnv.raw('deploymentMode');
-  runtimeEnv.set('deploymentMode', 'cloud');
   runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
   t.after(() => {
     runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevFlag);
     runtimeEnv.set('deploymentMode', prevMode);
   });
 
-  assert.equal(isInProcessGameVmRuntimeEnabled(), false);
-  assert.throws(() => new GameRuntime(starterLogic, 'cloud-blocked'), assertDisabledError);
+  for (const mode of ['cloud', 'hybrid'] as const) {
+    runtimeEnv.set('deploymentMode', mode);
+    assert.equal(isInProcessGameVmRuntimeEnabled(), false);
+    assert.throws(() => new GameRuntime(starterLogic, `${mode}-blocked`), assertDisabledError);
+  }
 });
 
 test('opted-in local simulate and validate do not leak raw thrown error messages in HTTP 400 responses', async t => {
