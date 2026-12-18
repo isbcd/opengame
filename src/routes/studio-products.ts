@@ -96,7 +96,11 @@ export function createStudioProductRoutes(deps: StudioProductRoutesDeps): Hono {
   /** Moves a browser-kept list into the library. Products are keyed by id, so repeating an import is harmless. */
   app.post('/import', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: tooLarge }), async (c) => {
     const auth = authorize(c, deps, true);
-    const body = await readJson(c) as { products?: unknown } | null;
+    const body = await readJson(c) as { expectedScope?: unknown; products?: unknown } | null;
+    // A persisted browser scope can outlive the session that owned the products.
+    if (body?.expectedScope !== `${auth.userId}:${auth.workspaceId}`) {
+      throw new CloudError('INSUFFICIENT_SCOPE', 'Product import scope does not match the session', { status: 403 });
+    }
     const items = body && typeof body === 'object' ? body.products : undefined;
     if (!Array.isArray(items) || items.length > STUDIO_PRODUCT_LIMITS.importBatch) {
       throw new CloudError('INVALID_ARGUMENT', `products must be an array of at most ${STUDIO_PRODUCT_LIMITS.importBatch} items`, { status: 400 });

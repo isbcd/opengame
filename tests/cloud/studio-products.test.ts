@@ -154,7 +154,7 @@ describe('studio product routes', () => {
     const a = await member();
     const merged = { ...a.headers, Origin: MERGED_ORIGIN, [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN };
     assert.equal((await call('', { method: 'POST', body: product('m1'), headers: merged })).status, 201);
-    const imported = await call('/import', { method: 'POST', body: { products: [product('m2')] }, headers: merged });
+    const imported = await call('/import', { method: 'POST', body: { expectedScope: `${a.owner.userId}:${a.owner.workspaceId}`, products: [product('m2')] }, headers: merged });
     assert.equal(imported.status, 200);
     assert.equal((await call('/m1', { method: 'DELETE', headers: merged })).status, 204);
     assert.deepEqual([...store.rows.values()].map(item => item.id), ['m2']);
@@ -234,23 +234,34 @@ describe('studio product routes', () => {
     assert.equal((await call('', { headers: { Authorization: `Bearer ${projectsOnly.token}` } })).status, 403);
   });
 
+  it('rejects missing, stale user and stale workspace scopes before importing', async () => {
+    const { call, member, store } = await setup();
+    const { owner, headers } = await member();
+    for (const expectedScope of [undefined, `other:${owner.workspaceId}`, `${owner.userId}:other`]) {
+      const body = { expectedScope, products: [product('private')] };
+      assert.equal((await call('/import', { method: 'POST', body, headers })).status, 403);
+    }
+    assert.equal(store.rows.size, 0);
+  });
+
   it('import a browser list once, however often it is sent', async () => {
     const { call, member } = await setup();
     const a = await member();
+    const expectedScope = `${a.owner.userId}:${a.owner.workspaceId}`;
     const list = [product('one'), product('two', { createdAt: 1_700_000_000_500 }), { id: 'broken' }, product('one')];
-    const first = await call('/import', { method: 'POST', body: { products: list }, headers: a.headers });
+    const first = await call('/import', { method: 'POST', body: { expectedScope, products: list }, headers: a.headers });
     assert.equal(first.status, 200);
     const firstBody = await first.json() as { imported: number; skipped: number; invalid: number; products: StudioProduct[] };
     assert.deepEqual([firstBody.imported, firstBody.skipped, firstBody.invalid], [2, 1, 1]);
     assert.deepEqual(firstBody.products.map(item => item.id), ['two', 'one']);
     // An edit on the server is not overwritten by a later import of the old browser copy.
     await call('/one', { method: 'PUT', body: { ...product('one'), name: 'Edited on the server' }, headers: a.headers });
-    const again = await (await call('/import', { method: 'POST', body: { products: list }, headers: a.headers })).json() as typeof firstBody;
+    const again = await (await call('/import', { method: 'POST', body: { expectedScope, products: list }, headers: a.headers })).json() as typeof firstBody;
     assert.deepEqual([again.imported, again.skipped], [0, 3]);
     assert.equal(again.products.find(item => item.id === 'one')?.name, 'Edited on the server');
-    assert.equal((await call('/import', { method: 'POST', body: { products: 'nope' }, headers: a.headers })).status, 400);
+    assert.equal((await call('/import', { method: 'POST', body: { expectedScope, products: 'nope' }, headers: a.headers })).status, 400);
     const tooMany = Array.from({ length: STUDIO_PRODUCT_LIMITS.importBatch + 1 }, (_, i) => product(`p${i}`));
-    assert.equal((await call('/import', { method: 'POST', body: { products: tooMany }, headers: a.headers })).status, 400);
+    assert.equal((await call('/import', { method: 'POST', body: { expectedScope, products: tooMany }, headers: a.headers })).status, 400);
   });
 });
 

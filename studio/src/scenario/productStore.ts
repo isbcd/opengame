@@ -58,7 +58,7 @@ async function importBrowserProducts(scope: string): Promise<StudioProduct[] | n
   let rejected = 0;
   for (let start = 0; start < pending.length; start += STUDIO_PRODUCT_LIMITS.importBatch) {
     const products = pending.slice(start, start + STUDIO_PRODUCT_LIMITS.importBatch);
-    const result = await requestLibrary<ImportResult>('import', { method: 'POST', body: JSON.stringify({ products }) });
+    const result = await requestLibrary<ImportResult>('import', { method: 'POST', body: JSON.stringify({ expectedScope: scope, products }) });
     list = result.products;
     rejected += Number(result.overLimit) || 0;
   }

@@ -217,6 +217,7 @@ describe('My products in the legacy host hand-off', () => {
     // The first sign-in on the new host does not discard what was carried.
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
     expect((await refreshStudioProducts()).map(item => item.id)).toEqual(['carried-1']);
+    expect(calls[0].body).toMatchObject({ expectedScope: SCOPE_A });
     expect((calls[0].body as { products: StudioProduct[] }).products.map(item => item.id)).toEqual(['carried-1']);
     expect(restoreHandoffProducts([], SCOPE_A)).toBe(0);
     // Another account's carried products stay until this account signs out.

@@ -271,7 +271,8 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           'created_at:timestamp with time zone:NO', 'updated_at:timestamp with time zone:NO',
         ]);
         const constraints = await handle.pool.query<{ conname: string }>(
-          `SELECT conname FROM pg_constraint WHERE conrelid = 'studio_products'::regclass ORDER BY conname`,
+          // PostgreSQL 18 also records NOT NULL constraints, already checked above.
+          `SELECT conname FROM pg_constraint WHERE conrelid = 'studio_products'::regclass AND contype <> 'n' ORDER BY conname`,
         );
         assert.deepEqual(constraints.rows.map(row => row.conname), [
           'pk_studio_products', 'studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk',
