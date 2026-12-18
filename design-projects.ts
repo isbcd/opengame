@@ -29,15 +29,7 @@ import {
   buildDesignTemplateMcpDetail,
   designCatalog,
 } from './shared/design-catalog.ts';
-import {
-  DESIGN_XML_PREVIEW_CSP,
-  designMimeFor,
-  designPreviewHeaders,
-  injectThumbPerfGuard,
-  isSandboxedXmlPreviewMime,
-  serveDesignCatalog,
-  thumbScrollY,
-} from './shared/design-catalog-http.ts';
+import { designIsolatedSnapshotCsp, designMimeFor, designPreviewHeaders, injectThumbPerfGuard, serveDesignCatalog, thumbScrollY } from './shared/design-catalog-http.ts';
 import {
   analyzeChangePreservation,
   PRESERVATION_SOURCE_FILE_RE,
@@ -2841,23 +2833,8 @@ export class DesignProjects {
       if (options?.isolated) {
         headers['Access-Control-Allow-Origin'] = '*';
         headers['X-Content-Type-Options'] = 'nosniff';
-        if (mime.startsWith('text/html')) {
-          headers['Content-Security-Policy'] = [
-            'sandbox allow-scripts',
-            "default-src 'none'",
-            ...(options.allowLocalFrames ? [`frame-src ${origin}`] : []),
-            `script-src ${origin} 'unsafe-inline'`,
-            `style-src ${origin} 'unsafe-inline'`,
-            `img-src ${origin} data: blob:`,
-            `font-src ${origin} data:`,
-            `media-src ${origin} data: blob:`,
-            `connect-src ${origin}`,
-            "form-action 'none'",
-            "base-uri 'none'",
-          ].join('; ');
-        } else if (isSandboxedXmlPreviewMime(mime)) {
-          headers['Content-Security-Policy'] = DESIGN_XML_PREVIEW_CSP;
-        }
+        const csp = designIsolatedSnapshotCsp(mime, origin, options.allowLocalFrames);
+        if (csp) headers['Content-Security-Policy'] = csp;
       }
       res.writeHead(200, headers);
       res.end(body);

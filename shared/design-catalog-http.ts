@@ -62,6 +62,26 @@ export function isSandboxedXmlPreviewMime(mime: string): boolean {
   return SANDBOXED_XML_PREVIEW_MIMES.has(normalizeMediaType(mime));
 }
 
+export function designIsolatedSnapshotCsp(mime: string, origin: string, allowLocalFrames?: boolean): string | undefined {
+  const mediaType = normalizeMediaType(mime);
+  if (mediaType === 'text/html') {
+    return [
+      'sandbox allow-scripts',
+      "default-src 'none'",
+      ...(allowLocalFrames ? [`frame-src ${origin}`] : []),
+      `script-src ${origin} 'unsafe-inline'`,
+      `style-src ${origin} 'unsafe-inline'`,
+      `img-src ${origin} data: blob:`,
+      `font-src ${origin} data:`,
+      `media-src ${origin} data: blob:`,
+      `connect-src ${origin}`,
+      "form-action 'none'",
+      "base-uri 'none'",
+    ].join('; ');
+  }
+  return SANDBOXED_XML_PREVIEW_MIMES.has(mediaType) ? DESIGN_XML_PREVIEW_CSP : undefined;
+}
+
 /** Response headers of a project or template file served for preview: HTML and SVG/XML run sandboxed with an opaque origin. */
 export function designPreviewHeaders(mime: string, cacheControl: string): Record<string, string> {
   const mediaType = normalizeMediaType(mime);

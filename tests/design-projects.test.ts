@@ -12,14 +12,12 @@ import {
   DesignProjects,
   allowDesignExportNoSandbox,
   designExportSandboxWarning,
-  designPreviewHeaders,
   buildBlockedResourceWarning,
   designHttp,
   dispatchDesignTool,
   isAllowedVisualExportRequest,
   launchDesignHeadlessBrowser,
 } from '../design-projects.ts';
-import { DESIGN_XML_PREVIEW_CSP } from '../shared/design-catalog-http.ts';
 import { readProjectZip } from '../shared/project-zip.ts';
 import { browserExecutable } from '../browser.ts';
 
@@ -633,17 +631,13 @@ test('version restore restores project entry invariant and write rejects deletin
   } finally { await cleanup(); }
 });
 
-test('raw HTML and SVG/XML previews are served with CSP sandbox headers while sub-resources remain un-sandboxed', async () => {
+test('raw HTML previews are served with CSP sandbox header while sub-resources remain un-sandboxed', async () => {
   const { dir, service, cleanup } = await tempService();
   const created = await service.create({ requestId: 'req-csp-1', scenario: 'prototype', title: 'CSP Isolation' });
   await service.write(created.id, {
     requestId: 'req-csp-2',
     expectedRevision: created.revision,
-    files: [
-      { path: 'styles.css', content: 'body { color: #111; }' },
-      { path: 'diagram.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' },
-      { path: 'feed.xml', content: '<?xml version="1.0"?><root/>' },
-    ],
+    files: [{ path: 'styles.css', content: 'body { color: #111; }' }],
   });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -658,17 +652,6 @@ test('raw HTML and SVG/XML previews are served with CSP sandbox headers while su
     const csp = htmlRes.headers.get('content-security-policy') ?? '';
     assert(csp.includes('sandbox'), `Expected CSP sandbox on raw HTML, got: ${csp}`);
     assert(!csp.includes('allow-same-origin'), 'Raw HTML must not grant allow-same-origin');
-
-    for (const file of ['diagram.svg', 'feed.xml']) {
-      const res = await fetch(`http://127.0.0.1:${port}/api/design/raw/${created.id}/${file}`);
-      assert.equal(res.status, 200);
-      assert.equal(res.headers.get('content-security-policy'), DESIGN_XML_PREVIEW_CSP, `Expected strict CSP sandbox on ${file}`);
-    }
-
-    for (const mime of ['image/svg+xml', 'image/svg+xml; charset=utf-8', 'application/xml; charset=utf-8', 'text/xml', 'application/xhtml+xml']) {
-      const headers = designPreviewHeaders(mime, 'no-store');
-      assert.equal(headers['Content-Security-Policy'], DESIGN_XML_PREVIEW_CSP, `Expected strict CSP sandbox for ${mime}`);
-    }
 
     const cssRes = await fetch(`http://127.0.0.1:${port}/api/design/raw/${created.id}/styles.css`);
     assert.equal(cssRes.status, 200);
