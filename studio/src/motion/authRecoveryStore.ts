@@ -7,7 +7,7 @@ export const STUDIO_DRAFTS_STORAGE_KEY = 'openmotion.studio.drafts.v1';
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
-const PENDING_DRAFT_TTL_MS = 30 * 60_000;
+export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
 
 function notifyAuthPendingDraftChanged(): void {
   if (typeof window === 'undefined') return;

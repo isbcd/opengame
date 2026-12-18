@@ -35,6 +35,15 @@
       "rules": {
         "od/no-product-token": ["error", { "allow": ["openmotion.studio.products.v1"] }]
       }
+    },
+    {
+      "files": ["shared/draft-carry.ts"],
+      "rules": {
+        "od/no-product-token": [
+          "error",
+          { "allow": ["openmotion.auth.pending-draft.v1", "openmotion.studio.drafts.v1"] }
+        ]
+      }
     }
   ]
 }

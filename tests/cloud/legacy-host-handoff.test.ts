@@ -22,6 +22,7 @@ import {
   legacyHandoffReturnTo,
   legacyHandoffStateCookieValue,
   LEGACY_HANDOFF_STATE_COOKIE,
+  mountLegacyHostHandoff,
   renderLegacyHandoffPage,
 } from '../../src/auth/legacy-host-handoff.ts';
 import {
@@ -47,6 +48,7 @@ import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase, MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import { LEGACY_HANDOFF_CARRY_MAX_CHARS } from '../../src/auth/legacy-handoff-carry.ts';
+import { DRAFT_CARRY_COLLECTOR_SOURCE, decodeDraftCarry } from '../../shared/draft-carry.ts';
 import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
 import {
   captureResponse,
@@ -106,7 +108,7 @@ interface Fixture {
   user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
 }
 
-async function fixture(options: { config?: AppConfig; withoutAmr?: boolean } = {}): Promise<Fixture> {
+async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; mountLikeApi?: boolean } = {}): Promise<Fixture> {
   const config = options.config ?? makeConfig();
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
@@ -167,8 +169,13 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean } = {
     },
   } as unknown as OidcService;
   installMergedSite(state.app, config);
-  const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
-  if (handoff) state.app.route('/', handoff);
+  if (options.mountLikeApi) {
+    // As the API entrypoint mounts it, with the application's page hooks.
+    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity });
+  } else {
+    const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
+    if (handoff) state.app.route('/', handoff);
+  }
   state.app.route('/', createAuthRoutes({
     config, store, cache, amrIdentity, oidc,
     // Wired like the API entrypoint: the bridge stops the signed-out session's turns, then its lineage's.
@@ -657,6 +664,25 @@ describe('legacy host hand-off page hooks', () => {
     });
   });
 
+  it('carries real drafts with the draft collector the application wires in', async () => {
+    const response = renderLegacyHandoffPage(`${COMPLETE}?code=abc`, {
+      carryCollectorSource: DRAFT_CARRY_COLLECTOR_SOURCE,
+      collectProducts: function collect() { return [{ id: 'p1' }]; },
+    });
+    const navigated = runPage(await response.text(), {
+      'motion.home.draft.v1': '你好 draft',
+      'om:swr:v1:private-scope': 'u1:w1',
+      'om:sa-guest-send-draft': JSON.stringify({ text: 'game idea', savedAt: 1, preview: 'data:image/png;base64,AAAA' }),
+    });
+    assert.ok(navigated.startsWith(`${COMPLETE}?code=abc#og_carry=`));
+    const payload = decodeDraftCarry(new URL(navigated).hash.slice('#og_carry='.length));
+    assert.ok(payload, 'the merged host accepts the fragment the page appends');
+    assert.equal(payload.drafts['motion.home.draft.v1'], '你好 draft');
+    assert.equal(payload.drafts['om:swr:v1:private-scope'], 'u1:w1');
+    assert.deepEqual(JSON.parse(payload.drafts['om:sa-guest-send-draft']!), { text: 'game idea', savedAt: 1 });
+    assert.deepEqual(payload.products, [{ id: 'p1' }]);
+  });
+
   it('still navigates without a fragment when a hook throws or returns something unusable', async () => {
     for (const carryCollectorSource of [
       'function collect() { throw new Error("storage blocked"); }',
@@ -670,6 +696,17 @@ describe('legacy host hand-off page hooks', () => {
       });
       assert.equal(runPage(await response.text(), {}), `${COMPLETE}?code=abc`, carryCollectorSource.slice(0, 40));
     }
+  });
+
+  it('carries the drafts when mounted like the API entrypoint', async () => {
+    const f = await fixture({ mountLikeApi: true });
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    const { html } = await handOff(f, original.token);
+    const navigated = new URL(runPage(html, { 'motion.home.draft.v1': 'carried home draft' }));
+    assert.equal(navigated.pathname, '/studio/_api/game/auth/legacy-handoff/complete');
+    const payload = decodeDraftCarry(navigated.hash.slice('#og_carry='.length));
+    assert.equal(payload?.drafts['motion.home.draft.v1'], 'carried home draft');
   });
 
   it('uses stubs by default, which carry nothing', async () => {
