@@ -281,7 +281,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(container.querySelector('[data-slide-action="workflow"]')).toBeNull();
 
     const footer = container.querySelector('.om-capability-index')!;
-    expect(footer.textContent).not.toContain('Workflows');
+    expect(footer.textContent).toContain('Workflows');
     expect(footer.textContent).toContain('Ad Studio');
     expect(footer.textContent).not.toContain('Design Studio');
     expect(footer.textContent).not.toContain('Game Studio');
@@ -301,9 +301,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const searchTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Search workspace"]')!;
     await act(async () => searchTrigger.click());
     await act(() => vi.dynamicImportSettled());
-    const searchPanel = document.querySelector('.om-workspace-search')!;
-    expect(searchPanel.querySelector('input[type="search"]')).not.toBeNull();
+    const input = container.querySelector<HTMLInputElement>('.om-app-sidebar-head input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Studio');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(() => vi.dynamicImportSettled());
+    const searchPanel = document.querySelector('.om-sidebar-search-results')!;
     const studios = searchPanel.querySelector('[aria-label="Studios"]')!;
     expect(studios.querySelector('button[aria-label="Motion Studio"]')).not.toBeNull();
     expect(searchPanel.textContent).not.toContain('Design Studio');
@@ -394,8 +398,6 @@ describe('Cloud Phase 1 feature gates', () => {
 
   it.each([
     '/design/deck',
-    '/scenarios',
-    '/scenarios/black-friday',
     '/studios/game',
     '/brand-kit',
   ])('redirects direct cloud navigation from %s to /explore without hitting deferred endpoints', async blockedPath => {
@@ -406,12 +408,17 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(history.length).toBe(historyLengthBefore);
     const urls = calledUrls();
     expect(urls.some(u => u.includes('/design/'))).toBe(false);
-    expect(urls.some(u => u.includes('/scenarios'))).toBe(false);
     expect(urls.some(u => u.includes('/games'))).toBe(false);
     expect(urls.some(u => u.includes('/brand-kits'))).toBe(false);
   });
 
-  it('filters deferred Design Studio, Workflows, and Review Comments examples on /mcp-setup', async () => {
+  it('opens /scenarios and /scenarios/black-friday directly on Cloud when workflows are enabled', async () => {
+    await mountApp('/scenarios/black-friday');
+    await act(() => vi.dynamicImportSettled());
+    expect(location.pathname).toBe('/scenarios/black-friday');
+  });
+
+  it('filters deferred Design Studio and Review Comments examples on /mcp-setup while keeping Workflows enabled', async () => {
     await mountApp('/mcp-setup');
 
     const scenarioIds = [...container.querySelectorAll('[data-mcp-scenario]')].map(el => el.getAttribute('data-mcp-scenario'));
@@ -419,14 +426,13 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(scenarioIds).toContain('media');
     expect(scenarioIds).toContain('export');
     expect(scenarioIds.some(id => id?.startsWith('design-'))).toBe(false);
-    expect(scenarioIds.some(id => id?.startsWith('scenario-'))).toBe(false);
+    expect(scenarioIds.some(id => id?.startsWith('scenario-'))).toBe(true);
     expect(scenarioIds).not.toContain('review-comments');
 
     const faqText = container.querySelector('#mcp-faq')?.textContent ?? '';
     expect(faqText).toContain('Can I transcribe recordings and make multilingual platform videos?');
     expect(faqText).not.toContain('How is a Brand Kit different from a Template?');
     expect(faqText).not.toContain('How does Design Studio work in Cloud Phase 1?');
-    expect(faqText).not.toContain('How does my Agent run a workflow and save results to Assets?');
   });
 
   it('hides the Games tab and makes zero /games API calls in AssetsPage', async () => {

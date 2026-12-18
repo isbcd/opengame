@@ -9,8 +9,8 @@
 .om-game-community-avatar[data-artwork] .om-platform-icon { width: 100%; height: 100%; padding: 15%; border-radius: inherit; box-shadow: none; }
 
 .om-game-community-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: var(--motion-space-16); min-width: 0; }
-.om-game-community-main { display: grid; gap: var(--motion-space-12); min-width: 0; }
-.om-game-community-rail { display: grid; gap: var(--motion-space-12); min-width: 0; position: sticky; top: var(--motion-space-64); }
+.om-game-community-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--motion-space-12); min-width: 0; }
+.om-game-community-rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--motion-space-12); min-width: 0; position: sticky; top: var(--motion-space-64); max-height: calc(100dvh - var(--motion-space-64) - var(--motion-space-24)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 
 .om-game-community-toolbar { display: flex; align-items: flex-start; gap: var(--motion-space-10); min-width: 0; }
 .om-game-community-chips { display: flex; flex: 1; flex-wrap: wrap; gap: var(--motion-space-8); min-width: 0; }
@@ -276,7 +276,7 @@ a.om-game-community-topic strong { display: -webkit-box; overflow: hidden; -webk
    board as one line per entry, the communities as chips — so the first post stays on screen. */
 @container (max-width: 960px) {
   .om-game-community-layout { grid-template-columns: minmax(0, 1fr); gap: var(--motion-space-10); }
-  .om-game-community-rail { position: static; order: -1; gap: var(--motion-space-8); }
+  .om-game-community-rail { position: static; order: -1; gap: var(--motion-space-8); max-height: none; overflow-y: visible; overscroll-behavior: auto; }
   .om-game-community-panel { gap: var(--motion-space-6); padding: var(--motion-space-10) var(--motion-space-8); }
   .om-game-community-board-head { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-10); }
   .om-game-community-board-note, .om-game-community-panel-head span, .om-game-community-topic-lead, .om-game-community-topic-thumb,

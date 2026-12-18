@@ -46,6 +46,8 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { useGameBillingAvailable } from '../gameHostBoundary/availability';
+import { focusRunningTask } from '../gameHostBoundary/chrome';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -2644,10 +2646,10 @@ export function ExecutionTimeline({
   }, [turns]);
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
-  const lastTurnActionCards = lastTurn?.actionCards ?? [];
-  const pilotFailure = chat.state === 'failed' && chat.pilotFailure?.canContinue === false
-    ? chat.pilotFailure
-    : undefined;
+  const billingAvailable = useGameBillingAvailable();
+  const lastTurnActionCards = (lastTurn?.actionCards ?? []).filter(card => billingAvailable || !isBillingActionCard(card));
+  const blocked = chat.state === 'failed' && chat.pilotFailure?.canContinue === false;
+  const pilotFailure = billingAvailable && blocked ? chat.pilotFailure : undefined;
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3182,7 +3184,7 @@ export function ExecutionTimeline({
 
       {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(chat.error, chat.errorCode);
-        if (quotaOrRateLimited === 'quota') {
+        if (billingAvailable && quotaOrRateLimited === 'quota') {
           return (
             <GateActionCard
               card={{
@@ -3206,12 +3208,12 @@ export function ExecutionTimeline({
             <div className="om-sa-error-copy">
               <strong>{quotaOrRateLimited === 'rate_limited' ? t('Request temporarily limited') : t('Conversation paused')}</strong>
               <p className="om-muted" title={formattedErr.detail}>
-                {quotaOrRateLimited === 'rate_limited'
+                {billingAvailable && quotaOrRateLimited === 'rate_limited'
                   ? t('This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.')
                   : formattedErr.summary}
               </p>
             </div>
-            {quotaOrRateLimited === 'rate_limited' && (
+            {billingAvailable && quotaOrRateLimited === 'rate_limited' && (
               <Button
                 variant="plain"
                 className="om-sa-continue-btn"
@@ -3220,10 +3222,8 @@ export function ExecutionTimeline({
                 <span>{t('Check plan & credits')}</span>
               </Button>
             )}
-            {onContinue && (
-              <Button
-                variant="plain"
-                className="om-sa-continue-btn"
+            {!blocked && onContinue && (
+              <Button variant="plain" className="om-sa-continue-btn"
                 disabled={continueDisabled || busy || sending}
                 onClick={onContinue}
               >
@@ -3341,15 +3341,12 @@ function PilotFailureCard({ failure, message, onChooseModel }: {
   );
 }
 
+function isBillingActionCard(card: SuperAgentActionCard) {
+  return ['upgrade_free', 'upgrade_go', 'upgrade_tier', 'top_up', 'concurrency_limit', 'billing_attention'].includes(card.kind);
+}
+
 function isMonetizationActionCard(card: SuperAgentActionCard): boolean {
-  return card.kind === 'sign_in'
-    || card.kind === 'upgrade_free'
-    || card.kind === 'upgrade_go'
-    || card.kind === 'upgrade_tier'
-    || card.kind === 'top_up'
-    || card.kind === 'concurrency_limit'
-    || card.kind === 'billing_attention'
-    || card.kind === 'web_publish_sign_in';
+  return card.kind === 'sign_in' || card.kind === 'web_publish_sign_in' || isBillingActionCard(card);
 }
 
 function formatPlanDisplayName(plan?: string): string {
@@ -3638,6 +3635,7 @@ export function GateActionCard({
       campaign,
       ...(cardTargetTier ? { targetTier: cardTargetTier } : {}),
     });
+  const hidden = !useGameBillingAvailable() && isBillingActionCard(card);
   const gateKey = handoffKey ?? card.id;
   const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
@@ -3646,7 +3644,7 @@ export function GateActionCard({
   }, [gateKey]);
 
   useEffect(() => {
-    if (!hookId || reportedRef.current || recovered) return;
+    if (hidden || !hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
@@ -3663,13 +3661,14 @@ export function GateActionCard({
       },
       { studio: 'game' },
     );
-  }, [hookId, entryId, campaign, recovered]);
+  }, [hookId, entryId, campaign, recovered, hidden]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
   const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
+  if (hidden) return null;
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
   const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
@@ -3805,11 +3804,7 @@ export function GateActionCard({
         { studio: 'game' },
       );
     }
-    const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
-    if (runningItem) {
-      runningItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      runningItem.focus?.();
-    }
+    focusRunningTask();
   }
 
   function handleViewBilling() {

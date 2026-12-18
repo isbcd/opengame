@@ -351,7 +351,7 @@ function latestIteration(state: ScenarioStepState | undefined) {
 export function deliverableState(state: ScenarioStepState | undefined): DeliverableState {
   if (state?.status === 'skipped') return 'skipped';
   const iteration = latestIteration(state);
-  if (iteration?.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) return 'making';
+  if (iteration?.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) return 'making';
   if (iteration?.job?.state === 'failed') return 'failed';
   if (state?.status === 'done' || (iteration && iteration.outputs.length > 0)) return 'ready';
   if (state?.status === 'in-progress') return 'making';

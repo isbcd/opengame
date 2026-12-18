@@ -61,6 +61,8 @@ it('requests fresh sign-in for an authenticated upgrade landing after Studio sig
     optOutOfOdSilentSignIn();
     const login = new URL(buildCloudSubscriptionUrl(attribution, guest, { requireAuth: true }));
     expect(login.pathname).toBe('/auth/login');
+    expect(login.searchParams.get('hook_id')).toBe('pricing_cta');
+    expect(login.searchParams.get('entry_id')).toBe(attribution.entryId);
     expect(login.searchParams.get('prompt')).toBe('login');
     const handoff = new URL(login.searchParams.get('returnTo')!, window.location.origin);
     expect(handoff.origin).toBe(window.location.origin);

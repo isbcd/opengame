@@ -1,3 +1,4 @@
+import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -17,6 +18,7 @@ import {
 } from '../../shared/tracking-runtime-config.ts';
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -41,6 +43,9 @@ const optionalUrl = z.preprocess((value) => {
   }
   return value;
 }, z.string().url().optional());
+
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -69,6 +74,8 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_MODEL_PREVIEW_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
@@ -183,12 +190,16 @@ const rawConfigSchema = z.object({
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
+  // Hand Game routes to the shell. On OpenGame this also enables the Motion mount and shared account flow.
+  APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
+  TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
   RENDER_CAPTURE_WORKERS: renderCaptureWorkersEnv.default('auto'),
   BLOB_GC_GRACE_SECONDS: z.coerce.number().int().min(0).default(604_800),
   HISTORY_COALESCE_WINDOW_MS: z.coerce.number().int().min(0).default(4000),
@@ -235,6 +246,7 @@ const rawConfigSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
@@ -318,6 +330,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       normalizedTrackingEnv === 'prod' ||
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
+  const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -467,9 +480,18 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return Object.freeze({
     ...config,
+    ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured: Boolean(shelfAddress(env)),
   });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */

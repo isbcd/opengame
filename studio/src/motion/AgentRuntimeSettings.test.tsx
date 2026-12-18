@@ -6,6 +6,8 @@ import { AGENT_RUNTIMES_API, AGENT_SERVICE_PROTOCOL, type AgentRuntimeDirectory 
 import { I18nProvider } from '../i18n/I18n';
 import { AgentSettings } from './AgentSettings';
 import { AgentMcpTokensCard } from './AgentMcpTokensCard';
+import { AgentAutomationCard } from './AgentAutomationCard';
+import { TRIGGERS_API } from '../../../shared/triggers';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -270,4 +272,73 @@ it('links to operator setup when the gateway denies Studio token management', as
   expect(host.querySelector('a')?.getAttribute('href')).toContain('#provision-tokens-for-an-authenticated-gateway');
   expect(host.textContent).toContain('Connection guide');
   expect(host.querySelector('button')).toBeNull();
+});
+
+it('shows the callback and signing instructions at creation and keeps the secret out of the list', async () => {
+  const trigger = {
+    id: 'abc', name: 'Launch', kind: 'webhook', target: { kind: 'mcp-tool' }, runCount: 0,
+    webhookPath: `${TRIGGERS_API}/abc/fire`,
+  };
+  let created = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== TRIGGERS_API) return Response.json({ batches: [] });
+    if (init?.method === 'POST') {
+      created = JSON.parse(String(init.body)).kind === 'webhook';
+      return Response.json({ trigger, webhookSecret: 'fixture-secret' });
+    }
+    return Response.json({ triggers: created ? [trigger] : [] });
+  }));
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="en"><AgentAutomationCard showToast={vi.fn()} /></I18nProvider>);
+  });
+  await flush();
+  const newTrigger = [...document.querySelectorAll('summary')].find(el => el.textContent?.includes('New automation trigger'));
+  await act(async () => newTrigger!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[role=combobox]')!.click());
+  const webhook = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(el => el.textContent === 'Webhook');
+  await act(async () => webhook!.click());
+  await act(async () => findButton('Create trigger').click());
+  await flush();
+
+  const instructions = [...document.querySelectorAll('details')].filter(el =>
+    el.querySelector('summary')?.textContent === 'Webhook authentication');
+  expect(instructions).toHaveLength(2);
+  const [creation, listed] = instructions;
+  expect(creation.open).toBe(true);
+  expect(creation.textContent).toContain('Authorization: Bearer fixture-secret');
+  expect(listed.open).toBe(false);
+  expect(listed.textContent).not.toContain('fixture-secret');
+  expect(listed.textContent).toContain('Authorization: Bearer <webhookSecret>');
+  expect(listed.textContent).toContain('Recreate legacy signed webhooks');
+  for (const panel of instructions) {
+    expect(panel.textContent).toContain(`POST ${trigger.webhookPath}`);
+    expect(panel.textContent).toContain('raw 32-byte key');
+    expect(panel.textContent).toContain('HMAC-SHA256(UTF8(webhookSecret), UTF8("openmotion/webhook/v2"))');
+    expect(panel.textContent).toContain('hex(HMAC-SHA256(key, bodyBytes))');
+    expect(panel.textContent).toContain('X-OpenMotion-Signature: sha256=<digest>');
+  }
+});
+
+it('sends Fire now to the authenticated manual endpoint even for a webhook trigger', async () => {
+  const posts: { url: string; token: string | null }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push({ url: String(input), token: new Headers(init.headers).get('X-OpenMotion-Manual-Token') });
+      return Response.json({});
+    }
+    if (String(input) === TRIGGERS_API) {
+      return Response.json({
+        triggers: [{ id: 'abc', name: 'Launch', kind: 'webhook', target: { kind: 'mcp-tool' }, runCount: 0 }],
+      }, { headers: { 'X-OpenMotion-Manual-Token': 'fixture-token' } });
+    }
+    return Response.json({ batches: [] });
+  }));
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="en"><AgentAutomationCard showToast={vi.fn()} /></I18nProvider>);
+  });
+  await flush();
+  await act(async () => findButton('Fire now').click());
+  expect(posts).toEqual([{ url: TRIGGERS_API + '/abc/manual', token: 'fixture-token' }]);
 });

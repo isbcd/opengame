@@ -32,7 +32,50 @@ async function checkCreator(page: Page, stacked: boolean) {
   assert.ok(stacked ? geometry.stacked : geometry.aligned, 'The model controls respond to the width of the creator pane');
 }
 
-test('Explore is home and project navigation stays in the workspace', { timeout: 60_000 }, async () => {
+test('the workspace root opens Create without selecting a studio or project', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1200, height: 800 });
+      const origin = (await running.info()).previewUrl;
+      await page.goto(new URL('/', origin).href, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.om-sa-home-hero', { visible: true });
+      await page.waitForFunction(() => location.pathname === '/agent' && !location.search);
+      assert.ok(await page.$('.om-app-sidebar-new-task[aria-current="page"]'));
+      assert.equal(await page.$('.om-explore-host:not([hidden]), .om-project-navigation'), null);
+    } finally { await browser.close(); await running.close(); }
+  });
+});
+
+test('the Create model menu fits its popup when the shared settings styles load last', { timeout: 60_000 }, async () => {
+  await fixture(async store => {
+    const running = await startServer(store, 0, { editor: true });
+    const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
+    try {
+      const page = await browser.newPage();
+      const origin = (await running.info()).previewUrl;
+      await page.goto(new URL('/agent', origin).href, { waitUntil: 'domcontentloaded' });
+      const trigger = '.om-sa-home .om-sa-model-trigger';
+      await page.waitForSelector(trigger, { visible: true });
+      // Exercise the same cascade as loading the shared settings stylesheet after Super Agent.
+      await page.addStyleTag({ content: '.om-agent-settings-popover { width: 300px; max-width: calc(100vw - 32px); }' });
+      for (const width of [1200, 320]) {
+        await page.setViewport({ width, height: 800 });
+        await page.click(trigger);
+        const popup = '.om-sa-model-popover';
+        await page.waitForSelector(popup, { visible: true });
+        assert.ok(await page.$eval(popup, panel => panel.clientWidth > 0 && panel.scrollWidth <= panel.clientWidth),
+          `The menu and its actions fit inside the model popup at ${width}px`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector(popup, { hidden: true });
+      }
+    } finally { await browser.close(); await running.close(); }
+  });
+});
+
+test('Explore and project navigation stay in the workspace', { timeout: 60_000 }, async () => {
   await fixture(async store => {
     const running = await startServer(store, 0, { editor: true });
     const browser = await puppeteer.launch({ executablePath: await browserExecutable(), headless: true });
@@ -44,7 +87,7 @@ test('Explore is home and project navigation stays in the workspace', { timeout:
         localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: 'system' }));
       });
       const origin = (await running.info()).previewUrl;
-      await page.goto(new URL('/', origin).href, { waitUntil: 'domcontentloaded' });
+      await page.goto(new URL('/explore', origin).href, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.om-explore-host:not([hidden])');
       await page.waitForFunction(() => location.pathname === '/explore');
       assert.equal(editorProjectIdFromPath(new URL(page.url()).pathname), null);

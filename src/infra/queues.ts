@@ -447,7 +447,7 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : name === 'game_trailer_record'
+          : (name === 'game_trailer_record' || name === 'game_trailer_scoped')
             ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
             : buildCatalogFilmstripJobId(
                 (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
@@ -457,7 +457,7 @@ export class QueueService {
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' || name === 'game_trailer_record' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || (name === 'game_trailer_record' || name === 'game_trailer_scoped') ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.

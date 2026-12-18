@@ -16,7 +16,9 @@ describe('Studio UI layout regressions', () => {
   });
 
   it('shares the inline card surface across composers and preserves pending approvals', () => {
-    const css = readStudioCss('../super-agent/superAgent.css');
+    const workspace = readStudioCss('../super-agent/superAgent.css');
+    expect(workspace).toContain("@import './composerInput.css'");
+    const css = readStudioCss('../super-agent/composerInput.css') + '\n' + workspace;
     expect(css).toMatch(/^\.om-sa-composer\s*\{[^}]*background: var\(--design-card\);/m);
     expect(css).not.toMatch(/^\.om-sa-composer\[data-(?:design|motion)-integrated\]\s*\{[^}]*background:/m);
     expect(css).toMatch(/\.om-sa-composer\[data-approval-pending\]:focus-within\s*\{[^}]*background: color-mix\([^;]*--motion-warning-soft/);
@@ -25,9 +27,17 @@ describe('Studio UI layout regressions', () => {
   it('keeps creation panels on the same card surface as their inline prompts', () => {
     expect(readStudioCss('../../../packages/design-system/studio/application.css'))
       .toMatch(/\.om-sound-block\s*\{[^}]*background: var\(--design-card\)/);
-    expect(readStudioCss('./assets.css')).toContain('--create-video-card-fill: var(--design-card);');
     expect(readStudioCss('../design/design.css')).toMatch(/\.om-design-card\s*\{[^}]*background: var\(--design-card\)/);
     expect(readStudioCss('./sceneDiscovery.css')).toMatch(/\.om-studio-new-project-button\s*\{[^}]*background: var\(--design-card\)/);
+  });
+
+  it('keeps the video guide glass independent of the shared card surface', () => {
+    const css = readStudioCss('./CreateVideoGuide.module.css');
+    const card = css.match(/^\.card\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(card).toContain('background: color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent);');
+    expect(card).toContain('--guide-backdrop: blur(28px) saturate(1.8);');
+    expect(card).toMatch(/^\s*backdrop-filter: var\(--guide-backdrop\);/m);
+    expect(card).not.toContain('var(--design-card)');
   });
 
   it('swaps guest avatar icons for account triggers in every layout (OPEND-6448)', () => {

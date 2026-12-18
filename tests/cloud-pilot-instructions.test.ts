@@ -249,4 +249,32 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /opendesign_capability_run\(dryRun=false\)/);
     assert.match(l2, /native user approval card/i);
   });
+
+  it('forbids abbreviating filenames and treating transient upstream errors as permanent unavailability', () => {
+    const l2 = buildCloudHostEnvironment();
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 31);
+    assert.match(l2, /exact full filename or relative path/i);
+    assert.match(l2, /server_busy.*provider_error/i);
+    assert.match(l2, /permanently unavailable/i);
+  });
+
+  it('declares cloud Motion non-mounted _outputs media flow and writable-game vs _attachments upload locations (OPEND-7446)', () => {
+    const l2 = buildCloudHostEnvironment();
+    const full = buildPilotInstructions();
+
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 39);
+    assert.ok(Buffer.byteLength(full, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
+
+    // Cloud Motion projects are cloud-managed (not mounted under /workspace/projects/<projectId>/) and import _outputs media via opendesign_asset_write
+    assert.match(l2, /cloud Motion projects with `studio="motion"` are cloud-managed and not mounted under \/workspace\/projects\/<projectId>\//);
+    assert.match(l2, /moving read-only to \/workspace\/refs\/_outputs\/ once a writable project is mounted/);
+    assert.match(l2, /\/workspace\/projects\/_outputs\/assets\/\.\.\., imported into Motion via `opendesign_asset_write`/);
+    assert.match(l2, /source: "conversation_outputs"/);
+
+    // Copied user uploads live in writable game .openmotion/attachments/ or read-only /workspace/refs/_attachments/.openmotion/attachments/
+    assert.match(
+      l2,
+      /Copied user uploads live under `\.openmotion\/attachments\/` inside a bound writable game project mount, or read-only at `\/workspace\/refs\/_attachments\/\.openmotion\/attachments\/` otherwise/,
+    );
+  });
 });
