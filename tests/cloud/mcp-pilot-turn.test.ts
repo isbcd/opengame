@@ -23,8 +23,13 @@ import {
 import {
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
   LONG_MCP_TOOL_TIMEOUT_MS,
+  isReadOnlyMcpToolCall,
   resolveMcpToolTimeoutMs,
 } from '../../src/mcp/tool-dispatcher.ts';
+import {
+  DEFAULT_MCP_RELAY_TIMEOUT_MS,
+  resolveMcpRelayTimeoutMs,
+} from '../../gateway/mcp-http-relay.ts';
 import { pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
 import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
@@ -1708,17 +1713,28 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionCalls.length, 0);
   });
 
-  it('enforces per-tool hard timeout with TIMEOUT (504) and emits failure telemetry exactly once (OPEND-7590)', async () => {
+  it('enforces per-tool hard timeout: marks read tools retryable, withholds retryable on unknown-outcome writes, and keeps relay budget > 30m (OPEND-7590)', async () => {
     assert.equal(resolveMcpToolTimeoutMs('opendesign_file_read'), DEFAULT_MCP_TOOL_TIMEOUT_MS);
     assert.equal(resolveMcpToolTimeoutMs('opendesign_publish'), LONG_MCP_TOOL_TIMEOUT_MS);
     assert.equal(resolveMcpToolTimeoutMs('openmotion_assets_use'), LONG_MCP_TOOL_TIMEOUT_MS);
     assert.equal(resolveMcpToolTimeoutMs('opendesign_file_read', 1234), 1234);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_get_project', {}), true);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_edit_project', {}), false);
+    assert.equal(isReadOnlyMcpToolCall('opendesign_publish', {}), false);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_assets_use', { action: 'list' }), true);
+    assert.equal(isReadOnlyMcpToolCall('openmotion_assets_use', { action: 'generate' }), false);
+
+    // Relay default must exceed the 15m 3D/World and 30m video tool budgets.
+    assert.ok(DEFAULT_MCP_RELAY_TIMEOUT_MS > 30 * 60_000);
+    assert.equal(resolveMcpRelayTimeoutMs({ OPENGAME_MCP_RELAY_TIMEOUT_MS: '90000' }), 90_000);
+    assert.equal(resolveMcpRelayTimeoutMs({}), DEFAULT_MCP_RELAY_TIMEOUT_MS);
 
     const config = makeConfig();
     const store = new InMemoryAuthStore();
     const tenant = store.seedWorkspace({ displayName: 'Timeout Tester' });
     const tracked: Array<{ outcome: string; failure_code?: string; failure_category?: string }> = [];
-    let releaseHungCall: (() => void) | undefined;
+    let releaseHungRead: (() => void) | undefined;
+    let releaseHungWrite: (() => void) | undefined;
     const dispatcher = new McpToolDispatcher(
       config,
       {
@@ -1726,9 +1742,11 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
           createProject: async () => ({}),
           listProjects: async () => ({}),
           getProject: async () => new Promise<Record<string, unknown>>((resolve) => {
-            releaseHungCall = () => resolve({ projectId: 'p1', title: 'Late result' });
+            releaseHungRead = () => resolve({ projectId: 'p1', title: 'Late result' });
           }),
-          editProject: async () => ({}),
+          editProject: async () => new Promise<Record<string, unknown>>((resolve) => {
+            releaseHungWrite = () => resolve({ projectId: 'p1', applied: true });
+          }),
           archiveProject: async () => ({}),
           listVersions: async () => ({}),
           restoreVersion: async () => ({}),
@@ -1755,24 +1773,49 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       entry: 'mcp',
     };
 
-    const res = await dispatcher.dispatch(
+    // 1. Read-only tool timeout: applied=false, retryable=true, single failure telemetry emission.
+    const readRes = await dispatcher.dispatch(
       'openmotion_get_project',
       { projectId: '00000000-0000-4000-8000-000000000001' },
       { auth, supportsMcpAppsUi: false },
     );
-    assert.equal(res.isError, true);
-    const err = (res.structuredContent as { error?: { code?: string; status?: number; retryable?: boolean } })?.error;
-    assert.equal(err?.code, 'TIMEOUT');
-    assert.equal(err?.status, 504);
-    assert.equal(err?.retryable, true);
+    assert.equal(readRes.isError, true);
+    const readErr = (readRes.structuredContent as { error?: { code?: string; status?: number; retryable?: boolean; applied?: unknown } })?.error;
+    assert.equal(readErr?.code, 'TIMEOUT');
+    assert.equal(readErr?.status, 504);
+    assert.equal(readErr?.applied, false);
+    assert.equal(readErr?.retryable, true);
     assert.equal(tracked.length, 1);
     assert.equal(tracked[0]?.outcome, 'failure');
     assert.equal(tracked[0]?.failure_code, 'timeout');
     assert.equal(tracked[0]?.failure_category, 'infra');
 
-    // Late resolution of the underlying hung promise must not emit duplicate telemetry.
-    releaseHungCall?.();
+    // Late resolution of the underlying hung read promise must not emit duplicate telemetry.
+    releaseHungRead?.();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(tracked.length, 1);
+
+    // 2. Write/mutation tool timeout: applied='unknown', retryable MUST be omitted to prevent duplicate mutations.
+    const writeRes = await dispatcher.dispatch(
+      'openmotion_edit_project',
+      {
+        projectId: '00000000-0000-4000-8000-000000000001',
+        requestId: 'req-write-timeout-1',
+        expectedRevision: 'a'.repeat(64),
+        expectedVersionId: '00000000-0000-4000-8000-000000000002',
+        summary: 'Change title color',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(writeRes.isError, true);
+    const writeErr = (writeRes.structuredContent as { error?: { code?: string; status?: number; retryable?: boolean; applied?: unknown; message?: string } })?.error;
+    assert.equal(writeErr?.code, 'TIMEOUT');
+    assert.equal(writeErr?.status, 504);
+    assert.equal(writeErr?.applied, 'unknown');
+    assert.equal(writeErr?.retryable, undefined);
+    assert.match(String(writeErr?.message ?? ''), /requestId/);
+    releaseHungWrite?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(tracked.length, 2);
   });
 });

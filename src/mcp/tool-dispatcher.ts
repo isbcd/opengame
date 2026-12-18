@@ -408,6 +408,52 @@ const LONG_RUNNING_MCP_TOOLS = new Set<string>([
   'openmotion_assets',
 ]);
 
+const READ_ONLY_MCP_TOOLS = new Set<string>([
+  'opendesign_catalog',
+  'opendesign_project_read',
+  'opendesign_file_read',
+  'opendesign_asset_read',
+  'opendesign_health',
+  'openmotion_health',
+  'openmotion_list_templates',
+  'openmotion_get_template',
+  'openmotion_list_skills',
+  'openmotion_get_skill',
+  'openmotion_list_projects',
+  'openmotion_get_project',
+  'openmotion_list_versions',
+  'openmotion_design_catalog',
+  'openmotion_game_get',
+  'openmotion_game_list',
+  'openmotion_media_use',
+  'openmotion_template_recommendations',
+  'openmotion_show_final_video',
+]);
+
+const READ_ONLY_ASSETS_ACTIONS = new Set<string>([
+  'list',
+  'get',
+  'jobs',
+  'status',
+  'read',
+  'search_game_props',
+  'list_components',
+]);
+
+export function isReadOnlyMcpToolCall(name: string, args: Record<string, unknown>): boolean {
+  if (READ_ONLY_MCP_TOOLS.has(name)) return true;
+  if (name === 'openmotion_assets_use' || name === 'openmotion_assets') {
+    return READ_ONLY_ASSETS_ACTIONS.has(String(args.action ?? ''));
+  }
+  if (name === 'openmotion_game_customize') {
+    return args.subAction === 'get';
+  }
+  if (name === 'openmotion_game_wechat' || name === 'opendesign_present') {
+    return args.action === 'status';
+  }
+  return false;
+}
+
 export function resolveMcpToolTimeoutMs(name: string, overrideMs?: number): number {
   if (typeof overrideMs === 'number' && Number.isFinite(overrideMs) && overrideMs > 0) {
     return overrideMs;
@@ -1095,15 +1141,22 @@ export class McpToolDispatcher {
       const work = execute();
       // Prevent unhandled rejection if the underlying tool settles after timeout wins the race.
       work.catch(() => {});
+      const readOnlyTimeout = isReadOnlyMcpToolCall(name, argsObj);
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           reject(
-            new CloudError('TIMEOUT', `Tool "${name}" timed out after ${Math.round(timeoutMs / 1000)}s.`, {
-              status: 504,
-              applied: 'unknown',
-              retryable: true,
-              details: { tool: name, timeoutMs },
-            }),
+            new CloudError(
+              'TIMEOUT',
+              readOnlyTimeout
+                ? `Tool "${name}" timed out after ${Math.round(timeoutMs / 1000)}s.`
+                : `Tool "${name}" timed out after ${Math.round(timeoutMs / 1000)}s with an unknown outcome. Check current state or reuse the same requestId before retrying.`,
+              {
+                status: 504,
+                applied: readOnlyTimeout ? false : 'unknown',
+                ...(readOnlyTimeout ? { retryable: true } : {}),
+                details: { tool: name, timeoutMs },
+              },
+            ),
           );
         }, timeoutMs);
         timer.unref?.();

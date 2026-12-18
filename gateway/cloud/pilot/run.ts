@@ -740,17 +740,33 @@ async function waitForPilotInput(input: {
   }
 
   if (hasIdleWatchdog) {
-    const hasPendingApproval = async (): Promise<boolean> => {
-      if (typeof client.getTurnApprovals !== 'function') return false;
+    const parseExpiresAtMs = (value: unknown): number | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value === 'string' && value.trim()) {
+        const parsed = Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
+    };
+    const probePendingApproval = async (): Promise<'pending' | 'none' | 'unknown'> => {
+      if (typeof client.getTurnApprovals !== 'function') return 'none';
       try {
         const res = await client.getTurnApprovals!(sessionId, requestId, {
           signal: AbortSignal.any([waitSignal, AbortSignal.timeout(PILOT_QUEUE_CHECK_MS)]),
         });
         const approvals = (res as { approvals?: unknown } | null)?.approvals;
-        return Array.isArray(approvals)
-          && approvals.some((item) => (item as { status?: unknown } | null)?.status === 'pending');
-      } catch {
-        return false;
+        if (!Array.isArray(approvals)) return 'none';
+        const now = Date.now();
+        const hasActivePending = approvals.some((item) => {
+          const rec = item as { status?: unknown; expiresAt?: unknown } | null;
+          if (rec?.status !== 'pending') return false;
+          const expiresAtMs = parseExpiresAtMs(rec.expiresAt);
+          return expiresAtMs === null || expiresAtMs > now;
+        });
+        return hasActivePending ? 'pending' : 'none';
+      } catch (error) {
+        if (waitSignal.aborted) throw error;
+        return 'unknown';
       }
     };
     const checkProcessingIdle = async (): Promise<FinalInput> => {
@@ -761,6 +777,7 @@ async function waitForPilotInput(input: {
           await delay(remaining, undefined, { signal: waitSignal });
           continue;
         }
+        const observedActivityAt = lastAt;
         const status = await observePilotRequest('get_input', () =>
           client.getInput(sessionId, requestId, AbortSignal.any([waitSignal, AbortSignal.timeout(PILOT_QUEUE_CHECK_MS)])));
         waitSignal.throwIfAborted();
@@ -768,8 +785,15 @@ async function waitForPilotInput(input: {
           return status;
         }
         if (status.state === 'processing') {
-          if (await hasPendingApproval()) {
+          const approvalState = await probePendingApproval();
+          waitSignal.throwIfAborted();
+          if (approvalState === 'pending' || approvalState === 'unknown') {
             input.markActivity?.();
+            continue;
+          }
+          // Re-check SSE activity after async probes so a turn that emitted progress
+          // during the probe is never cancelled as stalled.
+          if ((input.getLastActivityAt?.() ?? observedActivityAt) > observedActivityAt) {
             continue;
           }
           throw new PilotProcessingTimeout();

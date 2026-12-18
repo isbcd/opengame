@@ -345,21 +345,76 @@ test('pilot turn: active SSE progress resets the processing idle watchdog (OPEND
   assert.equal(pilot.cancels, 0);
 });
 
-test('pilot turn: pending user approval pauses the processing idle watchdog (OPEND-7590)', async () => {
+test('pilot turn: active pending user approval pauses the processing idle watchdog, while expired approvals still time out (OPEND-7590)', async () => {
   const { chat, pilot, deps } = turnSetup();
   pilot.initialInputState = 'processing';
   deps.processingIdleTimeoutMs = 40;
   let pendingApproval = true;
-  (pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string }> }> }).getTurnApprovals = async () => ({
-    approvals: pendingApproval ? [{ status: 'pending' }] : [{ status: 'approved' }],
+  (pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string; expiresAt?: string }> }> }).getTurnApprovals = async () => ({
+    approvals: pendingApproval
+      ? [{ status: 'pending', expiresAt: new Date(Date.now() + 60_000).toISOString() }]
+      : [{ status: 'approved' }],
   });
   const running = runPilotTurn({ chat }, input, deps);
   await until(() => pilot.sent.length === 1, 'input sent');
-  // Wait longer than 2x idle timeout while approval is pending — must NOT cancel.
+  // Wait longer than 2x idle timeout while an unexpired approval is pending — must NOT cancel.
   await delay(100);
   assert.equal(pilot.cancels, 0);
   pendingApproval = false;
   pilot.emit(reply('1', 'Approved and done.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+
+  // Expired pending approval must NOT reset the watchdog forever.
+  const expiredSetup = turnSetup();
+  expiredSetup.pilot.initialInputState = 'processing';
+  expiredSetup.pilot.obeysCancel = false;
+  expiredSetup.deps.processingIdleTimeoutMs = 40;
+  (expiredSetup.pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string; expiresAt?: string }> }> }).getTurnApprovals = async () => ({
+    approvals: [{ status: 'pending', expiresAt: new Date(Date.now() - 1_000).toISOString() }],
+  });
+  const expiredOutcome = await runPilotTurn({ chat: expiredSetup.chat }, input, expiredSetup.deps);
+  assert.deepEqual(expiredOutcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+  assert.equal(expiredSetup.pilot.cancels, 1);
+});
+
+test('pilot turn: transient getTurnApprovals failure does not prematurely cancel a processing turn (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  let probeCalls = 0;
+  (pilot as unknown as { getTurnApprovals?: () => Promise<unknown> }).getTurnApprovals = async () => {
+    probeCalls += 1;
+    throw new Error('transient approval endpoint error');
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => probeCalls >= 2, 'approval probe failed at least twice without cancelling');
+  assert.equal(pilot.cancels, 0);
+  pilot.emit(reply('1', 'Recovered.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot turn: SSE progress arriving during the idle probe prevents false cancellation (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 45;
+  const origGetInput = pilot.getInput.bind(pilot);
+  let injectedDuringProbe = false;
+  pilot.getInput = async (sessionId, requestId, signal) => {
+    const res = await origGetInput(sessionId, requestId, signal);
+    if (!injectedDuringProbe && res.state === 'processing') {
+      injectedDuringProbe = true;
+      // Emit SSE progress while the idle probe is in flight, before returning.
+      pilot.emit(reply('1', 'Progress during probe'));
+      await delay(20);
+    }
+    return res;
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => injectedDuringProbe, 'SSE progress injected during getInput probe');
+  await delay(15);
+  assert.equal(pilot.cancels, 0, 'progress during probe must prevent cancellation');
   pilot.finish(sendId, 'completed');
   assert.deepEqual(await running, { state: 'idle' });
 });
