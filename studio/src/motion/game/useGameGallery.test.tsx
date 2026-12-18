@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameGallery } from './useGameGallery';
 import { gameApi } from './gameCatalog';
+import { buildGameLeaderboards } from './gameLeaderboardData';
+import { localizedGameControls, localizedGameDescription, localizedGameTitle } from './gameSuperAgent';
 import { DEFAULT_READ_TIMEOUT_MS } from '../requestTimeout';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 
@@ -207,6 +209,21 @@ it('normalizes partial summaries and rejects unsafe display fields in both catal
   await act(async () => root!.render(<Probe />));
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(gallery!.page.games).toEqual(expected);
+});
+
+it('sorts undated games last and falls back per field when a translation is incomplete', async () => {
+  const card = { ...sampleGalleryPage('undated').games[0], source: 'community', description: 'Race', controls: 'Steer' };
+  const dated = { ...card, id: 'dated', createdAt: card.updatedAt, i18n: { fr: { title: 'Course' } } };
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [card, dated] }));
+
+  const { games } = await gameApi.catalog();
+  const newest = buildGameLeaderboards(games).find(board => board.id === 'new')!;
+  expect(newest.entries.map(entry => entry.game.id)).toEqual(['dated', 'undated']);
+  const first = newest.entries[0].game;
+  expect(localizedGameTitle(first, 'fr')).toBe('Course');
+  expect(localizedGameDescription(first, 'fr')).toBe(card.description);
+  expect(localizedGameControls(first, 'fr')).toBe(card.controls);
+  expect(localizedGameTitle(first, 'en')).toBe(card.title);
 });
 
 it('filters withdrawn templates without hiding community games with the same ID', async () => {
