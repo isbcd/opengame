@@ -6,6 +6,7 @@ import type {
   V2TurnFailureCode,
   V2TurnFailureStage,
 } from '../tracking/v2/enums.ts';
+import { classifySuperAgentTurnFailure } from './super-agent-turn-failure.ts';
 
 export type ClassifiedV2TurnFailure = {
   stage: V2TurnFailureStage;
@@ -62,71 +63,25 @@ export function classifySuperAgentV2TurnFailure(input: {
   turnToolFailureCount: number;
   pilotFailure?: SuperAgentPilotFailure;
   pilotReason?: string;
+  rawError?: string;
 }): ClassifiedV2TurnFailure {
-  const { errorAttribution, failedStage, isTimeout, turnToolFailureCount, pilotFailure } = input;
-  const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
-  const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-  const pilotReason = (input.pilotReason ?? '').toLowerCase();
-  const isRuntimeStartStage =
-    failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize';
-  const isModelOrUpstreamFailure =
-    rawErrCode === 'MODEL_ERROR'
-    || (rawErrCode === 'NETWORK_ERROR' && (
-      errorAttribution?.error_domain === 'external_upstream'
-      || pilotReason === 'upstream_unavailable'
-      || pilotReason === 'stream_error'
-      || pilotReason === 'worker_retry'
-      || pilotReason === 'network'
-    ))
-    || pilotReason === 'model_error'
-    || pilotReason === 'model_not_found'
-    || pilotReason === 'no_model'
-    || pilotReason === 'model_unavailable'
-    || pilotReason === 'unknown_model'
-    || pilotReason === 'bad_request'
-    || pilotReason === 'auth_failed'
-    || pilotReason === 'turn_limit';
+  return classifySuperAgentTurnFailure({
+    errorCode: input.errorAttribution?.error_code,
+    errorDetail: input.errorAttribution?.error_detail,
+    errorDomain: input.errorAttribution?.error_domain,
+    pilotFailureCode: input.pilotFailure?.code,
+    pilotReason: input.pilotReason,
+    failedStage: input.failedStage,
+    isTimeout: input.isTimeout,
+    toolFailureCount: input.turnToolFailureCount,
+    rawError: input.rawError,
+  });
+}
 
-  if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
-    return {
-      stage: 'model',
-      code: errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited',
-      category: 'user',
-    };
-  }
-  if (pilotFailure?.code === 'model_not_entitled') {
-    // Pilot can reject the plan before the first progress event advances the stage.
-    return { stage: 'model', code: 'entitlement_required', category: 'user' };
-  }
-  if (rawErrCode === 'CONTEXT_LIMIT' || rawErrDetail === 'model_context_limit') {
-    return { stage: 'model', code: 'context_overflow', category: 'upstream' };
-  }
-  if (isTimeout || rawErrCode === 'TIMEOUT') {
-    return { stage: 'timeout', code: 'timeout', category: 'infra' };
-  }
-  if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
-    return { stage: 'model', code: 'entitlement_required', category: 'user' };
-  }
-  if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
-    return { stage: 'model', code: 'policy_blocked', category: 'policy' };
-  }
-  if (isModelOrUpstreamFailure) {
-    return { stage: 'model', code: 'model_error', category: 'upstream' };
-  }
-  if (
-    isRuntimeStartStage
-    || (failedStage !== 'turn' && failedStage !== 'finalize' && (rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED'))
-  ) {
-    return {
-      stage: 'runtime_start',
-      code: rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed',
-      category: 'infra',
-    };
-  }
-  if (turnToolFailureCount > 0 && failedStage !== 'turn') {
-    return { stage: 'tool', code: 'tool_execution_failed', category: 'product' };
-  }
-  return { stage: 'model', code: 'model_error', category: 'upstream' };
+function normalizeLogModelId(modelId: string | null | undefined): string | null {
+  if (typeof modelId !== 'string') return null;
+  const trimmed = modelId.trim();
+  return trimmed ? trimmed.slice(0, 128) : null;
 }
 
 /** Emits a structured warning log capturing raw, Pilot, stage, and final V2 attribution fields for failed turns. */
@@ -152,7 +107,7 @@ function logSuperAgentTurnFailure(input: {
     turnId: input.turnId,
     engine: input.engine,
     runtimeId: input.runtimeId,
-    modelId: input.modelId,
+    modelId: normalizeLogModelId(input.modelId),
     pilotRequestId: input.pilotRequestId ?? null,
     pilotReason: input.pilotReason ?? null,
     pilotFailureCode: input.pilotFailureCode ?? null,
@@ -190,6 +145,7 @@ export function resolveSuperAgentTurnFailureTelemetry(input: {
   modelId: string | null;
   pilotRequestId?: string;
   error?: string;
+  rawError?: string;
 }): {
   failedStage?: SuperAgentFailedStage;
   v2Outcome: 'success' | 'cancelled' | 'failure';
@@ -215,13 +171,14 @@ export function resolveSuperAgentTurnFailureTelemetry(input: {
     turnToolFailureCount: input.turnToolFailureCount,
     pilotFailure: input.pilotFailure,
     pilotReason: input.pilotReason,
+    rawError: input.rawError,
   });
   logSuperAgentTurnFailure({
     chatId: input.chatId,
     turnId: input.turnId,
     engine: input.engine,
     runtimeId: input.runtimeId,
-    modelId: input.modelId,
+    modelId: normalizeLogModelId(input.modelId),
     pilotRequestId: input.pilotRequestId,
     pilotReason: input.pilotReason,
     pilotFailureCode: input.pilotFailure?.code,

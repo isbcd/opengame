@@ -260,7 +260,7 @@ import {
   PILOT_STOP_CONFIRM_MS,
   pilotInputRequestId,
   pilotTurnLimitMs,
-  pilotTurnTokenAccess,
+  pilotTurnIdentity,
   resumePilotTurn,
   runPilotTurn,
   type PilotInputClient,
@@ -268,10 +268,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
-import {
-  pilotFailureWithCode,
-  resolveSuperAgentTurnFailureTelemetry,
-} from './super-agent-failure-attribution.ts';
+import { pilotFailureWithCode, resolveSuperAgentTurnFailureTelemetry } from './super-agent-failure-attribution.ts';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   createPilotApprovalSdk,
@@ -351,7 +348,8 @@ import {
 import { resolveLocalAgent } from './local-agents.ts';
 import { buildMediaSettingsHandoff, compactModelForDiscovery, MCP_DEFAULT_MODEL_PAGE_LIMIT, resolveMediaSetupEntry } from './media-use.ts';
 import { gatewayFor } from './service.ts';
-import { paidGenerationForbiddenError } from './settings-storage.ts';
+import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
+import { allowsAutomationPaidGeneration, paidMediaAction } from './paid-media-action.ts';
 import {
   AcpBootstrapError,
   agentExitError,
@@ -460,6 +458,8 @@ interface ActiveSuperAgentChat {
   /** Optional per-turn tightening (e.g. a queued on-request item) that does not overwrite chat.permissionMode. */
   permissionMode?: SuperAgentPermissionMode;
   failFastOnApproval?: boolean;
+  /** Server-owned authorization for a single headless automation execution. */
+  automationPaidRunApproved?: boolean;
   turnApprovalCount?: number;
   threadLockRecovered?: boolean;
   done: Promise<void>;
@@ -5853,7 +5853,7 @@ export class SuperAgentConversations {
     id: string,
     input: SuperAgentTurnInput,
     runtime: SuperAgentRuntimeContext,
-    internalOptions?: { consumeQueuedId?: string },
+    internalOptions?: { consumeQueuedId?: string; automationPaidRunApproved?: boolean },
   ): Promise<SuperAgentChat> {
     const sanitizedContextTags = validateTurnInput(input);
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
@@ -6281,6 +6281,9 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       });
+      if (internalOptions?.automationPaidRunApproved !== undefined) {
+        active.automationPaidRunApproved = internalOptions.automationPaidRunApproved;
+      }
       if (chat.remote?.activeInput && this.hasPendingPilotTurn(chat)) {
         active.replacingPilotInput = { requestId: chat.remote.activeInput.requestId };
       }
@@ -6777,9 +6780,25 @@ export class SuperAgentConversations {
     const failFast = this.resolveFailFastOnApproval(active, prefs);
     const timeoutMs = this.resolveApprovalTimeoutMs(active, prefs);
 
+    // Read the persisted hard policy too: automation may run in a different
+    // manager from the one that last changed preferences.
+    const workspacePolicy = kind === 'generation' ? await readWorkspacePaidGenerationPolicy(this.store.directory) : undefined;
+    if (active.stopped) return { accepted: false, reason: 'stopped' };
+    if (signal?.aborted) return { accepted: false, reason: 'aborted' };
+
     // Hard zero-spend policy: paid generation is immediately forbidden regardless of chat auto-approval flags.
-    if (kind === 'generation' && paidPolicy === 'forbid') {
+    if (kind === 'generation' && (paidPolicy === 'forbid' || workspacePolicy === 'forbid')) {
       return { accepted: false, reason: 'forbidden' };
+    }
+
+    // Headless automation has no approval UI. Its explicit launch authorizes this
+    // run only; an unattended run must satisfy the current workspace policy.
+    if (kind === 'generation' && active.automationPaidRunApproved !== undefined) {
+      if (meta?.forcePrompt) return { accepted: false, reason: 'budget_cap_fail_fast' };
+      return allowsAutomationPaidGeneration(paidPolicy, active.automationPaidRunApproved)
+        && allowsAutomationPaidGeneration(workspacePolicy ?? 'ask', active.automationPaidRunApproved)
+        ? { accepted: true }
+        : { accepted: false, reason: 'forbidden' };
     }
 
     // Multimodal generation runs automatically by default when workspace preference is enabled and the chat is in auto mode;
@@ -8500,7 +8519,6 @@ export class SuperAgentConversations {
   }
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
-    const turnToken = pilotTurnTokenAccess(this.store.directory, runtimeEnv.get('dataDir'));
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
@@ -8519,7 +8537,7 @@ export class SuperAgentConversations {
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
-      ...(turnToken ? { turnToken } : {}),
+      ...pilotTurnIdentity(this.store.directory, runtimeEnv.get('dataDir'), active.pilotGrant?.grant),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
     };
@@ -8562,11 +8580,7 @@ export class SuperAgentConversations {
     const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
     await this.stop(active.chat.id, failure, outcome.state, {
-      ...stop?.options,
-      pilotAnswered: true,
-      pilotFailure,
-      pilotReason,
-      pilotTerminalCode,
+      ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
     });
     await this.indexPilotOutputs(active, outcome);
   }
@@ -10999,9 +11013,10 @@ export class SuperAgentConversations {
       : exposedPhase1Tools.find(tool => tool.name === normalizedTool);
     if (!toolDef) throw new Error(`Unknown tool: ${toolName}`);
     const forgedArgs = isKernelTool ? normalizeGameKernelArgs(normalizedTool, rawArgs) : rawArgs;
-    const args: Record<string, unknown> = forgedArgs && typeof forgedArgs === 'object' && !Array.isArray(forgedArgs)
-      ? { ...(forgedArgs as Record<string, unknown>) }
-      : { ...rawArgs };
+    const args: Record<string, unknown> = normalizeToolInput(toolDef.inputSchema,
+      forgedArgs && typeof forgedArgs === 'object' && !Array.isArray(forgedArgs)
+        ? { ...(forgedArgs as Record<string, unknown>) }
+        : { ...rawArgs });
     const host = superAgentHostContext(active.chat.engine);
     if (normalizedTool === 'opendesign_present') {
       const normalizedPresentArgs = normalizeToolInput(toolDef.inputSchema, args) ?? args;
@@ -11144,11 +11159,12 @@ export class SuperAgentConversations {
       normalizedTool === 'opendesign_capability_run'
       || (normalizedTool === 'openmotion_capability_run' && (args.action === undefined || args.action === 'run'))
     ) && !isCapabilityDryRun;
+    const paidAction = paidMediaAction(normalizedTool, args);
     let reserved3dBudget:
       | { workspaceDir: string; scopeId: string; requestId: string; owned: boolean; capUnits: number }
       | undefined;
-    if (isLegacyGenerate || isCapabilityRun) {
-      if (normalizedTool === 'openmotion_assets_use' || isCapabilityTool) {
+    if (paidAction) {
+      if ((isLegacyGenerate || isCapabilityRun) && (normalizedTool === 'openmotion_assets_use' || isCapabilityTool)) {
         args.conversationId = active.chat.id;
         if (typeof args.requestId !== 'string' || !args.requestId.trim()) {
           args.requestId = `sa-${assetHash({ conversation: active.chat.id, callId }).slice(0, 48)}`;
@@ -11208,7 +11224,11 @@ export class SuperAgentConversations {
         ? `3D budget cap (${budget3dCapExceeded.usedUnits}/${budget3dCapExceeded.capUnits} units used) — approve extra ${budget3dCapExceeded.capabilityId}`
         : isCapabilityRun && typeof args.capabilityId === 'string' && args.capabilityId.trim()
           ? `Run capability (${args.capabilityId.trim()})`
-          : 'Generate media asset';
+          : paidAction === 'scenario' ? 'Generate scenario media'
+            : paidAction === 'transcript' ? 'Submit transcription'
+              : paidAction === 'batch' ? 'Run content batch (may generate paid media)'
+                : paidAction === 'trigger' ? 'Run or enable automation (may generate paid media)'
+                  : 'Generate media asset';
       const approvalMeta = budget3dCapExceeded
         ? {
             ...(signal ? { signal } : {}),
@@ -11579,6 +11599,7 @@ export class SuperAgentConversations {
               {
                 channel: 'gui',
                 requireGameSelfTests: true,
+                ...(active.automationPaidRunApproved !== undefined ? { automationPaidRunApproved: active.automationPaidRunApproved } : {}),
                 ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}),
                 ...(reserved3dBudget
                   ? {
@@ -11596,6 +11617,7 @@ export class SuperAgentConversations {
               host,
               {
                 requireGameSelfTests: true,
+                ...(active.automationPaidRunApproved !== undefined ? { automationPaidRunApproved: active.automationPaidRunApproved } : {}),
                 ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}),
                 ...(reserved3dBudget
                   ? {
@@ -13293,36 +13315,17 @@ export class SuperAgentConversations {
     const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
     const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
-    const logModelId =
-      safeModelId
-      ?? (typeof rawTurnModel === 'string' && rawTurnModel.trim() ? rawTurnModel.trim().slice(0, 128) : undefined)
-      ?? null;
-    const {
-      failedStage,
-      v2Outcome,
-      v2FailureStage,
-      v2FailureCode,
-      v2FailureCategory,
-    } = resolveSuperAgentTurnFailureTelemetry({
-      turnOutcome,
-      activeStage: active.stage,
-      turnToolCallCount,
-      turnToolFailureCount,
-      turnChangedFileCount,
-      capturedTurnMessages,
-      errorAttribution,
-      isTimeout,
-      pilotFailure: options?.pilotFailure,
-      pilotReason: options?.pilotReason,
-      pilotTerminalCode: options?.pilotTerminalCode,
-      chatId: active.chat.id,
-      turnId: active.v2TurnId ?? active.turnUserMessageId ?? null,
-      engine: safeEngine,
-      runtimeId: active.runtimeId ?? active.chat.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID,
-      modelId: logModelId,
-      pilotRequestId: active.pilotRequestId,
-      error,
-    });
+    const { failedStage, v2Outcome, v2FailureStage, v2FailureCode, v2FailureCategory } =
+      resolveSuperAgentTurnFailureTelemetry({
+        turnOutcome, activeStage: active.stage, turnToolCallCount, turnToolFailureCount, turnChangedFileCount,
+        capturedTurnMessages, errorAttribution, isTimeout,
+        pilotFailure: options?.pilotFailure, pilotReason: options?.pilotReason,
+        pilotTerminalCode: options?.pilotTerminalCode,
+        chatId: active.chat.id, turnId: active.v2TurnId ?? active.turnUserMessageId ?? null,
+        engine: safeEngine, runtimeId: active.runtimeId ?? active.chat.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID,
+        modelId: safeModelId ?? (typeof rawTurnModel === 'string' ? rawTurnModel : null),
+        pilotRequestId: active.pilotRequestId, error, rawError,
+      });
     const turnArtifactCount = active.turnArtifactIds?.size ?? 0;
     const turnIndex = Math.max(1, active.turnIndex);
     const turnHost = superAgentHostContext(active.chat.engine);
