@@ -2358,6 +2358,12 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
     mode: 'text-to-video',
     source: 'catalog' as const,
   };
+  const seedance26Model = {
+    ...seedanceModel,
+    id: 'account:doubao-seedance-2-6',
+    modelId: 'doubao-seedance-2-6',
+    label: 'Seedance 2.6',
+  };
   const happywanModel = {
     id: 'opendesign:happywan',
     provider: 'opendesign',
@@ -2375,7 +2381,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
     onSelectStudioTab: vi.fn(),
     catalog: {
       catalog: {
-        models: [seedanceModel, happywanModel],
+        models: [seedanceModel, happywanModel, seedance26Model],
         status: {
           routes: {},
           providers: [
@@ -2397,7 +2403,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).toHaveBeenCalledWith(happywanModel.id, true);
   chooseVideoModel.mockClear();
   const videoModelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
-  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'HappyWan', 'Seedance 2.5', 'Gemini 4 Neon']);
+  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'HappyWan', 'Seedance 2.5', 'Gemini 4 Neon', 'Seedance 2.6']);
   // Browsing Seedance 2.5 and Gemini 4 Neon templates does NOT switch the composer's selected model.
   await act(async () => videoModelTabs[2].click());
   await flush();
@@ -2421,6 +2427,19 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).not.toHaveBeenCalled();
   expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('gemini-4');
   expect(container.querySelectorAll('.om-hub-showcase-card').length).toBeGreaterThan(50);
+
+  // Browsing the 2.6 tab preserves the draft. Remix uses the actual catalog ID and the selected prompt.
+  await act(async () => videoModelTabs[4].click());
+  await flush();
+  expect(chooseVideoModel).not.toHaveBeenCalled();
+  expect(container.querySelector('.om-studio-community')?.getAttribute('data-hub')).toBe('seedance-2-6');
+  const seedance26Remix = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta');
+  expect(seedance26Remix).not.toBeNull();
+  await act(async () => seedance26Remix!.click());
+  await flush();
+  expect(chooseVideoModel).toHaveBeenCalledWith(seedance26Model.id, true);
+  expect(videoStudio.remember.mock.lastCall?.[0].prompt.length).toBeGreaterThan(0);
+  expect(videoStudio.remember.mock.lastCall?.[0].source.hubId).toBe('seedance-2-6');
 
   // Cold-loading / reloading a shared Community URL with an explicit model keeps that model instead of overriding from hub.
   const preserveModel = vi.fn();

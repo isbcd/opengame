@@ -1,7 +1,7 @@
 import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import type { useMediaCatalog } from './useMediaCatalog';
 import './sceneDiscovery.css';
-import { Button } from 'open-design-ui/button';
+import { Button, buttonBase, buttonSizes } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
@@ -30,6 +30,11 @@ import { send, slugField } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
 import { isDesktopApp } from '../utils/platformHost';
 import { routeUpgradeClick } from './upgradeRouting';
+
+const seedance26Landing: Readonly<Record<string, string>> = {
+  en: 'https://open-design.ai/tools/seedance-2-6-video-generator/',
+  'zh-CN': 'https://open-design.ai/zh/tools/seedance-2-6-video-generator/',
+};
 
 const seenCommunityImpressions = new Map<string, Set<string>>();
 /** Test hook: clear session-scoped Community showcase card impression deduplication. */
@@ -67,7 +72,7 @@ const geminiPriorityRank = new Map(GEMINI_VISUAL_PRIORITY.map((id, idx) => [id, 
 
 /** Weighted model sequence for Video Community "All" so top rows open with flagship cinema VFX before weaving in 3D/code showcases. */
 const VIDEO_ALL_SEQUENCE: readonly MediaShowcaseHubId[] = [
-  'happywan', 'seedance-2-5', 'happywan', 'seedance-2-5', 'seedance-2-5', 'happywan', 'gemini-4',
+  'happywan', 'seedance-2-5', 'seedance-2-6', 'happywan', 'seedance-2-5', 'seedance-2-6', 'gemini-4',
 ];
 
 function hubShowcaseEntries(hub: ModelHub, target: MediaShowcaseHubTarget, isZh: boolean): ShowcaseCaseEntry[] {
@@ -291,6 +296,23 @@ export function StudioCommunityShowcase({
     );
   }, [selectedHub, selectedTarget, modelHubsForModality, isZh, modality]);
 
+  // Landing links carry a template ID, never the full prompt. Consume it once so a
+  // refresh or tab switch cannot reapply a template over the user's edits.
+  useEffect(() => {
+    if (!visible || !catalog || selectedHub?.id !== 'seedance-2-6') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('tab') !== 'community' || url.searchParams.get('hub') !== selectedHub.id) return;
+    const remix = url.searchParams.get('remix');
+    if (!remix) return;
+    // Original campaign IDs retain upper-case source codes and repeated hyphens.
+    const id = remix.toLowerCase().replace(/-{2,}/g, '-');
+    const item = cases.find(entry => entry.id === id);
+    if (!item) return;
+    url.searchParams.delete('remix');
+    window.history.replaceState(window.history.state, '', url);
+    onRemix(item, t(item.prompt).trim(), selectedHub.id, aspectRatioLabel(item.aspectRatio));
+  }, [visible, catalog, selectedHub, cases, onRemix, t]);
+
   const gateway = catalog?.status.providers.find(item => item.id === 'opendesign') ?? catalog?.status.providers[0];
   const nb3FreeView = Boolean(
     cloudWeb && selectedHub?.id === 'nano-banana-3' && (
@@ -310,6 +332,18 @@ export function StudioCommunityShowcase({
       ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
       : t(selectedHub.summary))
     : t('Explore ready-to-remix works and prompts across {models}.', { models: modelNames });
+  const learnMore = selectedHub?.id === 'seedance-2-6' && (
+    <a
+      className={`${buttonBase} ${buttonSizes.lg} om-studio-community-learn`}
+      href={seedance26Landing[locale] ?? seedance26Landing.en}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={() => reportHubClick(selectedHub.id, 'hub_header', 'open_detail', { signedIn })}
+    >
+      {t('Learn about Seedance 2.6')}
+      <RemixIcon name="arrow-right-up-line" size={16} />
+    </a>
+  );
   const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined
     : account.account?.state === 'signed-out'
       ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
@@ -374,7 +408,7 @@ export function StudioCommunityShowcase({
       <ModelShowcaseGallery
         galleryKey={galleryKey}
         title={title}
-        summary={summary}
+        summary={<>{summary}{learnMore}</>}
         summaryNote={nb3GrantText}
         defaultModelLabel={defaultModelLabel}
         cases={cases}

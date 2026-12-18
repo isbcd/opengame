@@ -212,14 +212,19 @@ it('serves all curated Seedance and GPT Image showcase media exclusively from fi
   const firstPartyCdn = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
   const seedance = findModelHub('seedance-2-5')!;
   const gptImage = findModelHub('gpt-image-2-6')!;
+  const studioCdn = /^https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
+  const seedance26 = findModelHub('seedance-2-6')!;
   expect(seedance.cases).toHaveLength(70);
+  expect(seedance26.cases).toHaveLength(107);
+  expect(new Set(seedance26.cases!.map(item => item.video)).size).toBe(107);
   expect(gptImage.cases).toHaveLength(35);
 
-  for (const item of seedance.cases!) {
+  for (const item of [...seedance.cases!, ...seedance26.cases!]) {
     expect(item.poster).toBe(locked[`hub-${item.id}.webp`]);
     expect(item.video).toBe(locked[`hub-${item.id}.mp4`]);
-    expect(item.poster, `${item.id} poster`).toMatch(firstPartyCdn);
-    expect(item.video, `${item.id} video`).toMatch(firstPartyCdn);
+    const cdn = item.id.startsWith('sd26-') ? studioCdn : firstPartyCdn;
+    expect(item.poster, `${item.id} poster`).toMatch(cdn);
+    expect(item.video, `${item.id} video`).toMatch(cdn);
     expect(item.videoHd, `${item.id} videoHd`).toBeUndefined();
   }
   for (const item of gptImage.cases!) {
@@ -545,10 +550,9 @@ it('localizes the Nano Banana 3 workbench and template controls in German', asyn
   expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
 });
 
-it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
+it('leads with Seedance 2.6 and renders Nano Banana 3 and Happywan hubs with remix handoff and empty-state fallback', async () => {
   const { modelHubs } = await import('./modelHubs');
-  expect(modelHubs[0].id).toBe('nano-banana-3');
-  expect(modelHubs[1].id).toBe('happywan');
+  expect(modelHubs.slice(0, 3).map(hub => hub.id)).toEqual(['seedance-2-6', 'nano-banana-3', 'happywan']);
 
   // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
   container = document.createElement('div'); document.body.append(container);
