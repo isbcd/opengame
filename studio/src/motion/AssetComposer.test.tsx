@@ -877,21 +877,31 @@ it.each([
   ['text-to-image', 'empty', 'image'],
   ['text-to-video', 'empty', 'video'],
   ['image-to-video', 'empty', 'video'],
-] as const)('locks submission without inline campaign bars for %s when the catalog is %s', async (scene, catalogState, modality) => {
+  ['video-camera-control', 'empty', 'video'],
+  ['video-multi-shot', 'empty', 'video'],
+] as const)('locks submission and shows upgrade guidance only in the Cinema sidebar for %s when the catalog is %s', async (scene, catalogState, modality) => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const provider = { ...unifiedCloudProvider, available: false, plan: 'free', mediaEntitlement: 'not-included' as const };
   const { generationOptions } = await import('../../../shared/generation-options');
   const flare = featureModels().flare;
   const models = catalogState === 'cached' ? [{ ...flare, generationOptions: generationOptions(flare) }] : [];
   const references = scene === 'image-edit' || scene === 'image-to-video' ? [reference('source')] : [];
-  const draft = { ...props.draft, modality, references };
+  const draft = { modality, prompt: 'Ocean sunset', references };
   await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
     catalog: { catalog: { models, mode: 'opendesign', status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
     chooseModel: vi.fn(), remember: vi.fn(),
     destination: mediaEditorDestination(scene, models[0]?.id),
   }} />));
 
-  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  const gates = container.querySelectorAll('[data-testid="studio-free-gate"]');
+  if (modality === 'video') {
+    expect(gates).toHaveLength(1);
+    expect(container.querySelector('.om-creation-model [role="status"]')).toBe(gates[0]);
+    expect(gates[0].textContent).toContain('Plus');
+    expect(gates[0].querySelector('a[href*="pricing"]')?.textContent).toMatch(/Upgrade/);
+  } else {
+    expect(gates).toHaveLength(0);
+  }
   expect(container.querySelector('[data-generation-offer]')).toBeNull();
   expect(container.textContent).not.toMatch(/needs setup before generating|Configure \{provider\}|This task’s model is unavailable|Sync models/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
@@ -900,6 +910,32 @@ it.each([
   expect(submit.disabled).toBe(true);
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
+});
+
+it('replaces the Cinema upgrade link with video controls when the same catalog becomes runnable', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const video = cloudVideo();
+  const renderPlan = async (plan: 'free' | 'plus') => {
+    const provider: ProviderState = { ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'free' ? 'not-included' : 'included' };
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'video', prompt: 'Ocean sunset', references: [] }} studio={{
+      catalog: { catalog: { models: [video], mode: 'opendesign', status: { routes: { video: video.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-video'),
+    }} />));
+  };
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T00:00:00Z'));
+  try {
+    await renderPlan('free');
+    expect(container.querySelector('.om-creation-model [role="status"]')?.textContent).toContain('video');
+    expect(container.querySelector('.om-creation-model a[href*="pricing"]')).not.toBeNull();
+  } finally {
+    now.mockRestore();
+  }
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
+  await renderPlan('plus');
+  expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
+  expect(container.querySelector('.om-video-param-strip')).not.toBeNull();
+  expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
 });
 
 it.each(['plus', 'local', 'guest'] as const)('keeps the image editing model and its %s behavior', async plan => {

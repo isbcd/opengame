@@ -1936,6 +1936,7 @@ function WorkLogSection({
         <LiveMediaShelf
           jobs={liveMediaJobs}
           artifacts={chat.artifacts}
+          studioId={resolveLiveMediaStudioId(chat)}
           onOpenArtifactId={onOpenArtifactId}
           onNotify={onNotify}
           onOpenInAssets={onOpenInAssets}
@@ -1943,6 +1944,25 @@ function WorkLogSection({
       )}
     </div>
   );
+}
+
+export function resolveLiveMediaStudioId(
+  chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
+): 'game' | 'motion' | 'design' | 'super_agent' {
+  if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
+  if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
+  if (
+    chat.projectKind === 'design'
+    || chat.intent === 'design'
+    || chat.intent === 'website'
+    || chat.intent === 'slides'
+    || chat.intent === 'poster'
+    || chat.intent === 'brand'
+    || chat.intent === 'image'
+  ) {
+    return 'design';
+  }
+  return 'super_agent';
 }
 
 function LivePlanCard({ plan }: { plan: NonNullable<SuperAgentChat['turnActivity']>['plan'] }) {

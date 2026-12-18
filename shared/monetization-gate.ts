@@ -87,6 +87,23 @@ export const CONCURRENCY_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>
   'tier_limit_exceeded',
 ]);
 
+/** Resolves the AMR plan concurrency slot cap for a normalized OpenDesign subscription tier. */
+export function resolvePlanConcurrencySlotCap(plan: string | null | undefined): number {
+  const normalized = (plan ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'free' || normalized === 'team_basic') return 3;
+  if (normalized === 'go' || normalized === 'team_go') return 10;
+  if (normalized === 'plus' || normalized === 'team_plus') return 20;
+  if (
+    normalized === 'ultra'
+    || normalized === 'team_ultra'
+    || normalized === 'enterprise'
+    || normalized === 'team_enterprise'
+  ) {
+    return 100;
+  }
+  return 30;
+}
+
 /**
  * Generic transport/tool wrapper codes that carry no specific refusal semantics of their own,
  * allowing free-text fallback heuristics to inspect the message. Any other explicit code
