@@ -40,7 +40,7 @@ export const sampleResources: SuperAgentResourceCatalog = {
       kind: 'brand-kit',
       title: 'Vercel',
       subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
+      swatches: ['black', 'white'],
     },
   ],
 };
