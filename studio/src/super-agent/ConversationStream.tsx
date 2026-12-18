@@ -1,7 +1,14 @@
+import { mergeSeededOptionTags } from './mergeSeededOptionTags';
+import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
+import { gameOptionsDifferFrom } from './gameRemixOptions';
 import { createPortal } from 'react-dom';
+import { useGameDraftGuard, useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
+import { gameFetch } from '../gameHostBoundary/api';
+import { getGameRoot } from '../gameHostBoundary/chrome';
+import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -12,12 +19,10 @@ import {
   findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
   summarizeChoiceCardSelections,
-  superAgentChatPresentation,
-  superAgentIntentMeta,
+  superAgentChatPresentation, superAgentIntentMeta,
   type SuperAgentActionCard,
   type SuperAgentArtifact,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
+  type SuperAgentChat, type SuperAgentChatSummary,
   type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
@@ -29,8 +34,7 @@ import {
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
-  type SuperAgentResourceAttachment,
-  type SuperAgentResourceCounts,
+  type SuperAgentResourceAttachment, type SuperAgentResourceCounts,
 } from '../../../shared/super-agent';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Popover } from '../components/ui/Popover';
@@ -46,6 +50,10 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
+import {
+  collectDroppedFiles, initialUploadReport, MAX_TURN_ATTACHMENTS, selectUploads, updateUploadReport, uploadBatch,
+  type UploadBatchItem, type UploadRequest,
+} from './composerUploads';
 import { uploadSuperAgentFile } from './superAgentClient';
 import {
   ComposerMentionMenu,
@@ -56,11 +64,11 @@ import {
   type MentionMenuCategory,
 } from './ComposerMentionMenu';
 import {
-  ComposerPromptEditor,
+  ConversationPromptEditor,
   type ComposerMentionTrigger,
-  type ComposerPromptEditorHandle,
+  type ConversationPromptEditorHandle,
   type ComposerSnapshot,
-} from './ComposerPromptEditor';
+} from './ConversationPromptEditor';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
@@ -97,7 +105,7 @@ import {
   toGameArtifact,
   toGameResourceAttachment,
 } from '../motion/game/gameSuperAgent';
-import { isExternalEmbedRemixBlocked } from '../motion/game/externalPlayableGames';
+import { prepareRemixTemplate } from '../motion/game/prepareRemixTemplate';
 import { reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { openGameShareFromRemix } from './GameShareGuide';
 import { gatewayRequest } from '../motion/gatewayClient';
@@ -223,33 +231,6 @@ export function selectPrimaryDeliverableArtifact(
   return undefined;
 }
 
-function mergeSeededOptionTags(
-  saved: SuperAgentContextTag[] | undefined,
-  current: SuperAgentContextTag[],
-  edited: ReadonlySet<string>,
-  editingQueue: boolean,
-): SuperAgentContextTag[] | undefined {
-  if (!saved?.length) return current.length ? current : undefined;
-  if (!edited.size && (editingQueue || !current.length)) return saved;
-  // A module/engine change can hide fields from the original turn. Its still-visible choices survive.
-  const keyOf = (tag: SuperAgentContextTag) => tag.optionKey ?? (tag.kind === 'mode' ? 'mode' : undefined);
-  const groupChanged = ['mode', 'designFormat', 'designScenario', 'motionEngine', 'mediaSubMode', 'audioType', 'imageModelId', 'videoModelId', 'audioModelId']
-    .some(key => edited.has(key));
-  const visible = new Set(current.map(keyOf));
-  const retained = saved.filter(tag => {
-    if (tag.kind === 'skill') return true;
-    const key = keyOf(tag);
-    if (key && edited.has(key)) return false;
-    return !groupChanged || (tag.kind !== 'mode' && visible.has(key));
-  });
-  const additions = current.filter(tag => {
-    const key = keyOf(tag);
-    if (editingQueue && !groupChanged && !(key && edited.has(key))) return false;
-    return !retained.some(savedTag => key && keyOf(savedTag) ? keyOf(savedTag) === key : savedTag.kind === tag.kind && savedTag.label === tag.label);
-  });
-  return [...retained, ...additions];
-}
-
 export function resolveCreationModeEntry(
   mode: SuperAgentCreationModeId | null,
   designModule?: SuperAgentDesignModuleId | null,
@@ -335,108 +316,6 @@ export type AgentSelection = {
   model: string;
   reasoning: string;
 };
-
-type MinimalFsEntry = {
-  isFile: boolean;
-  isDirectory: boolean;
-  name: string;
-  file?: (success: (file: File) => void, error?: (err: unknown) => void) => void;
-  createReader?: () => { readEntries: (success: (entries: MinimalFsEntry[]) => void, error?: (err: unknown) => void) => void };
-};
-
-/** A file to upload with its path inside the picked or dropped folder (its name when it was not in one). */
-type PendingUpload = { file: File; path: string };
-type UploadBatchItemStatus = 'uploaded' | 'failed' | 'skipped';
-type UploadBatchItem = {
-  key: string;
-  name: string;
-  status: UploadBatchItemStatus;
-  reason?: string;
-  upload?: PendingUpload;
-};
-
-/** Files a turn can carry at most; the server refuses more. */
-const MAX_TURN_ATTACHMENTS = 30;
-/** How many dropped entries are looked at to count what did not fit. */
-const MAX_DROP_SCAN = 2000;
-
-function pendingUploads(input: File[] | FileList): PendingUpload[] {
-  return Array.from(input).map(file => ({
-    file,
-    path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-  }));
-}
-
-/**
- * The files of a drop, folders walked recursively, keeping each file's folder path. Only the first
- * `MAX_TURN_ATTACHMENTS` are read; `skipped` and `skippedNames` record the rest so the user can be told.
- */
-async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{ uploads: PendingUpload[]; skipped: number; skippedNames: string[] }> {
-  if (!dataTransfer) return { uploads: [], skipped: 0, skippedNames: [] };
-  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
-  const entryGetters = items
-    .map(item => (typeof (item as unknown as { webkitGetAsEntry?: () => MinimalFsEntry | null }).webkitGetAsEntry === 'function'
-      ? (item as unknown as { webkitGetAsEntry: () => MinimalFsEntry | null }).webkitGetAsEntry()
-      : null))
-    .filter((entry): entry is MinimalFsEntry => Boolean(entry));
-
-  if (entryGetters.length > 0) {
-    const collected: PendingUpload[] = [];
-    const skippedNames: string[] = [];
-    let skipped = 0;
-    let scanned = 0;
-    const readEntry = async (entry: MinimalFsEntry, prefix = ''): Promise<void> => {
-      if (scanned >= MAX_DROP_SCAN) return;
-      scanned += 1;
-      if (entry.isFile && typeof entry.file === 'function') {
-        if (collected.length >= MAX_TURN_ATTACHMENTS) {
-          skipped += 1;
-          skippedNames.push(prefix ? `${prefix}/${entry.name}` : entry.name);
-          return;
-        }
-        const file = await new Promise<File | null>(resolve => {
-          entry.file!(f => resolve(f), () => resolve(null));
-        });
-        if (file) collected.push({ file, path: prefix ? `${prefix}/${file.name}` : file.name });
-        return;
-      }
-      if (entry.isDirectory && typeof entry.createReader === 'function') {
-        const reader = entry.createReader();
-        const dirPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-        while (scanned < MAX_DROP_SCAN) {
-          const batch = await new Promise<MinimalFsEntry[]>(resolve => {
-            reader.readEntries(entries => resolve(entries), () => resolve([]));
-          });
-          if (!batch.length) break;
-          for (const child of batch) await readEntry(child, dirPrefix);
-        }
-      }
-    };
-    for (const entry of entryGetters) await readEntry(entry);
-    if (collected.length > 0 || skipped > 0) return { uploads: collected, skipped, skippedNames };
-  }
-
-  const files = dataTransfer.files ? pendingUploads(dataTransfer.files) : [];
-  const overflow = files.slice(MAX_TURN_ATTACHMENTS);
-  return {
-    uploads: files.slice(0, MAX_TURN_ATTACHMENTS),
-    skipped: overflow.length,
-    skippedNames: overflow.map(item => item.path),
-  };
-}
-
-/** True when composer game parameters differ from a game's own genre, style, setting or layout. */
-function gameOptionsDifferFrom(
-  options: { gameGenre?: GameCard['genre'] | null; gameStyle?: GameCard['style'] | null; gameSetting?: GameCard['setting'] | null; gameOrientation?: GameCard['orientation'] | null },
-  game: GameCard,
-): boolean {
-  return Boolean(
-    (options.gameGenre && options.gameGenre !== game.genre)
-    || (options.gameStyle && options.gameStyle !== game.style)
-    || (options.gameSetting && options.gameSetting !== game.setting)
-    || (options.gameOrientation && options.gameOrientation !== (game.orientation ?? 'landscape')),
-  );
-}
 
 /**
  * True when the selected Agent runtime/engine is ready enough to pre-scaffold a workspace project
@@ -787,7 +666,7 @@ export function ConversationStream({
     let timer = 0;
     const tryShare = () => {
       if (pendingShareRef.current !== pending) return;
-      const trigger = document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger');
+      const trigger = getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger');
       if (trigger) { pendingShareRef.current = null; openGameShareFromRemix(trigger); }
       else if (Date.now() - pending.at < 5000) timer = window.setTimeout(tryShare, 100);
       else pendingShareRef.current = null;
@@ -796,6 +675,8 @@ export function ConversationStream({
     return () => window.clearTimeout(timer);
   }, [activeViewerArtifactId, chat?.id]);
   const { t, locale } = useI18n();
+  const sessionRetry = useGameSessionRetry();
+  const gameDraftReady = useGameDraftReady();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
@@ -1137,7 +1018,7 @@ export function ConversationStream({
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const mentionMenuRef = useRef<ComposerMentionMenuHandle>(null);
-  const composerRef = useRef<ComposerPromptEditorHandle>(null);
+  const composerRef = useRef<ConversationPromptEditorHandle>(null);
   const dockRef = useRef<DockableComposerHandle>(null);
   // A single portal keeps the Lexical editor, mentions and undo history alive as its placement changes.
   const [composerHost] = useState(() => {
@@ -1578,18 +1459,18 @@ export function ConversationStream({
   const homeTemplate = homeProjectStarter?.projectTemplate;
   const hasGameStudioBrief = Boolean(gameTemplate)
     || (activeMode?.id === 'game' && (!hasAttachedGameProject || copyReplacedByOptions) && Boolean(gameBrief));
-  const hasInlineMentions = inlineMentions.length > 0;
   // Local machine only: a Bridge or hosted runtime is not fixed by going back to the launching app.
   // The copied prompt asks for a game, so other creation modes keep the plain setup notice.
   const showHostHandoff = !cloud && Boolean(hostAppLabel(launchHostAgent))
     && (activeMode ? activeMode.id === 'game' : !chat?.messages.length || chat.intent === 'game')
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
   const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
-  const hasDraft = Boolean(text.trim() || cloneUrl) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
+  const hasDraft = Boolean(text.trim() || cloneUrl) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
+  useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
-  const signInToSend = cloudGuest && !editingQueuedId;
-  const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
+  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
@@ -1639,7 +1520,7 @@ export function ConversationStream({
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
-        if (hasSavedDraft) sessionStorage.setItem(GUEST_SEND_DRAFT_KEY, serializedDraft);
+        if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
     if (mediaDraft || hasEntitlementModalListeners()) {
@@ -1659,7 +1540,7 @@ export function ConversationStream({
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
           try {
-            if (sessionStorage.getItem(GUEST_SEND_DRAFT_KEY) === serializedDraft) sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY);
+            if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
           } catch { /* ignore */ }
         },
       });
@@ -1814,7 +1695,8 @@ export function ConversationStream({
     const prevId = prevChatIdRef.current;
     prevChatIdRef.current = chat?.id;
     setRenaming(false);
-    setMentionMenuOpen(false);
+    // The retained editor can already have opened a menu during the initial mount.
+    if (prevId !== chat?.id) setMentionMenuOpen(false);
     setEditingQueuedId(null);
     if (restoredStudioRef.current || (prevId && !chat && draftStudio)) return;
     if (prevId && prevId !== chat?.id && !seededThisCommitRef.current) {
@@ -1886,11 +1768,11 @@ export function ConversationStream({
     if (!active || awaitingCloudIdentity) return;
     let saved: GuestSendDraft | null = null;
     try {
-      const raw = sessionStorage.getItem(GUEST_SEND_DRAFT_KEY);
+      const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
       if (raw === null) return;
       saved = JSON.parse(raw) as GuestSendDraft;
       if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
-      sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY);
+      writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
       if (!saved || typeof saved.text !== 'string') return;
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
@@ -1905,7 +1787,7 @@ export function ConversationStream({
       || selectedStarterId
       || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
     );
-    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft) return;
+    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1943,7 +1825,7 @@ export function ConversationStream({
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
-  }, [active, cloudGuest, awaitingCloudIdentity]);
+  }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady]);
 
   const isExplicitProjectTemplate = (item: SuperAgentResourceAttachment) =>
     item.kind === 'design-template' || item.kind === 'motion-template';
@@ -1972,11 +1854,13 @@ export function ConversationStream({
     return next;
   }, [activeModeId, isHomeComposer, onAttachmentsChange]);
 
+  const handoff = useContext(ComposerHandoff);
   const handleComposerSnapshotChange = useCallback(
     (snap: ComposerSnapshot) => {
       if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
         exampleDraftRef.current = null;
       }
+      if (handoff && !handoff.consumed && handoff.submit !== snap.text) handoff.submit = null;
       setText(snap.text);
       setSegments(snap.segments);
       setInlineMentions(snap.mentions);
@@ -1997,7 +1881,7 @@ export function ConversationStream({
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [clearHomeStarterForTemplate, updatePickedResources],
+    [clearHomeStarterForTemplate, handoff, updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -2185,9 +2069,9 @@ export function ConversationStream({
     sampleUploadAbortRef.current = sampleController;
     const uploadTask = (async () => {
       try {
-        let res = await fetch(ref.url, { signal: sampleController.signal }).catch(() => null);
+        let res = await gameFetch(ref.url, { signal: sampleController.signal }).catch(() => null);
         if ((!res || !res.ok) && ref.fallbackUrl) {
-          res = await fetch(ref.fallbackUrl, { signal: sampleController.signal }).catch(() => null);
+          res = await gameFetch(ref.fallbackUrl, { signal: sampleController.signal }).catch(() => null);
         }
         if (!res || !res.ok) {
           throw new Error(`HTTP ${res?.status ?? 0}`);
@@ -2468,10 +2352,13 @@ export function ConversationStream({
 
       // Other attached games stay as references when a replaced copy is remixed again from its template.
       const freshRemixOfCopy = Boolean(attachedCopy && copyNeedsFreshRemix);
-      const pickedGameTemplate = activeModeOptions.gameTemplate ?? copyTemplate;
-      const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
-        ? pickedGameTemplate
-        : null;
+      const { selectedGameTemplate, briefs } = prepareRemixTemplate(activeModeOptions.gameTemplate ?? copyTemplate, canScaffoldGame);
+      if (briefs) {
+        const scope = captureStorageScope();
+        await briefs;
+        if (scope && !scope.current()) return;
+      }
+      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
@@ -2834,11 +2721,11 @@ export function ConversationStream({
         && !cappedAttachments.some(att => att.kind === 'motion-project')
       ) {
         try {
-          const statusRes = await fetch('/motion-api/project/status');
+          const statusRes = await gameFetch('/motion-api/project/status');
           if (statusRes.ok) {
             const status = (await statusRes.json()) as { revision?: string; projectId?: string };
             if (typeof status?.revision === 'string' && /^[a-f0-9]{64}$/.test(status.revision)) {
-              const createRes = await fetch('/motion-api/projects', {
+              const createRes = await gameFetch('/motion-api/projects', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3045,6 +2932,18 @@ export function ConversationStream({
     }
   };
 
+  useComposerHandoff(handoff, {
+    active: active && !chat, text, game: activeMode?.id === 'game',
+    uploadReady: !loading && !hasPendingApproval, submitReady: signInToSend || canSubmit,
+    openAttachments() {
+      setMentionMenuSource('attachments');
+      setMentionQuery('');
+      setMentionCategory('all');
+      setMentionMenuOpen(true);
+    },
+    upload: files => runUploads({ files }, true),
+    submit: () => signInToSend ? startSignInToSend() : handleSubmit(),
+  });
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   handleSubmitRef.current = () => handleSubmit();
   useEffect(() => {
@@ -3061,208 +2960,64 @@ export function ConversationStream({
     void handleSubmitRef.current();
   }, [autoSendPromptTick, canSubmit]);
 
-  /**
-   * Uploads picked or dropped files. Only as many as still fit the message are added, and one failed file does
-   * not stop the others; the user is shown every omitted or failed file and can retry failures in place.
-   */
-  const handleFilesUpload = async (
-    input: File[] | FileList | null,
-    dropped?: { uploads: PendingUpload[]; skipped: number; skippedNames?: string[] },
-  ) => {
-    const all = dropped?.uploads ?? (input ? pendingUploads(input) : []);
-    if ((!all.length && !(dropped?.skipped)) || activeUploadIdRef.current !== null) return;
+  const runUploads = async (request: UploadRequest, handoffUpload = false) => {
+    if (activeUploadIdRef.current !== null) return;
+    const all = selectUploads(request);
+    const retry = 'retry' in request;
+    const skippedNames = retry ? [] : request.dropped?.skippedNames ?? [];
+    if (!all.length && !skippedNames.length) return;
     const sessionAtStart = uploadSessionRef.current;
-    const uploadChatId = activeUploadChatIdRef.current;
-    const uploadId = ++uploadSeqRef.current;
+    const id = ++uploadSeqRef.current;
     const controller = new AbortController();
     uploadAbortRef.current = controller;
-    activeUploadIdRef.current = uploadId;
+    activeUploadIdRef.current = id;
     const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
-    const batch = all.slice(0, room);
-    const omittedFromBatch = all.slice(room);
-    const droppedSkippedNames = dropped?.skippedNames ?? [];
-    const omittedNames = [
-      ...omittedFromBatch.map(item => item.path),
-      ...droppedSkippedNames,
-    ];
-    const notAdded = omittedFromBatch.length + (dropped?.skipped ?? 0);
-    const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
+    const omitted = [...all.slice(room).map(item => item.upload.path), ...skippedNames];
+    const notify = (message: string) => (onNotify ? onNotify(message, 'error') : onError(message));
     setUploading(true);
     try {
-      const added: SuperAgentResourceAttachment[] = [];
-      const failed: { name: string; reason: string }[] = [];
-      const uploadedItems: UploadBatchItem[] = [];
-      const failedItems: UploadBatchItem[] = [];
-      let uploadedMedia = false;
-      for (let idx = 0; idx < batch.length; idx += 1) {
-        const entry = batch[idx];
-        const { file, path } = entry;
-        if (uploadSessionRef.current !== sessionAtStart) break;
-        try {
-          const attachment = await uploadSuperAgentFile(file, path, {
-            chatId: uploadChatId,
-            signal: controller.signal,
-          });
-          if (attachment.kind === 'asset') uploadedMedia = true;
-          if (uploadSessionRef.current !== sessionAtStart) break;
-          added.push(attachment);
-          uploadedItems.push({
-            key: `${uploadId}-ok-${idx}-${path}`,
-            name: path,
-            status: 'uploaded',
-          });
-          composerRef.current?.insertMention(attachment, { replaceTrigger: false });
-        } catch (error) {
-          if (uploadSessionRef.current !== sessionAtStart) break;
-          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
-          failed.push({ name: path, reason });
-          failedItems.push({
-            key: `${uploadId}-fail-${idx}-${path}`,
-            name: path,
-            status: 'failed',
-            reason,
-            upload: entry,
-          });
-        }
-      }
+      const { added, uploaded, failed, uploadedMedia } = await uploadBatch(all.slice(0, room), {
+        id, chatId: activeUploadChatIdRef.current, signal: controller.signal, t,
+        insert: attachment => composerRef.current?.insertMention(attachment, { replaceTrigger: false, handoffUpload }),
+      });
       if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
       if (uploadSessionRef.current !== sessionAtStart) return;
       const next = [...attachmentsRef.current];
       for (const item of added) {
-        if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
-          next.push(item);
-        }
+        if (!next.some(existing => resourceKey(existing) === resourceKey(item))) next.push(item);
       }
       if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
-      const skippedReason = t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS });
-      const skippedItems: UploadBatchItem[] = omittedNames.map((name, idx) => ({
-        key: `${uploadId}-skip-${idx}-${name}`,
-        name,
-        status: 'skipped',
-        reason: skippedReason,
-      }));
-      if (failedItems.length > 0 || skippedItems.length > 0) {
-        setUploadBatchItems([...failedItems, ...skippedItems, ...uploadedItems]);
+      if (retry) {
+        setUploadBatchItems(prev => updateUploadReport(prev, [...failed, ...uploaded]));
       } else {
-        setUploadBatchItems([]);
+        setUploadBatchItems(initialUploadReport(id, failed, uploaded, omitted, t));
       }
-      // These name the user's own files, so they go through the authored-feedback toast; the toast translates
-      // the sentence and keeps the file names (see studio/src/i18n/systemMessages.ts).
       if (failed.length) {
         const shown = failed.map(item => `${item.name} (${item.reason})`).join('; ');
-        notify(`${failed.length} files were not uploaded: ${shown}`, 'error');
+        notify(`${failed.length} files were not uploaded: ${shown}`);
       }
-      if (notAdded > 0) {
-        notify(
-          omittedNames.length > 0
-            ? `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added: ${omittedNames.join(', ')}`
-            : `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added`,
-          'error',
-        );
+      if (omitted.length) {
+        notify(`A message can carry ${MAX_TURN_ATTACHMENTS} files; ${omitted.length} more were not added: ${omitted.join(', ')}`);
       }
       if (added.length) {
-        setMentionMenuOpen(false);
+        if (!retry) setMentionMenuOpen(false);
         requestAnimationFrame(() => composerRef.current?.focus());
       }
+      return !failed.length && uploaded.length === all.length;
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
-      if (activeUploadIdRef.current === uploadId) {
+      if (activeUploadIdRef.current === id) {
         activeUploadIdRef.current = null;
         setUploading(false);
-        if (uploadInputRef.current) uploadInputRef.current.value = '';
-        if (folderInputRef.current) folderInputRef.current.value = '';
+        if (!retry) {
+          if (uploadInputRef.current) uploadInputRef.current.value = '';
+          if (folderInputRef.current) folderInputRef.current.value = '';
+        }
       }
     }
   };
 
-  /** Retries all failed uploads in the current batch report, or one specific item by key. */
-  const handleRetryFailedUploads = async (targetKey?: string) => {
-    if (activeUploadIdRef.current !== null) return;
-    const targets = uploadBatchItemsRef.current.filter(
-      item => item.status === 'failed' && item.upload && (!targetKey || item.key === targetKey),
-    );
-    if (!targets.length) return;
-    const sessionAtStart = uploadSessionRef.current;
-    const uploadChatId = activeUploadChatIdRef.current;
-    const uploadId = ++uploadSeqRef.current;
-    const controller = new AbortController();
-    uploadAbortRef.current = controller;
-    activeUploadIdRef.current = uploadId;
-    const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
-    const toRetry = targets.slice(0, room);
-    const overflow = targets.slice(room);
-    const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
-    setUploading(true);
-    try {
-      const added: SuperAgentResourceAttachment[] = [];
-      const succeededKeys = new Set<string>();
-      const failedReasons = new Map<string, string>();
-      const stillFailed: { name: string; reason: string }[] = [];
-      let uploadedMedia = false;
-      for (const item of toRetry) {
-        if (uploadSessionRef.current !== sessionAtStart) break;
-        const pending = item.upload!;
-        try {
-          const attachment = await uploadSuperAgentFile(pending.file, pending.path, {
-            chatId: uploadChatId,
-            signal: controller.signal,
-          });
-          if (attachment.kind === 'asset') uploadedMedia = true;
-          if (uploadSessionRef.current !== sessionAtStart) break;
-          added.push(attachment);
-          succeededKeys.add(item.key);
-          composerRef.current?.insertMention(attachment, { replaceTrigger: false });
-        } catch (error) {
-          if (uploadSessionRef.current !== sessionAtStart) break;
-          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
-          failedReasons.set(item.key, reason);
-          stillFailed.push({ name: pending.path, reason });
-        }
-      }
-      if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
-      if (uploadSessionRef.current !== sessionAtStart) return;
-      const next = [...attachmentsRef.current];
-      for (const item of added) {
-        if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
-          next.push(item);
-        }
-      }
-      if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
-      setUploadBatchItems(prev => {
-        const updated = prev.map((item): UploadBatchItem => {
-          if (succeededKeys.has(item.key)) {
-            return { key: item.key, name: item.name, status: 'uploaded' };
-          }
-          const nextReason = failedReasons.get(item.key);
-          if (nextReason !== undefined) {
-            return { ...item, status: 'failed', reason: nextReason };
-          }
-          return item;
-        });
-        return updated.some(item => item.status !== 'uploaded') ? updated : [];
-      });
-      if (stillFailed.length) {
-        const shown = stillFailed.map(item => `${item.name} (${item.reason})`).join('; ');
-        notify(`${stillFailed.length} files were not uploaded: ${shown}`, 'error');
-      }
-      if (overflow.length) {
-        const overflowNames = overflow.map(item => item.name).join(', ');
-        notify(
-          `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${overflow.length} more were not added: ${overflowNames}`,
-          'error',
-        );
-      }
-      if (added.length) {
-        requestAnimationFrame(() => composerRef.current?.focus());
-      }
-    } finally {
-      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
-      if (activeUploadIdRef.current === uploadId) {
-        activeUploadIdRef.current = null;
-        setUploading(false);
-      }
-    }
-  };
+  const handleRetryFailedUploads = (targetKey?: string) => runUploads({ retry: uploadBatchItemsRef.current, targetKey });
 
   const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
   const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
@@ -3328,7 +3083,14 @@ export function ConversationStream({
       onRemove={removeTemplate}
     />
   );
-  const sendAction = !busy && (
+  const sendAction = !busy && (sessionRetry ? (
+    <IconButton
+      variant="plain" className="om-sa-send-btn"
+      aria-label={t('Retry')} title={t('Could not update account')}
+      disabled={sessionRetry.pending} onClick={sessionRetry.retry}
+      icon={<RemixIcon name={sessionRetry.pending ? 'loader-4-line' : 'refresh-line'} size={18} />}
+    />
+  ) : (
     <IconButton
       variant="plain"
       className="om-sa-send-btn"
@@ -3336,33 +3098,18 @@ export function ConversationStream({
       title={signInToSend ? t('Sign in to send') : undefined}
       data-ready={canSubmit || (signInToSend && hasDraft) || undefined}
       data-sending={(sending || scaffoldingGame || startingSignIn) || undefined}
-      aria-label={
-        signInToSend
-          ? t('Sign in to send')
-          : editingQueuedId
-            ? t('Save queued message')
-            : isRunning
-              ? t(followUpBehavior === 'queue' ? 'Queue message' : 'Steer')
-              : t('Send')
-      }
+      aria-label={signInToSend ? t('Sign in to send')
+        : editingQueuedId ? t('Save queued message')
+        : isRunning ? t(followUpBehavior === 'queue' ? 'Queue message' : 'Steer') : t('Send')}
       disabled={signInToSend ? startingSignIn : !canSubmit}
       onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit())}
-      icon={
-        <RemixIcon
-          name={
-            (sending || scaffoldingGame || startingSignIn)
-              ? 'loader-4-line'
-              : editingQueuedId
-                ? 'check-line'
-                : (activeMode?.id === 'design' || activeMode?.id === 'motion')
-                  ? 'arrow-up-line'
-                  : 'arrow-right-line'
-          }
-          size={18}
-        />
-      }
+      icon={<RemixIcon size={18} name={
+        (sending || scaffoldingGame || startingSignIn) ? 'loader-4-line'
+          : editingQueuedId ? 'check-line'
+          : (activeMode?.id === 'design' || activeMode?.id === 'motion') ? 'arrow-up-line' : 'arrow-right-line'
+      } />}
     />
-  );
+  ));
   const artifactCount = chat?.artifacts.length ?? 0;
 
 
@@ -3504,7 +3251,7 @@ export function ConversationStream({
         const sessionAtDrop = uploadSessionRef.current;
         void collectDroppedFiles(event.dataTransfer).then(dropped => {
           if (uploadSessionRef.current !== sessionAtDrop) return;
-          void handleFilesUpload(null, dropped);
+          void runUploads({ files: null, dropped });
         });
       }}
     >
@@ -3936,14 +3683,14 @@ export function ConversationStream({
             wasQueued={prompt => queuedMessages.some(item => item.text === prompt)}
             onSend={prompt => (noteArtifact && onSendGamePrompt ? onSendGamePrompt(noteArtifact, prompt) : onSend(prompt, { followUpBehavior: 'queue' }))}
             onShare={onScreen
-              ? () => openGameShareFromRemix(document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger'))
+              ? () => openGameShareFromRemix(getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger'))
               : noteArtifact ? () => {
                 // Open the game first; the share panel opens once the viewer shows that very game.
                 pendingShareRef.current = { chatId: displayChat.id, artifactId: noteArtifact.id, at: Date.now() };
                 onOpenArtifactId(noteArtifact.id);
               } : undefined}
             onReplay={onScreen
-              ? () => document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar [aria-label="' + t('Reload') + '"]')?.click()
+              ? () => getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar [aria-label="' + t('Reload') + '"]')?.click()
               : noteArtifact ? () => onOpenArtifactId(noteArtifact.id) : undefined}
           />
             );
@@ -4466,7 +4213,7 @@ export function ConversationStream({
           )}
           <div className="om-sa-prompt-row">
             {homeTemplateLabel && templateChip}
-            <ComposerPromptEditor
+            <ConversationPromptEditor
               ref={composerRef}
               ariaLabel={t('Message Super Agent')}
               placeholder={(() => {
@@ -4537,7 +4284,7 @@ export function ConversationStream({
               }}
               onCancelEdit={editingQueuedId ? handleCancelEditQueued : undefined}
               onPasteFiles={files => {
-                if (!loading && !hasPendingApproval) void handleFilesUpload(files);
+                if (!loading && !hasPendingApproval) void runUploads({ files });
               }}
               onRestoreMentions={restored => {
                 clearHomeStarterForTemplate(restored);
@@ -4558,14 +4305,14 @@ export function ConversationStream({
             type="file"
             multiple
             hidden
-            onChange={event => void handleFilesUpload(event.target.files)}
+            onChange={event => void runUploads({ files: event.target.files })}
           />
           <input
             ref={folderInputRef}
             type="file"
             multiple
             hidden
-            onChange={event => void handleFilesUpload(event.target.files)}
+            onChange={event => void runUploads({ files: event.target.files })}
           />
 
           <div className="om-sa-composer-bar">

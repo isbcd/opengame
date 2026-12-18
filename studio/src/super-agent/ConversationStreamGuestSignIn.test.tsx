@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import * as availability from '../gameHostBoundary/availability';
 import { I18nProvider } from '../i18n/I18n';
 import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
@@ -223,6 +225,37 @@ it('puts the saved prompt back once and forgets it', async () => {
   await flush();
   expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
   expect(container!.textContent).toContain('Make a game like Turbo Kart');
+});
+
+it('keeps a live standalone prompt when embedded login completes in place', async () => {
+  render('Live prompt', undefined, { key: 1 });
+  await flush();
+  writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Redirect backup' }));
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { key: 1 });
+  await flush();
+  expect(readStorage('session', DRAFT_KEY)).toBeNull();
+  expect(container!.textContent).toContain('Live prompt');
+  expect(container!.textContent).not.toContain('Redirect backup');
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it('keeps a newer prompt when the shell recovers a redirect draft after mount', async () => {
+  const ready = vi.spyOn(availability, 'useGameDraftReady').mockReturnValue(false);
+  try {
+    render('New prompt while reconnecting', undefined, { key: 1 });
+    await flush();
+    writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Older redirect prompt' }));
+    ready.mockReturnValue(true);
+    const { onSend } = render(undefined, undefined, { key: 1 });
+    await flush();
+    expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    expect(container!.textContent).toContain('New prompt while reconnecting');
+    expect(container!.textContent).not.toContain('Older redirect prompt');
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    ready.mockRestore();
+  }
 });
 
 it('keeps the plain disabled send for a signed-in visitor without a runnable Agent', async () => {

@@ -1,3 +1,5 @@
+import { gameShellTarget } from './gameShell';
+
 export const WORKSPACE_LOCATION_CHANGED = 'motion:workspace-location';
 const entryKey = 'openmotionHistoryIndex';
 const sessionKey = 'openmotionHistorySession';
@@ -153,6 +155,13 @@ export function navigateWorkspaceHistory(
       });
     }
     window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+    return Promise.resolve();
+  }
+
+  const game = gameShellTarget(url);
+  if (game) {
+    if (replace) location.replace(game);
+    else location.assign(game);
     return Promise.resolve();
   }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 import { availableSession, type CreativeSession, type CreationMode } from '../../../shared/session';
@@ -471,6 +472,10 @@ export function useWorkspace(
     try {
       await waitForSaves();
       if (!path) { navigate('/'); return true; }
+      if (path === '/projects' && !options?.instruction) {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
@@ -548,6 +553,10 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
+      if (!options.instruction && !templateId && mode === 'motion') {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;
