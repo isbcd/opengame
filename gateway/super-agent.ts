@@ -305,10 +305,9 @@ import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
   createPilotSessions,
-  isEvalSkillOverrideAllowed,
   mountSessionProject,
+  parseCreateEvalOptions,
   pilotMcpUrl,
-  VALID_PILOT_SKILLS_VERSION,
   type PilotProjectMount,
   type PilotSessions,
   type PilotSessionsClient,
@@ -3962,8 +3961,9 @@ export class SuperAgentConversations {
     engine?: SuperAgentEngine;
     model?: string;
     permissionMode?: SuperAgentPermissionMode;
-    /** Optional candidate Prism Skills version for non-production evaluation runs. */
+    /** Optional candidate Prism Skills version or explicit evalMode (gated by `APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE`). */
     pilotSkillsVersion?: string;
+    evalMode?: boolean;
     /** Optional initial interaction track hint for interactive 0->1 Studio sessions. */
     interactionTrack?: SuperAgentInteractionTrack;
     /** Whether the calling client can render an interactive Choice Card on Turn 1. */
@@ -3971,21 +3971,7 @@ export class SuperAgentConversations {
     /** Creating again with the same request ID returns the conversation it created (OPEND-6092). */
     requestId?: string;
   } = {}): Promise<SuperAgentChat> {
-    let evalSkillsVersion: string | undefined;
-    if (input.pilotSkillsVersion !== undefined && input.pilotSkillsVersion !== null) {
-      if (!isEvalSkillOverrideAllowed()) {
-        throw new CloudTurnError(
-          403,
-          'EVAL_SKILL_OVERRIDE_DISABLED',
-          'Candidate Pilot Skills overrides are disabled on this server.',
-        );
-      }
-      const trimmed = typeof input.pilotSkillsVersion === 'string' ? input.pilotSkillsVersion.trim() : '';
-      if (!trimmed || !VALID_PILOT_SKILLS_VERSION.test(trimmed)) {
-        throw new CloudTurnError(400, 'INVALID_PILOT_SKILLS_VERSION', 'Invalid pilotSkillsVersion.');
-      }
-      evalSkillsVersion = trimmed;
-    }
+    const { evalSkillsVersion, evalMode } = parseCreateEvalOptions(input);
     if (input.requestId !== undefined) {
       if (!isClientRequestId(input.requestId)) throw new Error('Invalid requestId');
       const id = uuidForRequest('og-chat', input.requestId);
@@ -3998,7 +3984,7 @@ export class SuperAgentConversations {
           if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') throw error;
         }
         try {
-          return await this.createChat(input, id, evalSkillsVersion);
+          return await this.createChat(input, id, evalSkillsVersion, evalMode);
         } catch (error) {
           // Another replica created it for the same request meanwhile.
           if ((error as Error).message !== CHAT_SAVE_CONFLICT) throw error;
@@ -4012,7 +3998,7 @@ export class SuperAgentConversations {
         this.creatingChats.delete(id);
       }
     }
-    return this.createChat(input, randomUUID(), evalSkillsVersion);
+    return this.createChat(input, randomUUID(), evalSkillsVersion, evalMode);
   }
 
   /**
@@ -4061,6 +4047,7 @@ export class SuperAgentConversations {
     input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
     id: string,
     evalSkillsVersion?: string,
+    evalMode?: boolean,
   ): Promise<SuperAgentChat> {
     const now = Date.now();
     const runtimeId =
@@ -4090,6 +4077,7 @@ export class SuperAgentConversations {
       externalHandoff
       || input.initialArtifact?.kind
       || evalSkillsVersion
+      || evalMode
       || normalizedIntent === 'coding',
     );
     const initialSupportsChoiceCard = lockedDirectAtCreate
@@ -4125,7 +4113,14 @@ export class SuperAgentConversations {
       artifacts: [],
       approvals: [],
       ...(externalHandoff ? { externalHandoff } : {}),
-      ...(evalSkillsVersion ? { remote: { evalSkillsVersion } } : {}),
+      ...(evalSkillsVersion || evalMode
+        ? {
+            remote: {
+              ...(evalSkillsVersion ? { evalSkillsVersion } : {}),
+              ...(evalMode ? { evalMode: true } : {}),
+            },
+          }
+        : {}),
     };
     if (input.initialArtifact?.kind) {
       const stored = upsertChatArtifact(chat, buildValidatedArtifact(input.initialArtifact, now), true);
@@ -6215,7 +6210,7 @@ export class SuperAgentConversations {
         requestedTrack: effectiveInput.interactionTrack,
         requestedSupportsChoiceCard: effectiveInput.supportsChoiceCard,
         chatInteractionTrack: chat.interactionTrack,
-        failFastOnApproval: effectiveInput.failFastOnApproval === true || Boolean(chat.remote?.evalSkillsVersion),
+        failFastOnApproval: effectiveInput.failFastOnApproval === true || Boolean(chat.remote?.evalSkillsVersion || chat.remote?.evalMode),
         isFollowUpTurn,
         hasExternalHandoff: Boolean(chat.externalHandoff),
         isTemplateOrRemix,
