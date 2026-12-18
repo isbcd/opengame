@@ -21,7 +21,7 @@ import {
   analyzeChangePreservation,
   extractProjectSemanticAnchors,
 } from '../shared/change-preservation.ts';
-import { distributionFiles } from '../scripts/distribution.ts';
+import { distributionFiles, runtimeSourceDirectories } from '../scripts/distribution.ts';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -1264,8 +1264,8 @@ test('Shelf-backed GameProjects detail() reads Shelf remix-state.json and valida
 });
 
 test('distribution ships gateway/publish-asset-refs.ts and shared/change-preservation.ts automatically via directory walk', async () => {
-  const distSource = await readFile(path.join(repoRoot, 'scripts/distribution.ts'), 'utf8');
-  assert.match(distSource, /for \(const directory of \['shared', 'gateway'/);
+  // shared/ and gateway/ are walked as whole runtime source directories (also staged by desktop).
+  assert.ok(runtimeSourceDirectories.includes('shared') && runtimeSourceDirectories.includes('gateway'));
   if (existsSync(path.join(repoRoot, 'studio/build'))) {
     const expected = ['gateway/publish-asset-refs.ts', 'shared/change-preservation.ts'];
     for (const profile of ['phase1', 'legacy', 'opendesign']) {
