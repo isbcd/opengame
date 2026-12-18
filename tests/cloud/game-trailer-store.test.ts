@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPgGameTrailerStores, TRAILER_STALE_MS } from '../../src/services/game-trailer-store.ts';
 
+/** The PostgreSQL database these tests use; they are skipped without one. */
+const TEST_DATABASE_URL = process.env.OPENMOTION_TEST_DATABASE_URL;
+
 test('PostgreSQL trailer store: one trailer per game and person, started once across replicas, interrupted once nobody renews it',
-  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+  { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
-    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    const connectionString = TEST_DATABASE_URL!;
     await runMigrations({ connectionString });
     const handle = createDbHandle({ connectionString });
     const owner = { workspaceId: randomUUID(), userId: randomUUID() };
@@ -86,11 +89,11 @@ test('PostgreSQL trailer store: one trailer per game and person, started once ac
   });
 
 test('PostgreSQL trailer store: worker-render moves a recording run on to composing or fails it, once (OPEND-6533)',
-  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+  { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
     const { finishGameTrailerRecording } = await import('../../src/services/game-trailer-store.ts');
-    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    const connectionString = TEST_DATABASE_URL!;
     await runMigrations({ connectionString });
     const handle = createDbHandle({ connectionString });
     const owner = { workspaceId: randomUUID(), userId: randomUUID() };
@@ -119,20 +122,21 @@ test('PostgreSQL trailer store: worker-render moves a recording run on to compos
       assert.equal(failed?.status, 'failed');
       assert.equal(failed?.error, 'Recording failed: no sandbox');
     } finally {
-      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]).catch(() => {});
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId])
+        .catch(error => console.warn('Could not remove the test trailer rows', error));
       await handle.close();
     }
   });
 
 test('PostgreSQL scoped deliveries serialize claims, retain cleanup after removal and protect replacement',
-  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+  { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
     const { failScopedRecording, pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
     const { createTrailerBroker } = await import('../../src/services/trailer-broker.ts');
     const { finishGameTrailerRecording } = await import('../../src/services/game-trailer-store.ts');
     const { gameTrailerStagingPrefix } = await import('../../src/infra/storage.ts');
-    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    const connectionString = TEST_DATABASE_URL!;
     await runMigrations({ connectionString });
     const handle = createDbHandle({ connectionString });
     const owner = { workspaceId: randomUUID(), userId: randomUUID() };
@@ -202,10 +206,10 @@ test('PostgreSQL scoped deliveries serialize claims, retain cleanup after remova
   });
 
 test('review: bounded cleanup crosses sparse pages and skips active and cleaned rows',
-  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+  { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { pgTrailerJournal } = await import('../../src/services/trailer-journal.ts');
-    const handle = createDbHandle({ connectionString: process.env.OPENMOTION_TEST_DATABASE_URL!, max: 1 });
+    const handle = createDbHandle({ connectionString: TEST_DATABASE_URL!, max: 1 });
     try {
       // Shadow jobs on this connection only. No application data or schema changes.
       await handle.pool.query(`CREATE TEMP TABLE jobs (id uuid PRIMARY KEY, workspace_id uuid, kind text, state text,
@@ -246,11 +250,11 @@ test('review: bounded cleanup crosses sparse pages and skips active and cleaned 
   });
 
 test('PostgreSQL trailer store: deleting a game cancels its running trailer instead of dropping it',
-  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+  { skip: !TEST_DATABASE_URL }, async () => {
     const { createDbHandle } = await import('../../src/db/client.ts');
     const { runMigrations } = await import('../../src/db/migrate.ts');
     const { finishGameTrailerRecording, readGameTrailerRun, gameTrailerStillRecording, GAME_DELETED_TRAILER_ERROR } = await import('../../src/services/game-trailer-store.ts');
-    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    const connectionString = TEST_DATABASE_URL!;
     await runMigrations({ connectionString });
     const handle = createDbHandle({ connectionString });
     const owner = { workspaceId: randomUUID(), userId: randomUUID() };
@@ -298,7 +302,8 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       assert.equal(count, 2, 'removing the game again leaves earlier cancelled runs alone');
     } finally {
       console.info = info;
-      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]).catch(() => {});
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId])
+        .catch(error => console.warn('Could not remove the test trailer rows', error));
       await handle.close();
     }
   });

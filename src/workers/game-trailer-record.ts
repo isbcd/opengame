@@ -188,7 +188,9 @@ export async function processGameTrailerRecordJob(
     if (error instanceof GameTrailerRunEndedError) {
       // The run already has its end (cancelled with its game, failed by the api, or replaced); nothing composes it.
       deps.logger.info('Game trailer recording stopped because its run ended', { ...fields, ...runFields(error.run), totalMs: elapsed(started) });
-      await deps.storage.deletePrefix(prefix).catch(() => 0);
+      await deps.storage.deletePrefix(prefix).catch((cleanupError: unknown) => {
+        deps.logger.warn('Game trailer staged copy could not be removed', { ...fields, error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError) });
+      });
       await announce('failed');
       return { clips: 0, ended: true };
     }
