@@ -1453,10 +1453,11 @@ export function ConversationStream({
   const homeGameLabel = isHomeComposer && gameTemplate
     ? promptStarters.find(card => card.gameTemplateId === gameTemplate.id)?.label
     : undefined;
-  const homeProjectStarter = isHomeComposer && !gameTemplate
+  const projectStarter = !gameTemplate && (isHomeComposer
+    || (!chat && starterStudio === 'motion' && modeOptions.motionEngine === 'motion'))
     ? promptStarters.find(card => card.id === selectedStarterId && card.projectTemplate)
     : undefined;
-  const homeTemplate = homeProjectStarter?.projectTemplate;
+  const starterTemplate = projectStarter?.projectTemplate;
   const hasGameStudioBrief = Boolean(gameTemplate)
     || (activeMode?.id === 'game' && (!hasAttachedGameProject || copyReplacedByOptions) && Boolean(gameBrief));
   // Local machine only: a Bridge or hosted runtime is not fixed by going back to the launching app.
@@ -1473,7 +1474,7 @@ export function ConversationStream({
   const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, projectStarter?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   async function startSignInToSend() {
@@ -1509,7 +1510,7 @@ export function ConversationStream({
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
-      projectStarterId: homeProjectStarter?.id,
+      projectStarterId: projectStarter?.id,
       modeId: activeMode?.id ?? null,
       ...(activeMode || gameTemplate ? { modeOptions } : {}),
       ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
@@ -1801,6 +1802,7 @@ export function ConversationStream({
       selectedRemix.current = gameRemixIntent(picked);
     } else if (saved.modeId) {
       setActiveModeId(saved.modeId);
+      if (saved.modeId === 'motion' && saved.projectStarterId) setSelectedStarterId(saved.projectStarterId);
     } else if (isHomeComposer && saved.projectStarterId) {
       setSelectedStarterId(saved.projectStarterId);
     }
@@ -1830,11 +1832,11 @@ export function ConversationStream({
   const isExplicitProjectTemplate = (item: SuperAgentResourceAttachment) =>
     item.kind === 'design-template' || item.kind === 'motion-template';
 
-  const clearHomeStarterForTemplate = useCallback((items: readonly SuperAgentResourceAttachment[]) => {
-    if (!isHomeComposer || !items.some(isExplicitProjectTemplate)) return;
-    setSelectedStarterId(null);
-    setHomeGame(null);
-  }, [isHomeComposer, setHomeGame]);
+  const clearStarterForTemplate = useCallback((items: readonly SuperAgentResourceAttachment[]) => {
+    if (!items.some(isExplicitProjectTemplate)) return;
+    if (isHomeComposer || starterStudio === 'motion') setSelectedStarterId(null);
+    if (isHomeComposer) setHomeGame(null);
+  }, [isHomeComposer, starterStudio, setHomeGame]);
 
   const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
     // Replace before enforcing the limit so a full tray can still switch templates.
@@ -1876,12 +1878,12 @@ export function ConversationStream({
       const existingKeys = new Set(currentAtts.map(resourceKey));
       const added = snap.mentions.filter(item => !existingKeys.has(resourceKey(item)));
       if (removed.size > 0 || added.length > 0) {
-        clearHomeStarterForTemplate(added);
+        clearStarterForTemplate(added);
         const filtered = currentAtts.filter(item => !removed.has(resourceKey(item)));
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [clearHomeStarterForTemplate, handoff, updatePickedResources],
+    [clearStarterForTemplate, handoff, updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -1902,7 +1904,7 @@ export function ConversationStream({
 
   const handleSelectMentionItem = useCallback(
     (item: SuperAgentResourceAttachment) => {
-      clearHomeStarterForTemplate([item]);
+      clearStarterForTemplate([item]);
       const replaceTrigger = mentionMenuSourceRef.current === 'at';
       composerRef.current?.insertMention(item, { replaceTrigger });
       const key = resourceKey(item);
@@ -1917,7 +1919,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [clearHomeStarterForTemplate, updatePickedResources, activeModeId, updateModeOptions],
+    [clearStarterForTemplate, updatePickedResources, activeModeId, updateModeOptions],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -1939,7 +1941,7 @@ export function ConversationStream({
       return false;
     }
     if (!updatePickedResources([...current, item]).includes(item)) return false;
-    clearHomeStarterForTemplate([item]);
+    clearStarterForTemplate([item]);
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -2212,12 +2214,12 @@ export function ConversationStream({
         await pendingSampleUploadRef.current;
         if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
-      const homeDesign = homeTemplate?.kind === 'design-template' ? homeTemplate : null;
-      const homeMotion = homeTemplate?.kind === 'motion-template' ? homeTemplate : null;
+      const homeDesign = starterTemplate?.kind === 'design-template' ? starterTemplate : null;
+      const motionStarterTemplate = starterTemplate?.kind === 'motion-template' ? starterTemplate : null;
       const activeModeOptions = homeDesign
         ? { ...DEFAULT_MODE_COMPOSER_OPTIONS, ...designScenarioOptionsPatch(homeDesign.scenario) }
         : modeOptionsRef.current;
-      const homeMode = homeDesign ? 'design' : homeMotion ? 'motion' : gameTemplate ? 'game' : null;
+      const homeMode = homeDesign ? 'design' : motionStarterTemplate ? 'motion' : gameTemplate ? 'game' : null;
       const submitMode = findSuperAgentMode(isHomeComposer ? homeMode : activeModeId);
       const gameFormatLabel = canChoosePlayableAd(activeModeOptions)
         ? t(activeModeOptions.gamePlayableAd ? 'Ad-revenue game' : 'Viral game')
@@ -2609,11 +2611,11 @@ export function ConversationStream({
       const startsNewGame = submitMode?.id === 'game' && !chat?.messages.length && !cappedAttachments.some(att => att.kind === 'game-project');
       const promptModeOptions = startsNewGame ? activeModeOptions : withoutImplicitPlayableAd(activeModeOptions);
       // Start from the example's project settings without applying defaults from an unopened studio panel.
-      const settingsMode = homeTemplate ? null : submitMode;
+      const settingsMode = isHomeComposer && starterTemplate ? null : submitMode;
       const prefix = settingsMode
         ? formatModePromptPrefix(settingsMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : '';
-      const modeDirective = settingsMode
+      const modeDirective = settingsMode && !starterTemplate
         ? buildModeHiddenDirective(settingsMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : undefined;
       const annotationSummary = cappedAttachments
@@ -2635,9 +2637,9 @@ export function ConversationStream({
         : outgoingSegments;
       // Add the catalog reference only on Send, outside the draft snapshot. If the tray is full,
       // the local create call and cloud instructions still carry the template ID without displacing files.
-      if (homeTemplate && cappedAttachments.length < MAX_TURN_ATTACHMENTS
-        && !cappedAttachments.some(item => resourceKey(item) === resourceKey(homeTemplate))) {
-        cappedAttachments = [...cappedAttachments, { ...homeTemplate, previewUrl: homeProjectStarter.coverUrl }];
+      if (starterTemplate && cappedAttachments.length < MAX_TURN_ATTACHMENTS
+        && !cappedAttachments.some(item => resourceKey(item) === resourceKey(starterTemplate))) {
+        cappedAttachments = [...cappedAttachments, { ...starterTemplate, previewUrl: projectStarter.coverUrl }];
       }
       let outgoingAttachments = cappedAttachments;
       let scaffoldNote = '';
@@ -2661,7 +2663,7 @@ export function ConversationStream({
       // Only pre-scaffold Design/Motion projects on Turn 1 when the user explicitly picked a template;
       // blank prompts are delegated to the Agent so Q&A/discussion turns create zero orphan projects.
       const selectedDesignTemplate = homeDesign ?? cappedAttachments.find(att => att.kind === 'design-template');
-      const selectedMotionTemplate = homeMotion ?? cappedAttachments.find(att => att.kind === 'motion-template');
+      const selectedMotionTemplate = motionStarterTemplate ?? cappedAttachments.find(att => att.kind === 'motion-template');
 
       if (
         !editingQueuedId
@@ -2776,8 +2778,8 @@ export function ConversationStream({
 
       const hiddenInstructions = [
         scaffoldNote,
-        homeMotion && !scaffoldNote
-          && `For a creation request, start from the editable Motion template via opendesign_project_write(action="create", studio="motion", templateId="${homeMotion.id}"). Adapt its project files to the user's instructions, preserving the original timing and format unless requested otherwise.`,
+        motionStarterTemplate && !scaffoldNote
+          && `For a creation request, start from the editable Motion template via opendesign_project_write(action="create", studio="motion", templateId="${motionStarterTemplate.id}"). Adapt its project files to the user's instructions, preserving the original timing and format unless requested otherwise.`,
         homeDesign && !scaffoldNote && !cappedAttachments.some(item => item.kind === 'design-project')
           && `For a creation request, start from the editable website via opendesign_project_write(action="create", studio="design", scenario="${homeDesign.scenario}", templateId="${homeDesign.id}"). Adapt the project's HTML, CSS and interactions to the user's instructions and present the editable prototype.`,
         (prefix || modeDirective) && [
@@ -3053,6 +3055,7 @@ export function ConversationStream({
       setHomeGame(null);
       return;
     }
+    if (patch.motionEngine === 'video-model') setSelectedStarterId(null);
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
     updateModeOptions(patch, explicitKeys);
     if (patch.gameTemplate) {
@@ -3068,17 +3071,17 @@ export function ConversationStream({
       setGameExampleDraft(patch.gameGenre ? t(genrePlaceholders[patch.gameGenre]) : '');
     }
   };
-  const homeTemplateLabel = homeGameLabel ?? homeProjectStarter?.label;
-  const templateTitle = homeTemplateLabel ?? (gameTemplate && localizedGameTitle(gameTemplate, locale));
+  const starterTemplateLabel = homeGameLabel ?? (isHomeComposer ? projectStarter?.label : starterTemplate?.title);
+  const templateTitle = starterTemplateLabel ?? (gameTemplate && localizedGameTitle(gameTemplate, locale));
   const removeTemplate = () => {
-    if (homeTemplate) setSelectedStarterId(null);
+    if (starterTemplate) setSelectedStarterId(null);
     else if (gameTemplate) changeLandingOptions({ gameTemplate: null });
   };
   const templateChip = templateTitle && (
     <ComposerAttachmentChip
       className={`om-sa-template-chip${gameTemplate ? ' om-sa-game-remix-chip' : ''}`}
-      icon={homeTemplate ? resourceIcon(homeTemplate) : 'gamepad-line'}
-      title={homeTemplateLabel ?? t('Remix · {title}', { title: templateTitle })}
+      icon={starterTemplate ? resourceIcon(starterTemplate) : 'gamepad-line'}
+      title={starterTemplateLabel ?? t('Remix · {title}', { title: templateTitle })}
       removeLabel={t('Remove {title}', { title: templateTitle })}
       onRemove={removeTemplate}
     />
@@ -3118,7 +3121,7 @@ export function ConversationStream({
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
-  const examplePrompt = hasCreationLanding && showPromptStarters && !modeOptions.gameTemplate && !homeTemplate
+  const examplePrompt = hasCreationLanding && showPromptStarters && !modeOptions.gameTemplate && !starterTemplate
     && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;
@@ -3517,6 +3520,7 @@ export function ConversationStream({
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
+                if (starterStudio === 'motion') setSelectedStarterId(null);
                 if (preserveStudioDraft) {
                   applyDraftExample(prompt);
                 } else {
@@ -3926,7 +3930,7 @@ export function ConversationStream({
           {(() => {
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));
-            const trayTemplate = homeTemplateLabel ? null : templateChip;
+            const trayTemplate = starterTemplateLabel ? null : templateChip;
             const totalTrayCount = trayAttachments.length + (trayTemplate ? 1 : 0);
             if (!totalTrayCount) return null;
             return (
@@ -4212,14 +4216,14 @@ export function ConversationStream({
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
           )}
           <div className="om-sa-prompt-row">
-            {homeTemplateLabel && templateChip}
+            {starterTemplateLabel && templateChip}
             <ConversationPromptEditor
               ref={composerRef}
               ariaLabel={t('Message Super Agent')}
               placeholder={(() => {
                 if (hasPendingApproval) return t('Confirm or decline the pending action above to continue…');
                 if (editingQueuedId) return t('Edit queued message…');
-                if (homeTemplate) return t('Describe what to change…');
+                if (starterTemplate) return t('Describe what to change…');
                 if (modeOptions.gameTemplate || remixBorderGlow) return t('Describe what to change, or send as is.');
                 if (isRunning) {
                   return followUpBehavior === 'queue'
@@ -4287,7 +4291,7 @@ export function ConversationStream({
                 if (!loading && !hasPendingApproval) void runUploads({ files });
               }}
               onRestoreMentions={restored => {
-                clearHomeStarterForTemplate(restored);
+                clearStarterForTemplate(restored);
                 const next = [...attachmentsRef.current];
                 for (const item of restored) {
                   if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {

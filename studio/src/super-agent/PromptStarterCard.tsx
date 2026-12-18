@@ -6,6 +6,7 @@ import { Popover } from '../components/ui/Popover';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
+import { motionHoverClip, MotionPreviewPlayer } from './MotionTemplatePreview';
 import type { StudioPromptStarter } from './studioPromptStarters';
 
 export function PromptStarterCard({
@@ -80,6 +81,8 @@ function PromptPreviewMedia({ preview, coverUrl }: {
   const { poster, video } = preview;
   const still = <img src={poster ?? coverUrl} alt="" />;
   if (!video || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return still;
+  const clip = motionHoverClip(video);
+  if (clip) return <>{still}<MotionPreviewPlayer src={video} clip={clip} requested active /></>;
   return (
     <>
       {poster && still}

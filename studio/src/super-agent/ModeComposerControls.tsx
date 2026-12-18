@@ -75,7 +75,7 @@ export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'be
 
 const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
 
-export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration'>>;
+export type MotionPresetOptions = Partial<Pick<ModeComposerOptions, 'motionAspect' | 'motionDuration' | 'motionFps' | 'motionEngine' | 'motionStyle'>>;
 
 export type ModeComposerOptions = {
   /** GUI choices confirmed by the user, including choices equal to their defaults. */
@@ -134,7 +134,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: typeof MOTION_DURATIONS[number];
+  motionDuration: typeof MOTION_DURATIONS[number] | '47.2s';
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -3833,9 +3833,11 @@ export function ModeComposerControls({
     return null;
   }
 
-  const durationLabel = (duration: string) => t('{count}s', { count: Number.parseInt(duration, 10) });
+  const durationLabel = (duration: string) => t('{count}s', { count: Number.parseFloat(duration) });
 
   const renderMotionParamsPopover = () => {
+    const durations = MOTION_DURATIONS.some(value => value === options.motionDuration)
+      ? MOTION_DURATIONS : [...MOTION_DURATIONS, options.motionDuration];
     const motionSummary = `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
     const renderChoices = <T extends string,>(
       label: string,
@@ -3893,7 +3895,7 @@ export function ModeComposerControls({
           </div>
           {renderChoices(t('Aspect ratio'), ['16:9', '9:16', '1:1', '4:5'] as const, options.motionAspect,
             motionAspect => onChange({ motionAspect }), undefined, true)}
-          {renderChoices(t('Duration'), MOTION_DURATIONS, options.motionDuration,
+          {renderChoices(t('Duration'), durations, options.motionDuration,
             motionDuration => onChange({ motionDuration }), durationLabel)}
           {renderChoices(t('Frame rate'), ['30fps', '60fps'] as const, options.motionFps,
             motionFps => onChange({ motionFps }))}

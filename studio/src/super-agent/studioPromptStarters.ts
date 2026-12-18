@@ -194,18 +194,19 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   motion: [
     {
       id: 'motion-featured-launch',
-      preview: { video: '/editor-assets/epm-blurry-text-spin.webm', aspect: 'landscape' },
-      motionOptions: { motionDuration: '15s' },
-      coverUrl: seedanceHeroArt,
+      projectTemplate: { kind: 'motion-template', id: 'motion-d8eea6d9-b25b-4727-823d-d102070ea694', title: 'HyperOS 官网界面动效 1' },
+      preview: { video: 'https://r.open-design.ai/files/e33f62926a154934565bb2e94201b3bd067476b17275900bfd450e6cfa349484', aspect: 'landscape' },
+      motionOptions: { motionEngine: 'motion', motionAspect: '16:9', motionDuration: '47.2s', motionFps: '30fps', motionStyle: 'product' },
+      coverUrl: 'https://r.open-design.ai/files/2c8b2b1fd8ed0e973701be386dd0df72d4ca41818b3b01ce9353c8f24d6fbc1e',
       en: {
         label: 'Launch film',
-        hint: 'Trace the product in light, reveal features on the beat and close on your logo.',
-        prompt: 'Create a 15-second flagship product launch motion film with dramatic rim lighting, beat-synced headline reveals, and a signature logo outro.',
+        hint: 'Explore Xiaomi HyperOS through close-ups of glass, then follow its icons and widgets across devices.',
+        prompt: 'Move from material close-ups into a phone interface, then extend the same rounded corners and transparent layers to icons, widgets and multiple devices.\n\nTall condensed sans-serif time numerals, consistent rounding on controls and icons, and bright transparent layers',
       },
       zh: {
         label: '新品发布',
-        hint: '用 15 秒揭晓新品。轮廓光先勾勒产品外形，卖点随节拍逐一亮相，最后定格品牌标志。',
-        prompt: '做一支 15 秒旗舰新品发布动效大片，电影级轮廓光、节奏卡点大字揭晓与极具记忆点的品牌 Logo 定格。',
+        hint: '从玻璃材质特写切入小米 HyperOS，依次展示锁屏、控制中心和跨设备流转的小组件。',
+        prompt: '从材质特写进入手机界面，再把相同圆角和透明层扩展到图标、小组件与多设备。\n\n无衬线窄长时间数字；控件和图标圆角一致，透明层保持明亮',
       },
     },
     {

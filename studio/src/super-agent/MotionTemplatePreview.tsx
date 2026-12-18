@@ -20,7 +20,15 @@ export function MotionTemplatePreview({ id, src, playback, active }: {
   active: boolean;
 }) {
   const requested = useTemplatePlaybackActive(playback, id);
-  const clip = motionHoverClip(src);
+  return <MotionPreviewPlayer src={src} clip={motionHoverClip(src)} requested={requested} active={active} />;
+}
+
+export function MotionPreviewPlayer({ src, clip, requested, active }: {
+  src: string;
+  clip?: string;
+  requested: boolean;
+  active: boolean;
+}) {
   const [container, setContainer] = useState<HTMLSpanElement | null>(null);
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   const nearby = useNearViewport(container, Boolean(active && clip && !connection?.saveData

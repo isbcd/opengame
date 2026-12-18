@@ -832,6 +832,24 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
       initialArtifact: { kind: 'design-project', projectId: 'dproj-tpl-1' },
       overrideAttachments: [{ id: 'logo' }, { kind: 'design-template', id: 'velar-luxury-real-estate' }, { kind: 'design-project' }],
     });
+
+    const hyperOS = renderForSubmit({
+      requestedMode: 'motion',
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+      engine: 'codex',
+      onSendResult: true,
+    });
+    await flush();
+    const launch = container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!;
+    expect(launch.textContent).toContain('Launch film');
+    await act(async () => { launch.click(); });
+    await flush();
+    expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('HyperOS');
+    expect(motionCreates).toHaveLength(2);
+    await clickSend();
+    expect(motionCreates[2].templateId).toBe('motion-d8eea6d9-b25b-4727-823d-d102070ea694');
+    expect(hyperOS.sends[0].text).toContain('Move from material close-ups');
+    expect(hyperOS.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project' });
   } finally {
     createDesignSpy.mockRestore();
   }

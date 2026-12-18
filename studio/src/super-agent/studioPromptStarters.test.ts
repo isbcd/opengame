@@ -101,6 +101,17 @@ describe('studioPromptStarters', () => {
     }
   });
 
+  it('pairs the Motion launch prompt with its editable HyperOS project and original duration', () => {
+    const [launch] = getStudioPromptStarters('motion', 'zh-CN');
+    expect(launch.label).toBe('新品发布');
+    expect(launch.projectTemplate).toEqual({
+      kind: 'motion-template', id: 'motion-d8eea6d9-b25b-4727-823d-d102070ea694', title: 'HyperOS 官网界面动效 1',
+    });
+    expect(launch.prompt).toContain('从材质特写进入手机界面');
+    expect(launch.motionOptions).toMatchObject({ motionAspect: '16:9', motionDuration: '47.2s', motionFps: '30fps' });
+    expect(launch.preview?.video).toContain('e33f62926a154934');
+  });
+
   it('keeps the social promo preview vertical like its composer settings', () => {
     const reel = getStudioPromptStarters('motion').find(card => card.id === 'motion-featured-reel');
     expect(reel?.motionOptions).toMatchObject({ motionAspect: '9:16', motionDuration: '12s' });
