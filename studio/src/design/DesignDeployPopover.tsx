@@ -1,4 +1,5 @@
 import { WebPublishPopover } from '../components/WebPublishPopover';
+import './designHeaderActions.css';
 
 export interface DesignDeployPopoverProps {
   projectId: string;

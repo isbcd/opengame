@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findScenario } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { I18nProvider } from '../i18n/I18n';
 import { ScenarioStudioView, type ScenarioStudioExportState } from './ScenarioStudioView';
 import { ScenarioHeader } from './ScenarioHeader';
@@ -11,7 +12,6 @@ import type { ScenarioRunApi } from './stepContract';
 
 vi.mock('./adsTracking', () => ({ reportAdsClick: vi.fn(), reportAdsReferenceUpload: vi.fn() }));
 vi.mock('./PoolItemPreview', () => ({ PoolItemPreviewDialog: () => null, PoolThumb: () => <span>thumb</span> }));
-vi.mock('./StudioProductPicker', () => ({ StudioProductPicker: () => <div>Product picker</div> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const scenario = findScenario('black-friday')!;
@@ -43,8 +43,8 @@ let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
-  localStorage.clear();
-  sessionStorage.clear();
+  safeLocalStorage()?.clear();
+  safeSessionStorage()?.clear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -98,10 +98,11 @@ describe('ScenarioStudioView deliverables loop', () => {
       mutate: vi.fn(async () => ({ run })) as ScenarioRunApi['mutate'],
     };
 
+    const testBundleUrl = new URL('scenarios/bundles/b1/file', 'https://studio.test').pathname;
     const exportState: ScenarioStudioExportState = {
       status: 'ready',
       runId: run.id,
-      signedDownloadUrl: '/motion-api/scenarios/bundles/b1/file?expires=9999999999999&sig=abc',
+      signedDownloadUrl: `${testBundleUrl}?expires=9999999999999&sig=abc`,
       expiresAt: Date.now() + 600_000,
       error: null,
       bundle: {
@@ -111,7 +112,7 @@ describe('ScenarioStudioView deliverables loop', () => {
         bytes: 4096,
         sha256: 'a'.repeat(64),
         archivePath: '',
-        downloadUrl: '/motion-api/scenarios/bundles/b1/file',
+        downloadUrl: testBundleUrl,
         entries: 5,
         partial: true,
         issues: [{ stepId: 'sales-film', title: 'Sales video', state: 'failed', message: 'Video model quota exceeded' }],
@@ -173,7 +174,7 @@ describe('ScenarioStudioView deliverables loop', () => {
     // Clicking View Outputs persists the preference for this run_id and restores cleanly on remount
     const viewBtn = host.querySelector<HTMLButtonElement>('[data-view-outputs-btn]')!;
     await act(async () => viewBtn.click());
-    expect(sessionStorage.getItem(`om-ads-run-panel:${run.id}`)).toBe('outputs');
+    expect(safeSessionStorage()?.getItem(`om-ads-run-panel:${run.id}`)).toBe('outputs');
 
     act(() => root.unmount());
     root = createRoot(host);

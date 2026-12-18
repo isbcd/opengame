@@ -152,7 +152,15 @@ export async function buildScenarioBundle(
       }
       if (records) {
         if (await records.bundles.hasBundle(existing.result.bundleId)) {
-          return existing.result;
+          const refreshed = host.signBundleDownload
+            ? host.signBundleDownload({ bundleId: existing.result.bundleId, runId: run.id })
+            : signScenarioBundleDownload({ bundleId: existing.result.bundleId, runId: run.id });
+          return {
+            ...existing.result,
+            runId: existing.result.runId ?? run.id,
+            signedDownloadUrl: refreshed.signedDownloadUrl,
+            downloadExpiresAt: refreshed.expiresAt,
+          };
         }
       } else {
         const existingStat = await stat(existing.result.archivePath).catch(() => null);
@@ -575,6 +583,9 @@ export async function buildScenarioBundle(
     const digest = sha256(bytes);
 
     if (records) {
+      const signed = host.signBundleDownload
+        ? host.signBundleDownload({ bundleId, runId: run.id })
+        : signScenarioBundleDownload({ bundleId, runId: run.id });
       const result: ScenarioBundleReceipt = {
         runId: run.id,
         bundleId,
@@ -583,6 +594,8 @@ export async function buildScenarioBundle(
         sha256: digest,
         archivePath: '',
         downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+        signedDownloadUrl: signed.signedDownloadUrl,
+        downloadExpiresAt: signed.expiresAt,
         includedCount,
         missingCount: issues.length,
         entries: entries.length,

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { scenarioDefinitions, type ScenarioCategory, type ScenarioId } from '../../../shared/scenarios';
+import type { ScenarioCategory, ScenarioId } from '../../../shared/scenarios';
 import type { ScenarioRunSummary } from '../../../shared/scenario-runs';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -22,7 +22,7 @@ import {
   type StudioDestination,
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
-import { setAdsStudioSeed } from './adsStudioSeed';
+import { seedAdsStudioFromTemplate, setAdsStudioSeed } from './adsStudioSeed';
 import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
 import {
   AdsTemplateCollection,
@@ -42,7 +42,7 @@ import {
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
 import '../design/design.css';
-import './scenario.css';
+import './scenarioStyles';
 
 const LazySkillsPage = lazy(() =>
   Promise.all([
@@ -351,7 +351,6 @@ export function ScenarioHub({
   }, [activeSkillId, marketingStudio]);
 
   const isPureGameTrack = false;
-  const isPureCommerceTrack = true;
   const verticalTrack: AdsVerticalTrack = 'commerce';
 
   const [scene, setScene] = useState<StudioSceneId>(() => {
@@ -787,18 +786,7 @@ export function ScenarioHub({
   };
 
   const handleHeroUpgradeToKit = (scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    setAdsStudioSeed({
-      targetScenarioId: scenarioId,
-      ...(payload.brand.trim() ? { brand: payload.brand.trim() } : {}),
-      ...(payload.sellingPoint.trim() ? { idea: payload.sellingPoint.trim() } : {}),
-      salePrice: payload.priceTag.trim() || undefined,
-      aspect: payload.aspect,
-      sourceTemplateId: payload.template.id,
-      sourceTemplateTitle: isZh ? payload.template.titleZh : payload.template.titleEn,
-      sourceTemplatePoster: payload.template.poster,
-      customProductPreview: payload.customProductPreview,
-      uploadedReference: payload.uploadedReference,
-    });
+    seedAdsStudioFromTemplate(scenarioId, payload, isZh);
     setHeroRecreateTarget(null);
     onOpenScenario(scenarioId);
   };

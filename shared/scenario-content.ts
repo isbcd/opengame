@@ -6,6 +6,8 @@ import {
   type SocialPlatformId,
 } from './scenarios.ts';
 import type { SocialPost } from './scenario-runs.ts';
+import { publicProductUrl, safeHttpUrl } from './scenario-urls.ts';
+export { publicProductUrl, safeHttpUrl };
 
 export type HtmlImageTarget =
   | { kind: 'slot'; slot: string; label: string }
@@ -27,29 +29,6 @@ export function escapeHtml(value: string): string {
       default: return ch;
     }
   });
-}
-
-export function safeHttpUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/** Public copy must never inherit a local Studio preview URL. */
-export function publicProductUrl(value: unknown): string | null {
-  const url = safeHttpUrl(value);
-  if (!url) return null;
-  const host = new URL(url).hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '[::1]'
-    || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return null;
-  return url;
 }
 
 function briefString(brief: Record<string, string | string[]>, key: string, fallback = ''): string {

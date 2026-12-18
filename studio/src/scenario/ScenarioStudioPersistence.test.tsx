@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findScenario } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { I18nProvider } from '../i18n/I18n';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import type { ScenarioRunApi } from './stepContract';
@@ -14,7 +15,6 @@ import { scenarioStudio } from './scenarioStudios';
 
 vi.mock('./adsTracking', () => ({ reportAdsClick: vi.fn(), reportAdsReferenceUpload: vi.fn() }));
 vi.mock('./PoolItemPreview', () => ({ PoolItemPreviewDialog: () => null, PoolThumb: () => null }));
-vi.mock('./StudioProductPicker', () => ({ StudioProductPicker: () => <div>Product picker</div> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const scenario = findScenario('black-friday')!;
 const naverUrl = 'https://shopping.naver.com/window-products/beauty/6816501251';
@@ -54,7 +54,7 @@ async function input(label: string, value: string) {
 }
 beforeEach(() => {
   vi.useFakeTimers();
-  localStorage.clear(); sessionStorage.clear(); clearAdsStudioSeed();
+  safeLocalStorage()?.clear(); safeSessionStorage()?.clear(); clearAdsStudioSeed();
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   run = fixture();
   toast.showToast.mockReset(); remove.mockReset(); make.mockReset(); createDraft.mockReset();
@@ -141,8 +141,8 @@ describe('Studio source and style persistence', () => {
     expect(createDraft).toHaveBeenCalledWith({ pageUrl: naverUrl, productSource: 'link-only' });
     expect(run!.brief.salePrice).toBeUndefined(); expect(run!.brief.idea).toBeUndefined(); expect(run!.pool).toEqual([]);
     expect(remove).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('om-ads-run-visual:run-a')).toContain('Old sample');
-    expect(sessionStorage.getItem('om-ads-run-visual:run-new')).toBeNull();
+    expect(safeSessionStorage()?.getItem('om-ads-run-visual:run-a')).toContain('Old sample');
+    expect(safeSessionStorage()?.getItem('om-ads-run-visual:run-new')).toBeNull();
     expect(host.querySelector('.om-ads-grid')).toBeNull();
   });
   it('retains the old draft when the actual backend rejects new fields and shows the error', async () => {

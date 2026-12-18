@@ -1,4 +1,4 @@
-import { buildScenarioRunProgress, scenarioDeliveryIssues, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
+import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed } from './adsStudioSeed';
 import {
   useCallback,
@@ -25,7 +25,6 @@ import {
 import type {
   PoolItem,
   PoolRef,
-  ScenarioBundleReceipt,
   ScenarioRun,
   ScenarioRunSummary,
   ScenarioStepState,
@@ -45,8 +44,9 @@ import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
 import { IterationHistory } from './IterationHistory';
-import { requestBundleDownloadLink, scenarioClient, ScenarioApiError } from './scenarioClient';
+import { scenarioClient } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
+import { ScenarioDeliveryIssuesBanner } from './ScenarioDeliveryIssuesBanner';
 import { ScenarioHeader } from './ScenarioHeader';
 import { ScenarioRunHistoryDialog } from './ScenarioRunHistoryDialog';
 import { ScenarioStage } from './ScenarioStage';
@@ -55,82 +55,18 @@ import type { BriefSaveRef, ScenarioWorkspaceProps, StepOutputPanelMeta, StepPro
 import { resolveStepPrompt } from './StepExportMenu';
 import { StepRouter } from './steps/StepRouter';
 import { isScenarioConflictError } from './steps/stepUtils';
+import { useScenarioBundleExport } from './useScenarioBundleExport';
 import { countStepPendingJobs, emptyStepState, useScenarioRun } from './useScenarioRun';
-import './scenario.css';
+import {
+  clampPoolWidth, clampWorkbenchWidth, DEFAULT_POOL_WIDTH, DEFAULT_WORKBENCH_WIDTH,
+  HIGHLIGHT_DURATION_MS, maxPoolWidthFor, maxWorkbenchWidthFor, MIN_POOL_WIDTH, MIN_WORKBENCH_WIDTH,
+  POOL_COLLAPSED_STORAGE_KEY, POOL_KEYBOARD_STEP, POOL_WIDTH_STORAGE_KEY,
+  readStoredPoolCollapsed, readStoredPoolWidth, readStoredWorkbenchWidth,
+  WORKBENCH_KEYBOARD_STEP, WORKBENCH_WIDTH_STORAGE_KEY,
+} from './scenarioWorkspacePrefs';
+import './scenarioStyles';
 
 export type { ScenarioWorkspaceProps };
-
-const HIGHLIGHT_DURATION_MS = 1500;
-const POOL_WIDTH_STORAGE_KEY = 'opendesign.scenario.poolWidth';
-const POOL_COLLAPSED_STORAGE_KEY = 'opendesign.scenario.poolCollapsed';
-const WORKBENCH_WIDTH_STORAGE_KEY = 'opendesign.scenario.workbenchWidth';
-const DEFAULT_POOL_WIDTH = 320;
-const MIN_POOL_WIDTH = 240;
-const MAX_POOL_WIDTH = 520;
-const POOL_KEYBOARD_STEP = 20;
-const DEFAULT_WORKBENCH_WIDTH = 620;
-const MIN_WORKBENCH_WIDTH = 380;
-const MAX_WORKBENCH_WIDTH = 860;
-const WORKBENCH_KEYBOARD_STEP = 24;
-
-function maxPoolWidthFor(containerWidth: number): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return MAX_POOL_WIDTH;
-  }
-  return Math.max(MIN_POOL_WIDTH, Math.min(MAX_POOL_WIDTH, Math.floor(containerWidth * 0.45)));
-}
-
-function clampPoolWidth(width: number, maxWidth: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_POOL_WIDTH;
-  return Math.max(MIN_POOL_WIDTH, Math.min(maxWidth, Math.round(width)));
-}
-
-function readStoredPoolWidth(): number {
-  try {
-    const raw = localStorage.getItem(POOL_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_POOL_WIDTH;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed)
-      ? clampPoolWidth(parsed, MAX_POOL_WIDTH)
-      : DEFAULT_POOL_WIDTH;
-  } catch {
-    return DEFAULT_POOL_WIDTH;
-  }
-}
-
-function maxWorkbenchWidthFor(containerWidth: number, reservedPoolWidth: number): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return MAX_WORKBENCH_WIDTH;
-  }
-  const available = containerWidth - reservedPoolWidth - 280;
-  return Math.max(MIN_WORKBENCH_WIDTH, Math.min(MAX_WORKBENCH_WIDTH, Math.floor(available)));
-}
-
-function clampWorkbenchWidth(width: number, maxWidth: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_WORKBENCH_WIDTH;
-  return Math.max(MIN_WORKBENCH_WIDTH, Math.min(maxWidth, Math.round(width)));
-}
-
-function readStoredWorkbenchWidth(): number {
-  try {
-    const raw = localStorage.getItem(WORKBENCH_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_WORKBENCH_WIDTH;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed)
-      ? clampWorkbenchWidth(parsed, MAX_WORKBENCH_WIDTH)
-      : DEFAULT_WORKBENCH_WIDTH;
-  } catch {
-    return DEFAULT_WORKBENCH_WIDTH;
-  }
-}
-
-function readStoredPoolCollapsed(): boolean {
-  try {
-    return localStorage.getItem(POOL_COLLAPSED_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
 
 function primarySlotForStep(step: ScenarioStepDefinition, kind: PoolKind): string {
   switch (step.type) {
@@ -221,23 +157,6 @@ export function ScenarioWorkspace({
     // The visual studio is the default; a step link or an explicit mode opens the workflow views.
     setActiveMode(routedMode ?? (stepId ? 'manual' : 'studio'));
   }, [routedMode, stepId]);
-  const [exportingBundle, setExportingBundle] = useState(false);
-  const [exportReport, setExportReport] = useState<{ runId: string; bundle: ScenarioBundleReceipt } | null>(null);
-  const [exportState, setExportState] = useState<{
-    status: 'idle' | 'packing' | 'downloading' | 'ready' | 'expired' | 'error';
-    runId: string | null;
-    bundle: ScenarioBundleReceipt | null;
-    signedDownloadUrl: string | null;
-    expiresAt: number | null;
-    error: string | null;
-  }>({
-    status: 'idle',
-    runId: null,
-    bundle: null,
-    signedDownloadUrl: null,
-    expiresAt: null,
-    error: null,
-  });
   const [outputsFocusSignal, setOutputsFocusSignal] = useState(0);
   const [studioProgressOverride, setStudioProgressOverride] = useState<{
     runId: string;
@@ -734,165 +653,39 @@ export function ScenarioWorkspace({
     [handleCopyAgentPrompt],
   );
 
-  const triggerBrowserDownload = useCallback((href: string, filename: string) => {
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  }, []);
+  const {
+    exportingBundle,
+    exportReport,
+    scopedExportState,
+    handleExportBundle,
+    handleDownloadCurrentBundle,
+  } = useScenarioBundleExport({ run, scenario, locale, mutate, toast });
 
-  const handleExportBundle = useCallback(
-    async (options?: {
-      poolItemIds?: string[];
-      stepIds?: string[];
-      activeOnly?: boolean;
-      includeStandaloneHtml?: boolean;
-      includeMotionSource?: boolean;
-    }): Promise<ScenarioBundleReceipt | null> => {
-      if (exportingBundle || !run) return null;
-      setExportingBundle(true);
-      setExportState({
-        status: 'packing',
-        runId: run.id,
-        bundle: null,
-        signedDownloadUrl: null,
-        expiresAt: null,
-        error: null,
-      });
+  const retryGenerationIteration = useCallback(
+    async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {
+      if (!iteration.job) return;
+      const settings = iteration.settings ?? {};
+      const prompt = iteration.prompt ?? resolveStepPrompt(stepState);
       try {
-        const res = await mutate<{ bundle: ScenarioBundleReceipt }>(
-          `export-bundle:${Date.now()}`,
-          'export',
-          {
-            locale,
-            activeOnly: options?.activeOnly ?? false,
-            includeStandaloneHtml: options?.includeStandaloneHtml ?? true,
-            includeMotionSource: options?.includeMotionSource ?? false,
-            ...(options?.poolItemIds?.length ? { poolItemIds: options.poolItemIds } : {}),
-            ...(!options?.poolItemIds?.length && options?.stepIds?.length ? { stepIds: options.stepIds } : {}),
-          },
-        );
-        const computedIssues = res.bundle.issues ?? scenarioDeliveryIssues(run, scenario);
-        const bundle: ScenarioBundleReceipt = {
-          ...res.bundle,
-          runId: res.bundle.runId ?? run.id,
-          partial: res.bundle.partial ?? Boolean(options?.poolItemIds?.length || options?.stepIds?.length || computedIssues.length),
-          issues: computedIssues,
-          missingCount: res.bundle.missingCount ?? computedIssues.length,
-        };
-        let signedDownloadUrl = bundle.signedDownloadUrl ?? null;
-        let expiresAt = typeof bundle.downloadExpiresAt === 'number' ? bundle.downloadExpiresAt : null;
-
-        if (!signedDownloadUrl || (expiresAt !== null && expiresAt <= Date.now() + 5000)) {
-          const minted = await requestBundleDownloadLink(bundle.bundleId, run.id);
-          signedDownloadUrl = minted.signedDownloadUrl;
-          expiresAt = minted.expiresAt;
-        }
-
-        const effectiveUrl = signedDownloadUrl;
-        setExportReport({ runId: run.id, bundle });
-        setExportState({
-          status: 'downloading',
-          runId: run.id,
-          bundle,
-          signedDownloadUrl: effectiveUrl,
-          expiresAt,
-          error: null,
+        await mutate(`retry:${stepId}:${iteration.id}:${Date.now()}`, 'generate', {
+          stepId,
+          modality: iteration.job.modality,
+          model: iteration.job.model,
+          prompt,
+          ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
+          ...(settings.parameters && typeof settings.parameters === 'object' ? { parameters: settings.parameters } : {}),
+          ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
+          ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
         });
-        triggerBrowserDownload(effectiveUrl, bundle.filename);
-        setExportState({
-          status: 'ready',
-          runId: run.id,
-          bundle,
-          signedDownloadUrl: effectiveUrl,
-          expiresAt,
-          error: null,
-        });
-        toast.showToast(
-          bundle.partial
-            ? (locale.startsWith('zh') ? '已导出部分材料，请检查缺件与失败清单' : 'Partial materials exported. Review missing and failed outputs.')
-            : t('Export ready'),
-          'info',
-          'feedback',
-          bundle.partial
-            ? {
-                key: `download-${bundle.bundleId}`,
-                label: t('Download'),
-                onClick: () => triggerBrowserDownload(effectiveUrl, bundle.filename),
-              }
-            : undefined,
-        );
-        return bundle;
+        toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
-        const message = err instanceof Error ? err.message : t('Could not build export ZIP');
-        setExportState({
-          status: 'error',
-          runId: run.id,
-          bundle: null,
-          signedDownloadUrl: null,
-          expiresAt: null,
-          error: message,
-        });
         if (!isScenarioConflictError(err)) {
-          toast.showToast(message, 'error', 'feedback');
+          toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }
-        return null;
-      } finally {
-        setExportingBundle(false);
       }
     },
-    [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
+    [mutate, t, toast],
   );
-
-  const handleDownloadCurrentBundle = useCallback(async () => {
-    if (!run || !exportState.bundle || exportState.runId !== run.id) {
-      await handleExportBundle();
-      return;
-    }
-    const now = Date.now();
-    let isExpired = exportState.expiresAt !== null && exportState.expiresAt <= now + 5000;
-    if (!isExpired && exportState.signedDownloadUrl && exportState.signedDownloadUrl.startsWith('/motion-api/')) {
-      try {
-        const headRes = await fetch(exportState.signedDownloadUrl, { method: 'HEAD' });
-        if (headRes.status === 410 || headRes.status === 403) {
-          isExpired = true;
-        } else if (!headRes.ok) {
-          throw new ScenarioApiError(`HTTP_${headRes.status}`, `Download verification failed (${headRes.status})`, undefined, headRes.status);
-        }
-      } catch (err) {
-        if (err instanceof ScenarioApiError) {
-          setExportState(prev => ({ ...prev, status: 'error', error: err.message }));
-          toast.showToast(err.message, 'error', 'feedback');
-          return;
-        }
-      }
-    }
-    if (!isExpired && exportState.signedDownloadUrl) {
-      setExportState(prev => ({ ...prev, status: 'downloading', error: null }));
-      triggerBrowserDownload(exportState.signedDownloadUrl, exportState.bundle.filename);
-      setExportState(prev => ({ ...prev, status: 'ready' }));
-      return;
-    }
-    setExportState(prev => ({ ...prev, status: 'expired', error: null }));
-    try {
-      const minted = await requestBundleDownloadLink(exportState.bundle.bundleId, run.id);
-      setExportState(prev => ({
-        ...prev,
-        status: 'downloading',
-        signedDownloadUrl: minted.signedDownloadUrl,
-        expiresAt: minted.expiresAt,
-        error: null,
-      }));
-      triggerBrowserDownload(minted.signedDownloadUrl, minted.filename || exportState.bundle.filename);
-      setExportState(prev => ({ ...prev, status: 'ready' }));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : t('Could not refresh download link');
-      setExportState(prev => ({ ...prev, status: 'error', error: message }));
-      toast.showToast(message, 'error', 'feedback');
-    }
-  }, [exportState, handleExportBundle, run, t, toast, triggerBrowserDownload]);
 
   const handleRetryStep = useCallback(
     async (stepId: string, iteration: StepIteration | null) => {
@@ -900,37 +693,12 @@ export function ScenarioWorkspace({
       const targetState = run?.steps[stepId];
       if (!targetStep) return;
       if (iteration?.job && targetState) {
-        const settings = iteration.settings ?? {};
-        const prompt = iteration.prompt ?? resolveStepPrompt(targetState);
-        try {
-          await mutate(`retry:${stepId}:${iteration.id}:${Date.now()}`, 'generate', {
-            stepId,
-            modality: iteration.job.modality,
-            model: iteration.job.model,
-            prompt,
-            ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
-            ...(settings.parameters && typeof settings.parameters === 'object'
-              ? { parameters: settings.parameters }
-              : {}),
-            ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
-            ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
-          });
-          toast.showToast(t('Generation started'), 'info', 'feedback');
-          return;
-        } catch (err) {
-          if (!isScenarioConflictError(err)) {
-            toast.showToast(
-              err instanceof Error ? err.message : t('Could not retry generation'),
-              'error',
-              'feedback',
-            );
-          }
-          return;
-        }
+        await retryGenerationIteration(stepId, targetState, iteration);
+        return;
       }
       handleOpenStepInManual(stepId);
     },
-    [handleOpenStepInManual, mutate, run, scenario, t, toast],
+    [handleOpenStepInManual, retryGenerationIteration, run, scenario],
   );
 
   const handleViewOutputs = useCallback(() => {
@@ -1130,34 +898,9 @@ export function ScenarioWorkspace({
 
   const handleRetryIteration = useCallback(
     async (iteration: StepIteration) => {
-      if (!iteration.job) return;
-      const settings = iteration.settings ?? {};
-      const prompt = iteration.prompt ?? resolveStepPrompt(activeStepState);
-      try {
-        await mutate(`retry:${activeStep.id}:${iteration.id}:${Date.now()}`, 'generate', {
-          stepId: activeStep.id,
-          modality: iteration.job.modality,
-          model: iteration.job.model,
-          prompt,
-          ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
-          ...(settings.parameters && typeof settings.parameters === 'object'
-            ? { parameters: settings.parameters }
-            : {}),
-          ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
-          ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
-        });
-        toast.showToast(t('Generation started'), 'info', 'feedback');
-      } catch (err) {
-        if (!isScenarioConflictError(err)) {
-          toast.showToast(
-            err instanceof Error ? err.message : t('Could not retry generation'),
-            'error',
-            'feedback',
-          );
-        }
-      }
+      await retryGenerationIteration(activeStep.id, activeStepState, iteration);
     },
-    [activeStep.id, activeStepState, mutate, t, toast],
+    [activeStep.id, activeStepState, retryGenerationIteration],
   );
 
   const handleCancelIteration = useCallback(
@@ -1366,7 +1109,6 @@ export function ScenarioWorkspace({
     studioProgressOverride && run && studioProgressOverride.runId === run.id
       ? studioProgressOverride.hasActivity
       : workspaceProgress.hasActivity;
-  const scopedExportState = exportState.runId && run && exportState.runId === run.id ? exportState : null;
 
   return (
     <section
@@ -1420,19 +1162,14 @@ export function ScenarioWorkspace({
         />
       )}
 
-      {run && !(activeMode === 'studio' && scopedExportState && scopedExportState.status !== 'idle') && (() => {
-        const report = exportReport?.runId === run.id ? exportReport.bundle : null;
-        const issues = report?.issues ?? scenarioDeliveryIssues(run, scenario).filter(issue => issue.state === 'failed' || issue.state === 'cancelled' || issue.state === 'review');
-        if (!issues.length && !report?.partial) return null;
-        const zh = locale.startsWith('zh');
-        return <section className="om-step-inline-error" role="alert" aria-label={zh ? '工作流失败与交付清单' : 'Workflow failures and delivery status'}>
-          <strong>{report?.partial ? (zh ? '部分导出：不是完整成品套件' : 'Partial export: this is not a complete kit') : (zh ? '部分步骤未成功，请查看错误' : 'Some workflow steps did not succeed')}</strong>
-          {issues.map(issue => <div key={issue.stepId}>
-            <span>{t(issue.title)} · {zh ? ({ failed: '失败', cancelled: '已取消', pending: '进行中', missing: '缺少结果', review: '待核对' }[issue.state]) : issue.state}{issue.message ? ` · ${issue.message}` : ''}</span>
-            <Button variant="plain" size="sm" onClick={() => handleOpenStepInManual(issue.stepId)}>{zh ? '查看步骤' : 'Open step'}</Button>
-          </div>)}
-        </section>;
-      })()}
+      {run && !(activeMode === 'studio' && scopedExportState && scopedExportState.status !== 'idle') && (
+        <ScenarioDeliveryIssuesBanner
+          run={run}
+          scenario={scenario}
+          exportReport={exportReport}
+          onOpenStep={handleOpenStepInManual}
+        />
+      )}
 
       <div
         className="om-scenario-body"

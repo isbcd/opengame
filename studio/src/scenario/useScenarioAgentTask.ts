@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
-import { getSuperAgentChat } from '../super-agent/superAgentClient';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { readScenarioAgentChat } from './scenarioClient';
 
 export type AgentTask = { chatId: string; runId: string | null; state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled' };
 const KEY = 'om-studio-agent-task:';
@@ -8,22 +9,30 @@ const STATES = ['idle', 'running', 'waiting', 'failed', 'cancelled'];
 
 export function readAgentTask(runId: string | null | undefined): AgentTask | null {
   if (!runId) return null;
+  const storage = safeLocalStorage();
+  if (!storage) return null;
   try {
-    const raw = localStorage.getItem(KEY + runId);
+    const raw = storage.getItem(KEY + runId);
     if (!raw) return null;
     const value = JSON.parse(raw);
     if (value && typeof value.chatId === 'string' && value.chatId.trim() && STATES.includes(value.state)
       && (!value.runId || value.runId === runId)) {
       return { chatId: value.chatId, runId, state: value.state };
     }
-    localStorage.removeItem(KEY + runId);
-  } catch { /* Treat invalid or unavailable storage as no association. */ }
+    storage.removeItem(KEY + runId);
+  } catch {
+    // fail-open: Treat invalid or unavailable storage as no association.
+  }
   return null;
 }
 
-export function writeAgentTask(task: AgentTask): void {
+function writeAgentTask(task: AgentTask): void {
   if (!task.runId) return;
-  try { localStorage.setItem(KEY + task.runId, JSON.stringify(task)); } catch { /* Storage is optional. */ }
+  try {
+    safeLocalStorage()?.setItem(KEY + task.runId, JSON.stringify(task));
+  } catch {
+    // fail-open: Persisting the task locator is optional when storage is full or restricted.
+  }
 }
 
 /** Cached task state is a locator, never evidence that generation is still running. */
@@ -55,7 +64,7 @@ export function useScenarioAgentTask(runId: string | null, refresh: (options?: {
     const poll = async () => {
       let terminal = false;
       try {
-        const { conversation } = await getSuperAgentChat(chatId, { fresh: true });
+        const { conversation } = await readScenarioAgentChat(chatId);
         if (!active()) return;
         if (conversation.id !== chatId || !STATES.includes(conversation.state)) throw new Error('Invalid task snapshot');
         const messages = conversation.messages ?? [];

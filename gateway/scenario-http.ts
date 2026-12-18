@@ -76,7 +76,7 @@ export async function scenarioHttp(
       return sendJson(res, 200, {
         bundleId,
         runId,
-        filename: metadata.filename || 'OpenMotion-workflow.zip',
+        filename: metadata.filename || 'workflow-bundle.zip',
         bytes: info.size,
         signedDownloadUrl: signed.signedDownloadUrl,
         expiresAt: signed.expiresAt,

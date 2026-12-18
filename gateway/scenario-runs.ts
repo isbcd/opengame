@@ -35,6 +35,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import type { OmTracking } from '../shared/tracking.ts';
 import { slug } from '../tracking/core.ts';
 import { BundleBuildError, buildScenarioBundle } from './scenario-bundle.ts';
+import { summarizeRun } from './scenario-run-summary.ts';
 import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 function safeScenarioSlug(value: string): string {
@@ -77,6 +78,7 @@ export type ScenarioHost = {
   createMotionProject: (input: Record<string, unknown>) => Promise<any>;
   exportMotionArchive: (input: { action: 'export'; requestId: string; projectIds: string[] }) => Promise<any>;
   readMotionArchiveBytes?: (archive: any) => Promise<Buffer>;
+  signBundleDownload?: (input: { bundleId: string; runId: string }) => { signedDownloadUrl: string; expiresAt: number };
 };
 
 type RequestReceipt = { inputHash: string; result: unknown };
@@ -193,42 +195,6 @@ function poolRefKey(ref: PoolRef): string {
 
 function isProviderUnavailableMessage(message: string): boolean {
   return /selected model is unavailable|configure an available provider|api key required|no .* provider/i.test(message);
-}
-
-function summarizeRun(run: ScenarioRun): ScenarioRunSummary {
-  const scenario = findScenario(run.scenarioId);
-  const validStepIds = scenario ? new Set(scenario.steps.map(step => step.id)) : null;
-  const stepStates = Object.entries(run.steps)
-    .filter(([stepId]) => !validStepIds || validStepIds.has(stepId))
-    .map(([, step]) => step);
-  const doneSteps = stepStates.filter(step => step.status === 'done').length;
-  let pendingJobs = 0;
-  for (const step of stepStates) {
-    for (const iter of step.iterations) {
-      if (iter.job && isScenarioJobPending(iter.job.state)) {
-        pendingJobs += 1;
-      }
-    }
-  }
-  const rawBriefProduct =
-    (typeof run.brief?.productName === 'string' && run.brief.productName.trim())
-    || (typeof run.brief?.brandName === 'string' && run.brief.brandName.trim())
-    || (typeof run.brief?.gameTitle === 'string' && run.brief.gameTitle.trim())
-    || '';
-  return {
-    id: run.id,
-    scenarioId: run.scenarioId,
-    title: run.title,
-    ...(rawBriefProduct ? { productName: rawBriefProduct } : {}),
-    createdAt: run.createdAt,
-    updatedAt: run.updatedAt,
-    archivedAt: run.archivedAt,
-    revision: run.revision,
-    activeStepId: run.activeStepId,
-    poolCount: run.pool.length,
-    doneSteps,
-    pendingJobs,
-  };
 }
 
 function computeDefaultBindings(run: ScenarioRun, scenario: ScenarioDefinition): ScenarioRun {

@@ -336,7 +336,7 @@ export function SocialPackStep({
 
   return (
     <div className="om-step-body" data-step-body="social-pack">
-      {containsLocalLink && <p className="om-step-inline-error" role="alert">{locale.startsWith('zh') ? '旧版本含本地预览链接，不能作为公开商品链接。请校对并保存新版本；原版本保留。' : 'This saved version contains local preview links. Review and save a corrected version before publishing; the original version is retained.'}</p>}
+      {containsLocalLink && <p className="om-step-inline-error" role="alert">{t('This saved version contains local preview links. Review and save a corrected version before publishing; the original version is retained.')}</p>}
       {renderExportMenu(exportMenuExtras)}
 
       <section className="om-step-card om-social-composer" data-tone="social-pack" aria-label={t('Social pack settings')}>
@@ -346,8 +346,8 @@ export function SocialPackStep({
               <RemixIcon name="chat-1-line" size={16} />
             </span>
             <div>
-              <h3 className="om-step-section-title">{scenario.id === 'black-friday' ? (locale.startsWith('zh') ? '本地模板文案草稿（非 AI）' : 'Local template copy (no AI)') : t('Compose social posts')}</h3>
-              <p className="om-step-muted">{scenario.id === 'black-friday' ? (locale.startsWith('zh') ? '仅使用手填资料和公开商品链接，不读取买家评价或核实促销；发布前请审核。所选语气仅保存为创作要求，本地模板不会进行 AI 改写。' : 'Uses manual facts and public product links. Reviews and offers are not fetched or verified. Review before publishing. Tone is saved as a creative requirement; local templates do not perform AI rewriting.') : t('Pick your channels, attach images or video from Assets, and generate ready-to-post copy.')}</p>
+              <h3 className="om-step-section-title">{scenario.id === 'black-friday' ? t('Local template copy (no AI)') : t('Compose social posts')}</h3>
+              <p className="om-step-muted">{scenario.id === 'black-friday' ? t('Uses manual facts and public product links. Reviews and offers are not fetched or verified. Review before publishing. Tone is saved as a creative requirement; local templates do not perform AI rewriting.') : t('Pick your channels, attach images or video from Assets, and generate ready-to-post copy.')}</p>
             </div>
           </div>
         </div>

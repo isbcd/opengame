@@ -57,7 +57,8 @@ test('partial exports describe failures and missing outputs in the receipt, mani
   run.steps['product-images'].activeIterationId = 'failed-image';
   run.steps['detail-page'].status = 'done';
   const issues = scenarioDeliveryIssues(run, findScenario('black-friday')!);
-  assert.ok(issues.some(issue => issue.state === 'failed' && issue.message === 'Insufficient balance'));
+  const failedIssue = issues.find(issue => issue.state === 'failed');
+  assert.equal(failedIssue?.message, 'Insufficient balance');
   assert.ok(issues.some(issue => issue.stepId === 'detail-page' && issue.state === 'missing'));
   const bundle = await buildScenarioBundle(store.directory, { origin: () => 'http://localhost' } as ScenarioHost, run, findScenario('black-friday')!, { requestId: 'partial-export-zip' });
   assert.equal(bundle.partial, true); assert.deepEqual(bundle.issues, issues);

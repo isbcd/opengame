@@ -509,10 +509,11 @@ export function ScenarioStudioView({
     });
   }, [fieldIds, run?.brief]);
 
+  const runBrief = run?.brief;
   useEffect(() => {
-    if (!urlEdited.current && !dirty.current.has('pageUrl')) setQuickUrl(briefText(run?.brief, 'pageUrl'));
-    if ((run?.brief?.pageUrl || run?.brief?.commerceGoal) && run?.brief.productSource !== 'sample') setShowReferenceBoard(false);
-  }, [run?.brief?.pageUrl, run?.brief?.productSource, run?.brief?.commerceGoal]);
+    if (!urlEdited.current && !dirty.current.has('pageUrl')) setQuickUrl(briefText(runBrief, 'pageUrl'));
+    if ((runBrief?.pageUrl || runBrief?.commerceGoal) && runBrief.productSource !== 'sample') setShowReferenceBoard(false);
+  }, [runBrief]);
 
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const flush = useCallback((): Promise<boolean> => {
@@ -549,7 +550,7 @@ export function ScenarioStudioView({
       return synced && flushRef.current();
     });
     return () => onRegisterFlush?.(null);
-  }, [onRegisterFlush]);
+  }, [onRegisterFlush, t, toast]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); if (dirty.current.size) void flushRef.current(); }, []);
 
   const update = (patch: Record<string, string>) => {
@@ -1851,6 +1852,40 @@ export function ScenarioStudioView({
               return t('Product visual');
             };
 
+            const renderBentoActionRow = (
+              item: PoolItem,
+              editAction: { label: string; onClick: () => void } | null,
+            ) => (
+              <div className="om-ads-card-action-row">
+                {editAction && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={event => {
+                      event.stopPropagation();
+                      editAction.onClick();
+                    }}
+                  >
+                    <RemixIcon name="edit-line" size={12} />
+                    <span>{editAction.label}</span>
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  onClick={event => {
+                    event.stopPropagation();
+                    setPreviewPoolItem(item);
+                  }}
+                >
+                  <RemixIcon name="fullscreen-line" size={12} />
+                  <span>{t('Preview')}</span>
+                </Button>
+              </div>
+            );
+
             const renderVideoCard = (
               { item, motionProjectId, isPrimary }: (typeof groupedOutputs.videos)[number],
             ) => (
@@ -1879,34 +1914,12 @@ export function ScenarioStudioView({
                 </div>
                 <div className="om-ads-video-foot">
                   <strong title={item.label}>{item.label}</strong>
-                  <div className="om-ads-card-action-row">
-                    {motionProjectId && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        onClick={event => {
-                          event.stopPropagation();
-                          void onOpenMotionProject(motionProjectId);
-                        }}
-                      >
-                        <RemixIcon name="edit-line" size={12} />
-                        <span>{t('Edit clip')}</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      onClick={event => {
-                        event.stopPropagation();
-                        setPreviewPoolItem(item);
-                      }}
-                    >
-                      <RemixIcon name="fullscreen-line" size={12} />
-                      <span>{t('Preview')}</span>
-                    </Button>
-                  </div>
+                  {renderBentoActionRow(
+                    item,
+                    motionProjectId
+                      ? { label: t('Edit clip'), onClick: () => { void onOpenMotionProject(motionProjectId); } }
+                      : null,
+                  )}
                 </div>
               </article>
             );
@@ -2061,34 +2074,12 @@ export function ScenarioStudioView({
                 </div>
                 <div className="om-ads-page-foot">
                   <strong title={item.label}>{item.label}</strong>
-                  <div className="om-ads-card-action-row">
-                    {item.ref.type === 'design' && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        onClick={event => {
-                          event.stopPropagation();
-                          if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
-                        }}
-                      >
-                        <RemixIcon name="edit-line" size={12} />
-                        <span>{t('Edit layout')}</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      onClick={event => {
-                        event.stopPropagation();
-                        setPreviewPoolItem(item);
-                      }}
-                    >
-                      <RemixIcon name="fullscreen-line" size={12} />
-                      <span>{t('Preview')}</span>
-                    </Button>
-                  </div>
+                  {renderBentoActionRow(
+                    item,
+                    item.ref.type === 'design'
+                      ? { label: t('Edit layout'), onClick: () => { if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId); } }
+                      : null,
+                  )}
                 </div>
               </article>
             );

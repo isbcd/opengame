@@ -287,7 +287,8 @@ test('ZIP packaging records unreadable asset files as missing issues and serves 
     assert.ok(receipt.signedDownloadUrl?.includes('expires='));
     assert.ok(receipt.signedDownloadUrl?.includes('sig='));
     assert.ok(typeof receipt.downloadExpiresAt === 'number' && receipt.downloadExpiresAt > Date.now());
-    assert.ok(receipt.issues?.some(issue => issue.message?.includes('ENOENT: storage object deleted')));
+    assert.ok(receipt.issues?.some(issue => issue.stepId === 'sales-film' && issue.state === 'missing'));
+    assert.match(receipt.issues?.map(issue => issue.message ?? '').join('\n') ?? '', /ENOENT: storage object deleted/);
 
     const zipEntries = readProjectZip(await readFile(receipt.archivePath));
     const manifestKey = [...zipEntries.keys()].find(k => k.endsWith('/manifest.json'))!;
@@ -295,17 +296,19 @@ test('ZIP packaging records unreadable asset files as missing issues and serves 
     assert.ok(manifestKey && statusKey);
     const manifest = JSON.parse(zipEntries.get(manifestKey)!.toString('utf8'));
     assert.equal(manifest.delivery.partial, true);
-    assert.ok(manifest.delivery.issues.some((i: { message?: string }) => i.message?.includes('ENOENT: storage object deleted')));
+    assert.match(manifest.delivery.issues.map((i: { message?: string }) => i.message ?? '').join('\n'), /ENOENT: storage object deleted/);
     assert.ok([...zipEntries.keys()].some(k => k.includes('/media/images/')));
 
     // Verify local HTTP routes: download-link minting, signed GET, unsigned 403, tampered 403, expired 410
     const api = transport(store, { runtimeRoot: pluginRoot } as Service);
+    const bundleFileUrl = receipt.downloadUrl;
+    const downloadLinkUrl = bundleFileUrl.replace(/\/file$/, '/download-link');
 
-    const unsignedRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/file`, { method: 'GET' });
+    const unsignedRes = await api(bundleFileUrl, { method: 'GET' });
     assert.equal(unsignedRes.status, 403);
     assert.equal((await unsignedRes.json()).error, 'INVALID_DOWNLOAD_TOKEN');
 
-    const linkRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/download-link`, { method: 'POST' });
+    const linkRes = await api(downloadLinkUrl, { method: 'POST' });
     assert.equal(linkRes.status, 200);
     const minted = await linkRes.json();
     assert.equal(minted.runId, run.id);
@@ -329,13 +332,13 @@ test('ZIP packaging records unreadable asset files as missing issues and serves 
     assert.equal(expiredRes.status, 410);
 
     // Partial query params (missing sig or missing expires) must be rejected with 403
-    const missingSigRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/file?expires=${Date.now() + 60_000}`, { method: 'GET' });
+    const missingSigRes = await api(`${bundleFileUrl}?expires=${Date.now() + 60_000}`, { method: 'GET' });
     assert.equal(missingSigRes.status, 403);
-    const missingExpRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/file?sig=fake`, { method: 'GET' });
+    const missingExpRes = await api(`${bundleFileUrl}?sig=fake`, { method: 'GET' });
     assert.equal(missingExpRes.status, 403);
 
     // Cross-run download-link request must be rejected with 403 RUN_BUNDLE_MISMATCH
-    const wrongRunLink = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/download-link`, {
+    const wrongRunLink = await api(downloadLinkUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runId: '99999999-9999-4999-8999-999999999999' }),
@@ -429,7 +432,9 @@ test('ZIP packaging records unreadable design project as missing instead of abor
 
     const receipt = await buildScenarioBundle(store.directory, host, run, scenario, { requestId: 'missing-design-export' });
     assert.equal(receipt.partial, true);
-    assert.ok(receipt.issues?.some(i => i.stepId === 'detail-page' && i.state === 'missing' && i.message?.includes('DESIGN_PROJECT_DELETED')));
+    const detailIssue = receipt.issues?.find(i => i.stepId === 'detail-page' && i.state === 'missing');
+    assert.ok(detailIssue);
+    assert.match(detailIssue.message ?? '', /DESIGN_PROJECT_DELETED/);
     const entries = readProjectZip(await readFile(receipt.archivePath));
     assert.ok([...entries.keys()].some(k => k.endsWith('/social/posts.json')));
     const statusMd = entries.get([...entries.keys()].find(k => k.endsWith('/DELIVERY-STATUS.md'))!)!.toString('utf8');

@@ -46,7 +46,7 @@ function resolveLocalModule(from: string, specifier: string): string | null {
   if (!specifier.startsWith('.')) return null;
   const base = path.resolve(repoRoot, path.dirname(from), specifier);
   const candidates = [base, ...['.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.tsx'].map(extension => base + extension)];
-  if (/\.js$/.test(base)) candidates.push(base.slice(0, -3) + '.ts');
+  if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.ts');
   const file = candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile() && /\.(?:[cm]?js|tsx?)$/.test(candidate));
   return file ? path.relative(repoRoot, file).split(path.sep).join('/') : null;
 }

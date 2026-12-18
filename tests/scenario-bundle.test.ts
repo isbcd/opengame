@@ -311,7 +311,7 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
     // Unsigned HTTP download is rejected with 403; short-lived signed download link returns 200 with RFC 5987 filename* and exact sha256 bytes
     const unsignedRes = await api(receipt.downloadUrl);
     assert.equal(unsignedRes.status, 403);
-    const linkRes = await api(`/motion-api/scenarios/bundles/${receipt.bundleId}/download-link`, {
+    const linkRes = await api(receipt.downloadUrl.replace(/\/file$/, '/download-link'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runId: run.id }),
@@ -422,7 +422,9 @@ test('workflow ZIP uses localized titles, preserves media versions and honors ac
       assert.deepEqual(entries.get(firstTrack), activeOnly ? undefined : audio);
       assert.deepEqual(entries.get(`${prefix}media/audio/创意到动效短片 · ${date} · 配乐与音频 v2.mp3`), audio);
       assert.deepEqual(entries.get(`${prefix}media/video/创意到动效短片 · ${date} · 动效影片 v1.mp4`), video);
-      const download = await api(bundle.downloadUrl, { method: 'HEAD' });
+      assert.ok(bundle.signedDownloadUrl?.includes('sig='));
+      const download = await api(bundle.signedDownloadUrl, { method: 'HEAD' });
+      assert.equal(download.status, 200);
       assert.equal(decodeURIComponent(download.headers.get('content-disposition')!.split("UTF-8''")[1]), bundle.filename);
     }
   }, false));

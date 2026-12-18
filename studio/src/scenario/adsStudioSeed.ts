@@ -68,6 +68,33 @@ export function setAdsStudioSeed(seed: Omit<AdsStudioSeed, 'createdAt'>): void {
   }
 }
 
+export function seedAdsStudioFromTemplate(
+  scenarioId: ScenarioId,
+  payload: {
+    brand: string;
+    sellingPoint: string;
+    priceTag: string;
+    aspect: string;
+    template: { id: string; titleZh: string; titleEn: string; poster: string };
+    customProductPreview?: string | null;
+    uploadedReference?: UploadedSeedReference | null;
+  },
+  isZh: boolean,
+): void {
+  setAdsStudioSeed({
+    targetScenarioId: scenarioId,
+    ...(payload.brand.trim() ? { brand: payload.brand.trim() } : {}),
+    ...(payload.sellingPoint.trim() ? { idea: payload.sellingPoint.trim() } : {}),
+    salePrice: payload.priceTag.trim() || undefined,
+    aspect: payload.aspect,
+    sourceTemplateId: payload.template.id,
+    sourceTemplateTitle: isZh ? payload.template.titleZh : payload.template.titleEn,
+    sourceTemplatePoster: payload.template.poster,
+    customProductPreview: payload.customProductPreview,
+    uploadedReference: payload.uploadedReference,
+  });
+}
+
 export function peekAdsStudioSeed(scenarioId: ScenarioId): AdsStudioSeed | null {
   return readAdsStudioSeed(scenarioId, false);
 }

@@ -98,8 +98,7 @@ export function ScenarioHeader({
   exporting = false,
   busy,
 }: ScenarioHeaderProps) {
-  const { t, locale, formatDate } = useI18n();
-  const isZh = locale.startsWith('zh');
+  const { t, formatDate } = useI18n();
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [previewItem, setPreviewItem] = useState<PoolItem | null>(null);

@@ -1,19 +1,14 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** Short-lived download link TTL: 10 minutes. */
-export const SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC = 600;
+const SCENARIO_BUNDLE_DOWNLOAD_TTL_SEC = 600;
 const MAX_TTL_SEC = 3600;
 const MIN_TTL_SEC = 30;
 
 let fallbackEphemeralSecret: Buffer | null = null;
 
 function signingSecret(explicitSecret?: string): Buffer {
-  const configured =
-    explicitSecret?.trim() ||
-    process.env.SESSION_SECRET?.trim() ||
-    process.env.SCENARIO_BUNDLE_SIGNING_SECRET?.trim() ||
-    process.env.OPENMOTION_BUNDLE_SIGNING_SECRET?.trim() ||
-    process.env.APP_SESSION_SECRET?.trim();
+  const configured = explicitSecret?.trim();
   if (configured) {
     return Buffer.from(configured, 'utf8');
   }

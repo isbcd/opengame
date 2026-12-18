@@ -346,6 +346,7 @@ export function useScenarioRun({
 
   const refresh = useCallback((options?: { throwOnError?: boolean }): Promise<void> => {
     if (refreshPromiseRef.current) {
+      // fail-open: Passive refresh suppresses background read errors.
       return options?.throwOnError ? refreshPromiseRef.current : refreshPromiseRef.current.catch(() => {});
     }
     const current = runRef.current;
@@ -363,7 +364,7 @@ export function useScenarioRun({
       }
     })();
     refreshPromiseRef.current = promise;
-    // Passive refresh stays quiet; task reconciliation must distinguish a failed read.
+    // fail-open: Passive refresh stays quiet; task reconciliation sets throwOnError to surface failed reads.
     return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 

@@ -267,6 +267,8 @@ test('ScenarioRuns diskless cloud mode: CRUD, generation sync, ZIP bundle export
   const receipt = exported.bundle;
   assert.equal(receipt.archivePath, '');
   assert.equal(receipt.downloadUrl, `/motion-api/scenarios/bundles/${receipt.bundleId}/file`);
+  assert.ok(receipt.signedDownloadUrl?.includes('expires=') && receipt.signedDownloadUrl?.includes('sig='));
+  assert.ok(typeof receipt.downloadExpiresAt === 'number' && receipt.downloadExpiresAt > Date.now());
   assert.equal(await store.bundles.hasBundle(receipt.bundleId), true);
 
   const download = await store.bundles.openBundleStream(receipt.bundleId);

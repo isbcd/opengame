@@ -1,5 +1,6 @@
 import type { StudioScene } from './studio-catalog.ts';
 import type { DesignScenarioId } from './design-project.ts';
+import { commerceExtraBriefFields, commonSourceBriefFields, durationOptions } from './scenario-brief-extras.ts';
 
 export const scenarioCategories = [
   { id: 'topic', label: 'Topics', icon: 'sparkling-line' },
@@ -124,12 +125,6 @@ const languageOptions = [
   { id: 'zh-CN', label: 'Simplified Chinese' },
 ] as const;
 
-const durationOptions = [
-  { id: '15', label: '15s' },
-  { id: '30', label: '30s' },
-  { id: '60', label: '60s' },
-] as const;
-
 const aspectOptions = [
   { id: '16:9', label: '16:9 Landscape' },
   { id: '9:16', label: '9:16 Vertical' },
@@ -151,9 +146,7 @@ const commonBriefFields: readonly ScenarioBriefField[] = [
   { id: 'audience', label: 'Audience', kind: 'text', placeholder: 'Who is this for?', maxLength: 200 },
   { id: 'tone', label: 'Copy tone', kind: 'select', options: toneOptions },
   { id: 'language', label: 'Copy language', kind: 'select', options: languageOptions },
-  { id: 'pageUrl', label: 'Product or source URL', kind: 'url', placeholder: 'https://example.com/product', maxLength: 2000 },
-  { id: 'brandTone', label: 'Creative palette direction', kind: 'text', maxLength: 120 },
-  { id: 'productSource', label: 'Product source status', kind: 'select', options: [{ id: 'link-only', label: 'Link saved; not parsed' }, { id: 'sample', label: 'Built-in sample' }, { id: 'manual', label: 'Manually supplied' }] },
+  ...commonSourceBriefFields,
   { id: 'brandName', label: 'Brand name', kind: 'text', placeholder: 'Optional brand or studio name', maxLength: 120 },
 ];
 
@@ -628,10 +621,7 @@ export const scenarioDefinitions = [
     links: ['design-studio', 'motion-studio', 'template-library', 'skills'],
     briefFields: [
       ...commonBriefFields,
-      { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
-      { id: 'buyerReviews', label: 'Buyer review evidence', kind: 'textarea', maxLength: 4000 },
-      { id: 'reviewSourceUrl', label: 'Review source URL', kind: 'url', maxLength: 2000 },
-      { id: 'commerceGoal', label: 'Commerce deliverable', kind: 'select', options: [{ id: 'usage-shorts', label: 'Usage demonstration Shorts' }, { id: 'review-shorts', label: 'Buyer review Shorts' }, { id: 'carousel', label: 'Product explainer carousel' }] },
+      ...commerceExtraBriefFields(aspectOptions),
       { id: 'productName', label: 'Product name', kind: 'text', required: true, placeholder: 'Holiday Weekender Tote', maxLength: 120 },
       { id: 'productDescription', label: 'Product details', kind: 'textarea', placeholder: 'Materials, standout features and why shoppers buy it', maxLength: 1200 },
       { id: 'originalPrice', label: 'Original price', kind: 'price', placeholder: '$129', maxLength: 40 },

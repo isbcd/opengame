@@ -1713,8 +1713,7 @@ export function DesignProjectEditor({
               projectId={project.id}
               filePath={isHtmlActive ? activeFile : project.entry}
               title={project.title}
-              revisionKey={project.revision}
-              triggerClassName="om-design-header-action"
+              revisionKey={project.revision} triggerClassName="om-design-header-action"
               onNotify={(message, variant = 'info') => showToast(message, variant, 'feedback')}
               onCopyUrl={async url => {
                 try {

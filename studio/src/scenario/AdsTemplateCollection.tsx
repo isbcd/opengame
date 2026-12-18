@@ -7,7 +7,7 @@ import type { AssetDraft } from '../motion/AssetComposer';
 import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
 import { GallerySearchField } from '../motion/GalleryFilters';
-import { setAdsStudioSeed } from './adsStudioSeed';
+import { seedAdsStudioFromTemplate } from './adsStudioSeed';
 import { reportAdsClick } from './adsTracking';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { curatedAdTemplates, type CuratedAdTemplate } from './curatedAdTemplates';
@@ -601,18 +601,7 @@ export function AdsTemplateCollection({
   };
 
   const handleUpgradeToKitFromModal = (scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    setAdsStudioSeed({
-      targetScenarioId: scenarioId,
-      ...(payload.brand.trim() ? { brand: payload.brand.trim() } : {}),
-      ...(payload.sellingPoint.trim() ? { idea: payload.sellingPoint.trim() } : {}),
-      salePrice: payload.priceTag.trim() || undefined,
-      aspect: payload.aspect,
-      sourceTemplateId: payload.template.id,
-      sourceTemplateTitle: isZh ? payload.template.titleZh : payload.template.titleEn,
-      sourceTemplatePoster: payload.template.poster,
-      customProductPreview: payload.customProductPreview,
-      uploadedReference: payload.uploadedReference,
-    });
+    seedAdsStudioFromTemplate(scenarioId, payload, isZh);
     setRecreateTarget(null);
     onOpenScenario?.(scenarioId);
   };

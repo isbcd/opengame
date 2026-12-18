@@ -1,8 +1,9 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
-import { modelReferenceLimit, type Model } from '../../../../shared/gateway';
-import { generationOptions, usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
+import { modelReferenceLimit } from '../../../../shared/gateway';
+import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
+import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
 import { appendScenarioCreativeContext, resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
@@ -62,33 +63,6 @@ function findUpstreamScript(run: ScenarioRun | null): string {
     }
   }
   return '';
-}
-
-const durationKeys = new Set(['duration', 'duration_seconds', 'music_length_ms']);
-const minimalFieldKeys = new Set(['aspect_ratio', 'ratio', 'image_size', 'n', 'num_images', 'voice', ...durationKeys]);
-
-function workflowMusicDurationField(model: Model | undefined) {
-  if (model?.modelId === 'elevenlabs-music-v2' && model.mode === 'text-to-audio'
-    && (model.provider === 'account' || model.provider === 'opendesign')) {
-    const account = model.provider === 'account';
-    const unit = account ? 1 : 1000;
-    // Cover the workflow's short-film durations without exposing long music results that the current account path cannot save.
-    return {
-      unit,
-      field: { key: account ? 'duration' : 'music_length_ms', label: 'Duration (seconds)', kind: 'number', min: 3 * unit, max: 60 * unit, step: unit, default: 3 * unit } as const,
-    };
-  }
-}
-
-function pickMinimalFields(model: Model | undefined, hasInputImage: boolean): GenerationOption[] {
-  if (!model) return [];
-  const options = generationOptions(model, hasInputImage);
-  if (!options) return [];
-  return options.fields.filter(
-    field =>
-      (field.kind === 'choice' && field.choices && field.choices.length > 0 && (minimalFieldKeys.has(field.key) || field.presentation === 'ratio' || field.presentation === 'count')) ||
-      (field.kind === 'number' && (minimalFieldKeys.has(field.key) || field.presentation === 'count')),
-  ).slice(0, 3);
 }
 
 function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
@@ -709,8 +683,8 @@ export function MediaStep(props: StepProps) {
           />
         </div>
 
-        {modality === 'video' && <p className="om-step-muted" role="status">{locale.startsWith('zh') ? '此处生成单个模型片段，时长以当前参数为准；长视频需在 Motion 中组装，不承诺一次生成 30 秒。' : 'This step generates one model-length clip. Assemble longer videos in Motion; a single request does not promise 30 seconds.'}</p>}
-        {inputRatioLocked && <p className="om-step-muted" role="status" data-input-ratio="adaptive">{locale.startsWith('zh') ? '图生视频比例跟随首帧；制作竖屏请先准备 9:16 首帧。此模型不接受独立固定比例。' : 'Video follows the first-frame ratio. Prepare a 9:16 first frame for vertical video; this model does not accept an independent fixed ratio.'}</p>}
+        {modality === 'video' && <p className="om-step-muted" role="status">{t('This step generates one model-length clip. Assemble longer videos in Motion; a single request does not promise 30 seconds.')}</p>}
+        {inputRatioLocked && <p className="om-step-muted" role="status" data-input-ratio="adaptive">{t('Video follows the first-frame ratio. Prepare a 9:16 first frame for vertical video; this model does not accept an independent fixed ratio.')}</p>}
         {catalogFailed ? (
           <div className="om-step-inline-error">
             <span>{t('Could not load available models.')}</span>
