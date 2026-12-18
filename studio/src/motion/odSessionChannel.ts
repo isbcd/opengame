@@ -80,7 +80,10 @@ export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMe
   const target = openChannel();
   if (!target) return () => {};
   const listener = (event: MessageEvent) => {
-    if (isOdSessionChangedMessage(event.data)) onChange(event.data);
+    if (!isOdSessionChangedMessage(event.data)) return;
+    // A sign-out elsewhere ends this browser's account record too, so the next account is announced as a sign-in.
+    if (event.data.reason === 'logout') safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
+    onChange(event.data);
   };
   target.addEventListener('message', listener);
   return () => target.removeEventListener('message', listener);

@@ -15,6 +15,7 @@ import {
 import { parseConfig } from '../../src/infra/config.ts';
 import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from '../../src/auth/merged-site-auth.ts';
 import { OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
+import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import {
   MERGED_SITE_ORIGIN_HEADER,
@@ -59,9 +60,17 @@ describe('merged-site sign-in values', () => {
     assert.equal(requestAppOrigin(config, plain), PUBLIC_ORIGIN);
     assert.equal(publicPageFor(config, merged())('/agent?x=1'), '/studio/agent?x=1');
     assert.equal(publicPageFor(config, plain)('/agent?x=1'), '/agent?x=1');
+    // Sign-in and API returns keep their own prefixes on the merged host.
+    assert.equal(publicPageFor(config, merged())('/auth/upgrade-handoff?targetPath=%2Fpricing'), '/studio/_api/game/auth/upgrade-handoff?targetPath=%2Fpricing');
+    assert.equal(publicPageFor(config, plain)('/auth/upgrade-handoff?targetPath=%2Fpricing'), '/auth/upgrade-handoff?targetPath=%2Fpricing');
     assert.equal(publicAppUrl(config, merged(), `${PUBLIC_ORIGIN}/settings/subscription?b=1`), `${MERGED_ORIGIN}/studio/settings/subscription?b=1`);
     assert.equal(publicAppUrl(config, plain, `${PUBLIC_ORIGIN}/settings/subscription?b=1`), `${PUBLIC_ORIGIN}/settings/subscription?b=1`);
     assert.equal(publicAppUrl(config, merged(), undefined), undefined);
+    // The billing return keeps the merged-host page the upgrade started from.
+    const billingReturn = (request: Request, page: string) =>
+      publicAppUrl(config, request, billingReturnUrl(PUBLIC_ORIGIN, internalReturnTo(config, request, page)));
+    assert.equal(new URL(billingReturn(merged(), '/studio/agent')!).origin + new URL(billingReturn(merged(), '/studio/agent')!).pathname, `${MERGED_ORIGIN}/studio/agent`);
+    assert.equal(new URL(billingReturn(plain, '/agent')!).origin + new URL(billingReturn(plain, '/agent')!).pathname, `${PUBLIC_ORIGIN}/agent`);
   });
 
   it('read public return paths as internal ones on the merged host only', () => {

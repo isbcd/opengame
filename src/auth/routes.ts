@@ -2252,7 +2252,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
-        ? publicAppUrl(deps.config, c.req.raw, billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, returnPage))
+        ? publicAppUrl(deps.config, c.req.raw, billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, internalReturnTo(deps.config, c.req.raw, returnPage)))
         : undefined;
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({

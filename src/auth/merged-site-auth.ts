@@ -2,8 +2,8 @@
  * Sign-in values that depend on whether the gateway forwarded the request from the merged host. Every helper returns
  * the application host's value for any other request, so sign-in on the application host is unchanged.
  */
-import { fromPublic, toPublic } from '../../shared/public-base.ts';
-import { publicLocation, resolveMergedSiteBase, type MergedSiteConfig } from '../infra/merged-site.ts';
+import { fromPublic } from '../../shared/public-base.ts';
+import { publicLocation, publicServerPath, resolveMergedSiteBase, type MergedSiteConfig } from '../infra/merged-site.ts';
 
 /** Redirect URI for a transaction started on the merged host: its own origin and sign-in prefix. */
 export function mergedSiteCallbackUrl(config: MergedSiteConfig, request: Request): string | undefined {
@@ -25,10 +25,13 @@ export function requestAppOrigin(config: MergedSiteConfig, request: Request): st
   return resolveMergedSiteBase(config, request)?.origin ?? new URL(config.APP_PUBLIC_ORIGIN).origin;
 }
 
-/** Maps an internal page path to the path the requesting browser navigates to; identity off the merged host. */
+/**
+ * Maps an internal path to the one the requesting browser navigates to: pages under the page prefix, sign-in and API
+ * routes (for example an `/auth/upgrade-handoff` return) under their own prefixes. Identity off the merged host.
+ */
 export function publicPageFor(config: MergedSiteConfig, request: Request): (path: string) => string {
   const base = resolveMergedSiteBase(config, request);
-  return path => (base ? toPublic(path, base) : path);
+  return path => (base ? publicServerPath(path, base) : path);
 }
 
 /** An absolute application URL handed to another service (a billing return), on the merged host for its requests. */
