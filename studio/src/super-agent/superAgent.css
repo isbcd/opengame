@@ -12960,8 +12960,12 @@
   padding-inline: 2px;
 }
 
+.om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-motion-integrated] {
+  --motion-prompt-height: 76px;
+}
+
 .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-motion-integrated] .om-sa-composer-editor {
-  min-height: 76px;
+  min-height: var(--motion-prompt-height);
 }
 
 .om-sa-composer-top-bar.om-sa-design-inner-head,
@@ -14560,7 +14564,6 @@
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
   gap: var(--motion-space-16);
-  margin-block: var(--motion-space-4);
 }
 
 .om-sa-prompt-layout[data-logo-picker] .om-sa-logo-image-picker {
@@ -14570,8 +14573,7 @@
   justify-content: center;
   gap: var(--motion-space-6);
   width: 100%;
-  height: auto;
-  aspect-ratio: 1;
+  height: var(--motion-prompt-height, 54px);
   align-self: start;
   padding: var(--motion-space-4);
   border-radius: var(--motion-radius-lg);
@@ -14589,8 +14591,6 @@
 .om-sa-prompt-layout[data-logo-picker] .om-sa-prompt-row {
   display: block;
   min-width: 0;
-  padding: var(--motion-space-10) var(--motion-space-12);
-  border-radius: var(--motion-radius-lg);
 }
 
 @container sa-stream (max-width: 520px) {
