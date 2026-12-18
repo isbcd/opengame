@@ -126,7 +126,14 @@ describe('studioPromptStarters', () => {
           expect(card.motionOptions?.motionAspect).toBe(scene === 'social' ? '9:16' : '16:9');
           expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : 'landscape');
           expect(card.preview?.video).toBeTruthy();
-          if (scene === 'social') expect(card.prompt).toContain('9:16');
+          if (scene === 'social') {
+            expect(card.prompt).toContain('9:16');
+            expect(new Set(card.filmFrames).size).toBe(3);
+            expect(card.filmFrames?.[2]).toBe(card.coverUrl);
+            for (const frame of card.filmFrames!) {
+              expect(frame).toContain('/motion-starters/' + card.projectTemplate!.id);
+            }
+          }
         }
       }
     }

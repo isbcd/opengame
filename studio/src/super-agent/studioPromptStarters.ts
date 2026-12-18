@@ -58,6 +58,7 @@ export interface StudioPromptStarter {
   coverUrl: string;
   motionOptions?: MotionPresetOptions;
   motionScene?: MotionScene;
+  filmFrames?: [string, string, string];
   /** Optional built-in playable game template id attached for instant project remixing. */
   gameTemplateId?: string;
   projectTemplate?:

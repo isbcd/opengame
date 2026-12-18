@@ -24,6 +24,11 @@ const projects = [
   { id: 'nyt-graph', title: 'NYT Graph', duration: 15 },
 ];
 
+// Back to front, all three stills come from the same portrait preview.
+function filmFrames(media: string): [string, string, string] {
+  return [media + '-1.jpg', media + '-2.jpg', media + '.jpg'];
+}
+
 function example({ scene, id, zh, en, prompt, promptEn, catalog }: Example): MotionCard {
   const project = catalog ?? projects.find((item) => item.id === id);
   if (!project) throw new Error('Missing Motion starter: ' + id);
@@ -34,6 +39,7 @@ function example({ scene, id, zh, en, prompt, promptEn, catalog }: Example): Mot
     id: 'motion-' + id,
     motionScene: scene,
     projectTemplate: { kind: 'motion-template', id, title: project.title },
+    filmFrames: portrait ? filmFrames(media) : undefined,
     coverUrl: catalog?.poster ?? media + '.jpg',
     preview: { video: catalog?.video ?? media + '.mp4', aspect: portrait ? 'portrait' : 'landscape' },
     motionOptions: {
@@ -112,6 +118,7 @@ export const motionCards: MotionCard[] = [
     motionScene: 'social',
     projectTemplate: { kind: 'motion-template', id: 'starter-dive', title: 'Wave Dive Club' },
     coverUrl: '/motion-starters/starter-dive.jpg',
+    filmFrames: filmFrames('/motion-starters/starter-dive'),
     preview: { video: '/editor-assets/motion-social-reel.mp4', aspect: 'portrait' },
     motionOptions: { motionEngine: 'motion', motionAspect: '9:16', motionDuration: '12s', motionFps: '30fps', motionStyle: 'kinetic' },
     zh: {

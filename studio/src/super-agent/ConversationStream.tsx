@@ -4545,9 +4545,7 @@ export function ConversationStream({
                   preview={starter.preview}
                   film={starterStudio === 'motion' ? {
                     label: starter.label,
-                    covers: starter.preview?.aspect === 'portrait'
-                      ? [...visibleStarters.filter(item => item !== starter).slice(0, 2).map(item => item.coverUrl), starter.coverUrl]
-                      : [starter.coverUrl],
+                    covers: starter.filmFrames ?? [starter.coverUrl],
                   } : undefined}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}
