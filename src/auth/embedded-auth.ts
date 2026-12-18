@@ -70,13 +70,26 @@ const flowSchema = z.object({
   flowId: z.string().min(1).max(512).optional(),
 });
 const startSchema = z.union([z.object({ kind: z.literal('password') }), flowSchema]);
-// AMR v1 embedded email results have no session proof; billing and console SSO use hosted reauthentication.
+// AMR may sign a session proof for embedded email results, shaped like the One Tap exchange
+// (`sessionProof` plus ISO-8601 `sessionProofExpiresAt`). Results without one still sign in; billing
+// then recovers the proof through the upgrade handoff. A malformed proof never fails the sign-in.
 const resultSchema = z.object({
   ok: z.literal(true),
   authUserId: z.string().min(1).max(128),
   appUserId: z.string().min(1).max(128),
   email, name: z.string().max(512), image: z.string().nullable(), isNewUser: z.boolean(),
+  sessionProof: z.unknown().optional(),
+  sessionProofExpiresAt: z.unknown().optional(),
 });
+const MAX_SESSION_PROOF_LENGTH = 4096;
+function readSessionProof(result: { sessionProof?: unknown; sessionProofExpiresAt?: unknown }) {
+  const proof = typeof result.sessionProof === 'string' ? result.sessionProof.trim() : '';
+  if (!proof || proof.length > MAX_SESSION_PROOF_LENGTH) return null;
+  const expiresAt = typeof result.sessionProofExpiresAt === 'string' && result.sessionProofExpiresAt.trim()
+    ? result.sessionProofExpiresAt.trim()
+    : undefined;
+  return { proof, expiresAt };
+}
 
 const knownErrors = new Set([
   'INVALID_REQUEST', 'EMAIL_FLOW_EXPIRED', 'EMAIL_FLOW_INVALID', 'INVALID_OTP', 'TOO_MANY_ATTEMPTS',
@@ -157,6 +170,8 @@ export function createEmbeddedAuthRoutes(options: {
   rotateIntent: (headers: Headers, cookies: Record<string, string>) => void;
   nextEpoch: () => number;
   loggedOut: (userId: string, epoch: number) => Promise<boolean>;
+  /** Stores an AMR session proof for the new session with the same expiry rules as One Tap. */
+  saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>;
 }) {
   const app = new Hono<AuthEnv>();
   const { config, cache, store, identity, pilot } = options;
@@ -311,6 +326,10 @@ export function createEmbeddedAuthRoutes(options: {
         await cache.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(pilotIdentity), DEFAULT_SESSION_TTL_SEC);
         await cache.set(oneTapSessionBindingCacheKey(session.tokenHash), JSON.stringify({ bindingHash: hash, userId: membership.user.id, startedEpoch: state.epoch }), DEFAULT_SESSION_TTL_SEC);
         await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
+        const sessionProof = readSessionProof(result);
+        if (sessionProof && options.saveSessionProof) {
+          await options.saveSessionProof(session.tokenHash, sessionProof.proof, sessionProof.expiresAt);
+        }
         if (await canceled()) throw expired();
         const old = readBrowserSessionToken(cookies);
         if (old) await revokeBrowserSession(store, { rawToken: old }, cache);

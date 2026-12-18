@@ -26,9 +26,11 @@ import {
   createBrowserSession,
   generatePkcePair,
   oidcIdTokenCacheKey,
+  oneTapSessionProofCacheKey,
   revokeBrowserSession,
   type AuthEnv,
 } from '../../src/auth/index.ts';
+import { sha256Hex } from '../../src/auth/store.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 
 function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
@@ -1092,6 +1094,10 @@ describe('Desktop System-Browser Session Handoff API', () => {
         'https://amr-api.example.test/api/auth/one-tap/handoff?ticket=ht_desktop_1',
       );
       assert.equal(capturedTicketTargets.at(-1), '/pricing');
+      // The exchanged desktop session keeps the verified proof, so later billing entries need no new sign-in.
+      const desktopSession1 = exchange1.headers.getSetCookie()
+        .find(value => value.startsWith(`${SESSION_COOKIE_NAME}=`))!.split(';')[0]!.slice(SESSION_COOKIE_NAME.length + 1);
+      assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(desktopSession1))), 'otsp_desktop_proof_1');
 
       // Case 2: Ordinary OIDC / silent AMR session reuse (no auth_method: 'google_one_tap') -> interactiveLogin: false, NO pricingHandoffUrl
       const ordinaryFlow = await runOidcDesktopFlow({ one_tap: true, amr: ['google_one_tap'] }, 'ordinary-oidc');
@@ -1112,6 +1118,9 @@ describe('Desktop System-Browser Session Handoff API', () => {
       assert.equal(body2.interactiveLogin, false);
       assert.equal(body2.oneTapVerified, undefined);
       assert.equal(body2.pricingHandoffUrl, undefined);
+      const desktopSession2 = exchange2.headers.getSetCookie()
+        .find(value => value.startsWith(`${SESSION_COOKIE_NAME}=`))!.split(';')[0]!.slice(SESSION_COOKIE_NAME.length + 1);
+      assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(desktopSession2))), null);
 
       // Case 3: Existing om_session fast-path + spoofed ?interactive=1&one_tap=1 WITHOUT valid context cookie -> MUST NOT trigger Pricing
       const spoofPair = generatePkcePair();

@@ -74,6 +74,7 @@ import {
   resolveTrackingAttestationSecret,
   revokeBrowserSession,
   serializeCookie,
+  sessionCacheKey,
   silentSessionBinding,
   silentSessionCookieName,
   verifyCsrfOrigin,
@@ -582,6 +583,10 @@ const SILENT_SIGNIN_COOKIE_MAX_AGE_SEC = 120;
 const SILENT_SIGNIN_COMPLETE_PATH = '/auth/silent-complete';
 /** Query flag Studio reads after a silent sign-in found no usable OpenDesign session. */
 export const SILENT_SIGNIN_MISS_QUERY_PARAM = 'od_sso';
+/** Server-owned upgrade-handoff query keys for signed-in billing recovery (see `reproofResponse`). */
+const REPROOF_QUERY_KEYS = ['reproof', 'reproofGrant', 'reauth', SILENT_SIGNIN_MISS_QUERY_PARAM] as const;
+/** Long enough for a hosted sign-in that includes email verification. */
+const REPROOF_GRANT_TTL_SEC = 30 * 60;
 
 function isSilentSignInState(state: string): boolean {
   return state.startsWith(SILENT_SIGNIN_STATE_PREFIX);
@@ -799,6 +804,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
       }, rotateIntent: rotateSignInIntent,
       nextEpoch: nextBarrierEpoch, loggedOut: hasUserLoggedOutSince,
+      saveSessionProof: async (tokenHash, proof, expiresAt) => {
+        const ttlSec = resolveSessionProofTtlSec(expiresAt);
+        if (ttlSec > 0) await saveSessionProof(tokenHash, proof, ttlSec);
+      },
     }));
   }
 
@@ -1113,6 +1122,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
         if (active) {
           if (active.auth.userId !== membership.user.id) attempt.failed('binding_failed');
+          // The same user's session stays as it is; only adopt the fresh AMR proof so billing can
+          // verify it (sessions from embedded email sign-in, older OIDC logins, expired One Tap proofs).
+          if (active.auth.userId === membership.user.id && motionSessionProof) {
+            // Best effort: a cache failure must not change where this silent attempt lands.
+            await saveSessionProof(active.tokenHash, motionSessionProof, SESSION_PROOF_TTL_SEC).catch(() => {});
+          }
           headers.set('Location', active.auth.userId === membership.user.id ? returnTo : silentSignInMissLocation(returnTo));
           return new Response(null, { status: 302, headers });
         }
@@ -1967,9 +1982,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const cookies = parseCookies(c.req.header('cookie'));
       const rawSession = readBrowserSessionToken(cookies);
       const isUnavailableView = c.req.query('unavailable') === '1';
-      const isReauthReturn = c.req.query('reauth') === '1';
+      // Server-owned recovery stage for a signed-in session that cannot open billing yet (missing, expired or
+      // rejected AMR session proof): `silent` after the prompt=none attempt, `login` after one hosted sign-in.
+      // Each stage is entered at most once per click, so recovery can never loop.
+      const rawReproofStage = c.req.query('reproof');
+      const reproofStage = rawReproofStage === 'silent' || rawReproofStage === 'login' ? rawReproofStage : null;
       const requestsFreshSignIn = c.req.query('prompt') === 'login';
-      const cancelledFreshSignIn = requestsFreshSignIn && c.req.query('auth_cancelled') === '1';
+      const cancelledFreshSignIn =
+        (requestsFreshSignIn || reproofStage === 'login') && c.req.query('auth_cancelled') === '1';
       const signUpgradeSessionBinding = (sessionToken: string): string =>
         createHmac('sha256', trackingAttestationSecret)
           .update(`upgrade-retry:${sha256Hex(sessionToken)}`)
@@ -2001,7 +2021,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         return `${retryUrl.pathname}${retryUrl.search}`;
       };
-      const buildReauthReturnToPath = (options?: { markReauth?: boolean }): string => {
+      const buildReauthReturnToPath = (): string => {
         const reauthUrl = new URL(parsedReqUrl.toString());
         reauthUrl.searchParams.set('requireAuth', '1');
         reauthUrl.searchParams.delete('expectedSession');
@@ -2009,38 +2029,61 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         reauthUrl.searchParams.delete('unavailable');
         reauthUrl.searchParams.delete('expectedExternalWorkspaceId');
         if (requestsFreshSignIn) reauthUrl.searchParams.delete('auth_cancelled');
-        if (options?.markReauth) {
-          reauthUrl.searchParams.set('reauth', '1');
-        } else {
-          reauthUrl.searchParams.delete('reauth');
-        }
+        for (const key of REPROOF_QUERY_KEYS) reauthUrl.searchParams.delete(key);
         return `${reauthUrl.pathname}${reauthUrl.search}`;
       };
-      const buildLoginHref = (options?: { promptLogin?: boolean; switchAccount?: boolean; markReauth?: boolean }): string => {
+      // The workspace a signed-in recovery returns to. Only a verified session supplies it (the client
+      // expectation was already checked against that session), and the grant binds it to the signed-in user.
+      const signReproofGrant = (userId: string, workspace: string, expiresAtSec: number): string =>
+        createHmac('sha256', trackingAttestationSecret)
+          .update(`upgrade-reproof:${userId}:${workspace}:${expiresAtSec}`)
+          .digest('base64url')
+          .slice(0, 43);
+      const buildReproofReturnToPath = (stage: 'silent' | 'login', userId: string, workspace: string | null): string => {
+        const reproofUrl = new URL(parsedReqUrl.toString());
+        reproofUrl.searchParams.set('requireAuth', '1');
+        for (const key of ['expectedSession', 'expectedAppUserId', 'unavailable', 'expectedWorkspaceId', 'auth_cancelled', 'prompt', ...REPROOF_QUERY_KEYS]) {
+          reproofUrl.searchParams.delete(key);
+        }
+        if (workspace) {
+          reproofUrl.searchParams.set('expectedExternalWorkspaceId', workspace);
+        } else {
+          reproofUrl.searchParams.delete('expectedExternalWorkspaceId');
+        }
+        const expiresAtSec = Math.floor(Date.now() / 1000) + REPROOF_GRANT_TTL_SEC;
+        reproofUrl.searchParams.set('reproof', stage);
+        reproofUrl.searchParams.set('reproofGrant', `${expiresAtSec}.${signReproofGrant(userId, workspace ?? '', expiresAtSec)}`);
+        return `${reproofUrl.pathname}${reproofUrl.search}`;
+      };
+      // True when this URL carries an unexpired grant minted for `userId` and its expected workspace.
+      const hasReproofGrantFor = (userId: string): boolean => {
+        const [rawExpiresAt, signature] = (c.req.query('reproofGrant') ?? '').split('.');
+        const expiresAtSec = Number(rawExpiresAt);
+        if (!signature || !/^\d{1,12}$/.test(rawExpiresAt ?? '') || expiresAtSec < Date.now() / 1000) return false;
+        return timingSafeStringEqual(signature, signReproofGrant(userId, expectedWorkspaceParam ?? '', expiresAtSec));
+      };
+      const buildLoginHref = (options?: { promptLogin?: boolean; switchAccount?: boolean; returnTo?: string }): string => {
         const params = new URLSearchParams();
         if (options?.switchAccount) {
           params.set('switch', '1');
         } else if (options?.promptLogin) {
           params.set('prompt', 'login');
         }
-        // A new sign-in can restore the default workspace rather than the
-        // original selection. Do not automatically resume a financial intent
-        // after that transition (including explicit account switches).
+        // Without a verified session, a new sign-in can restore the default workspace rather than the
+        // original selection, so do not automatically resume a financial intent after that transition
+        // (including explicit account switches). Signed-in recovery passes its own workspace-bound return.
         const reopenSubscription = consoleTarget && (options?.switchAccount || expectedWorkspaceParam || externalWorkspaceId);
-        params.set('returnTo', reopenSubscription
-          ? '/settings/subscription'
-          : buildReauthReturnToPath({ markReauth: options?.markReauth }));
+        params.set('returnTo', options?.returnTo ?? (reopenSubscription ? '/settings/subscription' : buildReauthReturnToPath()));
         appendLoginEntry(params, c.req.query('hook_id'), c.req.query('entry_id'));
         return `/auth/login?${params.toString()}`;
       };
-      const authRequiredResponse = (code: 'UNAUTHORIZED' | 'REAUTH_REQUIRED', errorMessage: string, options?: { promptLogin?: boolean; markReauth?: boolean }) => {
-        const loginHref = buildLoginHref({
+      const authRequiredResponse = (code: 'UNAUTHORIZED' | 'REAUTH_REQUIRED', errorMessage: string, options?: { promptLogin?: boolean; loginHref?: string; terminal?: boolean }) => {
+        const loginHref = options?.loginHref ?? buildLoginHref({
           promptLogin: options?.promptLogin || requestsFreshSignIn,
-          markReauth: options?.markReauth,
         });
         if (prefersHtml) {
-          const mustReopenSubscription = consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
-          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !(options?.markReauth && isReauthReturn)) {
+          const mustReopenSubscription = !options?.loginHref && consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
+          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !options?.terminal) {
             return c.redirect(loginHref, 302);
           }
           return htmlNoticeResponse(
@@ -2066,6 +2109,24 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           },
           401,
         );
+      };
+      // A signed-in session that cannot open billing yet recovers without a dead end: first a top-level
+      // prompt=none round trip, which stores a fresh proof on this same session when the OpenDesign
+      // session is still alive; then one hosted sign-in. Both return to this target in the same workspace,
+      // and a sign-in that still yields no proof stops at the notice instead of starting again.
+      const reproofResponse = (userId: string, errorMessage: string) => {
+        const loginHref = buildLoginHref({
+          promptLogin: true,
+          returnTo: buildReproofReturnToPath('login', userId, externalWorkspaceId),
+        });
+        if (prefersHtml && deps.oidc && reproofStage === null) {
+          const params = new URLSearchParams({
+            prompt: 'none',
+            returnTo: buildReproofReturnToPath('silent', userId, externalWorkspaceId),
+          });
+          return c.redirect(`/auth/login?${params.toString()}`, 302);
+        }
+        return authRequiredResponse('REAUTH_REQUIRED', errorMessage, { loginHref, terminal: reproofStage === 'login' });
       };
       const forbiddenResponse = (errorMessage: string) => {
         if (prefersHtml) {
@@ -2114,9 +2175,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       };
 
       if (cancelledFreshSignIn) {
+        let retryLoginHref: string | undefined;
+        if (reproofStage === 'login') {
+          // Retry the same recovery sign-in, keeping its target and workspace grant.
+          const retryUrl = new URL(parsedReqUrl.toString());
+          retryUrl.searchParams.delete('auth_cancelled');
+          retryLoginHref = buildLoginHref({ promptLogin: true, returnTo: `${retryUrl.pathname}${retryUrl.search}` });
+        }
         return authRequiredResponse(
           'UNAUTHORIZED',
           'Sign-in was cancelled. Please sign in again before upgrading.',
+          retryLoginHref ? { loginHref: retryLoginHref } : undefined,
         );
       }
       if (!rawSession) {
@@ -2159,13 +2228,36 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
       let authUserId: string | null = null;
       let appUserId: string | null = null;
+      let localUserId: string | null = null;
       let sessionExternalWorkspaceId: string | null = null;
 
       try {
-        const resolved = await resolveBrowserSession(deps.store, rawSession, {
+        let resolved = await resolveBrowserSession(deps.store, rawSession, {
           authMode: deps.config.AUTH_MODE,
           cache: deps.cache,
         });
+        // A recovery sign-in creates a new session in the default workspace. Reopen the workspace the
+        // original session had selected, but only for the user the grant was minted for and only when
+        // that user is still a member.
+        if (
+          resolved &&
+          reproofStage &&
+          expectedWorkspaceParam &&
+          resolved.auth.externalWorkspaceId !== expectedWorkspaceParam &&
+          resolved.auth.sessionId &&
+          hasReproofGrantFor(resolved.auth.userId)
+        ) {
+          const workspace = await deps.store.findWorkspaceByExternalId(expectedWorkspaceParam);
+          const membership = workspace ? await deps.store.findMembership(workspace.id, resolved.auth.userId) : null;
+          if (workspace && membership) {
+            await deps.store.updateSessionWorkspace(resolved.auth.sessionId, workspace.id);
+            await deps.cache?.del(sessionCacheKey(sha256Hex(rawSession)));
+            resolved = await resolveBrowserSession(deps.store, rawSession, {
+              authMode: deps.config.AUTH_MODE,
+              cache: deps.cache,
+            });
+          }
+        }
         if (!resolved) {
           // A presented om_session cookie that is expired or revoked MUST fail closed
           // instead of falling through to unbound guest Pricing where a different AMR
@@ -2175,6 +2267,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             'Your session has expired. Please sign in again before upgrading.',
           );
         }
+        localUserId = resolved.auth.userId;
         sessionExternalWorkspaceId = resolved.auth.externalWorkspaceId ?? null;
         externalWorkspaceId = sessionExternalWorkspaceId;
         const enriched = await amrIdentity.verifyAndEnrichAuthContext(deps.store, resolved.auth);
@@ -2218,10 +2311,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           : c.json({ code: 'WORKSPACE_MISMATCH', error: message }, 409);
       }
       if (!authUserId || !appUserId) {
-        return authRequiredResponse(
-          'REAUTH_REQUIRED',
+        return reproofResponse(
+          localUserId!,
           'Your current session needs a fresh sign-in before opening billing so we can verify your OpenDesign account.',
-          { promptLogin: true, markReauth: true },
         );
       }
 
@@ -2233,12 +2325,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
 
       if (!sessionProof) {
-        // Terminal for this session: legacy sessions created before this rollout or OIDC logins
-        // without motion_session_proof cannot recover by retrying the same session cookie.
-        return authRequiredResponse(
-          'REAUTH_REQUIRED',
+        // Retrying the same session cookie cannot help (sessions from embedded email sign-in before AMR
+        // signs a proof, legacy sessions, OIDC logins without motion_session_proof, expired One Tap proofs),
+        // so fetch a fresh proof instead.
+        return reproofResponse(
+          localUserId!,
           'Your current session needs a fresh sign-in before opening billing so we can verify your OpenDesign account.',
-          { promptLogin: true, markReauth: true },
         );
       }
 
@@ -2273,10 +2365,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           if (isTerminalSessionProofRejection(error)) {
             // Retrying with this session's proof can never succeed; drop it and ask for a fresh sign-in.
             await deleteSessionProof(sha256Hex(rawSession)).catch(() => {});
-            return authRequiredResponse(
-              'REAUTH_REQUIRED',
+            return reproofResponse(
+              localUserId!,
               'Your OpenDesign sign-in verification has expired. Please sign in again before opening billing.',
-              { promptLogin: true, markReauth: true },
             );
           }
           if (error.code === 'ACCOUNT_BANNED' || error.code === 'ACCOUNT_FROZEN') {
@@ -2359,7 +2450,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     });
   }
 
-  mountDesktopHandoffRoutes(app, deps, { oidcProvenanceStore: desktopOidcProvenanceStore });
+  mountDesktopHandoffRoutes(app, deps, {
+    oidcProvenanceStore: desktopOidcProvenanceStore,
+    // Desktop provenance carries no proof expiry, so it follows the OIDC callback rule (session lifetime).
+    saveSessionProof: (tokenHash, proof) => saveSessionProof(tokenHash, proof, SESSION_PROOF_TTL_SEC),
+  });
 
   // -------------------------------------------------------------------------
   // OAuth 2.1 Proxy Endpoints (DCR, PKCE Authorize, Token, Revoke)
