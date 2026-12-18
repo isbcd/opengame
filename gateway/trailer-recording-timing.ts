@@ -16,7 +16,7 @@ export function reportTrailerPhase(
   try {
     listener({ ...details, phase, ms: Math.round(performance.now() - since) });
   } catch {
-    // Diagnostic only; see above.
+    // fail-open: timing is diagnostic only; a listener failure must never stop a recording.
   }
 }
 

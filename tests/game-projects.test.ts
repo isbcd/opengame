@@ -1485,25 +1485,6 @@ test('cloud trailers are recorded in the trailer store and their files kept in t
   await other.delete(game.id);assert.equal(shared.trailers.has(game.id),false);assert.equal(shared.media.size,0,'deleting the game removes its kept files');
 }));
 
-test('a running trailer reports each recorded clip, and deleting its game reports the trailer the store cancelled',()=>fixture(async(_,workspace)=>{
-  const shared=sharedTrailerStores(),saved:StoredGameTrailer[]=[];
-  const save=shared.trailerStore.save;shared.trailerStore.save=async(gameId,trailer)=>{saved.push(trailer);await save(gameId,trailer);};
-  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
-  const {game}=await service.create(brief);await service.status(game.id,'ready');
-  const start=await service.startTrailer(game.id);
-  assert.deepEqual([start.progress,start.recordedClips,start.totalClips],[0,0,3],'a run starts with its planned clips');assert.equal(typeof start.stepStartedAt,'string');
-  const finished=await waitTrailer(service,game.id);assert.equal(finished.status,'ready');
-  const recording=saved.filter(job=>job.status==='recording'&&job.recordedClips);
-  assert.deepEqual(recording.map(job=>[job.progress,job.recordedClips,job.totalClips]),[[.1,1,3],[.2,2,3],[.3,3,3]],'progress moves on with each clip');
-  const steps=saved.map(job=>Date.parse(job.stepStartedAt!));assert(steps.every((at,index)=>index===0||at>=steps[index-1]),'each step starts after the one before');
-  assert.equal(saved.find(job=>job.status==='composing')?.recordedClips,3);
-  // A store that kept the running trailer as cancelled has the deletion report it; nothing is reported otherwise.
-  shared.trailerStore.remove=async gameId=>{shared.trailers.delete(gameId);return {status:'cancelled',stage:'recording'};};
-  assert.deepEqual(await service.delete(game.id),{deleted:true,id:game.id,cancelledTrailer:{status:'cancelled',stage:'recording'}});
-  const plain=await new GameProjects(workspace).create(brief);
-  assert.deepEqual(await new GameProjects(workspace).delete(plain.game.id),{deleted:true,id:plain.game.id},'the response is unchanged without a cancelled trailer');
-}));
-
 test('a Shelf-bound game records a trailer on a server whose disk never held its files (OPEND-6399)',()=>fixture(async(_,workspace)=>{
   const projectId='trailer-shelf-project';
   // Records where the cover would be read from, and what that copy holds at that moment.

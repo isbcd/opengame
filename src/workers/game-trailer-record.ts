@@ -68,7 +68,7 @@ export const recordGameTrailerWithGameProjects: RecordGameTrailerFn = async (inp
     try {
       input.onPhase?.({ phase: 'copy_revision', ms: Math.round(performance.now() - copied), files: input.files.length });
     } catch {
-      // Ignored; see above.
+      // fail-open: timing is diagnostic only; a listener failure must never stop a recording or leak the copy.
     }
     const recorded = await copy.service.recordTrailerClips(input.gameId, input.runId, input.mode, { onClip: input.onClip, onPhase: input.onPhase });
     return { ...recorded, dispose: () => copy.dispose() };

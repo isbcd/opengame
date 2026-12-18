@@ -4321,9 +4321,7 @@ export class GameProjects {
     await this.media.remove(resolvedId); const cancelledTrailer = (await this.trailers.remove(resolvedId)) ?? undefined;
     await rm(dir, { recursive: true, force: true }); await this.games.remove(resolvedId);
     await rm(this.playtestDiagnosticsDir(id), { recursive: true, force: true }).catch(() => {});
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state);
-    // A trailer that was still running when the game went is reported, so the caller knows it will not finish.
-    return { deleted: true as const, id, ...(cancelledTrailer ? { cancelledTrailer } : {}) };
+    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true as const, id, ...(cancelledTrailer ? { cancelledTrailer } : {}) };
   }); }
   private async inspectLogicModule(
     id: string,
