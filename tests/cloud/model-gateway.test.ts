@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { Hono } from 'hono';
 import sharp from 'sharp';
 import { mediaType } from '../../gateway/network.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import {
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
@@ -12,7 +13,6 @@ import {
   createPat,
   type AuthEnv,
 } from '../../src/auth/index.ts';
-import { apiUrl } from '../../shared/api-paths.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
@@ -23,7 +23,10 @@ import {
   generateDeterministicPng,
   generateDeterministicWav,
 } from '../../src/services/mock-model-adapter.ts';
-import { GatewayError, createPlatformModelGateway } from '../../src/services/model-gateway.ts';
+import {
+  GatewayError,
+  createPlatformModelGateway,
+} from '../../src/services/model-gateway.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 
 async function streamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
@@ -1606,7 +1609,6 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     const app = new Hono<AuthEnv>();
     app.use('/motion-api/*', createAuthMiddleware({ config, store: authStore }));
     app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
-
     const path = apiUrl('account/resolution-cap');
     assert.equal((await app.request(path)).status, 401);
     for (const [plan, modelId, cap, unavailable] of [

@@ -6,7 +6,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
 import { readAccountPlan } from '../entitlementAttribution';
 import { openConcurrencyGate, type MonetizationGateRequest } from './monetizationGateBus';
-import './monetizationGate.css';
+import './concurrencyQueueUpgradeBar.css';
 
 export interface ConcurrencyQueueJobLike {
   readonly state: string;

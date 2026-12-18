@@ -276,11 +276,11 @@ function isHardNonQueueableErrorCode(code: string): boolean {
   );
 }
 
-function classifyPreSubmitBusyError(error: unknown, cancelled: boolean): CloudBusyClassification {
+const isCommandCancelledError = (error: unknown): boolean => error instanceof Error && error.message === 'COMMAND_CANCELLED';
+
+function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  if (cancelled || (error instanceof Error && error.name === 'TimeoutError')) {
-    return { canRequeue: false };
-  }
+  if ((error instanceof Error && error.name === 'TimeoutError') || isCommandCancelledError(error)) return { canRequeue: false };
   const outcomeUnknown =
     error instanceof GatewayError
       ? error.outcomeUnknown
@@ -1039,8 +1039,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               }),
             )
             .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
-        } catch {
-          // fail-open: best-effort rollback; the outer error path still surfaces the failure.
+        } catch (rollbackErr) {
+          deps.logger.warn('Failed to reclaim running state after delayed requeue failure', { jobId, error: rollbackErr });
         }
         deps.logger.warn('Failed to schedule delayed media requeue; falling back to terminal failure', {
           jobId,
@@ -1126,7 +1126,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         remoteId = submitted.remoteTaskId;
       } catch (submitErr) {
         if (currentStage === 'upstream') {
-          const requeued = await tryCooperativeBusyRequeue(classifyPreSubmitBusyError(submitErr, abortController.signal.aborted));
+          const requeued = await tryCooperativeBusyRequeue(classifyPreSubmitBusyError(submitErr));
           if (requeued) return requeued;
         }
         throw submitErr;
@@ -1585,8 +1585,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
     if (claimedJob && !terminalHandled) {
-      const isCancelled =
-        abortController.signal.aborted || (error instanceof Error && error.message === 'COMMAND_CANCELLED');
+      const isCancelled = abortController.signal.aborted || isCommandCancelledError(error);
       const now = new Date();
       if (isCancelled) {
         try {

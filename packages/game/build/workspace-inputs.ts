@@ -19,9 +19,11 @@ export const gameDefines = {
 // Exact source files used by Game. Non-Game views can still be reached through
 // lazy imports, so all imports of each reviewed file are checked separately.
 export const workspaceInputs = new Set([
-  "AssetHoverVideo.tsx", "HorizontalRail.tsx", "RouteSurfaceFallback.tsx", "settingsPrimitives.tsx",
+  "AssetHoverVideo.tsx", "HorizontalRail.tsx", "MediaModelPopover.tsx", "mediaModelPopover.css",
+  "RouteSurfaceFallback.tsx", "settingsPrimitives.tsx",
   "creationModels.ts", "creativeStudios.ts", "generationLabels.ts", "imageMenuModels.ts",
   "modelHubMeta.ts", "studioDestinations.ts", "model-hubs/fableCollection.ts",
+  "monetization/ConcurrencyQueueUpgradeBar.tsx", "monetization/concurrencyQueueUpgradeBar.css",
   "modelAssetPreview.css",
   "gameAssetPreview/index.ts", "gameAssetPreview/GameAssetPreview.tsx", "gameAssetPreview/InspectorControls.tsx",
   "gameAssetPreview/SpritePreview.tsx", "gameAssetPreview/TiledMap.ts",
@@ -30,6 +32,4 @@ export const workspaceInputs = new Set([
   "p2Deferred.ts", "useCoveredTemplates.ts", "templateCollectionRoutes.ts", "templateCollections.ts",
   "templateDiscovery.ts", "templateDiscoveryTaxonomy.ts", "templatePurposeAliases.json",
   "waveform.ts",
-  "MediaModelPopover.tsx", "mediaModelPopover.css",
-  "monetization/ConcurrencyQueueUpgradeBar.tsx", "monetization/monetizationGate.css",
 ].map((name) => normalizePath(resolve(motion, name))));
