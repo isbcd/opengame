@@ -213,6 +213,7 @@ it.each([
     const [item, prompt, hubId, aspect] = onRemix.mock.calls[0];
     expect(item.id).toBe(expected);
     expect(prompt).toBe(item.prompt.trim());
+    expect(prompt).not.toMatch(/@|seedance\s*2\.5/i);
     expect(hubId).toBe('seedance-2-6');
     expect(aspect).toBeTruthy();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(path + '#keep');

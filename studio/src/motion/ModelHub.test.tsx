@@ -207,6 +207,17 @@ it('falls back from videoHd to video and then poster when non-X lightbox streams
   }
 });
 
+it('provides self-contained text prompts for every Seedance 2.6 remix', () => {
+  const cases = findModelHub('seedance-2-6')!.cases!;
+  const wrappers = /seedance\s*2\.[05]\b|^prompt\s*[:：\n]|[⬇👇⤵]/iu;
+  const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|uploaded image|reference images?|参考图/i;
+  for (const { id, prompt } of cases) {
+    expect(prompt?.trim(), id).toBeTruthy();
+    expect(prompt, id).not.toMatch(wrappers);
+    expect(prompt, id).not.toMatch(missingInputs);
+  }
+});
+
 it('serves all curated Seedance and GPT Image showcase media exclusively from first-party assets', () => {
   const locked = __MODEL_HUB_PREVIEW_URLS__;
   const firstPartyCdn = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
