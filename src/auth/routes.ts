@@ -1430,7 +1430,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         const hash = sha256Hex(value);
         const binding = await deps.cache.get(oneTapSessionBindingCacheKey(sha256Hex(token)));
         if (binding && JSON.parse(binding).bindingHash === hash && !await isOneTapBindingRevoked(hash)) {
-          await deps.cache.del(explicitChallengeKey(hash));
+          // Only the call that clears a pending confirmation grants the AMR session sync quota.
+          if (await deps.cache.getdel?.(explicitChallengeKey(hash))) await grantAmrSessionSyncQuota(deps.config, deps.cache, sha256Hex(token));
+          else await deps.cache.del(explicitChallengeKey(hash));
           c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
         }
       }
@@ -1846,7 +1848,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               409,
             );
           }
-          await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
+          if (!explicit) await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
         }
 
         const headers = new Headers({

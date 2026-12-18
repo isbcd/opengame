@@ -367,34 +367,46 @@ describe('AMR browser session sync after One Tap sign-in', () => {
     assert.equal(h.state.ticketCalls, 0);
   });
 
-  it('refuses an explicit modal Google sign-in until the account is confirmed', async () => {
+  it('grants an explicit modal Google sign-in its quota only when /auth/one-tap/finish confirms it', async () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-18T12:00:00.000Z') });
     const h = createHarness({
       STUDIO_CSP_ENFORCE: 'true', PREVIEW_PUBLIC_ORIGIN: 'https://preview.open-design.ai',
       AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: AMR_API_URL,
       AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
       OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
     });
-    const { challengeId, cookieName, ctxToken } = await h.challenge(true);
-    const exchange = await h.app.request('/auth/one-tap', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: `${cookieName}=${ctxToken}` },
-      body: JSON.stringify({ challengeId, idToken: 'google.id.token.jwt' }),
-    });
-    assert.equal(exchange.status, 200);
-    const explicitToken = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
-    assertCompleted(await h.sync(explicitToken), 'skipped');
-    const finish = await h.app.request('/auth/one-tap/finish', {
-      method: 'POST',
-      headers: {
-        Origin: PUBLIC_ORIGIN,
-        'x-one-tap-challenge': challengeId,
-        Cookie: `${SESSION_COOKIE_NAME}=${explicitToken}; ${cookieName}=${ctxToken}`,
-      },
-    });
-    assert.equal(finish.status, 204);
-    assert.equal((await h.sync(explicitToken)).headers.get('location'), HANDOFF_URL);
-    assert.equal((await h.sync(explicitToken)).headers.get('location'), HANDOFF_URL);
-    assertCompleted(await h.sync(explicitToken), 'skipped');
+    const signInExplicitly = async () => {
+      const { challengeId, cookieName, ctxToken } = await h.challenge(true);
+      const exchange = await h.app.request('/auth/one-tap', {
+        method: 'POST',
+        headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: `${cookieName}=${ctxToken}` },
+        body: JSON.stringify({ challengeId, idToken: 'google.id.token.jwt' }),
+      });
+      assert.equal(exchange.status, 200);
+      const token = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
+      const finish = () => h.app.request('/auth/one-tap/finish', {
+        method: 'POST',
+        headers: { Origin: PUBLIC_ORIGIN, 'x-one-tap-challenge': challengeId, Cookie: `${SESSION_COOKIE_NAME}=${token}; ${cookieName}=${ctxToken}` },
+      });
+      return { token, finish };
+    };
+
+    // The exchange alone grants nothing, so an unconfirmed session cannot sync.
+    const confirmed = await signInExplicitly();
+    assert.equal(await h.cache.get(amrSessionSyncQuotaKey(sha256Hex(confirmed.token), 1)), null);
+    assertCompleted(await h.sync(confirmed.token), 'skipped');
+    assert.equal((await confirmed.finish()).status, 204);
+    assert.equal((await h.sync(confirmed.token)).headers.get('location'), HANDOFF_URL);
+    // A repeated finish does not refill the quota.
+    assert.equal((await confirmed.finish()).status, 204);
+    assert.equal((await h.sync(confirmed.token)).headers.get('location'), HANDOFF_URL);
+    assertCompleted(await h.sync(confirmed.token), 'skipped');
+
+    // If finish never arrives, the confirmation marker lapsing (5 minutes) must not open the sync window.
+    const unconfirmed = await signInExplicitly();
+    mock.timers.tick(6 * 60_000);
+    assertCompleted(await h.sync(unconfirmed.token), 'skipped');
+    assert.equal(h.state.ticketCalls, 2);
   });
 
   it('serves an inert same-origin completion page', async () => {
