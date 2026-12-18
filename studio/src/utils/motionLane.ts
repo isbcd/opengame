@@ -1,3 +1,5 @@
+import { publicUrl } from './publicBase';
+
 /** The cloud shell decides whether this document shares its origin with a Motion mount. */
 export function motionLaneEnabled(): boolean {
   return typeof document !== 'undefined' &&
@@ -71,5 +73,5 @@ export function guardLaneDraft() {
 
 export function redirectAfterLogout(): void {
   for (const remove of draftGuards) remove();
-  window.location.replace('/');
+  window.location.replace(publicUrl('/'));
 }

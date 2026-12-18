@@ -27,18 +27,12 @@ import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/cont
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignApiError, designClient, makeRequestId } from './designClient';
-import {
-  buildDesignCodeSelectionAttachment,
-  buildDesignSelectionAttachment,
-  designCommentToAttachment,
-  readDomCodeSelection,
-  readTextareaCodeSelection,
-  type DesignCodeSelection,
-} from './designSuperAgentBridge';
+import { buildDesignCodeSelectionAttachment, buildDesignSelectionAttachment, designCommentToAttachment, readDomCodeSelection, readTextareaCodeSelection, type DesignCodeSelection } from './designSuperAgentBridge';
 import { useDesignPreviewDocument } from './useDesignPreviewDocument';
 import { looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import { useDesignProject } from './useDesignProject';
+import { publicUrl } from '../utils/publicBase';
 import './design.css';
 
 type AnnotationTool = 'none' | 'comment' | 'region' | 'pen';
@@ -139,11 +133,11 @@ function escapeInlineJson(value: unknown) {
 export function buildPresenterPopupHtml(title: string, rawUrl: string, speakerNotes: string[], total: number, bridgeToken?: string): string {
   const safeTotal = Math.max(1, Math.floor(total));
   const safeTitle = escapeHtml(title);
-  const safeUrl = escapeHtml(rawUrl);
+  const safeUrl = escapeHtml(publicUrl(rawUrl));
   const safeNotesJson = escapeInlineJson(speakerNotes);
   const safeBridgeToken = escapeInlineJson(bridgeToken ?? null);
   return `<!doctype html><html><head><title>${safeTitle} — Presenter</title>
-<link rel="stylesheet" href="/design-system/ui.css" />
+<link rel="stylesheet" href="${escapeHtml(publicUrl('/design-system/ui.css'))}" />
 <style>body{margin:0;background:var(--motion-bg);color:var(--motion-text);font-family:var(--motion-font-sans);display:grid;grid-template-columns:2fr 1fr;height:100vh}
 iframe{width:100%;height:100%;border:0;background:var(--motion-canvas)}aside{display:flex;flex-direction:column;gap:12px;padding:18px;background:var(--motion-panel);border-left:1px solid var(--motion-border-subtle)}
 .row{display:flex;gap:8px;align-items:center}button{padding:8px 14px;border-radius:8px;border:1px solid var(--motion-border);background:var(--motion-raised);color:var(--motion-text);cursor:pointer}

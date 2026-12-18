@@ -5,6 +5,7 @@ import { useMountEffect } from "./useMountEffect";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { studioApiFetch } from "../utils/studioApiFetch";
 import { writeWorkspaceHistory } from "../utils/workspaceHistory";
+import { studioPathname } from '../utils/publicBase';
 
 interface ServerConnectionState {
   projectId: string | null;
@@ -99,7 +100,7 @@ function syncEditorPath(projectId: string): void {
     url.searchParams.delete("project");
   }
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-  if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+  if (nextUrl !== `${studioPathname()}${window.location.search}${window.location.hash}`) {
     writeWorkspaceHistory(nextUrl, true);
   }
 }
@@ -137,7 +138,7 @@ export function useServerConnection(resolvedProjectId?: string): ServerConnectio
   useMountEffect(() => {
     if (resolvedProjectId) return;
     const hashProjectId =
-      editorProjectIdFromPath(window.location.pathname) ??
+      editorProjectIdFromPath(studioPathname()) ??
       (new URLSearchParams(window.location.search).get("project") || null) ??
       parseProjectIdFromHash(window.location.hash);
     let cancelled = false;
