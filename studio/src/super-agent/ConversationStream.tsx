@@ -73,6 +73,7 @@ import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
+  getMotionSceneTabs,
   getStudioPromptStarters,
   getStudioRandomInspirations,
   pickNextRandomInspiration,
@@ -1193,11 +1194,16 @@ export function ConversationStream({
     [starterStudio, locale, t],
   );
   const isHomeComposer = !chat && starterStudio === 'default';
-  const placeholderPrompts = useMemo(
-    () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
-    [isHomeComposer, locale, t, randomInspirations],
+  const motionTabs = useMemo(
+    () => !chat && starterStudio === 'motion' && modeOptions.motionEngine === 'motion'
+      ? getMotionSceneTabs(locale) : null,
+    [chat, starterStudio, modeOptions.motionEngine, locale],
   );
-  const initialStarterIndex = isHomeComposer ? 0 : -1;
+  const placeholderPrompts = useMemo(
+    () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : motionTabs?.map(tab => tab.prompt) ?? randomInspirations),
+    [isHomeComposer, locale, t, motionTabs, randomInspirations],
+  );
+  const initialStarterIndex = isHomeComposer || motionTabs ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const lastRandomPromptRef = useRef<string | null>(null);
@@ -1218,14 +1224,14 @@ export function ConversationStream({
     return () => window.clearTimeout(timer);
   }, [active, showPromptStarters, isHomeComposer, starterHandDismissed]);
   useEffect(() => {
-    if (!active || !showPromptStarters || placeholderPrompts.length <= 1) return;
+    if (!active || !showPromptStarters || motionTabs || placeholderPrompts.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
     const timer = window.setInterval(() => {
       setStarterPlaceholderIndex(prev => (prev + 1) % placeholderPrompts.length);
     }, 7000);
     return () => window.clearInterval(timer);
-  }, [active, showPromptStarters, placeholderPrompts.length]);
+  }, [active, showPromptStarters, motionTabs, placeholderPrompts.length]);
   useEffect(() => {
     if (!active || !showPromptStarters || promptStarters.length === 0 || routeCtx.suppressed) return;
     trackV2ElementViewed(
@@ -3897,7 +3903,28 @@ export function ConversationStream({
           {(!hasModeLanding || activeMode?.id === 'coding') && remixBorderGlow && (
             <span className="om-sa-remix-glow" data-testid="composer-remix-glow" aria-hidden="true" />
           )}
-          {(gameHeroOnScreen || motionIntegratedComposer) && modeTopBar}
+          {motionTabs && hasModeLanding && (
+            <div className="om-sa-motion-tabs" role="group" aria-label={t('Motion graphics')}>
+              {motionTabs.map((tab, index) => (
+                <Button
+                  key={tab.icon}
+                  variant="plain"
+                  type="button"
+                  className="om-sa-motion-tab"
+                  aria-pressed={starterPlaceholderIndex === index}
+                  disabled={sending || hasPendingApproval}
+                  onClick={() => {
+                    setStarterPlaceholderIndex(index);
+                    focusEditor();
+                  }}
+                >
+                  <RemixIcon name={tab.icon} size={17} />
+                  {tab.label}
+                </Button>
+              ))}
+            </div>
+          )}
+          {(gameHeroOnScreen || (motionIntegratedComposer && modeOptions.motionEngine === 'video-model')) && modeTopBar}
           {designHeaderBar}
           {hasPendingApproval && (
             <div className="om-sa-composer-approval-notice" role="status" aria-live="polite">

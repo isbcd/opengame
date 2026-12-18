@@ -12864,6 +12864,74 @@
     inset 0 1px 0 color-mix(in srgb, white 5%, transparent);
 }
 
+.om-sa-motion-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  flex-shrink: 0;
+  margin: -12px -14px 0;
+  border-radius: 15px 15px 0 0;
+  background: light-dark(
+    color-mix(in srgb, var(--design-card) 55%, var(--motion-inset)),
+    color-mix(in srgb, var(--motion-gallery-surface) 65%, black)
+  );
+  overflow: hidden;
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: visible;
+  justify-content: center;
+  gap: 5px;
+  height: 44px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--motion-text) 82%, transparent);
+  font-size: 13px;
+  font-weight: var(--motion-weight-regular);
+  transition: color var(--motion-duration-fast);
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab:focus-visible {
+  outline: 2px solid var(--motion-text);
+  outline-offset: -5px;
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab:is(:hover, [aria-pressed='true']) {
+  background: transparent !important;
+  color: var(--motion-strong);
+}
+
+.om-sa-motion-tab[aria-pressed='true'] {
+  isolation: isolate;
+}
+
+.om-sa-motion-tab[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 -14px;
+  background: light-dark(var(--design-card), var(--motion-gallery-surface));
+  clip-path: shape(from 0 100%, curve to 28px 0 with 19px 100% / 9px 0,
+    hline to calc(100% - 28px), curve to 100% 100% with calc(100% - 9px) 0 / calc(100% - 19px) 100%, close);
+  pointer-events: none;
+}
+
+.om-sa-motion-tab:first-child::before { left: -28px; }
+.om-sa-motion-tab:last-child::before { right: -28px; }
+
+@container sa-stream (max-width: 540px) {
+  .om-sa-motion-tabs .om-sa-motion-tab {
+    flex-direction: column;
+    height: 56px;
+    font-size: 11px;
+    gap: 3px;
+  }
+}
+
 /* The Design tabs and the inline editor share one outline. */
 .om-sa-design-deck:has(+ .om-sa-dock-slot[data-position='inline'] .om-sa-composer:focus-within) {
   border-color: light-dark(var(--motion-neutral-n11), var(--motion-border-strong));
