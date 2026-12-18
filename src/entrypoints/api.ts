@@ -385,6 +385,7 @@ import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
   CloudImportAssetsService,
@@ -1089,17 +1090,14 @@ export async function serveStaticAsset(
 
   // 3. Built Studio assets
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
-    const target = resolveSafeSubpath(path.join(runtimeRoot, 'studio/build'), pathname);
+    const buildRoot = path.join(runtimeRoot, 'studio/build');
+    const target = resolveSafeSubpath(buildRoot, pathname);
     if (!target) return null;
     const response = await readStaticResponse(target, {
       cacheControl: 'public, max-age=31536000, immutable',
       headOnly,
     });
-    if (response) return response;
-    return new Response('Studio bundle asset not found. Run npm run build:studio.', {
-      status: 503,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    return response ?? missingStudioBuildAssetResponse(buildRoot, headOnly);
   }
 
   // 4. Web catalog static metadata & covers + inline-video player assets
