@@ -2,10 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
 import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices, type TrailerRecordJobState } from '../gateway/cloud/game-trailer.ts';
 import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../src/contracts/game-media.ts';
 import type { StoragePort } from '../src/contracts/storage.ts';
@@ -20,6 +22,11 @@ import { TRAILER_ENDPOINT, type TrailerDelivery } from '../src/contracts/trailer
 import { gameTrailerRecordJobId, QueueService, validateRenderExportPayload } from '../src/infra/queues.ts';
 import { consumeScopedTrailer } from '../src/workers/scoped-trailer.ts';
 import type { RecordGameTrailerFn } from '../src/workers/game-trailer-record.ts';
+import { GameProjects } from '../game-projects.ts';
+import { browserAutomation, browserExecutable } from '../browser.ts';
+import { launchGameBrowser } from '../gateway/game-browser.ts';
+import { encodeTrailerClip, frameConcatList, frameDurations, screencastVideoFilter, startJpegFrameCapture } from '../gateway/trailer-clip-recorder.ts';
+import type { GameBrief, GameCard, GameTrailer } from '../shared/game-contract.ts';
 
 const runtimeRoot = path.resolve(import.meta.dirname, '..');
 const owner = { workspaceId: randomUUID(), userId: randomUUID() };
@@ -975,4 +982,187 @@ test('isolated BullMQ recording through the render worker and API', {
   assert.equal((await good.gateway.read()).status, 'ready');
   assert.equal(good.gateway.kept.size, 4);
   assert.deepEqual([...good.objects.keys()], [s3Key]);
+});
+
+// Trailer progress per recorded clip, and what deleting a game reports about the trailer it cancelled.
+const brief: GameBrief = { prompt: 'A small space racer', genre: 'racing', style: 'pixel', setting: 'space', multiplayer: false };
+
+/** Records three fixture clips and renders a fixture MP4 instead of driving Chromium and FFmpeg. */
+class StubTrailerProjects extends GameProjects {
+  protected override async recordTrailer(_id: string, root: string, runId: string, onClip: (clips: string[]) => Promise<void>) {
+    const clips: string[] = [];
+    await mkdir(path.join(root, 'trailer/clips'), { recursive: true });
+    for (let index = 1; index <= 3; index++) {
+      const file = `trailer/clips/${runId}-${index}.mp4`;
+      await writeFile(path.join(root, file), 'test-only clip bytes');
+      clips.push(file);
+      await onClip([...clips]);
+    }
+    return { clips, hasAudio: false };
+  }
+  protected override async composeTrailer(_game: GameCard, _root: string, _clips: string[], onProject: (id: string) => Promise<void>) {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    await onProject(projectId);
+    return projectId;
+  }
+  protected override async renderTrailer() {
+    const file = path.join(path.dirname(this.root), 'fixture-export.mp4');
+    await writeFile(file, 'test-only rendered bytes');
+    return file;
+  }
+}
+
+/** Trailer and media stores kept in memory, as PostgreSQL and Shelf keep them in the cloud; `saved` keeps each write. */
+function memoryStores() {
+  const trailers = new Map<string, StoredGameTrailer>();
+  const media = new Map<string, Buffer>();
+  const saved: StoredGameTrailer[] = [];
+  const trailerStore: GameTrailerStore = {
+    read: async gameId => trailers.get(gameId) ?? null,
+    begin: async (gameId, trailer) => { trailers.set(gameId, trailer); saved.push(trailer); return trailer; },
+    save: async (gameId, trailer) => { trailers.set(gameId, trailer); saved.push(trailer); },
+    replace: async (gameId, expected, next) => {
+      const current = trailers.get(gameId);
+      if (current?.runId !== expected.runId || current.updatedAt !== expected.updatedAt) return false;
+      trailers.set(gameId, next);
+      return true;
+    },
+    ownerAlive: async () => true,
+    keepAlive: () => () => {},
+    remove: async gameId => { trailers.delete(gameId); },
+  };
+  const mediaStore: GameMediaStore = {
+    keep: async (gameId, name, file) => { media.set(`${gameId}/${name}`, await readFile(file)); },
+    read: async (gameId, name) => media.get(`${gameId}/${name}`) ?? null,
+    remove: async gameId => { for (const key of media.keys()) if (key.startsWith(`${gameId}/`)) media.delete(key); },
+  };
+  return { trailers, saved, trailerStore, mediaStore };
+}
+
+async function waitTrailer(service: GameProjects, id: string): Promise<GameTrailer> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const job = await service.trailer(id);
+    if (job.status === 'ready' || job.status === 'failed') return job;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('Trailer fixture did not reach a terminal state');
+}
+
+test('a running trailer reports each recorded clip, and deleting its game reports the trailer the store cancelled', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'openmotion-trailer-progress-'));
+  try {
+    const stores = memoryStores();
+    const service = new StubTrailerProjects(workspace, path.join(workspace, 'templates'));
+    service.setTrailerStore(stores.trailerStore);
+    service.setMediaStore(stores.mediaStore);
+    const { game } = await service.create(brief);
+    await service.status(game.id, 'ready');
+
+    const start = await service.startTrailer(game.id);
+    assert.deepEqual([start.progress, start.recordedClips, start.totalClips], [0, 0, 3], 'a run starts with its planned clips');
+    assert.equal(typeof start.stepStartedAt, 'string');
+    assert.equal((await waitTrailer(service, game.id)).status, 'ready');
+    const recording = stores.saved.filter(job => job.status === 'recording' && job.recordedClips);
+    assert.deepEqual(recording.map(job => [job.progress, job.recordedClips, job.totalClips]), [[0.1, 1, 3], [0.2, 2, 3], [0.3, 3, 3]],
+      'progress moves on with each clip');
+    const steps = stores.saved.map(job => Date.parse(job.stepStartedAt!));
+    assert.ok(steps.every((at, index) => index === 0 || at >= steps[index - 1]), 'each step starts after the one before');
+    assert.equal(stores.saved.find(job => job.status === 'composing')?.recordedClips, 3);
+
+    // A store that kept the running trailer as cancelled has the deletion report it; nothing is reported otherwise.
+    stores.trailerStore.remove = async gameId => { stores.trailers.delete(gameId); return { status: 'cancelled', stage: 'recording' }; };
+    assert.deepEqual(await service.delete(game.id), { deleted: true, id: game.id, cancelledTrailer: { status: 'cancelled', stage: 'recording' } });
+    const plain = new GameProjects(workspace, path.join(workspace, 'templates'));
+    const other = await plain.create(brief);
+    assert.deepEqual(await plain.delete(other.game.id), { deleted: true, id: other.game.id }, 'the response is unchanged without a cancelled trailer');
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+// Trailer clips are captured as JPEG screencast frames and encoded once to H.264 after the browser closed.
+const runTool = promisify(execFile);
+
+test('each captured frame keeps its real on-screen time, the last one until capture stopped', () => {
+  assert.deepEqual(frameDurations([10, 10.1, 10.5], 11).map(value => Number(value.toFixed(3))), [0.1, 0.4, 0.5]);
+  // A last frame sent as capture stopped still shows for one 30 fps frame.
+  assert.equal(Number(frameDurations([10, 11], 11)[1].toFixed(4)), Number((1 / 30).toFixed(4)));
+  assert.equal(
+    frameConcatList(['f-1.jpg', 'f-2.jpg'], [0.1, 0.4]),
+    "ffconcat version 1.0\nfile 'f-1.jpg'\nduration 0.100000\nfile 'f-2.jpg'\nduration 0.400000\nfile 'f-2.jpg'\n",
+  );
+  assert.equal(screencastVideoFilter({ width: 720, height: 1280 }, 'fps=30'), "crop='min(720,iw)':'min(1280,ih)':0:0,pad=720:1280:0:0,fps=30");
+});
+
+test('an audio encode that throws, times out or is killed leaves the clip without audio; a failed silent encode fails the clip', async () => {
+  const clip = { relative: 'c.mp4', target: '/tmp/c.mp4', dir: '/tmp', input: ['-i', 'x'], videoFilter: 'fps=30', audio: '/tmp/a.webm', timing: {} };
+  const calls: string[][] = [];
+  const outcomes: Array<() => Promise<{ code: number | null; stderr: string }>> = [];
+  const execute = async (_command: string, args: string[]) => { calls.push(args); return outcomes.shift()!(); };
+  outcomes.push(async () => { throw new Error('Command timed out after 60000ms'); }, async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), false, 'a thrown audio encode falls back to the silent one');
+  assert.equal(calls.at(-1)?.includes('-an'), true);
+  outcomes.push(async () => ({ code: null, stderr: 'killed' }), async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), false, 'a killed audio encode is not a clip with audio');
+  outcomes.push(async () => ({ code: 0, stderr: '' }));
+  assert.equal(await encodeTrailerClip(clip, 'ffmpeg', '/tmp', execute), true);
+  outcomes.push(async () => ({ code: null, stderr: 'killed' }));
+  await assert.rejects(encodeTrailerClip({ ...clip, audio: null }, 'ffmpeg', '/tmp', execute), /Gameplay encoding failed \(killed\)/);
+});
+
+async function ffmpegAvailable() {
+  // fail-open: a missing ffmpeg only means this machine cannot run the recording test.
+  return runTool('ffmpeg', ['-version']).then(() => true, () => false);
+}
+
+async function probe(file: string) {
+  const { stdout } = await runTool('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,nb_frames:format=duration', '-of', 'json', file]);
+  return JSON.parse(stdout) as { streams: Array<Record<string, string | number>>; format: { duration: string } };
+}
+
+const execute = async (command: string, args: string[], cwd: string) =>
+  runTool(command, args, { cwd }).then(() => ({ code: 0, stderr: '' }), (error: { code?: number; stderr?: string }) => ({ code: error.code ?? 1, stderr: error.stderr ?? '' }));
+
+test('captured page frames encode to a 5-second 30 fps H.264 clip at the page size, with or without audio', async t => {
+  // fail-open: a missing browser only means this machine cannot run the recording test.
+  if (!await ffmpegAvailable() || !await browserExecutable().catch(() => undefined)) {
+    t.skip('Local Chrome or ffmpeg is unavailable; no download attempted');
+    return;
+  }
+  const work = await mkdtemp(path.join(tmpdir(), 'trailer-clip-'));
+  const viewport = { width: 1280, height: 720, deviceScaleFactor: 1 };
+  const browser = await launchGameBrowser(await browserAutomation(runtimeRoot), { executablePath: await browserExecutable(), userDataDir: path.join(work, 'profile'), defaultViewport: viewport });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<body style="margin:0;background:#123"><div id="b" style="position:absolute;width:120px;height:120px;background:#fbbf24"></div><script>let x=0;setInterval(()=>{x=(x+16)%1100;b.style.left=x+"px";b.style.top=(100+x/4)+"px"},33)</script></body>');
+    const frames = path.join(work, 'frames');
+    await mkdir(frames);
+    const capture = await startJpegFrameCapture(page, frames);
+    await new Promise(resolve => setTimeout(resolve, 6000));
+    const stopped = await capture.stop();
+    await browser.close();
+    assert(stopped.captured > 10, `the browser sent frames (${stopped.captured})`);
+    const videoFilter = screencastVideoFilter(viewport, `fps=30,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,tpad=stop_mode=clone:stop_duration=5`);
+    const clip = { relative: 'clip.mp4', target: path.join(work, 'clip.mp4'), dir: frames, input: stopped.input, videoFilter, audio: null, timing: {} };
+    assert.equal(await encodeTrailerClip(clip, 'ffmpeg', work, execute), false);
+    const info = await probe(clip.target);
+    assert.deepEqual(info.streams.map(stream => stream.codec_type), ['video'], 'no audio track without captured audio');
+    const [stream] = info.streams;
+    assert.deepEqual([stream.codec_name, stream.pix_fmt, stream.width, stream.height, stream.r_frame_rate, Number(stream.nb_frames)], ['h264', 'yuv420p', 1280, 720, '30/1', 150]);
+    assert(Math.abs(Number(info.format.duration) - 5) < 0.05, info.format.duration);
+
+    // Captured audio is encoded with the video in the same pass.
+    const audio = path.join(work, 'audio.webm');
+    await runTool('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:a', 'libopus', audio]);
+    const voiced = { ...clip, target: path.join(work, 'voiced.mp4'), audio };
+    assert.equal(await encodeTrailerClip(voiced, 'ffmpeg', work, execute), true);
+    assert.deepEqual((await probe(voiced.target)).streams.map(item => `${item.codec_type}:${item.codec_name}`), ['video:h264', 'audio:aac']);
+    // Audio that cannot be encoded leaves the clip without it, as before.
+    const broken = { ...clip, target: path.join(work, 'broken.mp4'), audio: path.join(work, 'missing.webm') };
+    assert.equal(await encodeTrailerClip(broken, 'ffmpeg', work, execute), false);
+  } finally {
+    await browser.close();
+    await rm(work, { recursive: true, force: true });
+  }
 });
