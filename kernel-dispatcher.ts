@@ -628,7 +628,7 @@ export async function dispatchKernelTool(
           try {
             return await dispatchGameTool('motion_game_simulate', { id: args.projectId, ...params }, store.directory, phase1.runtimeRoot);
           } catch (error) {
-            if (error && typeof error === 'object' && !('expectedSchema' in error) && (error as { code?: unknown }).code !== 'GAME_LOGIC_RUNTIME_DISABLED') {
+            if (error && typeof error === 'object' && !('expectedSchema' in error)) {
               Object.assign(error, { expectedSchema: op.inputSchema, retrySafe: true });
             }
             throw error;

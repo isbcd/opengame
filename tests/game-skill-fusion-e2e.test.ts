@@ -22,7 +22,6 @@ import {
   kernelInstructions,
 } from '../shared/opendesign-kernel-tools.ts';
 import { readWorkflowResource } from '../shared/workflow.ts';
-import { runtimeEnv } from '../shared/runtime-env.ts';
 import { WorkspaceStore } from '../workspace.ts';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -918,22 +917,16 @@ test('LIVE headless Chrome E2E: portrait IAA mini-game + single-master playable 
     projectId: adId,
     files: buildPlayableAdFiles(),
   });
-  const prevVmFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime');
-  runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true');
-  try {
-    const adVal: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'validate' });
-    assert.equal(adVal.passed, true, JSON.stringify(adVal.diagnostics));
+  const adVal: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'validate' });
+  assert.equal(adVal.passed, true, JSON.stringify(adVal.diagnostics));
 
-    const simWin: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'simulate', scripts: 'reference', maxTicks: 500 });
-    assert.equal(simWin.result.over, true);
-    assert.deepEqual(simWin.result.winners, ['player-1']);
+  const simWin: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'simulate', scripts: 'reference', maxTicks: 500 });
+  assert.equal(simWin.result.over, true);
+  assert.deepEqual(simWin.result.winners, ['player-1']);
 
-    const simIdle: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'simulate', scripts: 'idle', maxTicks: 500 });
-    assert.equal(simIdle.result.over, true);
-    assert.deepEqual(simIdle.result.winners, []);
-  } finally {
-    runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmFlag);
-  }
+  const simIdle: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'simulate', scripts: 'idle', maxTicks: 500 });
+  assert.equal(simIdle.result.over, true);
+  assert.deepEqual(simIdle.result.winners, []);
 
   const adPlay: any = await phase1.callKernel('opendesign_verify', {
     studio: 'game',

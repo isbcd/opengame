@@ -40,8 +40,8 @@ import { link, mkdir, readdir, readFile, writeFile, rename, rm, lstat, realpath,
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { assertInProcessGameVmRuntimeEnabled, classifyUnexpectedGameHttpError, endSocketWithVmDisabledResponse, GAME_LOGIC_RUNTIME_DISABLED_CODE, GameRuntime, IN_PROCESS_GAME_VM_DISABLED_MESSAGE, isInProcessGameVmRuntimeEnabled } from './gateway/game-vm-runtime.ts';
-export { GAME_LOGIC_RUNTIME_DISABLED_CODE, GameRuntime, IN_PROCESS_GAME_VM_DISABLED_MESSAGE, isInProcessGameVmRuntimeEnabled };
+import { classifyUnexpectedGameHttpError, GameRuntime } from './gateway/game-vm-runtime.ts';
+export { GameRuntime };
 // Vendored so packaged builds, which ship without node_modules, can still parse game logic.
 import { parse as parseModule } from './shared/vendor/acorn.mjs';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
@@ -5792,18 +5792,14 @@ server.listen(port, '127.0.0.1', () => {
     } else if (baseline && logic !== null && !isUnusedStarterLogic && changedLines !== null && changedLines < 20) {
       warnings.push('Gameplay still equals the starter kit (fewer than 20 approximate changed lines); implement and playtest the requested mechanics.');
     }
-    if (logic !== null && !isUnusedStarterLogic) {
-      assertInProcessGameVmRuntimeEnabled();
+    if (logic !== null && !isUnusedStarterLogic) try {
+      const runtime = new GameRuntime(logic, 'validation');
       try {
-        const runtime = new GameRuntime(logic, 'validation');
         const players = game.multiplayer ? ['one','two'] : Array.from({ length: Math.max(1, runtime.meta.minPlayers) }, (_, i) => 'player-' + (i + 1));
         runtime.setup(players);
         for (let tick = 0; tick < 50; tick++) { runtime.tick(tick); for (const player of players) { runtime.apply(player, { type: 'noop' }, game.multiplayer); runtime.view(player); } if (runtime.over().over) break; }
-      } catch (e) {
-        if (e instanceof GameError && (e.status === 503 || e.code === GAME_LOGIC_RUNTIME_DISABLED_CODE)) throw e;
-        diagnostics.push({ path: 'logic.js', message: e instanceof GameError ? e.message : 'logic.js validation failed' });
-      }
-    }
+      } finally { runtime.dispose(); }
+    } catch (e) { diagnostics.push({ path: 'logic.js', message: e instanceof GameError ? e.message : 'logic.js validation failed' }); }
     const portability = inspectPublishPortability(moduleGraph.moduleSources, indexHtmlSource);
     for (const item of portability.diagnostics) {
       warnings.push(`Cloud-publish portability warning in ${item.path}: ${item.message}`);
@@ -5952,7 +5948,7 @@ server.listen(port, '127.0.0.1', () => {
     const warnings: string[] = [...validation.warnings];
     const prompt = game.rawPrompt ?? game.description;
     if (game.title === prompt || game.title === prompt.slice(0,80)) warnings.push('The title still matches the raw prompt; set a concise title with openmotion_game_update_meta.');
-    if (game.multiplayer) { assertInProcessGameVmRuntimeEnabled(); game.maxPlayers = new GameRuntime((await content.read(id,'logic.js')).content, 'publication').meta.maxPlayers; }
+    if (game.multiplayer) { const pubRuntime = new GameRuntime((await content.read(id,'logic.js')).content, 'publication'); try { game.maxPlayers = pubRuntime.meta.maxPlayers; } finally { pubRuntime.dispose(); } }
     game.status = 'published'; game.updatedAt = new Date().toISOString(); await this.save(id, game);
     let plan='';try{plan=(await content.read(id,'design/plan.md')).content;}catch{/* Optional planning input; missing artifacts already have validation reminders. */}
     const nextSteps=gameNextSteps(plan);nextSteps[2]='Make a gameplay trailer for this game with openmotion_game_trailer.';
@@ -5979,7 +5975,6 @@ server.listen(port, '127.0.0.1', () => {
     return { game: card, playUrl: card.playUrl, warnings, nextSteps, ...(card.multiplayer ? { roomInviteUrlPattern: card.playUrl + '?room={room}' } : {}) };
   }); }
   async simulate(id: string, options: {players?:number;scripts?:GameSimulationScripts;maxTicks?:number} = {}) {
-    assertInProcessGameVmRuntimeEnabled();
     const players = options.players ?? 1;
     const maxTicks = options.maxTicks ?? 2500;
     const rawScripts = options.scripts ?? 'reference';
@@ -5997,8 +5992,9 @@ server.listen(port, '127.0.0.1', () => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new GameError('This game does not use a deterministic logic.js module; verify gameplay invariants through openmotion_game_playtest and window.__omGame.runSelfTests().', 400, 'GAME_NO_LOGIC_MODULE', false);
       throw error;
     }
+    let runtime: GameRuntime | undefined;
     try {
-      const runtime=new GameRuntime(logicSource,'game-simulation');
+      runtime = new GameRuntime(logicSource,'game-simulation');
       if(players<runtime.meta.minPlayers||players>runtime.meta.maxPlayers)throw new GameError('Player count is outside the logic meta limits', 400, 'GAME_SCRIPT_INVALID', false);
       const ids=Array.from({length:players},(_,i)=>'player-'+(i+1));runtime.setup(ids);
       const choices=typeof scripts==='string'?Array(players).fill(scripts):scripts;
@@ -6026,7 +6022,7 @@ server.listen(port, '127.0.0.1', () => {
     } catch (error) {
       if (error instanceof GameError) throw error;
       throw new GameError('logic.js simulation failed', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
-    }
+    } finally { runtime?.dispose(); }
   }
   private async trailerStorage(id:string,create=false) { return (await this.trailerLocation(id,create)).root; }
   /** The game's ID and the folder its trailer files are written to. */
@@ -8224,7 +8220,6 @@ export function attachGameRooms(server: Server, workspace: string) {
     socket.on('error', () => socket.destroy());
     const url = new URL(req.url ?? '/', 'http://localhost'), match = /^\/(?:api|motion-api)\/games\/([^/]+)\/rooms\/([^/]+)$/.exec(url.pathname);
     if (!match) { socket.destroy(); return; }
-    if (!isInProcessGameVmRuntimeEnabled()) { endSocketWithVmDisabledResponse(socket); return; }
     try {
       if (!req.headers.host || !['localhost','127.0.0.1','[::1]'].includes(new URL('http://' + req.headers.host).hostname)) throw new GameError('Only local room access is allowed');
       if (req.headers.origin && req.headers.origin !== 'null') {
@@ -8300,15 +8295,15 @@ export function attachGameRooms(server: Server, workspace: string) {
           if(active.started) try { active.runtime.membership(client.id,false); } catch { /* simulation error is reported by the room loop */ }
         }
         if(![...active.clients].some(p=>p.joined) && !active.cleanup) {
-          active.cleanup=setTimeout(()=>{clearInterval(active.timer); for(const p of active.clients) p.socket.destroy(); rooms.delete(key);},30000); active.cleanup.unref();
+          active.cleanup=setTimeout(()=>{clearInterval(active.timer); for(const p of active.clients) p.socket.destroy(); active.runtime.dispose(); rooms.delete(key);},30000); active.cleanup.unref();
         }
         broadcastRoster();
       }), {id:randomUUID(),name:'Player',joined:false,token:''});
       active.clients.add(client); sockets.add(socket);
       if(head.length) socket.emit('data',head);
-    } catch (e) { if (e instanceof GameError && e.status === 503) endSocketWithVmDisabledResponse(socket); else if (!socket.destroyed) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); }
+    } catch { if(!socket.destroyed) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); }
   };
   server.on('upgrade',(req,socket,head)=>{ void upgrade(req,socket,head).catch(() => socket.destroy()); });
-  const close = () => { closed=true; for(const room of rooms.values()) { clearInterval(room.timer); clearTimeout(room.cleanup); } for(const socket of sockets) socket.destroy(); rooms.clear(); };
+  const close = () => { closed=true; for(const room of rooms.values()) { clearInterval(room.timer); clearTimeout(room.cleanup); room.runtime.dispose(); } for(const socket of sockets) socket.destroy(); rooms.clear(); };
   server.on('close',close); return close;
 }

@@ -24,8 +24,8 @@ import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1
 import type { GameBrief } from '../shared/game-contract.ts';
 
 // Legacy runtime tests deliberately exercise starter(), independent of new kit files.
-const prevVmRuntimeFlag = runtimeEnv.raw('allowUnsafeInProcessVmRuntime'); runtimeEnv.set('allowUnsafeInProcessVmRuntime', 'true'); const legacyKits = await mkdtemp(path.join(tmpdir(), 'openmotion-legacy-kits-'));
-after(() => { runtimeEnv.set('allowUnsafeInProcessVmRuntime', prevVmRuntimeFlag); return rm(legacyKits, {recursive:true,force:true}); });
+const legacyKits = await mkdtemp(path.join(tmpdir(), 'openmotion-legacy-kits-'));
+after(() => rm(legacyKits, {recursive:true,force:true}));
 for (const folder of ['coop-3d', 'vendor', 'characters']) {
   await cp(new URL(`../templates/game-kits/${folder}/`, import.meta.url), path.join(legacyKits, folder), {recursive:true});
 }
