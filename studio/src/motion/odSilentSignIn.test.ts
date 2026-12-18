@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { installMotionLane } from '../utils/motionLaneTestUtils';
-import { safeLocalStorage } from '../utils/safeStorage';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ cloud: true, desktop: false }));
 vi.mock('./entitlementModalBus', () => ({ isCloudWebMode: () => env.cloud }));
@@ -16,6 +16,9 @@ import {
   OD_SILENT_SIGNIN_OPT_OUT_KEY,
   OD_SILENT_SIGNIN_TIMEOUT_MS,
   odSilentSignInFrame,
+  odSilentSignInPage,
+  OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY,
+  OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS,
   optOutOfOdSilentSignIn,
   resetOdSilentSignInAfterSignIn,
   resetOdSilentSignInForTest,
@@ -23,6 +26,7 @@ import {
   startOdSilentSignInIfEligible,
 } from './odSilentSignIn';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 
 const originalRun = odSilentSignInFrame.run;
 
@@ -148,4 +152,99 @@ it('does not clear a newer logout from another tab or auto-login with inaccessib
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+});
+
+function useMergedSite(): void {
+  const meta = document.createElement('meta');
+  meta.name = 'od-public-base';
+  meta.content = '/studio';
+  meta.dataset.origin = window.location.origin;
+  meta.dataset.api = '/studio/_api/site';
+  meta.dataset.auth = '/studio/_api/game';
+  meta.dataset.assets = '/studio-assets/game/abc1234';
+  document.head.appendChild(meta);
+  resetPublicBaseCache();
+}
+
+function leaveMergedSite(): void {
+  document.head.querySelectorAll('meta[name="od-public-base"]').forEach(meta => meta.remove());
+  resetPublicBaseCache();
+}
+
+it('targets the merged host sign-in prefix only when the page announces a public base', () => {
+  try {
+    useMergedSite();
+    const target = new URL(silentSignInFrameUrl(), window.location.origin);
+    expect(target.pathname).toBe('/studio/_api/game/auth/login');
+    expect(target.searchParams.get('returnTo')).toBe('/auth/silent-complete');
+  } finally {
+    leaveMergedSite();
+  }
+  expect(new URL(silentSignInFrameUrl(), window.location.origin).pathname).toBe('/auth/login');
+});
+
+describe('merged host page fallback', () => {
+  const originalNavigate = odSilentSignInPage.navigate;
+  let navigations: string[] = [];
+
+  beforeEach(() => {
+    navigations = [];
+    odSilentSignInPage.navigate = url => { navigations.push(url); };
+    safeSessionStorage()?.clear();
+    window.history.replaceState(null, '', '/studio/editor/p1?session=s1#project/p1');
+  });
+
+  afterEach(() => {
+    odSilentSignInPage.navigate = originalNavigate;
+    window.history.replaceState(null, '', '/');
+    leaveMergedSite();
+  });
+
+  async function signedOutVisit(): Promise<boolean | null> {
+    resetOdSilentSignInForTest();
+    odSilentSignInFrame.run = vi.fn(async () => false);
+    return await startOdSilentSignInIfEligible();
+  }
+
+  it('hands off from the application host once per tab after the hidden frame misses', async () => {
+    useMergedSite();
+    expect(await signedOutVisit()).toBe(false);
+    expect(navigations).toHaveLength(1);
+    const target = new URL(navigations[0], window.location.origin);
+    expect(target.pathname).toBe('/studio/_api/game/auth/legacy-handoff/start');
+    expect([...target.searchParams]).toEqual([['returnTo', '/studio/editor/p1?session=s1']]);
+    expect(target.hash).toBe('');
+
+    // Back on the page still signed out: the tab stays where it is.
+    expect(await signedOutVisit()).toBe(false);
+    expect(navigations).toHaveLength(1);
+  });
+
+  it('keeps one hand-off per tab for ten minutes', async () => {
+    expect(OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS).toBe(10 * 60 * 1000);
+    useMergedSite();
+    safeSessionStorage()?.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now() - OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS + 5000));
+    await signedOutVisit();
+    expect(navigations).toEqual([]);
+  });
+
+  it('tries again only after the window has passed', async () => {
+    useMergedSite();
+    safeSessionStorage()?.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now() - OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS - 1));
+    await signedOutVisit();
+    expect(navigations).toHaveLength(1);
+  });
+
+  it('never navigates on the application host, after a successful sync or when opted out', async () => {
+    await signedOutVisit();
+    expect(navigations).toEqual([]);
+
+    useMergedSite();
+    resetOdSilentSignInForTest();
+    odSilentSignInFrame.run = vi.fn(async () => true);
+    expect(await startOdSilentSignInIfEligible()).toBe(true);
+    optOutOfOdSilentSignIn();
+    expect(await signedOutVisit()).toBe(null);
+    expect(navigations).toEqual([]);
+  });
 });

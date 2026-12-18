@@ -3,11 +3,13 @@ import type { AppConfig } from '../infra/config.ts';
 import { resolveCorsAllowedOrigins } from '../infra/storage.ts';
 
 export function resolveApiCorsAllowedOrigins(
-  config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'>,
+  config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'> & Partial<Pick<AppConfig, 'APP_MERGED_SITE_ORIGIN'>>,
 ): string[] {
   return resolveCorsAllowedOrigins(
     config.APP_PUBLIC_ORIGIN,
-    config.PREVIEW_PUBLIC_ORIGIN ? [config.PREVIEW_PUBLIC_ORIGIN] : [],
+    // The merged host serves the Studio under a path prefix and calls the API like the application origin does.
+    [config.PREVIEW_PUBLIC_ORIGIN, config.APP_MERGED_SITE_ORIGIN && new URL(config.APP_MERGED_SITE_ORIGIN).origin]
+      .filter((origin): origin is string => Boolean(origin)),
   );
 }
 

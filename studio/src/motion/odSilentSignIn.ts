@@ -5,6 +5,8 @@ import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
+import { apiPath, readPublicBase } from '../../../shared/public-base';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 /**
  * Background OpenDesign session sync for hosted Studio.
@@ -77,7 +79,8 @@ export function silentSignInFrameUrl(): string {
     ? getBrowserTrackingDeviceId()
     : undefined;
   if (deviceId) params.set('device_id', deviceId);
-  return `/auth/login?${params.toString()}`;
+  // On the merged host the sign-in routes sit under its sign-in prefix; elsewhere this is the same path.
+  return apiPath(`/auth/login?${params.toString()}`);
 }
 
 /** Loads the silent sign-in in a hidden frame; settles when the frame finishes or the timeout elapses. */
@@ -99,7 +102,7 @@ export const odSilentSignInFrame = {
       frame.addEventListener('load', () => {
         try {
           const location = frame.contentWindow?.location;
-          finish(location?.pathname === OD_SILENT_SIGNIN_COMPLETE_PATH && !new URLSearchParams(location.search).has('od_sso'));
+          finish(location?.pathname === apiPath(OD_SILENT_SIGNIN_COMPLETE_PATH) && !new URLSearchParams(location.search).has('od_sso'));
         } catch {
           finish(false);
         }
@@ -112,6 +115,43 @@ export const odSilentSignInFrame = {
 };
 
 /**
+ * Merged host only: when the hidden sync does not sign the visitor in, the page navigates once to the sign-in hand-off
+ * from the application host. It carries the visitor's application-host session (and local drafts) over to the merged
+ * host without asking for credentials; only when the application host has no session either does it end in the
+ * normal sign-in. A per-tab record limits this to one navigation per {@link OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS},
+ * so a miss leaves the visitor on the page.
+ */
+export const OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY = 'od.silentSignInPageFallback.v1' as const;
+export const OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS = 10 * 60 * 1000;
+/** Internal path of the hand-off start route; the page reaches it under the merged host's sign-in prefix. */
+const OD_LEGACY_HANDOFF_START_PATH = '/auth/legacy-handoff/start' as const;
+
+export const odSilentSignInPage = {
+  navigate(url: string): void {
+    window.location.assign(url);
+  },
+};
+
+/** Starts the page fallback when allowed; true when the page is navigating away. */
+function startSilentSignInPageFallback(): boolean {
+  const base = readPublicBase();
+  const storage = safeSessionStorage();
+  if (!base || !storage) return false;
+  try {
+    const last = Number(storage.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY));
+    if (last > 0 && Date.now() - last < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS) return false;
+    storage.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now()));
+  } catch {
+    // fail-open: without a per-tab record the fallback could repeat, so it does not run at all.
+    return false;
+  }
+  // The hand-off returns to this public page path; its URL fragment is reserved for the carried drafts.
+  const returnTo = window.location.pathname + window.location.search;
+  odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${new URLSearchParams({ returnTo })}`, base));
+  return true;
+}
+
+/**
  * Called when the account summary reports a signed-out visitor. On the first resolution of an eligible page
  * load it starts the background sync and returns a promise that settles when the caller should read the
  * account again. Returns null when Studio should publish the signed-out state right away.
@@ -121,7 +161,10 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).finally(() => {
+  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(authenticated => {
+    if (!authenticated) startSilentSignInPageFallback();
+    return authenticated;
+  }).finally(() => {
     inflight = null;
     notify();
   });
