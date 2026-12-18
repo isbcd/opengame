@@ -633,6 +633,15 @@ const UPGRADE_HANDOFF_ALLOWED_PREFIXES = [
   '/pricing',
   '/plans',
   '/zh/pricing',
+  '/ja/pricing',
+  '/ko/pricing',
+  '/de/pricing',
+  '/fr/pricing',
+  '/ru/pricing',
+  '/es/pricing',
+  '/pt-br/pricing',
+  '/it/pricing',
+  '/tr/pricing',
 ] as const;
 
 function isUpgradeHandoffAllowedPath(pathname: string): boolean {

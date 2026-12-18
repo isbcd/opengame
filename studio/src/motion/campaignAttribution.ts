@@ -282,11 +282,24 @@ export type CampaignPricingContext = {
   account?: HostedSubscriptionAccount | null;
 };
 
-/** The public Pricing site for desktop and local builds. Hosted web builds never link it directly. */
-const PUBLIC_PRICING_URL = { en: 'https://open-design.ai/pricing/', zh: 'https://open-design.ai/zh/pricing/' } as const;
+const LANDING_PRICING_LOCALES = new Set(['zh', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr']);
+
+function pricingLocalePrefix(locale: string | undefined): string {
+  const norm = (locale ?? '').trim().toLowerCase();
+  if (!norm || norm === 'en' || norm.startsWith('en-')) return '';
+  if (norm.startsWith('zh')) return '/zh';
+  if (norm === 'pt-br' || norm.startsWith('pt')) return '/pt-br';
+  const base = norm.split('-')[0];
+  return LANDING_PRICING_LOCALES.has(base) ? `/${base}` : '';
+}
+
+function publicPricingUrlForLocale(locale: string | undefined): string {
+  const prefix = pricingLocalePrefix(locale);
+  return `https://open-design.ai${prefix}/pricing/`;
+}
 
 function pricingTargetPath(locale: string | undefined) {
-  return (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing';
+  return `${pricingLocalePrefix(locale)}/pricing`;
 }
 
 /**
@@ -366,7 +379,7 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
-  const url = new URL((locale ?? '').startsWith('zh') ? PUBLIC_PRICING_URL.zh : PUBLIC_PRICING_URL.en);
+  const url = new URL(publicPricingUrlForLocale(locale));
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
     od_entry_source: entrySourceHookId[source],

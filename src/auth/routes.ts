@@ -83,14 +83,26 @@ import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual }
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const LOCALIZED_PRICING_PREFIXES = [
+  '/zh/pricing',
+  '/ja/pricing',
+  '/ko/pricing',
+  '/de/pricing',
+  '/fr/pricing',
+  '/ru/pricing',
+  '/es/pricing',
+  '/pt-br/pricing',
+  '/it/pricing',
+  '/tr/pricing',
+] as const;
 const UPGRADE_ALLOWED_TARGET_PREFIXES = [
   '/dashboard',
   '/cloud/dashboard',
   '/pricing',
   '/plans',
-  '/zh/pricing',
+  ...LOCALIZED_PRICING_PREFIXES,
 ] as const;
-const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', '/zh/pricing'] as const;
+const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
 // Attribution the upgrade handoff may forward to the console. Studio's cloud subscription and plan links emit
 // `od_placement_id`, so the allowlist must carry it or placement attribution survives the direct console URL only.
 const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
