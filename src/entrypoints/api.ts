@@ -1,4 +1,4 @@
-import { accountPaths } from '../../gateway/account-paths.ts';
+import { accountPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import { serializeJob } from './media-job-response.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
@@ -4249,7 +4249,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
   app.use('*', lens.honoMiddleware());
   app.use('/mcp', gameRequestContext);
-  app.use('/motion-api/phase1/call', gameRequestContext);
+  app.use(phaseOneCallPath, gameRequestContext);
 
   app.onError((error, c) => {
     const auth = c.get('auth') as AuthContext | undefined;
@@ -5519,7 +5519,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
 
   // POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher.
-  app.post('/motion-api/phase1/call', authWithWelcome, createPhase1CallHandler({
+  app.post(phaseOneCallPath, authWithWelcome, createPhase1CallHandler({
     getAuth: (c) => getAuthContext(c),
     resolveActiveProjectId: async (auth) => (await workspace.getCatalog(auth).catch(() => null))?.activeId ?? '',
     // Deferred so this registration may precede the resolver's own initialization below.
