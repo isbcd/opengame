@@ -105,7 +105,7 @@ function resolveDefaultGateStudioId(): string {
       : undefined;
     if (studio && studio !== 'none') return studio;
   } catch {
-    // Fall back to 'game' when trackingV2 is partially mocked in unit tests.
+    // fail-open: fall back to 'game' when trackingV2 is partially mocked in unit tests.
   }
   return 'game';
 }

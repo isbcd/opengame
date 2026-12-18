@@ -144,7 +144,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       reportUpgradeResumeOpen(attribution, 'agent_card_sign_in');
       notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
     });
-  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable]);
+  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable, resolvedStudio]);
   let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
   let description = t(publish
     ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."

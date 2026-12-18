@@ -471,7 +471,7 @@ export function buildMagi2ConsolePlanUrl(
     const studio = typeof getV2ActivePageContext === 'function' ? getV2ActivePageContext()?.studio : undefined;
     if (studio && studio !== 'none') activeStudio = studio;
   } catch {
-    // Ignore when trackingV2 is partially mocked in unit tests.
+    // fail-open: fall back to 'game' when trackingV2 is partially mocked in unit tests.
   }
 
   appendV2CheckoutParams(target.searchParams, {
