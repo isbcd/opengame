@@ -1,5 +1,5 @@
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
-import { GameError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
+import { GameError, markSafeClientHttpError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
@@ -380,11 +380,11 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data));
 }
 async function input(req: IncomingMessage, maxBytes = 9 * 1024 * 1024) {
-  if (!req.headers['content-type']?.startsWith('application/json')) throw new Error('需要 application/json');
+  if (!req.headers['content-type']?.startsWith('application/json')) throw markSafeClientHttpError(new Error('需要 application/json'), 415);
   let size = 0; const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw new Error('提交内容超过大小限制');
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString());
@@ -395,9 +395,7 @@ async function readRawBuffer(req: IncomingMessage, maxBytes = 50 * 1024 * 1024):
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > maxBytes) {
-      throw Object.assign(new Error('提交内容超过大小限制'), { status: 413 });
-    }
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -407,7 +405,7 @@ async function readRawBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promis
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw new Error('提交内容超过大小限制');
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks).toString('utf8');

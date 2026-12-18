@@ -22,6 +22,14 @@
       "nullable": false,
       "maxLength": 128
     },
+    "attribution_scope": {
+      "type": "enum",
+      "required": false,
+      "nullable": false,
+      "enumValues": [
+        "platform"
+      ]
+    },
     "browser": {
       "type": "string",
       "required": false,
