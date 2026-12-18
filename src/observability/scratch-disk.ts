@@ -122,8 +122,9 @@ async function walk(root: string, maxEntries: number, errors?: ScanErrors): Prom
     let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
-      continue; // Removed concurrently or unreadable.
+    } catch (error) {
+      skipUnreadable(errors, dir, error);
+      continue;
     }
     for (const name of names) {
       if (entries >= maxEntries) return { bytes, files, truncated: true, newestMtimeMs };
@@ -264,7 +265,8 @@ export class FontCacheBudget {
     let names: string[];
     try {
       names = await readdir(this.root);
-    } catch {
+    } catch (error) {
+      skipUnreadable(options.errors, this.root, error);
       return { evicted: [], removedBytes: 0, remainingBytes: 0 };
     }
     const rootStats = await lstat(this.root).catch((error: unknown) => skipUnreadable(options.errors, this.root, error));

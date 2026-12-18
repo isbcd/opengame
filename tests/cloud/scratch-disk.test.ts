@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -348,6 +348,26 @@ describe('scratch disk guard', () => {
     assert.equal(resolveHyperframesFontCacheDir({ HYPERFRAMES_FONT_CACHE_DIR: '/x/fonts' }, '/home/u'), '/x/fonts');
     assert.equal(resolveHyperframesFontCacheDir({ HYPERFRAMES_CACHE_DIR: '/c' }, '/home/u'), path.join('/c', 'fonts'));
     assert.equal(resolveHyperframesFontCacheDir({}, '/home/u'), path.join('/home/u', '.cache', 'hyperframes', 'fonts'));
+  });
+
+  it('logs unreadable directories once per pass and stays silent about missing ones', async () => {
+    const tmp = path.join(root, 'tmp');
+    const locked = path.join(tmp, 'locked');
+    await mkdir(locked, { recursive: true });
+    await writeFile(path.join(locked, 'a'), 'x');
+    await chmod(locked, 0o000);
+    const warnings: { message: string; fields: Record<string, unknown> }[] = [];
+    const logger = { info() {}, warn: (message: string, fields: Record<string, unknown>) => { warnings.push({ message, fields }); } };
+    try {
+      await createScratchDiskMonitor({ tmpDir: tmp, fontCacheDir: path.join(root, 'missing-fonts'), logger }).tick();
+    } finally {
+      await chmod(locked, 0o700);
+    }
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].message, 'Scratch disk scan skipped unreadable entries');
+    assert.equal(warnings[0].fields.count, 1);
+    assert.equal(warnings[0].fields.path, locked);
+    assert.equal(warnings[0].fields.code, 'EACCES');
   });
 
   it('does not report scratch gauges before the first scan and tolerates missing directories', async () => {
