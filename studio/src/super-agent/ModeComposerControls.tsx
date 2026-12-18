@@ -134,8 +134,8 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: typeof MOTION_DURATIONS[number] | '47.2s';
-  motionFps: '30fps' | '60fps';
+  motionDuration: `${number}s`;
+  motionFps: '25fps' | '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
   // Slides & Docs
@@ -3897,7 +3897,7 @@ export function ModeComposerControls({
             motionAspect => onChange({ motionAspect }), undefined, true)}
           {renderChoices(t('Duration'), durations, options.motionDuration,
             motionDuration => onChange({ motionDuration }), durationLabel)}
-          {renderChoices(t('Frame rate'), ['30fps', '60fps'] as const, options.motionFps,
+          {renderChoices(t('Frame rate'), ['25fps', '30fps', '60fps'] as const, options.motionFps,
             motionFps => onChange({ motionFps }))}
           {renderChoices(t('Style'), ['kinetic', 'product', 'editorial', 'minimal'] as const, options.motionStyle,
             motionStyle => onChange({ motionStyle }), style => t(MOTION_STYLE_LABELS[style]))}

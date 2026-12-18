@@ -5,6 +5,7 @@ import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
+  getMotionSceneTabs,
   getStudioPromptStarters,
   getStudioRandomInspirations,
   pickNextRandomInspiration,
@@ -102,7 +103,7 @@ describe('studioPromptStarters', () => {
   });
 
   it('pairs the Motion launch prompt with its editable HyperOS project and original duration', () => {
-    const [launch] = getStudioPromptStarters('motion', 'zh-CN');
+    const launch = getStudioPromptStarters('motion', 'zh-CN').find(card => card.motionScene === 'launch')!;
     expect(launch.label).toBe('新品发布');
     expect(launch.projectTemplate).toEqual({
       kind: 'motion-template', id: 'motion-d8eea6d9-b25b-4727-823d-d102070ea694', title: 'HyperOS 官网界面动效 1',
@@ -112,11 +113,23 @@ describe('studioPromptStarters', () => {
     expect(launch.preview?.video).toContain('e33f62926a154934');
   });
 
-  it('keeps the social promo preview vertical like its composer settings', () => {
-    const reel = getStudioPromptStarters('motion').find(card => card.id === 'motion-featured-reel');
-    expect(reel?.motionOptions).toMatchObject({ motionAspect: '9:16', motionDuration: '12s' });
-    expect(reel?.preview?.aspect).toBe('portrait');
-    expect(reel?.preview?.video).toBeTruthy();
+  it('binds four unique project starters per scene with matching portrait media and settings', () => {
+    for (const locale of ['zh-CN', 'en']) {
+      const cards = getStudioPromptStarters('motion', locale);
+      expect(cards).toHaveLength(20);
+      expect(new Set(cards.map(card => card.projectTemplate?.id)).size).toBe(20);
+      for (const { scene } of getMotionSceneTabs(locale)) {
+        const group = cards.filter(card => card.motionScene === scene);
+        expect(group).toHaveLength(4);
+        for (const card of group) {
+          expect(card.projectTemplate?.kind).toBe('motion-template');
+          expect(card.motionOptions?.motionAspect).toBe(scene === 'social' ? '9:16' : '16:9');
+          expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : 'landscape');
+          expect(card.preview?.video).toBeTruthy();
+          if (scene === 'social') expect(card.prompt).toContain('9:16');
+        }
+      }
+    }
   });
 
   it('previews four home prompts and binds the game, film and brand site to their templates', () => {

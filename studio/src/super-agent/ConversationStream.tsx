@@ -1205,6 +1205,11 @@ export function ConversationStream({
   );
   const initialStarterIndex = isHomeComposer || motionTabs ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
+  // Keep the full list for resolving a draft's attached project when browsing other scenes.
+  const activeScene = motionTabs?.[starterPlaceholderIndex]?.scene;
+  const visibleStarters = activeScene
+    ? promptStarters.filter(card => card.motionScene === activeScene)
+    : promptStarters.slice(0, 4);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const lastRandomPromptRef = useRef<string | null>(null);
   const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
@@ -3914,6 +3919,12 @@ export function ConversationStream({
                   aria-pressed={starterPlaceholderIndex === index}
                   disabled={sending || hasPendingApproval}
                   onClick={() => {
+                    if (!starterTemplate && !text.trim() && activeScene !== tab.scene) {
+                      if (tab.scene === 'social') changeLandingOptions({ motionAspect: '9:16' });
+                      else if (activeScene === 'social' && modeOptions.motionAspect === '9:16') {
+                        changeLandingOptions({ motionAspect: '16:9' });
+                      }
+                    }
                     setStarterPlaceholderIndex(index);
                     focusEditor();
                   }}
@@ -4517,7 +4528,7 @@ export function ConversationStream({
         </div>
         {!isHomeComposer && showPromptStarters && promptStarters.length > 0 && (
           <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')}>
-            {promptStarters.slice(0, 4).map((starter, index) => {
+            {visibleStarters.map((starter, index) => {
               const isStarterActive = starterStudio !== 'motion' && selectedStarterId === starter.id
                 && (exampleDraftRef.current?.text === starter.prompt || text.trim() === starter.prompt.trim());
               const starterRunReady = signInToSend ? !startingSignIn : canSubmit;
@@ -4535,7 +4546,7 @@ export function ConversationStream({
                   film={starterStudio === 'motion' ? {
                     label: starter.label,
                     covers: starter.preview?.aspect === 'portrait'
-                      ? [...promptStarters.slice(0, 2).map(item => item.coverUrl), starter.coverUrl]
+                      ? [...visibleStarters.filter(item => item !== starter).slice(0, 2).map(item => item.coverUrl), starter.coverUrl]
                       : [starter.coverUrl],
                   } : undefined}
                   title={starter.hint}

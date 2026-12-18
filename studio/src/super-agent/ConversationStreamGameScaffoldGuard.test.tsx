@@ -840,10 +840,16 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
       onSendResult: true,
     });
     await flush();
+    const tabs = container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
+    expect(tabs).toHaveLength(5);
+    expect(container!.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(4);
+    await act(async () => { tabs[2].click(); });
     const launch = container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!;
     expect(launch.textContent).toContain('Launch film');
     await act(async () => { launch.click(); });
     await flush();
+    await act(async () => { tabs[1].click(); });
+    expect(container!.querySelector('.om-sa-prompt-starter-card')?.textContent).toContain('Music night');
     expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('HyperOS');
     expect(motionCreates).toHaveLength(2);
     await clickSend();

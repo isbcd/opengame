@@ -1,3 +1,4 @@
+import { motionStarterProjects } from '../../shared/motion-starter-projects.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -127,7 +128,7 @@ export function builtinTemplateMetadata(definition: BuiltinTemplateDefinition): 
       duration: definition.duration,
       width: definition.width,
       height: definition.height,
-      ratio: '16:9',
+      ratio: definition.width < definition.height ? '9:16' : '16:9',
       posterTime: definition.posterTime,
       sourceUrl: definition.sourceUrl,
       posterPath: 'poster.jpg',
@@ -234,10 +235,11 @@ export async function assembleBuiltinTemplate(
 
 // An older clone can predate a declaration present in the image. Only read the known
 // template's entry file to find it, without assembling its media or contacting the catalog.
+const projectDefinitions = [...BUILTIN_TEMPLATES, ...motionStarterProjects];
 const entryFiles = new Map<string, Promise<string | null>>();
 
 export function readBuiltinTemplateEntry(id?: string | null): Promise<string | null> {
-  if (!id || !BUILTIN_TEMPLATES.some(template => template.id === id)) return Promise.resolve(null);
+  if (!id || !projectDefinitions.some(template => template.id === id)) return Promise.resolve(null);
   const existing = entryFiles.get(id);
   if (existing) return existing;
   const entry = readFile(path.join(DEFAULT_REPO_ROOT, 'template-library', id, 'index.html'), 'utf8')
@@ -246,11 +248,11 @@ export function readBuiltinTemplateEntry(id?: string | null): Promise<string | n
   return entry;
 }
 
-// These four sources belong to the immutable image. Retry a failed read on the next request.
+// These sources belong to the immutable image. Retry a failed read on the next request.
 const sources = new Map<string, Promise<PreparedCatalogTemplate>>();
 
 export async function getBuiltinTemplateSource(id: string): Promise<PreparedCatalogTemplate | null> {
-  const definition = BUILTIN_TEMPLATES.find(template => template.id === id);
+  const definition = projectDefinitions.find(template => template.id === id);
   if (!definition) return null;
   let source = sources.get(id);
   if (!source) {

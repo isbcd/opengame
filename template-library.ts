@@ -2,6 +2,13 @@ import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { nativeProjectConfig, pluginRoot } from './hyperframes.ts';
 
+import { motionStarterProjects } from './shared/motion-starter-projects.ts';
+
+// Composer shortcuts are addressable by ID without adding duplicate cards to Explore.
+export const starterTemplates = motionStarterProjects.map(project => ({
+  ...project, poster: `/api/templates/${project.id}/poster`, source: project.sourceUrl,
+}));
+
 export const welcomeTemplateId = 'openmotion-welcome';
 // Brand resources and third-party dependencies retain their maintained sources.
 // Materialized projects receive private, portable copies they can edit freely.
@@ -26,7 +33,7 @@ export const templates = [
 ]);
 
 export function findTemplate(id: string) {
-  const template = templates.find(item => item.id === id);
+  const template = templates.find(item => item.id === id) ?? starterTemplates.find(item => item.id === id);
   if (!template) throw new Error('模板不存在');
   return template;
 }

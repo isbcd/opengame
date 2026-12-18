@@ -22,7 +22,7 @@ import seedanceHeroArt from './starter-thumbs/launch-film.webp';
 import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
-import saVideoArt from '../motion/scene-art/super-agent/video.webp';
+import { motionCards, type MotionScene } from './motionStarterCards';
 import saImageArt from '../motion/scene-art/super-agent/image.webp';
 import saAudioArt from '../motion/scene-art/super-agent/audio.webp';
 import komonaSunsetArt from '../motion/scene-art/komona-sunset.webp';
@@ -57,6 +57,7 @@ export interface StudioPromptStarter {
   prompt: string;
   coverUrl: string;
   motionOptions?: MotionPresetOptions;
+  motionScene?: MotionScene;
   /** Optional built-in playable game template id attached for instant project remixing. */
   gameTemplateId?: string;
   projectTemplate?:
@@ -191,73 +192,7 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       },
     },
   ],
-  motion: [
-    {
-      id: 'motion-featured-launch',
-      projectTemplate: { kind: 'motion-template', id: 'motion-d8eea6d9-b25b-4727-823d-d102070ea694', title: 'HyperOS 官网界面动效 1' },
-      preview: { video: 'https://r.open-design.ai/files/e33f62926a154934565bb2e94201b3bd067476b17275900bfd450e6cfa349484', aspect: 'landscape' },
-      motionOptions: { motionEngine: 'motion', motionAspect: '16:9', motionDuration: '47.2s', motionFps: '30fps', motionStyle: 'product' },
-      coverUrl: 'https://r.open-design.ai/files/2c8b2b1fd8ed0e973701be386dd0df72d4ca41818b3b01ce9353c8f24d6fbc1e',
-      en: {
-        label: 'Launch film',
-        hint: 'Explore Xiaomi HyperOS through close-ups of glass, then follow its icons and widgets across devices.',
-        prompt: 'Move from material close-ups into a phone interface, then extend the same rounded corners and transparent layers to icons, widgets and multiple devices.\n\nTall condensed sans-serif time numerals, consistent rounding on controls and icons, and bright transparent layers',
-      },
-      zh: {
-        label: '新品发布',
-        hint: '从玻璃材质特写切入小米 HyperOS，依次展示锁屏、控制中心和跨设备流转的小组件。',
-        prompt: '从材质特写进入手机界面，再把相同圆角和透明层扩展到图标、小组件与多设备。\n\n无衬线窄长时间数字；控件和图标圆角一致，透明层保持明亮',
-      },
-    },
-    {
-      id: 'motion-featured-3d-planet',
-      preview: { video: '/editor-assets/epm-motion-hero.mp4', aspect: 'landscape' },
-      motionOptions: { motionDuration: '8s' },
-      coverUrl: magi2PlanetArt,
-      en: {
-        label: '3D intro',
-        hint: 'Pull back from a planet as light sweeps across your 3D title.',
-        prompt: 'Create an 8-second 3D orbital brand intro with luminous planetary light sweeps, crisp glassmorphic typography, and smooth camera pull-back.',
-      },
-      zh: {
-        label: '3D 片头',
-        hint: '用 8 秒打造科幻片头。镜头从星球表面缓缓拉远，流光扫过，立体标题在星空中浮现。',
-        prompt: '做一段 8 秒 3D 科幻星球光效品牌片头，流光扫过、毛玻璃立体标题浮现与丝滑拉远运镜。',
-      },
-    },
-    {
-      id: 'motion-featured-reel',
-      preview: { video: '/editor-assets/motion-social-reel.mp4', aspect: 'portrait' },
-      motionOptions: { motionAspect: '9:16', motionDuration: '12s' },
-      coverUrl: saVideoArt,
-      en: {
-        label: 'Social promo',
-        hint: 'Show highlights in a 12-second vertical reel with pop-up cards and a booking prompt.',
-        prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
-      },
-      zh: {
-        label: '社媒推广',
-        hint: '用 12 秒竖屏短片展示活动亮点。跟着节拍切换场景，让活动卡片逐张弹出，结尾引导观众预约。',
-        prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
-      },
-    },
-    {
-      id: 'motion-featured-metrics',
-      preview: { video: '/editor-assets/epm-bar-chart-skyline.webm', aspect: 'landscape' },
-      motionOptions: { motionDuration: '12s' },
-      coverUrl: bfHeroArt,
-      en: {
-        label: 'Data story',
-        hint: 'Animate the bars in time with the beat and highlight key growth milestones.',
-        prompt: 'Create a 12-second animated growth story where revenue bars and trend curves rise on beat with glowing milestone badges popping into view.',
-      },
-      zh: {
-        label: '数据动效',
-        hint: '用 12 秒讲清业绩变化。柱状图随节拍升高，关键数字在增长转折点弹出，突出重要里程碑。',
-        prompt: '做一段 12 秒业绩增长可视化动效，柱状图与曲线随节拍跃升并弹出关键里程碑数字徽章。',
-      },
-    },
-  ],
+  motion: motionCards,
   design: [
     {
       id: 'design-featured-landing',
@@ -616,27 +551,27 @@ export function getMotionSceneTabs(locale: string) {
   const zh = locale.startsWith('zh');
   return [
     {
-      icon: 'slideshow-line', label: zh ? '产品讲解' : 'Explainer',
+      scene: 'explain' as const, icon: 'slideshow-line', label: zh ? '产品讲解' : 'Explainer',
       prompt: zh ? '用三步演示产品的核心功能，放大关键操作，用简短字幕说明每一步的效果。'
         : 'Show the core feature in three steps. Zoom in on each action and caption the result.',
     },
     {
-      icon: 'smartphone-line', label: zh ? '社媒宣传' : 'Social promo',
-      prompt: zh ? '用快节奏的卡片切换展示活动亮点，开头用一句提问吸引观众，结尾引导预约。'
-        : 'Open with a question, cut between event highlights on the beat, and end with a booking invitation.',
+      scene: 'social' as const, icon: 'smartphone-line', label: zh ? '社媒宣传' : 'Social promo',
+      prompt: zh ? '用 9:16 竖屏卡片快切展示活动亮点，开头用一句提问吸引观众，结尾引导预约。'
+        : 'In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.',
     },
     {
-      icon: 'film-line', label: zh ? '产品发布' : 'Product launch',
+      scene: 'launch' as const, icon: 'film-line', label: zh ? '产品发布' : 'Product launch',
       prompt: zh ? '从材质特写拉远到新品全貌，依次展示三个卖点，最后定格在产品名和发布日期。'
         : 'Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.',
     },
     {
-      icon: 'sparkling-line', label: zh ? 'logo动画' : 'Logo animation',
+      scene: 'logo' as const, icon: 'sparkling-line', label: zh ? 'logo动画' : 'Logo animation',
       prompt: zh ? '让几何线条从四周汇聚成品牌 logo，沿轮廓扫过一道柔光，最后居中定格。'
         : 'Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.',
     },
     {
-      icon: 'font-size', label: zh ? '文字动效' : 'Kinetic type',
+      scene: 'type' as const, icon: 'font-size', label: zh ? '文字动效' : 'Kinetic type',
       prompt: zh ? '让黑白高对比大字跟随鼓点逐词入场，用缩放和错位排版突出关键词。'
         : 'Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.',
     },
