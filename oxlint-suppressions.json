@@ -7874,7 +7874,7 @@
       "count": 1
     },
     "od/no-product-token": {
-      "count": 5
+      "count": 4
     },
     "od/no-raw-fetch": {
       "count": 1
@@ -8845,7 +8845,7 @@
       "count": 4
     },
     "od/no-swallowed-catch": {
-      "count": 8
+      "count": 7
     },
     "unicorn/prefer-string-starts-ends-with": {
       "count": 1
@@ -15064,7 +15064,7 @@
       "count": 1
     },
     "od/no-raw-storage": {
-      "count": 15
+      "count": 14
     }
   },
   "tests/studio-tracking.test.ts": {

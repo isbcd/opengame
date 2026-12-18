@@ -991,7 +991,7 @@ export function MediaGenerationHistory({
       )}
 
       {(!blankCanvas || alwaysShowHeader) && (
-        <header className="om-gen-header" data-studio-bar={alwaysShowHeader || undefined}>
+        <header className="om-gen-header">
           <div className="om-gen-header-meta">
             {alwaysShowHeader ? (
               <>
@@ -1025,8 +1025,8 @@ export function MediaGenerationHistory({
             ) : (
               <Tooltip label={t('Search assets')} wrap>
                 <IconButton
-                  variant="plain"
-                  className="om-nav-item om-gen-tool-icon"
+                  variant="ghost"
+                  size="lg"
                   aria-label={t('Search assets')}
                   icon={<RemixIcon name="search-line" size={15} />}
                   onClick={() => setSearchOpen(true)}
