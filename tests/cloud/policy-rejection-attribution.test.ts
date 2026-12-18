@@ -14,7 +14,7 @@ import { AMR_CLIENT_SOURCE_HEADER } from '../../src/services/amr-upstream-header
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { V2_GENERATION_FAILURE_CODES, V2_TURN_FAILURE_CODES } from '../../tracking/v2/enums.ts';
-import { policyRejectionFailureCode, policyRejectionStage } from '../../tracking/v2/policy-rejection.ts';
+import { policyRejectionFailure, policyRejectionFailureCode, policyRejectionStage } from '../../tracking/v2/policy-rejection.ts';
 
 function trackingEnv(): NodeJS.ProcessEnv {
   return {
@@ -374,6 +374,57 @@ describe('turn_finished content-policy classification', () => {
     assert.equal(turn('nope', { pilotFailureCode: 'model_not_entitled' }).code, 'entitlement_required');
     assert.equal(turn('slow', { isTimeout: true }).code, 'timeout');
     assert.equal(turn('tool broke', { toolFailureCount: 1, failedStage: 'tool' }).code, 'tool_execution_failed');
+  });
+});
+
+describe('safety outages and validation errors are not policy rejections', () => {
+  // Messages that mention safety or policy without rejecting content: outages, missing configuration
+  // and validation errors. They must not inflate the policy rejection rate.
+  const nonRejectionTexts = [
+    'Content safety system unavailable',
+    'The safety system returned a bad gateway response.',
+    'Missing required safety policy configuration',
+    'Invalid parameter: expected a content policy violation enum value',
+  ];
+  const nonRejectionCodes = ['safety_system_unavailable', 'moderation_service_unavailable'];
+  const turn = (rawError: string, extra: Partial<Parameters<typeof classifySuperAgentTurnFailure>[0]> = {}) =>
+    classifySuperAgentTurnFailure({ errorCode: 'TURN_FAILED', errorDetail: 'unknown', isTimeout: false, toolFailureCount: 0, rawError, ...extra });
+
+  for (const text of nonRejectionTexts) {
+    it(`does not classify "${text}" as a policy rejection`, () => {
+      assert.equal(policyRejectionFailure({ text, phase: 'submit' }), undefined);
+      assert.notEqual(turn(text).category, 'policy');
+      assert.notEqual(turn(text, { failedStage: 'initialize' }).category, 'policy');
+      const pilot = extractPilotMediaGenerationEvent({
+        tool: 'generate_media', args: { kind: 'image', model: 'google/nano-banana-3-lite' }, ok: false, durationMs: 100,
+        chatId: 'chat-outage', boundProjects: [], activeArtifacts: [], callId: `call-${text.length}`, output: `[media_error:provider_error] ${text}`,
+      });
+      assert.notEqual(pilot?.failureCategory, 'policy');
+    });
+  }
+
+  for (const code of nonRejectionCodes) {
+    it(`does not classify the ${code} code as a policy rejection`, () => {
+      assert.equal(policyRejectionFailure({ codes: [code], phase: 'submit' }), undefined);
+      // A caller's coarse SAFETY/MODERATION marker does not override the outage code.
+      assert.equal(policyRejectionFailure({ codes: [code], phase: 'submit', known: true }), undefined);
+      assert.notEqual(classifyMediaGenerationFailure(code, 'upstream', false, { policyPhase: 'submit' }).failureCategory, 'policy');
+      assert.notEqual(classifyMediaGenerationFailure('provider_error', 'upstream', false, { upstreamCode: code, policyPhase: 'submit' }).failureCategory, 'policy');
+      assert.notEqual(turn('Model request failed', { errorDetail: code }).category, 'policy');
+    });
+  }
+
+  it('recognizes "Blocked by content safety" as a rejection', () => {
+    assert.equal(policyRejectionFailure({ text: 'Blocked by content safety', phase: 'submit' }), 'input_policy_rejected');
+    assert.equal(policyRejectionFailure({ text: 'Blocked by content safety', phase: 'result' }), 'policy_blocked');
+    assert.deepEqual(turn('Blocked by content safety'), { stage: 'model', code: 'policy_blocked', category: 'policy' });
+  });
+
+  it('keeps real rejections that share wording with outages', () => {
+    assert.equal(policyRejectionFailure({ codes: ['content_policy_violation'], text: 'Request rejected', phase: 'submit' }), 'input_policy_rejected');
+    assert.equal(policyRejectionFailure({ codes: ['InputImageSensitiveContentDetected'], text: 'safety system unavailable' }), 'input_policy_rejected');
+    assert.equal(policyRejectionFailure({ text: 'Your request was rejected by our safety system.', phase: 'result' }), 'policy_blocked');
+    assert.equal(policyRejectionFailure({ codes: ['CONTENT_BLOCKED'], phase: 'result', known: true }), 'policy_blocked');
   });
 });
 

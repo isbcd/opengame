@@ -36,7 +36,7 @@ export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSign
   }
   // Content-policy refusals can also arrive before any progress, so they win over the runtime-start fallback.
   const policyCode = policyRejectionFailure({
-    codes: [signals.pilotFailureCode, signals.errorCode],
+    codes: [signals.pilotFailureCode, signals.errorCode, signals.errorDetail],
     text: signals.rawError,
     known: rawErrCode.includes('POLICY') || rawErrDetail.includes('safety'),
   });
