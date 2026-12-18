@@ -318,6 +318,52 @@ test('pilot turn: a stuck queued input fails with recovery guidance, not a fabri
   assert.deepEqual(pilot.sent, [sendId]);
 });
 
+test('pilot turn: a silently stalled processing input is cancelled and fails with TIMEOUT (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  pilot.obeysCancel = false;
+  deps.processingIdleTimeoutMs = 50;
+  const outcome = await runPilotTurn({ chat }, input, deps);
+  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+  assert.equal(pilot.cancels, 1);
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+});
+
+test('pilot turn: active SSE progress resets the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 90;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  await delay(45);
+  pilot.emit(reply('1', 'Working...'));
+  await delay(45);
+  pilot.emit(reply('2', 'Almost done...'));
+  await delay(45);
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+  assert.equal(pilot.cancels, 0);
+});
+
+test('pilot turn: pending user approval pauses the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  let pendingApproval = true;
+  (pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string }> }> }).getTurnApprovals = async () => ({
+    approvals: pendingApproval ? [{ status: 'pending' }] : [{ status: 'approved' }],
+  });
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Wait longer than 2x idle timeout while approval is pending — must NOT cancel.
+  await delay(100);
+  assert.equal(pilot.cancels, 0);
+  pendingApproval = false;
+  pilot.emit(reply('1', 'Approved and done.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
 for (const mode of ['auto', 'ask'] as const) {
   test(`pilot retry: ${mode} to forbid cancels the prior input before using a new ID`, async () => {
     const original = { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: { version: 1 as const, mode } };

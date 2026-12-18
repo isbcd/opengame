@@ -4,6 +4,11 @@ import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 const mcpUrl = runtimeEnv.raw('mcpUrl');
 const mcpToken = runtimeEnv.raw('mcpToken');
 const callerSurface = (process.env.OPENGAME_CALLER_SURFACE || process.env.OPENMOTION_CALLER_SURFACE || '').trim();
+const DEFAULT_MCP_RELAY_TIMEOUT_MS = 600_000;
+const parsedRelayTimeout = Number.parseInt(process.env.OPENGAME_MCP_RELAY_TIMEOUT_MS ?? '', 10);
+const relayTimeoutMs = Number.isFinite(parsedRelayTimeout) && parsedRelayTimeout > 0
+  ? parsedRelayTimeout
+  : DEFAULT_MCP_RELAY_TIMEOUT_MS;
 
 if (!mcpUrl || !mcpToken) {
   process.stderr.write(`mcp-http-relay requires ${RuntimeEnv.nameOf('mcpUrl')} and ${RuntimeEnv.nameOf('mcpToken')}\n`);
@@ -35,6 +40,7 @@ async function forwardLine(line: string) {
         ...(callerSurface ? { 'X-OpenGame-Caller-Surface': callerSurface } : {}),
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(relayTimeoutMs),
     });
     if (res.status === 202 || !hasId) {
       return;

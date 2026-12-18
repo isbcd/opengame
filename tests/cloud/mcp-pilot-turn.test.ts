@@ -20,6 +20,11 @@ import {
   McpToolDispatcher,
   createMcpHttpRoutes,
 } from '../../src/mcp/index.ts';
+import {
+  DEFAULT_MCP_TOOL_TIMEOUT_MS,
+  LONG_MCP_TOOL_TIMEOUT_MS,
+  resolveMcpToolTimeoutMs,
+} from '../../src/mcp/tool-dispatcher.ts';
 import { pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
 import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
@@ -1701,5 +1706,73 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionWithDesc.result.isError, true);
     assert.equal(motionWithDesc.result.structuredContent.error?.status, 400);
     assert.equal(motionCalls.length, 0);
+  });
+
+  it('enforces per-tool hard timeout with TIMEOUT (504) and emits failure telemetry exactly once (OPEND-7590)', async () => {
+    assert.equal(resolveMcpToolTimeoutMs('opendesign_file_read'), DEFAULT_MCP_TOOL_TIMEOUT_MS);
+    assert.equal(resolveMcpToolTimeoutMs('opendesign_publish'), LONG_MCP_TOOL_TIMEOUT_MS);
+    assert.equal(resolveMcpToolTimeoutMs('openmotion_assets_use'), LONG_MCP_TOOL_TIMEOUT_MS);
+    assert.equal(resolveMcpToolTimeoutMs('opendesign_file_read', 1234), 1234);
+
+    const config = makeConfig();
+    const store = new InMemoryAuthStore();
+    const tenant = store.seedWorkspace({ displayName: 'Timeout Tester' });
+    const tracked: Array<{ outcome: string; failure_code?: string; failure_category?: string }> = [];
+    let releaseHungCall: (() => void) | undefined;
+    const dispatcher = new McpToolDispatcher(
+      config,
+      {
+        projects: {
+          createProject: async () => ({}),
+          listProjects: async () => ({}),
+          getProject: async () => new Promise<Record<string, unknown>>((resolve) => {
+            releaseHungCall = () => resolve({ projectId: 'p1', title: 'Late result' });
+          }),
+          editProject: async () => ({}),
+          archiveProject: async () => ({}),
+          listVersions: async () => ({}),
+          restoreVersion: async () => ({}),
+          openPreview: async () => ({}),
+        } as unknown as import('../../src/mcp/tool-dispatcher.ts').McpDomainPorts['projects'],
+      },
+      {
+        toolTimeoutMs: 40,
+        cloudTracking: {
+          trackToolCallFinished: (_ctx: unknown, props: { outcome: string; failure_code?: string; failure_category?: string }) => {
+            tracked.push(props);
+          },
+        } as unknown as NonNullable<ConstructorParameters<typeof McpToolDispatcher>[2]>['cloudTracking'],
+      },
+    );
+
+    const auth: AuthContext = {
+      authMode: 'oidc',
+      authMethod: 'pat',
+      userId: tenant.user.id,
+      workspaceId: tenant.workspace.id,
+      role: 'owner',
+      scopes: [...PAT_SCOPES],
+      entry: 'mcp',
+    };
+
+    const res = await dispatcher.dispatch(
+      'openmotion_get_project',
+      { projectId: '00000000-0000-4000-8000-000000000001' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(res.isError, true);
+    const err = (res.structuredContent as { error?: { code?: string; status?: number; retryable?: boolean } })?.error;
+    assert.equal(err?.code, 'TIMEOUT');
+    assert.equal(err?.status, 504);
+    assert.equal(err?.retryable, true);
+    assert.equal(tracked.length, 1);
+    assert.equal(tracked[0]?.outcome, 'failure');
+    assert.equal(tracked[0]?.failure_code, 'timeout');
+    assert.equal(tracked[0]?.failure_category, 'infra');
+
+    // Late resolution of the underlying hung promise must not emit duplicate telemetry.
+    releaseHungCall?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(tracked.length, 1);
   });
 });
