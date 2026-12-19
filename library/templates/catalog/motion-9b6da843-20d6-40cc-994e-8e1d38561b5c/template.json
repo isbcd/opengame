@@ -5,14 +5,14 @@
     "sortOrder": 233,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": "https://r.open-design.ai/files/c7b6e67ca357c77f83a6f6e72ceaf497e65a28eac938d34bf348a980ed99e83c",
+    "indexUrl": null,
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/4adfba61d495d4bb8381ee0e0b918c00102c9c2d07e2e2853705d889d61b500e",
     "coverUrl": "https://r.open-design.ai/files/1ab64047e18c45019b75741cb4a0baf39ca49e3ceeefc55aa10f27d43808323b",
     "motionDocumentUrl": "https://r.open-design.ai/files/1968023c01f08ece0f62c772029d1250b7994ad7a6a2e3be0c57895e2b8ea397",
     "motionGuideUrl": "https://r.open-design.ai/files/cc443d1b27de6026cbe0b88bc9b9fd3915fab41e11592458a06c6003dd03b2aa",
-    "projectFileUrl": "https://r.open-design.ai/files/dcf71cd5af3ec619641e877554b89d58f7b43efbce34e758c3cdfcc164c623e4",
+    "projectFileUrl": null,
     "files": [
       {
         "path": "assets/fonts/Inter-variable.woff2",
@@ -43,7 +43,7 @@
         "url": "https://r.open-design.ai/files/f700711a87c1261bd6af9a1d10f4ccc09d40bf0d43db79f5e1d83fbac4fed2d1"
       },
       {
-        "path": "assets/original-soundtrack.m4a",
+        "path": "assets/lfs/original-soundtrack.m4a",
         "mimeType": "audio/mp4",
         "bytes": 140452,
         "sha256": "32536843b2b192a3286c13e83adc6bfc3921db65b2b5debc2196cda01090d25e",
@@ -59,9 +59,8 @@
       {
         "path": "index.html",
         "mimeType": "text/html",
-        "bytes": 3938,
-        "sha256": "c7b6e67ca357c77f83a6f6e72ceaf497e65a28eac938d34bf348a980ed99e83c",
-        "url": "https://r.open-design.ai/files/c7b6e67ca357c77f83a6f6e72ceaf497e65a28eac938d34bf348a980ed99e83c"
+        "bytes": 3942,
+        "sha256": "52dbfa0eb041e1f9b1a34efb74573271a1e97c4aadf6c43389f90bd830da7fbe"
       }
     ],
     "verification": {

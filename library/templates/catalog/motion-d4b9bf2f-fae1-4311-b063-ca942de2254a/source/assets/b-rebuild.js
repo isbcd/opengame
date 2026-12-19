@@ -55,7 +55,7 @@
     '<article class="sift-page about-page selected">', nav,
     '<section class="about-hero"><span class="eyebrow">About Sift®</span><div><h2>Research should<br>be easier to check.</h2>',
     '<p>Sift helps teams find useful evidence, understand where it came from, and share conclusions that others can verify. We build for researchers who need answers to stay connected to the source.</p></div></section>',
-    '<img class="about-figure" src="assets/media/about-figures.png" alt="Replaceable blurred figures">',
+    '<img class="about-figure" src="assets/lfs/about-figures.png" alt="Replaceable blurred figures">',
     '<div class="about-lower"><img src="assets/media/about-landscape.png" alt="Replaceable landscape"><div><h3>Keep the evidence in view.</h3>',
     '<p>Research work often breaks down between discovery and review. Sources live in different tools, useful passages disappear into notes, and final claims become difficult to trace.</p>',
     '<p>Sift closes that gap by keeping every answer connected to a page and passage.</p></div></div>',

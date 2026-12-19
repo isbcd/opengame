@@ -192,7 +192,7 @@
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
     },
     {
-      "path": "assets/fonts/Anton-Regular.ttf",
+      "path": "assets/lfs/Anton-Regular.ttf",
       "bytes": 170812,
       "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"
     },
@@ -227,19 +227,19 @@
       "sha256": "c66e4ea5be758ae34d79047985967e9cad8e7c08fa737fa0ea055cda7fa31641"
     },
     {
-      "path": "assets/original-audio.m4a",
+      "path": "assets/lfs/original-audio.m4a",
       "bytes": 245710,
       "sha256": "3ffa9357a5045811229e630bdddfc70694e134a783ece7ca9bc88d1fe8c62172"
     },
     {
       "path": "assets/style.css",
-      "bytes": 1544,
-      "sha256": "cca3cc41a770ce16aaff5ed712396bfa6a8e2975b36866d96a384e11b0d52611"
+      "bytes": 1542,
+      "sha256": "ee17aa4aba67978b999906f4197c4c349eadd6bd630de126390d668ad34f9d85"
     },
     {
       "path": "index.html",
-      "bytes": 20570,
-      "sha256": "de1899f1b284e38826017e599a08b69e0f9e5fbdae24b27b18c95c245b2c1b26"
+      "bytes": 20574,
+      "sha256": "451718a39b353d9263fa3fc4fdb070a3992ff0f7809bf9e67c2c186265c2f828"
     }
   ],
   "contentSlots": [

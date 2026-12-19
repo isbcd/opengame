@@ -5,17 +5,17 @@
     "sortOrder": 28,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": "https://r.open-design.ai/files/de1899f1b284e38826017e599a08b69e0f9e5fbdae24b27b18c95c245b2c1b26",
+    "indexUrl": null,
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/c9eedb6b83b863b2e7c9efd7dd4139831271a32fe98e15cd1ac5e186ec90f614",
     "coverUrl": "https://r.open-design.ai/files/b187a1087ba7244e4b1c7c967ecbd0c640480e88ee8cfeeaaaa8b569bbfc0571",
     "motionDocumentUrl": "https://r.open-design.ai/files/6d8d976346128375b319b321beb9ef03e92c7433d4ac1a95c0198a77174a7f97",
     "motionGuideUrl": "https://r.open-design.ai/files/8b5d78685a1afb74f0f4b659501c7941ab36e467cc7f12ca00095787cdd43e53",
-    "projectFileUrl": "https://r.open-design.ai/files/48df73c85b6f82de0222d1366509f4938079a280dcb56673cc7b5ede080fa0eb",
+    "projectFileUrl": null,
     "files": [
       {
-        "path": "assets/fonts/Anton-Regular.ttf",
+        "path": "assets/lfs/Anton-Regular.ttf",
         "mimeType": "font/ttf",
         "bytes": 170812,
         "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
@@ -64,7 +64,7 @@
         "url": "https://r.open-design.ai/files/c66e4ea5be758ae34d79047985967e9cad8e7c08fa737fa0ea055cda7fa31641"
       },
       {
-        "path": "assets/original-audio.m4a",
+        "path": "assets/lfs/original-audio.m4a",
         "mimeType": "audio/mp4",
         "bytes": 245710,
         "sha256": "3ffa9357a5045811229e630bdddfc70694e134a783ece7ca9bc88d1fe8c62172",
@@ -73,16 +73,14 @@
       {
         "path": "assets/style.css",
         "mimeType": "text/css",
-        "bytes": 1544,
-        "sha256": "cca3cc41a770ce16aaff5ed712396bfa6a8e2975b36866d96a384e11b0d52611",
-        "url": "https://r.open-design.ai/files/cca3cc41a770ce16aaff5ed712396bfa6a8e2975b36866d96a384e11b0d52611"
+        "bytes": 1542,
+        "sha256": "ee17aa4aba67978b999906f4197c4c349eadd6bd630de126390d668ad34f9d85"
       },
       {
         "path": "index.html",
         "mimeType": "text/html",
-        "bytes": 20570,
-        "sha256": "de1899f1b284e38826017e599a08b69e0f9e5fbdae24b27b18c95c245b2c1b26",
-        "url": "https://r.open-design.ai/files/de1899f1b284e38826017e599a08b69e0f9e5fbdae24b27b18c95c245b2c1b26"
+        "bytes": 20574,
+        "sha256": "451718a39b353d9263fa3fc4fdb070a3992ff0f7809bf9e67c2c186265c2f828"
       }
     ],
     "verification": {

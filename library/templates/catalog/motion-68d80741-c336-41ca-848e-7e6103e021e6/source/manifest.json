@@ -202,7 +202,7 @@
       "sha256": "e47d9140f1e67a608681e70034c09100e26763a042406cb9dd7a53100ab750e5"
     },
     {
-      "path": "assets/original-audio.m4a",
+      "path": "assets/lfs/original-audio.m4a",
       "bytes": 410008,
       "sha256": "1ffcb5dca93f6cda68b77fddd2e16e380c2ecb36c03b1dec970ae95eff6a7008"
     },
@@ -213,8 +213,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 5396,
-      "sha256": "0712948ef3af5f821f61ed5a93a205b9d4d8a23ed7347e33a6cc5c43c41d253f"
+      "bytes": 5400,
+      "sha256": "44d98ed347d65c49c0b73a95b891a20e654bbcdf294d893d3a3c0feab5a8348b"
     }
   ],
   "contentSlots": [

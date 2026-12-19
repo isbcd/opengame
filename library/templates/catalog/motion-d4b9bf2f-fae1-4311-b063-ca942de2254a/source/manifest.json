@@ -208,8 +208,8 @@
     },
     {
       "path": "assets/b-rebuild.js",
-      "bytes": 17277,
-      "sha256": "49492bfdde03fabafbd0c3dd10e0957e7f5fab8e4b48aca99d49be1fe10da38f"
+      "bytes": 17275,
+      "sha256": "bb04a58d2c63097fb64a2ec0aed79f2a23af3addf8ba7504485b55035545c98d"
     },
     {
       "path": "assets/gsap.min.js",
@@ -217,7 +217,7 @@
       "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
     },
     {
-      "path": "assets/media/about-figures.png",
+      "path": "assets/lfs/about-figures.png",
       "bytes": 145113,
       "sha256": "3083e828e92fe2cd89eca34253a6c1a84fd8d21060cf4ce85a11900d2927552b"
     },
@@ -242,7 +242,7 @@
       "sha256": "c9f9788a5065537d2f910c6591976ffdea260b9025e128cbe5d0b6336c324670"
     },
     {
-      "path": "assets/original-audio.m4a",
+      "path": "assets/lfs/original-audio.m4a",
       "bytes": 487742,
       "sha256": "d24867e2612f3aca7605f8034c26c817fa49cb99b4a49dbfe333373acbe872b9"
     },
@@ -253,8 +253,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 4600,
-      "sha256": "c013e91805e88c2b53c44b591559f4b7af7cd2cc365b8c3205d0581e1c3ed69d"
+      "bytes": 4604,
+      "sha256": "cdf2fc175936e0f1edabcd6690488911f78baafc145027fa2a9f20e608b3ba2c"
     }
   ],
   "contentSlots": [
