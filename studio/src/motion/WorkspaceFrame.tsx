@@ -55,8 +55,9 @@ import { GITHUB_REPOSITORY } from './githubRepository';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
-import { WorkspaceUtilityActions } from './ApplicationChrome';
+import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { FloatingHelpWidget, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
@@ -65,7 +66,6 @@ import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
-import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -1063,8 +1063,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [v2RouteArrival?.arrivalKey, v2RouteArrival?.page, v2RouteArrival?.scene, hostChrome, editorPendingHydration]);
   // Where the top navigation is shown, so its clicks segment by the page the user was on.
   const navTrackingPage = resolveNavTrackingPage(page, { templatesPage, standaloneMcp });
-  // Keep listening for checkout returns after the sidebar drawer closes.
-  const markPricingCheckout = useCheckoutReturnRefresh(navTrackingPage, 'header_pricing', undefined, { enabled: !hostChrome });
   const returnToExplore = () => {
     if (source && (fromExplore || source.sidebarSearch) && restoreWorkspaceSource(source)) return;
     const filters = page.motion || page.cinemaLanding || page.modelOverview || page.modelHub || page.specialty || page.scenarioHub || page.scenario || page.studio || page.skills
@@ -1085,10 +1083,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     skillsReturnFocus.current = skillsTrigger.current;
     returnToExplore();
   };
-  const openMcp = (client?: McpClient, example?: string, fromPage = false) => {
+  const openMcp = (client?: McpClient, example?: string, fromPage = false, keepWorkspaceRail = false) => {
     connectionEntry.current = 'app_header';
-    navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }) },
-      false, fromPage ? 'from-page' : undefined);
+    navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }), ...(keepWorkspaceRail && { workspaceRail: true }) }, false, fromPage ? 'from-page' : undefined);
   };
   const openPage = (target: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient, example?: string) => {
     if (target === 'explore') { openHome(); return; }
@@ -1109,7 +1106,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       setAgentHomeVisit(visit => visit + 1);
       return;
     }
-    openMcp(client, example);
+    openMcp(client, example, false, dockWorkspaceRail);
   };
   const openAgentStart = (mode: SuperAgentRouteMode | null) => {
     navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: mode, selectedAgentMode: mode ?? undefined, settings: null, templates: false });
@@ -1419,8 +1416,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 {...appNavProps}
                 searchNavigation={sidebarSearchNavigation}
                 workspaceOnly
+                showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
-                onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
               />
             </div>
@@ -1438,7 +1435,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                     {...appNavProps}
                     searchNavigation={sidebarSearchNavigation}
                     inDrawer
-                    onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
                   />
@@ -1454,6 +1450,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage} openSubscription={() => openSettings('subscription')}>
+                <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
+              </StageTopRightBar>}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
@@ -1564,6 +1563,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
+    {!editorRoute && !hostChrome && <FloatingHelpWidget />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (
