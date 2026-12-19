@@ -109,7 +109,25 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         }
       })
         .catch(() => {
-          if (sequence.current === request && !cached) setFailed(true);
+          if (sequence.current !== request) return;
+          if (!cached && followUpAttempt === 0) {
+            setFailed(true);
+            setSettled(true);
+            return;
+          }
+          const nextDelay = REFRESH_FOLLOW_UP_DELAYS_MS[followUpAttempt];
+          if (nextDelay !== undefined && typeof window !== 'undefined') {
+            setSettled(false);
+            clearRefreshTimer();
+            refreshTimer = window.setTimeout(() => {
+              refreshTimer = undefined;
+              if (sequence.current !== request) return;
+              invalidateGatewayCache();
+              fetchCatalog(request, followUpAttempt + 1);
+            }, nextDelay);
+          } else {
+            setSettled(true);
+          }
         });
     };
     fetchCatalog(++sequence.current, 0);

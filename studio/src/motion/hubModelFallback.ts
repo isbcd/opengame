@@ -243,14 +243,16 @@ export function useUnavailableHubModelFallback(options: {
       return loadedCatalog.models.some(model => model.id === modelId);
     };
     const draftModelUnusable = Boolean(draft.model && !isDraftModelUsable(draft.model));
-    if (draftModelUnusable || draft.preferredModel !== targetPreferred) {
+    const draftNeedsParameterReset = Boolean(draft.parameters && !isDraftModelUsable(draft.model));
+    if (draftModelUnusable || draftNeedsParameterReset || draft.preferredModel !== targetPreferred) {
       setDraft(current => {
         const shouldClearDraftModel = Boolean(current.model && !isDraftModelUsable(current.model));
+        const shouldClearParameters = Boolean(current.parameters && !isDraftModelUsable(current.model));
         return {
           ...current,
           model: shouldClearDraftModel ? undefined : current.model,
           preferredModel: targetPreferred,
-          parameters: shouldClearDraftModel ? undefined : current.parameters,
+          parameters: shouldClearParameters ? undefined : current.parameters,
         };
       });
     }
@@ -263,6 +265,7 @@ export function useUnavailableHubModelFallback(options: {
     studio,
     draft.target,
     draft.model,
+    draft.parameters,
     draft.preferredModel,
     draft.references.length,
     setDraft,

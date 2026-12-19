@@ -613,4 +613,72 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
       parameters: undefined,
     });
   });
+
+  it('clears stale parameters when URL fallback runs with draft.model undefined even if preferredModel already matches', async () => {
+    const { AssetsPage } = await import('./AssetsPage');
+    const chooseModel = vi.fn();
+    const remember = vi.fn();
+    await act(async () => root.render(
+      <AssetsPage
+        key={10}
+        active
+        studio={{
+          draftKey: 'cinema/text-to-video-unpinned-params',
+          destination: mediaEditorDestination('text-to-video', 'opendesign:doubao-seedance-2-6-261215'),
+          initialDraft: {
+            modality: 'video',
+            prompt: 'Unpinned draft with stale params',
+            model: undefined,
+            preferredModel: 'hub:seedance-2-6',
+            parameters: { duration: 12, resolution: '4k' },
+            shotPreferences: { aspect: '9:16', duration: 10 },
+            references: [],
+          },
+          catalog: { catalog: makeCatalog([seedance25]), failed: false, settled: true, retry: vi.fn() },
+          remember,
+          chooseModel,
+        }}
+      />,
+    ));
+    await flush();
+    expect(chooseModel).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(remember.mock.lastCall?.[0]).toMatchObject({
+      prompt: 'Unpinned draft with stale params',
+      model: undefined,
+      preferredModel: 'hub:seedance-2-6',
+      parameters: undefined,
+      shotPreferences: { aspect: '9:16', duration: 10 },
+    });
+  });
+
+  it('retries and eventually settles useMediaCatalog when live refresh rejects while a cached snapshot exists', async () => {
+    const cached = makeCatalog([seedance25]);
+    peekCachedMediaGatewayMock.mockReturnValue(cached);
+    loadGatewayMock.mockRejectedValue(new Error('Gateway offline'));
+
+    const observed: Array<{ settled: boolean; failed: boolean }> = [];
+    function Probe() {
+      const state = useMediaCatalog(true);
+      observed.push({ settled: state.settled, failed: state.failed });
+      return null;
+    }
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(<Probe />));
+      await act(async () => { await Promise.resolve(); });
+      expect(observed[observed.length - 1]).toEqual({ settled: false, failed: false });
+
+      // Bounded follow-up delays: 1500ms + 3000ms + 5000ms, then settles on cached snapshot.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(observed[observed.length - 1]).toEqual({ settled: false, failed: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(observed[observed.length - 1]).toEqual({ settled: false, failed: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(observed[observed.length - 1]).toEqual({ settled: true, failed: false });
+    } finally {
+      vi.useRealTimers();
+      peekCachedMediaGatewayMock.mockReturnValue(undefined);
+    }
+  });
 });
