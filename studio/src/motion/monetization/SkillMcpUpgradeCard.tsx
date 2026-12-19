@@ -45,7 +45,7 @@ export function SkillMcpUpgradeCard({
       surface={surface}
       compact={compact}
       audience={audience}
-      title={t('Upgrade Plus to unlock cloud AI image, video & audio')}
+      title={t('Unlock cloud AI image, video & audio')}
       ctaLabel={t(audience === 'guest' ? 'Sign in to upgrade' : 'Upgrade Plus')}
       pageName="skills"
       v2Page="template_detail"
