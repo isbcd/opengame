@@ -11,7 +11,7 @@ import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { buildCloudSubscriptionUrl } from './accountOffer';
 import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
-import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
   markExternalCheckoutPending,
@@ -338,7 +338,7 @@ function EntitlementMarketingModal({
     const page = window.open(targetUrl, '_blank');
     if (page) {
       try { page.opener = null; } catch { /* COOP */ }
-    } else if (!isDesktopApp()) {
+    } else if (!pricingLinkTargetProps().target) {
       window.location.assign(targetUrl);
     }
     setBusy(false);
