@@ -2,6 +2,9 @@ import { motionStarterProjects } from '../../../shared/motion-starter-projects.t
 import type { StudioPromptStarter } from './studioPromptStarters';
 
 export type MotionScene = 'explain' | 'social' | 'launch' | 'logo' | 'type';
+export const aestheticsTemplate = { kind: 'motion-template', id: 'motion-46f34492-8ba1-4ba5-ac6e-4b4a13c80373', title: 'Aesthetics' } as const;
+export const productPromotionPrompt = '参考 Lovable 的《Aesthetics》，制作一支约 54 秒的 16:9 产品宣传片。开场用大字和缤纷几何图形跟着节拍快切。随后拉近产品界面，展示用户输入需求、选择方案和添加批注的过程，每次操作后都呈现画面变化。最后全屏展示成品，定格在产品名称和品牌标语上。';
+
 type Copy = { label: string; hint: string; prompt: string };
 type MotionCard = Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> & {
   motionScene: MotionScene;
@@ -76,7 +79,7 @@ export const motionCards: MotionCard[] = [
       duration: 42.97,
       fps: 30,
       video: 'https://r.open-design.ai/files/7bb522dcf5f636429c0988573e15ebe8ff0c65b4d954e4b47abd9679913fc512',
-      poster: 'https://r.open-design.ai/files/eda31e4605b582946e321d5324a108bc97c07ca60013baf0d85a80bfd5321e1e',
+      poster: '/motion-starters/bolt-skills.webp',
     },
   }),
   example({
@@ -175,7 +178,7 @@ export const motionCards: MotionCard[] = [
       motionFps: '30fps',
       motionStyle: 'product',
     },
-    coverUrl: 'https://r.open-design.ai/files/2c8b2b1fd8ed0e973701be386dd0df72d4ca41818b3b01ce9353c8f24d6fbc1e',
+    coverUrl: '/motion-starters/hyperos.webp',
     en: {
       label: 'Launch film',
       hint: 'Explore Xiaomi HyperOS through close-ups of glass, then follow its icons and widgets across devices.',
@@ -202,7 +205,7 @@ export const motionCards: MotionCard[] = [
       duration: 61,
       fps: 30,
       video: 'https://r.open-design.ai/files/82cada1c091bda4b6e5d82284dc956df7857acaabaff600ccad14854a4b53361',
-      poster: 'https://r.open-design.ai/files/854aa66fd5000057c47ce3be26090044e3bca870c81cc3b0534a77424937a135',
+      poster: '/motion-starters/glean.webp',
     },
   }),
   example({
@@ -218,7 +221,7 @@ export const motionCards: MotionCard[] = [
       duration: 103.53,
       fps: 30,
       video: 'https://r.open-design.ai/files/91203186458d57604f8cdab7d3d1c89a94286a6e5e7c487833a6436b3044ded5',
-      poster: 'https://r.open-design.ai/files/8204962a0db13d83cdb66f20df40b4ee61a8cdd283de7dec57b0f2abee574b88',
+      poster: '/motion-starters/no-code.webp',
     },
   }),
   example({
@@ -234,7 +237,7 @@ export const motionCards: MotionCard[] = [
       duration: 24.02,
       fps: 60,
       video: 'https://r.open-design.ai/files/ee7a7dacc9ed4fdb4f14b4537a015b896a02d7d585cb2dc5a020c43654ee7218',
-      poster: 'https://r.open-design.ai/files/cc56b969aef17d042e0ab427243aa496d843bd76b6f5e8082c0cf8f1f40fc7a8',
+      poster: '/motion-starters/dia.webp',
     },
   }),
   example({
@@ -249,7 +252,7 @@ export const motionCards: MotionCard[] = [
       duration: 8,
       fps: 30,
       video: 'https://r.open-design.ai/files/8a3c76257e369383ab48a6c4a4b309c04f62dbcdcdb819539051ee7e7109a1d1',
-      poster: 'https://r.open-design.ai/files/4566774864dc54d74fe6ffb920264f3bb00892d4807d22c070fb8027acac0963',
+      poster: '/motion-starters/slack.webp',
     },
   }),
   example({
@@ -264,7 +267,7 @@ export const motionCards: MotionCard[] = [
       duration: 3.87,
       fps: 30,
       video: 'https://r.open-design.ai/files/82812625f09a43e3aaaad487bba7d26f38f8c6500d0b66572a5f571c77ec709b',
-      poster: 'https://r.open-design.ai/files/66b4b2a34b3a9ad425b123bfe98bb2eda5b6121bff0f090875cdf55be879efda',
+      poster: '/motion-starters/prism.webp',
     },
   }),
   example({
@@ -279,7 +282,7 @@ export const motionCards: MotionCard[] = [
       duration: 4.625,
       fps: 24,
       video: 'https://r.open-design.ai/files/b9be09b4c13d15b4a2138ebc5da606460ecb0d60139c0b26e85e596d40e58528',
-      poster: 'https://r.open-design.ai/files/cdf94202663f0937c36f9e8ba9a0d82b05e6e5eb9c7541e39528bd7e970a95ad',
+      poster: '/motion-starters/plaster.webp',
     },
   }),
   example({
@@ -295,7 +298,7 @@ export const motionCards: MotionCard[] = [
       fps: 30,
       aspect: '4:5',
       video: 'https://r.open-design.ai/files/c760b04fcf65655c3c81dd85470708619e1873dfbc2353db84495b77a8a019e4',
-      poster: 'https://r.open-design.ai/files/62db2b81fd6f8b68c07967c85aca82da3cb449d8cbb1ca0ea9e10119398422d3',
+      poster: '/motion-starters/icon-morph.webp',
     },
   }),
   example({
@@ -310,7 +313,7 @@ export const motionCards: MotionCard[] = [
       duration: 30,
       fps: 30,
       video: 'https://r.open-design.ai/files/67c9fa093076dcfa7073dbf29318a58b675321563c23feec0a12cca18894278a',
-      poster: 'https://r.open-design.ai/files/d10a8bbd905cef2cea2d47cc58372051f079f3c6e2c95633fce92369851b9dc6',
+      poster: '/motion-starters/framer-skills.webp',
     },
   }),
   example({
@@ -325,7 +328,7 @@ export const motionCards: MotionCard[] = [
       duration: 15.18,
       fps: 24,
       video: 'https://r.open-design.ai/files/c9eedb6b83b863b2e7c9efd7dd4139831271a32fe98e15cd1ac5e186ec90f614',
-      poster: 'https://r.open-design.ai/files/677ed3b3f81636deeb353cdacd4f5f3e0f751d6772833c3ac5678af53b8d3b7d',
+      poster: '/motion-starters/tidal.webp',
     },
   }),
   example({
@@ -341,7 +344,7 @@ export const motionCards: MotionCard[] = [
       fps: 60,
       aspect: '4:5',
       video: 'https://r.open-design.ai/files/4adfba61d495d4bb8381ee0e0b918c00102c9c2d07e2e2853705d889d61b500e',
-      poster: 'https://r.open-design.ai/files/649c78f29a48ec5ec1d03d10c47194fcbec16c28c8376dbbd8a4ab51cd6a4494',
+      poster: '/motion-starters/type-layout.webp',
     },
   }),
   example({

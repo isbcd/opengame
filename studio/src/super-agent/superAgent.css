@@ -7660,6 +7660,11 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+.om-sa-mode-param-trigger[data-motion-params] {
+  font-size: var(--motion-text-md);
+  gap: var(--motion-space-6);
+}
+
 .om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger:not(:hover, [data-active]) {
   background: transparent;
 }
@@ -12121,6 +12126,16 @@
   }
 }
 
+.om-sa-stream[data-mode='motion'] .om-sa-mode-showcase[data-motion-layout='tabs'] {
+  --sa-composer-max-width: clamp(840px, 70cqi, 960px);
+  min-block-size: 0;
+  padding-block-start: clamp(40px, 5vh, 60px);
+}
+
+.om-sa-stream[data-mode='motion']:has([data-motion-layout='tabs']) {
+  background-image: none;
+}
+
 .om-sa-stream[data-mode='design'] .om-sa-mode-hero,
 .om-sa-stream[data-mode='motion'] .om-sa-mode-hero {
   gap: var(--motion-space-6);
@@ -12368,71 +12383,170 @@
     inset 0 1px 0 color-mix(in srgb, white 5%, transparent);
 }
 
+/* Extend the tab surface around the inline input, leaving starters outside the frame. */
+.om-sa-mode-composer-group:has(> .om-sa-motion-tabs) {
+  --sa-frame-surface: light-dark(var(--motion-inset), color-mix(in srgb, white 7%, transparent));
+  --sa-frame-edge: var(--motion-space-4);
+}
+
 .om-sa-motion-tabs {
+  position: relative;
+  z-index: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  flex-shrink: 0;
-  margin: -12px -14px 0;
-  border-radius: 15px 15px 0 0;
-  background: light-dark(
-    color-mix(in srgb, var(--design-card) 55%, var(--motion-inset)),
-    color-mix(in srgb, var(--motion-gallery-surface) 65%, black)
-  );
-  overflow: hidden;
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  margin-inline: calc(-1 * var(--sa-frame-edge));
+  margin-bottom: calc(-1 * var(--r6));
+  padding-inline: 10px;
+  padding-block: var(--motion-space-6) calc(var(--motion-space-6) + var(--r6));
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--motion-radius-step-28) var(--motion-radius-step-28) 0 0;
+  background: var(--sa-frame-surface);
+}
+
+.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt {
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  /* The tabs already paint behind the input's top corners. Continue the
+     translucent rim only below that overlap so the two layers never add up. */
+  &::before {
+    inset: calc(-1px - var(--sa-frame-edge));
+    top: calc(var(--r6) - 1px);
+    border: var(--sa-frame-edge) solid var(--sa-frame-surface);
+    border-top: 0;
+    border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
+  }
+
+  &::after {
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 -3px 10px light-dark(color-mix(in srgb, black 6%, transparent), color-mix(in srgb, black 28%, transparent));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-sa-motion-tabs[data-sweep]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    mask-image: linear-gradient(black calc(100% - var(--r6)), transparent);
+    --sa-sheen: light-dark(color-mix(in srgb, white 80%, transparent), color-mix(in srgb, white 11%, transparent));
+    background-image: linear-gradient(108deg,
+      transparent 8%, color-mix(in srgb, var(--sa-sheen) 25%, transparent) 32%,
+      var(--sa-sheen) 52%, color-mix(in srgb, var(--sa-sheen) 25%, transparent) 70%, transparent 92%);
+    background-repeat: no-repeat;
+    background-size: 44% 100%;
+    animation: om-sa-motion-tab-sweep 5s linear infinite;
+  }
+
+  @keyframes om-sa-motion-tab-sweep {
+    from { background-position: -80% 0; }
+    38%, 100% { background-position: 180% 0; }
+  }
 }
 
 .om-sa-motion-tabs .om-sa-motion-tab {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-  min-width: 0;
-  overflow: visible;
   justify-content: center;
-  gap: 5px;
-  height: 44px;
-  padding: 0;
-  border-radius: 0;
+  justify-self: center;
+  gap: var(--motion-space-6);
+  height: 34px;
+  padding-inline: 12px;
   background: transparent;
+  box-shadow: none;
+  border-radius: var(--motion-radius-sm);
   color: color-mix(in srgb, var(--motion-text) 82%, transparent);
   font-size: 13px;
   font-weight: var(--motion-weight-regular);
+  white-space: nowrap;
   transition: color var(--motion-duration-fast);
 }
 
 .om-sa-motion-tabs .om-sa-motion-tab:focus-visible {
-  outline: 2px solid var(--motion-text);
-  outline-offset: -5px;
+  outline: 2px solid var(--motion-strong);
+  outline-offset: 1px;
 }
 
-.om-sa-motion-tabs .om-sa-motion-tab:is(:hover, [aria-pressed='true']) {
-  background: transparent !important;
+.om-sa-motion-tabs .om-sa-motion-tab:is(:enabled:hover, :active, [aria-pressed='true']) {
+  --scene-icon-accent: var(--motion-brand);
   color: var(--motion-strong);
+  background: transparent;
+  box-shadow: none;
+  font-weight: var(--motion-weight-semibold);
+
+  & .om-sa-motion-tab-icon {
+    transform: scale(1.38);
+  }
+
+  & .om-sa-motion-tab-icon::before {
+    content: '';
+    position: absolute;
+    inset: -30%;
+    z-index: -1;
+    background: radial-gradient(circle, color-mix(in srgb, var(--motion-brand) 24%, transparent), transparent 70%);
+    pointer-events: none;
+  }
 }
 
-.om-sa-motion-tab[aria-pressed='true'] {
-  isolation: isolate;
+/* Enlarge the selected artwork without scaling the glow or shifting its label. */
+.om-sa-motion-tab[aria-pressed='true'] .om-sa-motion-tab-icon > svg {
+  transform: scale(1.12);
 }
 
-.om-sa-motion-tab[aria-pressed='true']::before {
+/* Carry the icon glow under the full label only for the selected category. */
+.om-sa-motion-tabs .om-sa-motion-tab[aria-pressed='true']::before {
   content: '';
   position: absolute;
+  inset: -8px -12px;
   z-index: -1;
-  inset: 0 -14px;
-  background: light-dark(var(--design-card), var(--motion-gallery-surface));
-  clip-path: shape(from 0 100%, curve to 28px 0 with 19px 100% / 9px 0,
-    hline to calc(100% - 28px), curve to 100% 100% with calc(100% - 9px) 0 / calc(100% - 19px) 100%, close);
   pointer-events: none;
+  background: radial-gradient(ellipse 50% 50%,
+    color-mix(in srgb, var(--motion-brand) 13%, transparent),
+    color-mix(in srgb, var(--motion-brand) 8%, transparent) 48%,
+    transparent 100%);
 }
 
-.om-sa-motion-tab:first-child::before { left: -28px; }
-.om-sa-motion-tab:last-child::before { right: -28px; }
+.om-sa-motion-tab-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  transform-origin: right center;
+}
 
-@container sa-stream (max-width: 540px) {
+.om-sa-motion-tab-icon:dir(rtl) {
+  transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-sa-motion-tab-icon {
+    transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+  }
+}
+
+@container sa-stream (max-width: 860px) {
+  .om-sa-motion-tabs {
+    padding-inline: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
   .om-sa-motion-tabs .om-sa-motion-tab {
-    flex-direction: column;
-    height: 56px;
-    font-size: 11px;
-    gap: 3px;
+    padding-inline: 6px;
+    font-size: 12px;
+    gap: 4px;
   }
 }
 
@@ -12461,7 +12575,7 @@
 }
 
 .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-motion-integrated] .om-sa-composer-editor {
-  min-height: 76px;
+  min-height: calc(clamp(92px, 7cqi + var(--motion-space-8), 104px) - var(--sa-motion-prompt-inset, 0px));
 }
 
 .om-sa-composer-top-bar.om-sa-design-inner-head,
@@ -12614,6 +12728,71 @@
   border-radius: var(--motion-radius-full);
 }
 
+/* Match PromptInput's action in both the rich editor and the compact dock. */
+:root[data-motion-ui][data-motion-studio] .om-sa-dock-slot .om-sa-send-btn.hf-od-primary {
+  width: calc(var(--motion-space-4) * 9);
+  height: calc(var(--motion-space-4) * 9);
+  color: var(--od-bg);
+  background: var(--od-strong);
+  border: 0;
+  box-shadow: none;
+  transform: none;
+
+  &:disabled {
+    opacity: .5;
+    background: var(--od-strong);
+    color: var(--od-bg);
+  }
+
+  &:enabled:is(:hover, :focus-visible) {
+    background: var(--od-action-hover);
+    color: var(--od-bg);
+    box-shadow: none;
+    transform: none;
+  }
+
+  &:enabled:active {
+    transform: translateY(1px);
+  }
+}
+
+.om-sa-stream[data-mode='motion'] .om-sa-dock-slot:has(.om-sa-motion-prompt) {
+  & .om-sa-composer-editor,
+  & .om-sa-dock-summary {
+    color: var(--od-dim);
+    font-size: var(--motion-text-body);
+    font-weight: var(--motion-weight-regular);
+  }
+
+  & .om-sa-composer-editor:focus,
+  & .om-sa-dock-summary:focus-visible {
+    color: var(--od-strong);
+    font-weight: var(--motion-weight-medium);
+  }
+
+  &[data-position='compact'] .om-sa-dock-frame {
+    width: min(480px, calc(100% - var(--motion-space-32)));
+    height: calc(var(--motion-space-4) * 11 + 2px);
+    border-radius: var(--motion-radius-full);
+    border-color: var(--od-outline-border);
+    background: var(--od-bg);
+
+    &::before { content: none; }
+
+    & > .om-sa-send-btn {
+      inset-inline-end: var(--motion-space-4);
+      bottom: var(--motion-space-4);
+    }
+  }
+
+  &[data-position='expanded'] .om-sa-dock-frame {
+    width: min(600px, calc(100% - var(--motion-space-32)));
+    border: 0;
+    border-radius: var(--r6);
+    background: var(--od-outline-border);
+  }
+}
+
 /* Motion Studio editor & workflow links directly beneath the integrated composer */
 .om-sa-motion-landing-actions {
   margin-top: 14px;
@@ -12630,7 +12809,7 @@
   gap: 5px;
   padding: 4px 8px;
   border-radius: 8px;
-  color: color-mix(in srgb, var(--motion-text) 74%, var(--motion-muted));
+  color: light-dark(var(--motion-muted), var(--motion-dim));
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
   transition: color var(--motion-duration-fast) var(--motion-ease-out), background var(--motion-duration-fast) var(--motion-ease-out);
@@ -14053,11 +14232,6 @@
   text-overflow: ellipsis;
 }
 
-.om-sa-example-prefix {
-  color: light-dark(var(--motion-neutral-n8), var(--motion-neutral-n6));
-  font-weight: var(--motion-weight-regular);
-}
-
 .om-sa-example-hint {
   flex: none;
 }
@@ -14242,7 +14416,10 @@
   transform-origin: bottom center;
 }
 
-.om-sa-mention-menu[data-flyout] {
+/* On narrow screens the search replaces the menu and inherits the small button anchor. */
+.om-sa-mention-menu[data-flyout],
+.om-sa-mention-menu[data-source='motion-workspace'],
+.om-sa-mention-menu[data-source='brand-kits'] {
   width: min(25rem, var(--available-width));
   transform-origin: var(--transform-origin);
 }
@@ -16677,22 +16854,32 @@
 
 .om-sa-stream[data-mode] .om-sa-prompt-starters:has(.om-sa-starter-film) {
   row-gap: var(--motion-space-16);
-  padding-block-start: var(--motion-space-8);
+  padding-block-start: var(--motion-space-12);
+
+  @container sa-stream (max-width: 768px) {
+    column-gap: var(--motion-space-4);
+
+    .om-sa-inspire-btn { padding-inline: var(--motion-space-6); }
+  }
 }
 
 .om-sa-prompt-starter-card:has(.om-sa-starter-film) {
-  height: 38px;
+  height: 34px;
+  gap: var(--motion-space-8);
   padding: 0 var(--motion-space-16) 0 var(--motion-space-8);
-  border: 1px solid color-mix(in srgb, var(--motion-border) 45%, transparent);
+  border: 1px solid light-dark(color-mix(in srgb, var(--motion-border) 45%, transparent), transparent);
   border-radius: var(--motion-radius-pill);
 
   .om-sa-prompt-starter-title {
-    font-size: var(--motion-text-md);
+    font-size: var(--motion-text-sm);
+  }
+
+  @container sa-stream (max-width: 768px) {
+    padding-inline-end: var(--motion-space-12);
   }
 
   @container sa-stream (max-width: 480px) {
-    padding-inline-end: var(--motion-space-10);
-    gap: var(--motion-space-4);
+    gap: var(--motion-space-6);
   }
 }
 
@@ -16726,33 +16913,42 @@
 
 .om-sa-starter-film {
   position: relative;
-  flex: 0 0 78px;
-  height: 56px;
+  flex: 0 0 64px;
+  height: 50px;
   align-self: flex-end;
   overflow: hidden;
   pointer-events: none;
 }
 
-.om-sa-starter-film :is(img, video) {
+.om-sa-starter-film > * {
   position: absolute;
   left: 4px;
-  bottom: -8px;
-  width: 70px;
-  height: 44px;
+  bottom: -3px;
+  width: 56px;
+  height: 40px;
+  overflow: hidden;
   object-fit: cover;
   border-radius: var(--motion-radius-md);
   border: 1px solid color-mix(in srgb, var(--motion-border) 45%, transparent);
   transform: rotate(-5deg);
 }
 
-.om-sa-starter-film:has(img + img) :is(img, video) {
-  width: 40px;
-  height: 54px;
-  left: 19px;
+.om-sa-starter-film > span > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.om-sa-starter-film:has(> img) > * {
+  bottom: -4px;
+  width: 32px;
+  height: 44px;
+  left: 16px;
   transform: none;
 
-  &:first-child { left: 9px; transform: rotate(-16deg); }
-  &:last-child { left: 29px; transform: rotate(16deg); }
+  &:first-child { left: 8px; transform: rotate(-16deg); }
+  &:last-child { left: 24px; transform: rotate(16deg); }
 }
 
 :root[data-motion-ui][data-motion-studio]:not([data-theme='paper'], [data-theme='light']) .hf-od-floating-surface.om-sa-film-preview[role='dialog'] {
@@ -16879,96 +17075,4 @@
   .om-sa-starter-guide-hand {
     display: none;
   }
-}
-
-/* Motion layout comparison */
-.om-sa-mode-showcase[data-motion-layout] {
-  position: relative;
-  min-block-size: 0;
-}
-.om-sa-stream[data-mode='motion'] .om-sa-mode-showcase:is([data-motion-layout='cards'], [data-motion-layout='combined']) {
-  padding-block-start: 42px;
-}
-.om-sa-stream[data-mode='motion'] .om-sa-mode-showcase[data-motion-layout='tabs'] {
-  padding-block-start: clamp(40px, 5vh, 60px);
-}
-.om-sa-stream[data-mode='motion']:has([data-motion-layout='tabs']) {
-  background-image: none;
-}
-.om-sa-layout-toggle {
-  display: flex;
-  position: absolute;
-  inset: 4px 8px auto auto;
-  padding: 3px;
-  gap: 2px;
-  background: var(--motion-panel);
-  border-radius: 10px;
-}
-.om-sa-layout-toggle button {
-  height: 26px;
-  padding: 0 12px;
-  font-size: 12px;
-  color: var(--motion-muted);
-  border-radius: 7px;
-}
-.om-sa-layout-toggle button[aria-pressed='true'] {
-  color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
-}
-.om-sa-motion-covers[role='group'] {
-  display: grid;
-  grid-template-columns: 16fr 21fr 26fr 21fr 16fr;
-  align-items: center;
-  min-height: 106px;
-}
-.om-sa-motion-cover {
-  --overlap: min(3cqw, 32px);
-  position: relative;
-  min-width: 0;
-  height: 74%;
-  border: 0;
-  padding: 0;
-  border-radius: min(16px, 2cqw);
-  overflow: hidden;
-  background: var(--motion-neutral-n11);
-  color: white;
-}
-.om-sa-motion-cover:nth-child(even) { height: 87%; z-index: 1; }
-.om-sa-motion-cover:nth-child(3) { height: 100%; z-index: 2; }
-.om-sa-motion-cover:nth-child(-n+2) { margin-right: calc(-1 * var(--overlap)); padding-right: var(--overlap); }
-.om-sa-motion-cover:nth-last-child(-n+2) { margin-left: calc(-1 * var(--overlap)); padding-left: var(--overlap); }
-.om-sa-motion-cover img, .om-sa-motion-cover::before {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.om-sa-motion-cover:last-child img { object-position: right; }
-[data-motion-layout='cards'] .om-sa-motion-cover::before {
-  content: '';
-  z-index: 1;
-  background: linear-gradient(transparent 22%, color-mix(in srgb, var(--color-black) 15%, transparent) 48%, color-mix(in srgb, var(--color-black) 85%, transparent));
-}
-.om-sa-motion-cover span {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  justify-content: center;
-  gap: 5px;
-  height: 100%;
-  align-items: flex-end;
-  padding-bottom: clamp(12px, 1.6cqw, 18px);
-  font-size: clamp(12px, 1.5cqw, 15px);
-  font-weight: 600;
-  line-height: 18px;
-  text-shadow: 0 1px 4px color-mix(in srgb, var(--color-black) 60%, transparent);
-}
-@container sa-stream (max-width: 810px) {
-  .om-sa-motion-covers[role='group'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .om-sa-motion-cover span svg { display: none; }
-}
-@container sa-stream (max-width: 540px) {
-  .om-sa-motion-covers[role='group'] { width: calc(100% + 40px); }
-  .om-sa-motion-cover span { font-size: 11px; line-height: 14px; }
 }

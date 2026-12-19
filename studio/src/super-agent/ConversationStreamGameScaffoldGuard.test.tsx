@@ -15,7 +15,7 @@ import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import * as gameCatalog from '../motion/game/gameCatalog';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
 
@@ -840,41 +840,64 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
       onSendResult: true,
     });
     await flush();
-    const layouts = container!.querySelectorAll<HTMLButtonElement>('.om-sa-layout-toggle button');
-    expect(layouts).toHaveLength(3);
-    const covers = container!.querySelectorAll<HTMLElement>('.om-sa-motion-cover');
-    expect(covers).toHaveLength(5);
-    expect(container!.querySelectorAll('.om-sa-motion-cover span')).toHaveLength(5);
-    expect(container!.querySelector('.om-sa-motion-tabs')).toBeNull();
-    expect(container!.querySelector('.om-sa-motion-covers button, .om-sa-motion-covers [aria-pressed]')).toBeNull();
     const starters = () => container!.querySelector('.om-sa-prompt-starters')?.textContent;
-    const initial = starters();
-    await act(async () => { covers[2].click(); });
-    expect(starters()).toBe(initial);
-    await act(async () => { layouts[0].click(); });
-    expect(container!.querySelector('.om-sa-motion-covers')).toBeNull();
-    expect(container!.querySelectorAll('.om-sa-motion-tab')).toHaveLength(5);
-    await act(async () => { layouts[2].click(); });
-    expect(container!.querySelectorAll('.om-sa-motion-cover')).toHaveLength(5);
-    expect(container!.querySelectorAll('.om-sa-motion-cover img')).toHaveLength(5);
-    expect(container!.querySelector('.om-sa-motion-covers :is(button, span, svg)')).toBeNull();
+    expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
     const tabs = container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
-    expect(tabs[0].getAttribute('aria-pressed')).toBe('true');
     expect(tabs).toHaveLength(5);
-    expect(container!.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(4);
-    await act(async () => { tabs[2].click(); });
+    const mediaLabel = () => container!.querySelector('.om-sa-motion-media-add')?.textContent;
+    const guidance = () => container!.querySelector('.om-sa-example-text')?.textContent;
+    expect(mediaLabel()).toBe('');
+    expect(guidance()).toMatch(/^Describe the video you want to generate/);
+    expect([...tabs].every(tab => tab.getAttribute('aria-pressed') === 'false')).toBe(true);
+    await act(async () => { tabs[0].click(); });
+    expect(guidance()).toMatch(/^Show the core feature in three steps\./);
+    expect(container!.querySelector('.om-sa-template-sweep')).toBeNull();
+    expect(mediaLabel()).toBe('Upload product');
+    expect(tabs[0].getAttribute('aria-pressed')).toBe('true');
+    expect(starters()).toContain('Feature demo');
+    expect(starters()).toContain('Product features');
+    await act(async () => { tabs[0].click(); });
+    expect(tabs[0].getAttribute('aria-pressed')).toBe('false');
+    expect(guidance()).toMatch(/^Describe the video you want to generate/);
+    expect(container!.querySelector('.om-sa-template-sweep')).toBeNull();
+    expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
+    expect(tabs[1].textContent).toContain('Product launch');
+    expect(tabs[2].textContent).toContain('Social promo');
+    await act(async () => { tabs[3].click(); });
+    expect(mediaLabel()).toBe('Upload logo');
+    await act(async () => { tabs[4].click(); });
+    expect(mediaLabel()).toBe('');
+    await act(async () => { tabs[1].click(); });
+    expect(mediaLabel()).toBe('Upload product');
     const launch = container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!;
     expect(launch.textContent).toContain('Launch film');
     await act(async () => { launch.click(); });
     await flush();
-    await act(async () => { tabs[1].click(); });
+    await act(async () => { tabs[2].click(); });
+    expect(mediaLabel()).toBe('Upload media');
     expect(container!.querySelector('.om-sa-prompt-starter-card')?.textContent).toContain('App promo');
     expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('HyperOS');
     expect(motionCreates).toHaveLength(2);
     await clickSend();
     expect(motionCreates[2].templateId).toBe('motion-d8eea6d9-b25b-4727-823d-d102070ea694');
     expect(hyperOS.sends[0].text).toContain('Move from material close-ups');
+    expect(hyperOS.sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
     expect(hyperOS.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project' });
+
+    const promo = renderForSubmit({
+      requestedMode: 'motion',
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+      engine: 'codex', onSendResult: true,
+    });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    expect(container!.querySelector('.om-sa-prompt-starters')).toBeNull();
+    expect(container!.querySelector('.om-sa-template-chip')?.textContent).toContain('Bolt Skills');
+    await clickSend();
+    expect(motionCreates[3].templateId).toBe('motion-664184d9-593e-4984-b473-701248b69cfe');
+    expect(promo.sends[0].text).toContain('Save team guidelines as a skill');
   } finally {
     createDesignSpy.mockRestore();
   }
@@ -1013,6 +1036,33 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
 });
 
+it.each([true, false])('remixes a Motion gallery card with its detailed brief and original reference (editable=%s)', async editable => {
+  const id = editable ? 'gallery-project' : 'gallery-reference';
+  const card = { id, kind: 'prism', title: 'Sample launch', hasHtmlProject: editable, uses: ['Product launch'], tags: [],
+    description: 'Show a specific phone.', styleDescription: 'Start on a glass close-up.' };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/motion-api/template-catalog?')
+    ? Response.json({ next: null, items: [card], total: 1 })
+    : Response.json({ games: [], items: [], counts: {} })));
+  setCachedCloudDisklessMode(true);
+  try {
+    const { sends } = renderForSubmit({
+      requestedMode: 'motion', engine: 'codex', onSendResult: true,
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!.click());
+    expect(sends).toHaveLength(0);
+    await clickSend();
+    expect(sends[0].text).toBe('Show a specific phone.\n\nStart on a glass close-up.');
+    expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id })]);
+    expect(sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
+    expect(sends[0].meta?.hiddenInstructions).not.toContain('original score');
+    expect(sends[0].meta?.hiddenInstructions).toContain(`templateId="${id}"`);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
 it('in the cloud, sends briefs, community remixes and Motion templates to the Agent without creating a project first', async () => {
   const posts: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1049,6 +1099,14 @@ it('in the cloud, sends briefs, community remixes and Motion templates to the Ag
     await clickSend();
     expect(motion.sends).toHaveLength(1);
     expect(motion.sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id: 'kinetic-launch' })]);
+    const promo = renderForSubmit({ requestedMode: 'motion', agents, engine: 'codex', onSendResult: true });
+    await flush();
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
+    await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-prompt-starter-card')!.click());
+    await clickSend();
+    expect(promo.sends[0].text).toContain('Save team guidelines as a skill');
+    expect(promo.sends[0].meta?.hiddenInstructions).toContain('motion-664184d9-593e-4984-b473-701248b69cfe');
+    expect(promo.sends[0].meta?.hiddenInstructions).not.toContain('visual style, layout, pacing, transitions');
     expect(posts.filter(url => /\/(games|projects)\/?$/.test(url))).toEqual([]);
   } finally {
     setCachedCloudDisklessMode(null);
@@ -1169,8 +1227,12 @@ it('seeds motion composer aspect ratio and 5s duration from a Skill handoff and 
   });
 
   const motionTrigger = container?.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger');
-  expect(motionTrigger?.textContent).toContain('9:16');
-  expect(motionTrigger?.textContent).toContain('5s');
+  expect(motionTrigger?.textContent).toBe('Parameter settings');
+  expect(motionTrigger?.hasAttribute('title')).toBe(false);
+  act(() => motionTrigger!.click());
+  const selected = document.querySelectorAll('.om-sa-motion-settings .om-sa-popover-pill[aria-pressed="true"]');
+  expect([...selected].map(button => button.textContent)).toEqual(['9:16', '5s', '30fps']);
+  act(() => motionTrigger!.click());
 
   await clickSend();
   expect(sends).toHaveLength(1);
@@ -1344,6 +1406,123 @@ it('unlocks the new composer scope when it switches away from a pending game sca
   expect(sendBtn().hasAttribute('data-sending')).toBe(false);
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('Make a second neon remix');
+});
+
+it('adds multiple library assets to the Motion media stack without duplicating an attached version or editing the prompt', async () => {
+  const assets = ['cover', 'product', 'detail'].map(id => ({
+    id, name: id + '.png', modality: 'image', currentVersionId: id + '-v1',
+    versions: [{ id: id + '-v1', source: 'upload', mimeType: 'image/png', filename: id + '.png' }],
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (String(init?.body).includes('openmotion_assets_use')) {
+      return Response.json({ assets, total: assets.length, nextOffset: null });
+    }
+    return Response.json({ games: [], items: [] });
+  }));
+  const query = 'Animate my product photos.';
+  const { sends } = renderForSubmit({
+    requestedMode: 'motion', promptText: query, engine: 'codex', onSendResult: true,
+    attachments: [{ kind: 'asset', id: 'cover', title: 'cover.png', modality: 'image', versionId: 'cover-v1' }],
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+  });
+  await flush();
+  const picker = container!.querySelector('.om-sa-motion-media')!;
+  const corner = picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-add')!;
+  const list = picker.querySelector('.om-sa-motion-media-list')!;
+  // The pointer crosses the list padding before reaching the corner add action.
+  await act(async () => {
+    list.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    corner.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: list }));
+  });
+  expect(picker.hasAttribute('data-open')).toBe(false);
+  await act(async () => corner.click());
+  expect(picker.hasAttribute('data-open')).toBe(false);
+  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(choices.map(item => item.textContent)).toEqual(['Upload files', 'Add from asset library']);
+  await act(async () => { choices[1].click(); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await vi.waitFor(async () => {
+    await flush();
+    expect(document.querySelectorAll('.om-asset-picker .om-asset-open')).toHaveLength(3);
+  });
+  const library = document.querySelector('.om-asset-picker')!;
+  expect(library.querySelector('[data-attached] [aria-label="cover.png"]')).toBeTruthy();
+  for (const name of ['product.png', 'detail.png']) {
+    await act(async () => library.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click());
+  }
+  const add = [...library.querySelectorAll('button')].find(button => button.textContent === 'Add (2)')!;
+  await act(async () => add.click());
+  expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(3);
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(query);
+  await clickSend();
+  expect(sends[0].meta?.overrideAttachments).toEqual(assets.map(asset =>
+    expect.objectContaining({ id: asset.id, kind: 'asset', versionId: asset.currentVersionId }),
+  ));
+});
+
+it.each([false, true])('keeps Motion uploads out of the prompt and sends only retained media (guest preview: %s)', async guest => {
+  const uploaded: string[] = [];
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation(file => 'blob:' + (file as File).name);
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  if (guest) {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('guest');
+  }
+  try {
+    const files = ['first.png', 'second.png'].map(name => new File(['image'], name, { type: 'image/png' }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/super-agent/uploads')) {
+        const title = new Headers(init?.headers).get('X-File-Name')!;
+        uploaded.push(title);
+        return Response.json({ attachment: { kind: 'file', title, id: title, mimeType: 'image/png', previewUrl: '/' + title } });
+      }
+      return Response.json({ games: [], items: [] });
+    }));
+    const query = 'Animate these photos.';
+    const { sends } = renderForSubmit({
+      requestedMode: 'motion', promptText: query, engine: 'codex', onSendResult: true,
+      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    });
+    await flush();
+    const picker = container!.querySelector('.om-sa-motion-media')!;
+    const input = picker.querySelector('input')!;
+    expect(input.multiple).toBe(true);
+    expect(input.accept).toBe('image/*,video/*,audio/*');
+    const chooseFiles = vi.spyOn(input, 'click');
+    await act(async () => picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-add')!.click());
+    expect(chooseFiles).not.toHaveBeenCalled();
+    const upload = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Upload files')!;
+    await act(async () => upload.click());
+    expect(chooseFiles).toHaveBeenCalledOnce();
+    Object.defineProperty(input, 'files', { value: files });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+    expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(2);
+    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(query);
+    expect(container!.querySelector('.om-sa-composer-chips')).toBeNull();
+    await act(async () => picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-thumb')!.click());
+    await act(async () => picker.querySelector<HTMLButtonElement>('[aria-label="Remove first.png"]')!.click());
+    expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(1);
+    if (guest) {
+      expect(uploaded).toEqual([]);
+      await act(async () => setCloudAuthHint('authenticated'));
+      await flush();
+      expect(uploaded).toEqual([]);
+    }
+    await clickSend();
+    expect(uploaded).toEqual(guest ? ['second.png'] : ['first.png', 'second.png']);
+    expect(sends[0].text).toBe(query);
+    expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ title: 'second.png' })]);
+  } finally {
+    if (guest) {
+      act(() => {
+        setCloudAuthHint(null);
+        setCachedCloudDisklessMode(null);
+      });
+    }
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+  }
 });
 
 it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {

@@ -27,6 +27,7 @@ import { useI18n } from '../i18n/I18n';
 import { MoneyGameCoverGallery, useGameHeroPlayback } from './GameHeroCovers';
 import { HorizontalRail } from '../motion/HorizontalRail';
 import { GamepadIcon } from '../icons/GamepadIcon';
+import { MotionSceneIcon } from '../../../packages/design-system/react/MotionSceneIcon';
 import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
 import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
@@ -125,7 +126,7 @@ import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
 import { prepareTemplateSearchIndex, rankTemplateSearch } from '../motion/templateSearch';
-import { motionDiscoveryGroups, motionSearchItem } from './motionDiscovery';
+import { motionDiscoveryGroups, motionSceneGroups, motionSearchItem } from './motionDiscovery';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import {
   designScenarioOptionsPatch,
@@ -153,7 +154,14 @@ export type CuratedReferenceImage = {
   fallbackUrl?: string;
 };
 
+export type MotionGallerySelection = {
+  id: string;
+  title: string;
+  posterUrl?: string;
+};
+
 export type PickPromptMeta = {
+  motionTemplate?: MotionGallerySelection;
   optionsPatch?: Partial<ModeComposerOptions>;
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
@@ -1194,9 +1202,6 @@ function TemplateSearchField({ value, label, onChange }: {
   );
 }
 
-const motionLayouts = ['tabs', 'cards', 'combined'] as const;
-export type MotionLayout = typeof motionLayouts[number];
-
 export function ModeResourceShowcase({
   active = true,
   browseGameTemplates = false,
@@ -1215,7 +1220,7 @@ export function ModeResourceShowcase({
   onGameLibraryCount,
   onPreloadGameFeed,
   composer,
-  motionLayout,
+  motionScenes,
   designInspiration,
   onApplyTemplate,
   onFocusComposer,
@@ -1245,9 +1250,11 @@ export function ModeResourceShowcase({
   onGameLibraryCount?: (count: number | undefined) => void;
   onPreloadGameFeed?: () => void;
   composer: ReactNode;
-  motionLayout?: {
-    variant: MotionLayout;
-    onChange: (variant: MotionLayout) => void;
+  motionScenes?: {
+    selectedIndex: number;
+    showSweep: boolean;
+    disabled: boolean;
+    onSelect: (index: number) => void;
     tabs: ReturnType<typeof import('./studioPromptStarters').getMotionSceneTabs>;
   };
   designInspiration?: ReactNode;
@@ -1272,7 +1279,11 @@ export function ModeResourceShowcase({
     [coveredMotion.catalog, coveredMotion.firstPage],
   );
   const searchingMotion = Boolean(motionQuery.trim());
-  const motionGroups = useMemo(() => motionDiscoveryGroups(motionCatalog, isZh), [motionCatalog, isZh]);
+  const sceneTabs = motionScenes?.tabs;
+  const scene = motionScenes?.tabs[motionScenes.selectedIndex]?.scene;
+  const motionGroups = useMemo(() => sceneTabs
+    ? motionSceneGroups(motionCatalog, sceneTabs)
+    : motionDiscoveryGroups(motionCatalog, isZh), [motionCatalog, sceneTabs, isZh]);
   const motionBrands = useMemo(() => rankDiscoverySeries(groupBrandSeries(motionCatalog)).slice(0, 100), [motionCatalog]);
 
   // Catalogs loaded when the associated mode or tab needs them.
@@ -1410,7 +1421,7 @@ export function ModeResourceShowcase({
       const hasFull = Boolean(coveredMotion.catalog);
       return [
         { id: 'all', label: 'All templates', count: hasFull ? motionCatalog.length : undefined },
-        ...(motionBrands.length ? [{ id: 'top-100-brands', label: 'TOP 100 brands' }] : []),
+        ...(sceneTabs || motionBrands.length ? [{ id: 'top-100-brands', label: 'TOP 100 brands' }] : []),
         ...motionGroups.map(group => ({ id: group.id, label: group.label, count: hasFull ? group.items.length : undefined })),
       ];
     };
@@ -1557,7 +1568,7 @@ export function ModeResourceShowcase({
         ];
       }
     }
-  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionGroups, motionBrands, isZh, locale]);
+  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionGroups, motionBrands, sceneTabs, isZh, locale]);
 
   const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
   const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
@@ -1599,12 +1610,12 @@ export function ModeResourceShowcase({
     return () => cancelAnimationFrame(frame);
   }, [active, mode.id, browseGameTemplates, browseGameNews, gameDiscoveryAvailable, commitGameQuery, scrollToShowcase]);
 
-  // Sync Video showcase filter when switching between AI Video and Motion Graphics.
+  // Only a new scene or mode selects a filter. Browsing the gallery never changes the composer.
   useEffect(() => {
     if (!isVideoMode) return;
     setMotionQuery('');
-    setActiveFilter(isPureVideoView ? 'all-media' : 'all');
-  }, [isVideoMode, isPureVideoView]);
+    setActiveFilter(isPureVideoView ? 'all-media' : scene ? 'motion-' + scene : 'all');
+  }, [isVideoMode, isPureVideoView, scene]);
 
   const prevAudioTypeRef = useRef(modeOptions?.audioType);
   useEffect(() => {
@@ -1947,7 +1958,7 @@ export function ModeResourceShowcase({
 
   const isLoading = activeResourceList ? activeResourceList.state.status === 'loading' : !curatedCards
     && (
-      (isMotionGraphicsView && (motionCatalog.length === 0 || (searchingMotion && !coveredMotion.catalog && !matchingMotionTemplates.length)) && !coveredMotion.failed)
+      (isMotionGraphicsView && !coveredMotion.catalog && !matchingMotionTemplates.length && !coveredMotion.failed)
       || (activeFilter === 'design-skill' && designSkills === null)
       || (activeFilter === 'my-designs' && designProjects === null)
       || ((mode.id === 'website' || mode.id === 'deck' || mode.id === 'research' || mode.id === 'visualization' || (mode.id === 'design' && modeOptions?.designFormat !== 'image'))
@@ -2351,17 +2362,7 @@ export function ModeResourceShowcase({
   );
 
   return (
-    <div className="om-sa-mode-showcase" data-motion-layout={motionLayout?.variant}>
-      {motionLayout && (
-        <div className="om-sa-layout-toggle" role="group" aria-label={isZh ? '切换方案' : 'Layout'}>
-          {motionLayouts.map((variant, index) => (
-            <Button variant="plain" type="button" key={variant} aria-pressed={motionLayout.variant === variant}
-              onClick={() => motionLayout.onChange(variant)}>
-              {isZh ? ['方案一', '方案二', '方案三'][index] : `Layout ${index + 1}`}
-            </Button>
-          ))}
-        </div>
-      )}
+    <div className="om-sa-mode-showcase" data-motion-layout={motionScenes ? 'tabs' : undefined}>
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
@@ -2383,21 +2384,11 @@ export function ModeResourceShowcase({
                 <RemixIcon name={effectiveHeroMode.icon} size={22} />
               </span>
             )}
-            {isMotionGraphicsView && motionLayout?.variant !== 'tabs' && (
-              <div className="om-sa-motion-covers" aria-hidden={motionLayout?.variant !== 'cards' || undefined}
-                role={motionLayout ? 'group' : undefined} aria-label={motionLayout?.variant === 'cards' ? t('Motion graphics') : undefined}>
-                {[sneakerCover, fragranceCover, honeyCover, bagCover, eyewearCover].map((src, index) => {
-                  const tab = motionLayout?.tabs[index];
-                  if (!motionLayout || !tab) return <img key={src} src={src} alt="" draggable={false} />;
-                  return (
-                    <div key={src} className="om-sa-motion-cover">
-                      <img src={src} alt="" draggable={false} />
-                      {motionLayout.variant === 'cards' && (
-                        <span><RemixIcon name={tab.icon} size={16} />{tab.label}</span>
-                      )}
-                    </div>
-                  );
-                })}
+            {mode.id === 'media' && isMotionGraphicsView && (
+              <div className="om-sa-motion-covers" aria-hidden="true">
+                {[sneakerCover, fragranceCover, honeyCover, bagCover, eyewearCover].map(src => (
+                  <img key={src} src={src} alt="" draggable={false} />
+                ))}
               </div>
             )}
             {heroCopy}
@@ -2509,6 +2500,31 @@ export function ModeResourceShowcase({
               setActiveFilter(scenario);
             }}
           />
+        )}
+        {motionScenes && (
+          <div
+            className="om-sa-motion-tabs"
+            data-sweep={motionScenes.showSweep || undefined}
+            role="group"
+            aria-label={t('Motion graphics')}
+          >
+            {motionScenes.tabs.map((tab, index) => (
+              <Button
+                key={tab.icon}
+                variant="plain"
+                type="button"
+                className="om-sa-motion-tab"
+                aria-pressed={motionScenes.selectedIndex === index}
+                disabled={motionScenes.disabled}
+                onClick={() => motionScenes.onSelect(index)}
+              >
+                <span className="om-sa-motion-tab-icon" aria-hidden="true">
+                  <MotionSceneIcon scene={tab.scene} />
+                </span>
+                {tab.label}
+              </Button>
+            ))}
+          </div>
         )}
         {composer}
         {mode.id === 'motion' && onOpenMotionEditor && (
@@ -2929,7 +2945,15 @@ export function ModeResourceShowcase({
                   data-selected={isSelected || undefined}
                   onClick={() => {
                     if (item.prompt) {
-                      onPickPrompt(item.prompt, { referenceImage: null });
+                      const template = mode.id === 'motion' ? item.motionTemplate : undefined;
+                      onPickPrompt(item.prompt, {
+                        referenceImage: null,
+                        ...(template && {
+                          motionTemplate: {
+                            id: template.id, title: template.title, posterUrl: template.posterUrl,
+                          },
+                        }),
+                      });
                       onApplyTemplate();
                     } else if (onToggleAttachment(item)) {
                       onApplyTemplate();

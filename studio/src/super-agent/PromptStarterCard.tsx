@@ -17,11 +17,10 @@ function FilmThumbnail({ covers, video }: { covers: string[]; video?: string }) 
   return (
     <span ref={setElement} className="om-sa-starter-film" aria-hidden="true">
       {covers.slice(0, -1).map(src => <img key={src} src={src} alt="" decoding="async" />)}
-      {play && video ? (
-        <video src={motionHoverClip(video) ?? video} poster={covers.at(-1)} muted autoPlay loop playsInline />
-      ) : (
-        <img src={covers.at(-1)} alt="" decoding="async" />
-      )}
+      <span>
+        <img src={covers.at(-1)} alt="" fetchPriority="high" />
+        {play && video && <AssetHoverVideo key={video} src={motionHoverClip(video) ?? video} />}
+      </span>
     </span>
   );
 }

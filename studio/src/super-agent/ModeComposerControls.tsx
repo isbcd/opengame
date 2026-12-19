@@ -3710,7 +3710,9 @@ export function ModeComposerControls({
     const frameRates = options.motionFps === '24fps'
       ? ['24fps', '25fps', '30fps', '60fps'] as const
       : ['25fps', '30fps', '60fps'] as const;
-    const motionSummary = `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
+    const parameterLabel = modeId === 'motion'
+      ? t('Parameter settings')
+      : `${options.motionAspect} · ${durationLabel(options.motionDuration)} · ${options.motionFps}`;
     const renderChoices = <T extends string,>(
       label: string,
       choices: readonly T[],
@@ -3752,12 +3754,15 @@ export function ModeComposerControls({
             variant="plain"
             type="button"
             className="om-sa-mode-param-trigger"
+            data-motion-params={modeId === 'motion' || undefined}
             data-active={openMenu === 'params' || undefined}
             disabled={disabled}
           >
-            <RemixIcon name="movie-line" size={13} />
-            <span className="om-sa-mode-param-label">{motionSummary}</span>
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            {modeId === 'motion'
+              ? <RemixIcon name="equalizer-line" size={16} />
+              : <RemixIcon name="movie-line" size={13} />}
+            <span className="om-sa-mode-param-label">{parameterLabel}</span>
+            {modeId !== 'motion' && <RemixIcon name="arrow-down-s-line" size={14} />}
           </Button>
         }
       >

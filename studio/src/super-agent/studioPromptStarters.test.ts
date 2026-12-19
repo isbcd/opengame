@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { NON_ENGLISH_LOCALES } from '../i18n/manifest';
+import { translate } from '../i18n/messages';
 import { bundledGames } from '../motion/game/gameCatalog';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
   getHomePlaceholderPrompts,
+  getMotionProductPromotion,
   getMotionSceneTabs,
   getStudioPromptStarters,
   getStudioRandomInspirations,
@@ -113,6 +115,13 @@ describe('studioPromptStarters', () => {
     expect(launch.preview?.video).toContain('e33f62926a154934');
   });
 
+  it('uses local posters for the default Motion promotion and every scene', () => {
+    const promo = getMotionProductPromotion(key => key, 'en');
+    for (const card of [promo, ...getStudioPromptStarters('motion', 'en')]) {
+      expect(card.coverUrl).toMatch(/^(?:\/|data:image\/)/);
+    }
+  });
+
   it('binds four unique project starters per scene with matching portrait media and settings', () => {
     for (const locale of ['zh-CN', 'en']) {
       const cards = getStudioPromptStarters('motion', locale);
@@ -128,7 +137,7 @@ describe('studioPromptStarters', () => {
           expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : fourFive ? '4:5' : 'landscape');
           expect(card.preview?.video).toBeTruthy();
           if (scene === 'social') {
-            expect(card.prompt).toContain('9:16');
+            expect(card.prompt).toContain(locale === 'zh-CN' ? '竖屏' : 'vertical');
             expect(new Set(card.filmFrames).size).toBe(3);
             expect(card.filmFrames?.[2]).toBe(card.coverUrl);
             for (const frame of card.filmFrames!) {
@@ -137,6 +146,16 @@ describe('studioPromptStarters', () => {
           }
         }
       }
+    }
+  });
+
+  it('fills detailed Motion briefs with scene direction and timing', () => {
+    const promo = getMotionProductPromotion(key => translate('zh-CN', key), 'zh-CN');
+    expect(promo.prompt).toContain('54 秒的 16:9 产品宣传片');
+    expect(promo.prompt).toContain('选择方案和添加批注');
+    for (const card of getStudioPromptStarters('motion', 'zh-CN')) {
+      expect(card.prompt.length).toBeGreaterThan(30);
+      expect(card.prompt).not.toContain('参考这个模板');
     }
   });
 

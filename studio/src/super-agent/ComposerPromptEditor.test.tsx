@@ -93,10 +93,19 @@ describe('ComposerPromptEditor', () => {
   });
 
   it('shows guidance without inserting it into the Tab-filled prompt', async () => {
-    const example = { placeholderPrefix: '【上传你的 Logo】', text: '让线条汇聚成标志。', hint: '按 Tab 快速填入' };
+    const example = {
+      placeholderPrefix: '【上传产品图或粘贴官网链接】',
+      placeholderText: '描述你想要生成的视频，例如“让耳机缓缓旋转”',
+      text: '让耳机缓缓旋转',
+      hint: 'Tab 填入',
+    };
     const { ref, editable } = renderEditor({ example });
     await act(async () => ref.current!.focus());
-    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe('【上传你的 Logo】 让线条汇聚成标志。');
+    const label = example.placeholderPrefix + ' ' + example.placeholderText;
+    expect(container!.querySelector('.om-sa-example-text')?.textContent).toBe(label);
+    expect(container!.querySelector('.om-sa-example-hint')?.textContent).toBe('Tab 填入');
+    expect(container!.querySelector('.om-sa-example-hint kbd')?.textContent).toBe('Tab');
+    expect(editable.getAttribute('aria-description')).toBe(label + ' ' + example.hint);
     await act(async () => {
       editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     });

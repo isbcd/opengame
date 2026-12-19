@@ -76,6 +76,11 @@ export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 type AttachmentView = 'attachments' | 'workspace' | 'motion-attachments' | 'motion-workspace' | 'brand-kits';
 export type ComposerMentionMenuSource = 'at' | 'plus' | 'slash' | 'design-attachments' | AttachmentView;
 
+export function anchorsToAttachmentButton(source: ComposerMentionMenuSource) {
+  return source === 'design-attachments' || source === 'motion-attachments'
+    || source === 'motion-workspace' || source === 'brand-kits';
+}
+
 export type ComposerMentionMenuHandle = {
   move: (delta: -1 | 1) => void;
   confirm: () => boolean;
@@ -439,6 +444,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const { t, locale } = useI18n();
   const portalContainer = useStudioPortalContainer();
   const isDesignMenu = source === 'design-attachments';
+  const buttonAnchored = anchorsToAttachmentButton(source);
   const [submenu, setSubmenu] = useState<ComposerSubmenuKind | null>(null);
   const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments' || isDesignMenu;
   // Searching the flyout must not reset the highlighted parent action.
@@ -1003,10 +1009,10 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         <BasePopover.Positioner
           anchor={flyout ? undefined : anchorRef}
           positionMethod="fixed"
-          side={flyout ? 'right' : isDesignMenu ? 'bottom' : 'top'}
+          side={flyout ? 'right' : buttonAnchored ? 'bottom' : 'top'}
           align="start"
           sideOffset={flyout ? 12 : 8}
-          alignOffset={flyout ? -7 : isDesignMenu
+          alignOffset={flyout ? -7 : buttonAnchored
             ? ({ anchor }) => window.matchMedia('(max-width: 30rem)').matches ? -anchor.width : 0
             : 0}
           collisionPadding={12}
