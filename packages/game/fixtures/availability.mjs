@@ -5,18 +5,24 @@ import { act } from "react";
 
 export function checkAvailability({ browser, entry, manifest }) {
   const home = "/studios/game";
-  test("the mounted viewer skips restored catalog tabs and hides the catalog shortcut", async t => {
+  test("a saved catalog presentation cannot reopen the mounted viewer or restore a catalog tab", async t => {
     const id = "eeeeeeee-aaaa-bbbb-cccc-222222222222";
     const { document } = browser(t, home + "?chat=" + id);
     const element = document.body.appendChild(document.createElement("div"));
     const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-in", user: { id: "owner" } } } });
     const conversation = {
-      id, title: "Game draft", state: "idle", createdAt: 1, updatedAt: 2, messages: [], approvals: [],
+      id, title: "Game draft", state: "idle", createdAt: 1, updatedAt: 2, approvals: [],
+      messages: [{
+        id: "presentation:model-catalog", role: "assistant", status: "completed",
+        text: "", artifactIds: ["model-catalog"], createdAt: 2,
+      }],
       artifacts: [
+        { id: "game", kind: "game-project", projectId: "game", title: "Game draft", createdAt: 1, updatedAt: 1 },
         { id: "file", kind: "workspace-file", title: "notes.txt", filePath: "notes.txt", createdAt: 1, updatedAt: 1 },
-        { id: "catalog", kind: "model-catalog", title: "Game asset catalog", createdAt: 2, updatedAt: 2 },
+        { id: "model-catalog", kind: "model-catalog", title: "Game asset catalog", createdAt: 2, updatedAt: 2,
+          presentedAt: 2, assetPresentationAt: 2 },
       ],
-      activeArtifactId: "catalog",
+      activeArtifactId: "model-catalog",
     };
     const requests = [];
     const fetch = globalThis.fetch;
@@ -31,7 +37,8 @@ export function checkAvailability({ browser, entry, manifest }) {
     await act(async () => { handle = await mount(element, host.context()); });
     try {
       const button = label => element.querySelector('button[aria-label="' + label + '"]');
-      if (!element.querySelector(".om-sa-viewer")) await act(async () => button("Artifact Viewer").click());
+      assert.ok(!element.querySelector(".om-sa-viewer"), "the catalog must not open the viewer");
+      await act(async () => button("Artifact Viewer").click());
       assert.ok(element.querySelector(".om-sa-workspace-file-view"));
       assert.doesNotMatch(element.textContent, /Game asset catalog/);
       await act(async () => button("Switch preview tab or enter URL").click());
