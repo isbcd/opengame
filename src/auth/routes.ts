@@ -1287,15 +1287,23 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
     }
 
+    // A delayed console logout must not clear a different account's session or sign-in attempts.
+    const expected = c.req.header('x-expected-app-user-id');
+    const resolveSession = (token: string) => resolveBrowserSession(deps.store, token, {
+      authMode: deps.config.AUTH_MODE,
+      cache: deps.cache,
+    }).catch(() => null);
+    const checked = expected !== undefined && rawSession ? await resolveSession(rawSession) : null;
+    if (expected !== undefined && (!checked?.auth.appUserId || encodeURIComponent(checked.auth.appUserId) !== expected)) {
+      return c.json({ ok: false, code: 'ACCOUNT_MISMATCH' }, 409);
+    }
+
     await revokeEmbeddedAttempt(deps.cache, cookies);
     await cancelPendingSilentSignIns(cookies);
     let cachedIdToken: string | null = null;
     if (rawSession) {
       const tokenHash = sha256Hex(rawSession);
-      const resolved = await resolveBrowserSession(deps.store, rawSession, {
-        authMode: deps.config.AUTH_MODE,
-        cache: deps.cache,
-      }).catch(() => null);
+      const resolved = checked ?? await resolveSession(rawSession);
       await deleteSessionProof(tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {

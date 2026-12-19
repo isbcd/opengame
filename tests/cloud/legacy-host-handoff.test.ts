@@ -774,3 +774,46 @@ describe('legacy host hand-off switched off', () => {
     assert.equal(createLegacyHostHandoffRoutes({ config: makeConfig(), store, cache: noGetdel }), null);
   });
 });
+
+describe('console logout account binding', () => {
+  for (const prefix of ['', '/studio']) {
+    it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
+      const gateway = 'gateway.example.test';
+      const f = await fixture({ config: makeConfig({
+        APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+      }) });
+      const user = await f.user('account+two');
+      const session = await createBrowserSession(f.store, user);
+      const expected = encodeURIComponent('app_account+two');
+      const logout = (id?: string, token = session.token) => f.app.request(prefix + '/auth/logout', {
+        method: 'POST',
+        headers: {
+          ...(prefix ? { ...GATEWAY, host: gateway, origin: SITE } : { host: new URL(APP).host, origin: APP }),
+          cookie: token ? SESSION_COOKIE_NAME + '=' + token : '',
+          ...(id === undefined ? {} : { 'X-Expected-App-User-Id': id }),
+        },
+      });
+      for (const wrong of ['usr_app_1', user.userId, '', '%ZZ', expected + ', ' + expected]) {
+        const response = await logout(wrong);
+        assert.equal(response.status, 409);
+        assert.equal(response.headers.has('set-cookie'), false);
+        assert.deepEqual(await response.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+        assert.equal(await signedIn(f, session.token), user.userId);
+        assert.deepEqual(f.stoppedPilotSessions, []);
+      }
+      const guest = await logout(expected, '');
+      assert.equal(guest.status, 409);
+      assert.equal(guest.headers.has('set-cookie'), false);
+      const matched = await logout(expected);
+      assert.equal(matched.status, 200);
+      assert.deepEqual(await matched.json(), { ok: true });
+      assert.ok(cookieValue(matched, SESSION_COOKIE_NAME));
+      assert.equal(await signedIn(f, session.token), null);
+      const legacy = await createBrowserSession(f.store, user);
+      const unbound = await logout(undefined, legacy.token);
+      assert.equal(unbound.status, 200);
+      assert.deepEqual(await unbound.json(), { ok: true });
+      assert.equal(await signedIn(f, legacy.token), null);
+    });
+  }
+});
