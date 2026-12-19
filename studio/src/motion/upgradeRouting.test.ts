@@ -8,7 +8,7 @@ const { gatewayRequest } = await import('./gatewayClient');
 const { UPGRADE_PLANS_OPENED_EVENT, setMotionSignedIn } = await import('./trackingContext');
 const { resetPendingUpgradeSignIn, routeUpgradeClick, upgradeDestination } = await import('./upgradeRouting');
 const { campaignPricingUrl } = await import('./campaignAttribution');
-const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+const { setCachedCloudDisklessMode, warmCloudDisklessMode } = await import('../utils/cloudRuntime');
 const { attributedEntryId, currentProductId } = await import('../../../shared/product-identity');
 const { studioEvents } = await import('../../../tracking/events.ts');
 const { validProperties } = await import('../../../tracking/core.ts');
@@ -362,4 +362,76 @@ it('does not double-navigate to Pricing when setting opener on the opened cloud 
   expect(window.open).toHaveBeenCalledOnce();
   expect(assign).not.toHaveBeenCalled();
   expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
+});
+
+it('does not navigate same-tab inside an embedded iframe for cloud upgrade clicks', async () => {
+  setCachedCloudDisklessMode(true);
+  const originalParent = Object.getOwnPropertyDescriptor(window, 'parent');
+  Object.defineProperty(window, 'parent', { value: {} as Window, configurable: true });
+  try {
+    // Embedded guest click: opens handoff in a new tab when allowed, never calls location.assign.
+    setMotionSignedIn(false);
+    const openedTab = { opener: window as Window | null };
+    vi.mocked(window.open).mockReturnValueOnce(openedTab as unknown as Window);
+    const guestReport = vi.fn();
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId, { context: { studioId: 'header', modality: 'all' }, report: guestReport });
+    await flush();
+    expect(assign).not.toHaveBeenCalled();
+    expect(openedHandoffUrl().pathname).toBe('/auth/upgrade-handoff');
+    expect(openedTab.opener).toBeNull();
+    expect(guestReport).toHaveBeenCalledExactlyOnceWith('sign_in');
+
+    // Embedded guest or signed-in click when popup is blocked: never falls back to same-tab location.assign.
+    for (const signedIn of [false, true]) {
+      vi.mocked(window.open).mockReset().mockReturnValue(null);
+      assign.mockClear();
+      setMotionSignedIn(signedIn);
+      const pricing = campaignPricingUrl('en', 'opengame_studio_free_gate', entryId, { studioId: 'game', modality: 'image' });
+      const blockedReport = vi.fn();
+      routeUpgradeClick(clickOn(pricing), 'opengame_studio_free_gate', entryId, { context: { studioId: 'game', modality: 'image' }, report: blockedReport });
+      await flush();
+      expect(assign).not.toHaveBeenCalled();
+      expect(blockedReport).toHaveBeenCalledExactlyOnceWith('landing_pricing');
+      expect(vi.mocked(window.open).mock.calls[0]?.[1]).toBe('_blank');
+    }
+  } finally {
+    if (originalParent) Object.defineProperty(window, 'parent', originalParent);
+    else Reflect.deleteProperty(window, 'parent');
+  }
+});
+
+it('drops a superseded guest click after an in-flight cloud probe resolves', async () => {
+  let resolveProbe!: (res: Response) => void;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(
+    () => new Promise<Response>(resolve => { resolveProbe = resolve; }),
+  );
+  try {
+    setCachedCloudDisklessMode(null);
+    setMotionSignedIn(false);
+    warmCloudDisklessMode();
+    const olderReport = vi.fn();
+    const newerReport = vi.fn();
+    const newer = '00000000-0000-4000-8000-000000000002';
+    const openedTab = { opener: window as Window | null };
+    vi.mocked(window.open).mockReturnValue(openedTab as unknown as Window);
+
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'openmotion_header_pricing', entryId, { report: olderReport });
+    // Newer signed-in click arrives while the cloud probe is still in flight.
+    setMotionSignedIn(true);
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', newer, { report: newerReport });
+
+    resolveProbe(new Response(JSON.stringify({ mode: 'cloud-diskless', diskless: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await flush();
+    await flush();
+
+    // The older superseded guest click must not hijack the current tab via location.assign.
+    expect(assign).not.toHaveBeenCalled();
+    expect(olderReport).toHaveBeenCalledExactlyOnceWith('sign_in');
+    expect(newerReport).toHaveBeenCalledExactlyOnceWith('amr_plans');
+    const handoff = openedHandoffUrl();
+    expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+    expect(handoff.searchParams.get('od_entry_id')).toBe(attributedEntryId(newer));
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

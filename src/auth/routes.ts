@@ -1967,8 +1967,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const isUnavailableView = c.req.query('unavailable') === '1';
       const reproofStage = readReproofStage(parsedReqUrl);
       const requestsFreshSignIn = c.req.query('prompt') === 'login';
-      const cancelledFreshSignIn =
-        (requestsFreshSignIn || reproofStage === 'login') && c.req.query('auth_cancelled') === '1';
+      const cancelledSignIn = (requestsFreshSignIn || reproofStage === 'login' || requireAuth) && c.req.query('auth_cancelled') === '1';
       const signUpgradeSessionBinding = (sessionToken: string): string =>
         createHmac('sha256', trackingAttestationSecret)
           .update(`upgrade-retry:${sha256Hex(sessionToken)}`)
@@ -2003,12 +2002,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const buildReauthReturnToPath = (): string => {
         const reauthUrl = new URL(parsedReqUrl.toString());
         reauthUrl.searchParams.set('requireAuth', '1');
-        reauthUrl.searchParams.delete('expectedSession');
-        reauthUrl.searchParams.delete('expectedAppUserId');
-        reauthUrl.searchParams.delete('unavailable');
-        reauthUrl.searchParams.delete('expectedExternalWorkspaceId');
-        if (requestsFreshSignIn) reauthUrl.searchParams.delete('auth_cancelled');
-        for (const key of REPROOF_QUERY_KEYS) reauthUrl.searchParams.delete(key);
+        for (const key of ['expectedSession', 'expectedAppUserId', 'unavailable', 'expectedExternalWorkspaceId', 'expectedWorkspaceId', 'auth_cancelled', ...REPROOF_QUERY_KEYS]) reauthUrl.searchParams.delete(key);
         return `${reauthUrl.pathname}${reauthUrl.search}`;
       };
       const buildLoginHref = (options?: { promptLogin?: boolean; switchAccount?: boolean; returnTo?: string }): string => {
@@ -2032,7 +2026,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
         if (prefersHtml) {
           const mustReopenSubscription = !options?.loginHref && consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
-          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !options?.terminal) {
+          if (deps.oidc && !mustReopenSubscription && !cancelledSignIn && !options?.terminal) {
             return c.redirect(loginHref, 302);
           }
           return htmlNoticeResponse(
@@ -2114,7 +2108,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         return htmlNoticeResponse(503, renderUpgradeHandoffUnavailableHtml(boundRetryPath));
       };
 
-      if (cancelledFreshSignIn) {
+      if (cancelledSignIn) {
         const retryUrl = new URL(parsedReqUrl.toString());
         retryUrl.searchParams.delete('auth_cancelled');
         return authRequiredResponse(

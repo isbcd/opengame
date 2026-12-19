@@ -151,8 +151,10 @@ async function signInThenOpenPlans(run: number, attribution: PlansAttribution, p
   // Cloud before the first await, so a known cloud shell opens the handoff inside the click gesture.
   if (getCachedCloudDisklessMode()) return openCloudPlansHandoff(attribution, { navigateSameTab: true });
   // Only a probe still in flight can change the answer, so a local click still starts its account read in this tick.
-  if (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode()) {
-    return openCloudPlansHandoff(attribution, { navigateSameTab: true });
+  if (isCloudDisklessModeProbePending()) {
+    const cloud = await resolvePendingCloudDisklessMode();
+    if (run !== pendingSignIn) return 'sign_in';
+    if (cloud) return openCloudPlansHandoff(attribution, { navigateSameTab: true });
   }
   let summary = await gatewayRequest<AccountSummary>('settings/account');
   if (summary.state !== 'signed-in') {
