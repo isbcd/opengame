@@ -15,7 +15,7 @@ const CONTROL_STYLE: CSSProperties = {
   display: 'block',
   width: '100%',
   boxSizing: 'border-box',
-  padding: '8px 10px',
+  padding: '9px 12px',
   borderRadius: 10,
   border: '1px solid var(--border, #26282b)',
   background: 'var(--bg-subtle, #18191b)',
@@ -100,17 +100,7 @@ export function Dialog({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [closeOnEscape, onClose]);
 
-  const panelStyle: CSSProperties = {
-    background: '#141516',
-    color: '#f5f5f7',
-    border: '1px solid #26282b',
-    borderRadius: 16,
-    boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
-    maxWidth: 'calc(100vw - 32px)',
-    maxHeight: 'calc(100dvh - 32px)',
-    overflow: 'auto',
-    padding: 20,
-  };
+  const panelClass = className ? `od-cloud-dialog ${className}` : 'od-cloud-dialog';
 
   const content =
     as === 'form' ? (
@@ -119,8 +109,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
-        className={className}
-        style={panelStyle}
+        className={panelClass}
         onSubmit={onSubmit}
         onClick={event => event.stopPropagation()}
       >
@@ -132,8 +121,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
-        className={className}
-        style={panelStyle}
+        className={panelClass}
         onClick={event => event.stopPropagation()}
       >
         {children}
@@ -143,18 +131,7 @@ export function Dialog({
   const backdrop = (
     <div
       data-theme="dark"
-      className="od-cloud-surface"
-      style={{
-        position: 'fixed',
-        inset: 'var(--om-desktop-safe-top, 0px) 0 0 0',
-        zIndex: 1200,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        background: 'rgba(0, 0, 0, 0.64)',
-        backdropFilter: 'blur(6px)',
-      }}
+      className="od-cloud-surface od-cloud-dialog-backdrop"
       onClick={() => onClose?.()}
     >
       {content}
@@ -168,13 +145,15 @@ export function Dialog({
 }
 
 export function DialogTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={className} {...props} />;
+  return <h2 className={className ? `od-cloud-dialog-title ${className}` : 'od-cloud-dialog-title'} {...props} />;
 }
 
 export function DialogDescription({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
-  return <p className={className} {...props} />;
+  return (
+    <p className={className ? `od-cloud-dialog-desc ${className}` : 'od-cloud-dialog-desc'} {...props} />
+  );
 }
 
 export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={className} {...props} />;
+  return <div className={className ? `od-cloud-dialog-footer ${className}` : 'od-cloud-dialog-footer'} {...props} />;
 }
