@@ -295,7 +295,10 @@ async function resolveOwnerScope(pool: Database, owner: DesignOwner): Promise<Re
  * read and write the exact same `opendesign.design_projects` / `design_project_versions` /
  * `design_project_comments` tables served by OpenDesign Cloud Studio.
  */
-export function createOpenDesignBackedDesignRecords(pool: Database): DesignRecordsByOwner {
+export function createOpenDesignBackedDesignRecords(
+  pool: Database,
+  canReview?: (owner: DesignOwner) => Promise<boolean>,
+): DesignRecordsByOwner {
   const legacySupport = createPgDesignRecords(pool);
 
   return {
@@ -498,6 +501,31 @@ export function createOpenDesignBackedDesignRecords(pool: Database): DesignRecor
                 SET current_version_id = $2, updated_at = NOW()
               WHERE project_id = $1`,
             [id, versionId],
+          );
+        },
+
+        async reviewSavedComments(id, versionId, commentIds) {
+          if (!commentIds.length || !canReview || !await canReview(owner)) return;
+          const scope = await getScope();
+          // Bind the write to the original actor and actual saved version. A manual
+          // resolution, workspace move or newer project version wins over delivery.
+          await pool.$client.query(
+            `UPDATE opendesign.design_project_comments c
+                SET status = 'pending_review', updated_at = NOW()
+               FROM opendesign.design_projects p
+               JOIN opendesign.design_project_versions v
+                 ON v.project_id = p.project_id AND v.version_id = p.current_version_id
+              WHERE p.project_id = $1 AND p.workspace_id = $2
+                AND p.deleted_at IS NULL AND p.project_mode = 'editable'
+                AND v.version_id = $3 AND v.source = 'agent' AND v.shelf_revision = p.head_revision
+                AND v.created_by_member_id = $4 AND v.created_by_app_user_id = $5
+                AND c.project_id = p.project_id AND c.comment_id = ANY($6::text[]) AND c.status = 'open'
+                AND (p.owner_member_id = $4 OR
+                  ($7 AND p.visibility = 'team' AND c.author_member_id = $4 AND c.author_app_user_id = $5))
+                AND EXISTS (SELECT 1 FROM public.workspace_members m
+                            WHERE m.workspace_id = $8 AND m.user_id = $4::uuid AND m.role IN ('owner','admin','editor'))`,
+            [id, scope.canonicalWorkspaceId, versionId, scope.ownerMemberId, scope.ownerAppUserId,
+              [...new Set(commentIds)], scope.workspaceType === 'team', owner.workspaceId],
           );
         },
 
