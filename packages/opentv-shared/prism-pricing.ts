@@ -14,6 +14,7 @@ export const OPENTV_PRISM_WORKSPACE_ID = '8a88b13c-652c-42c6-8843-a847c7c876c5';
 export const PRISM_DEFAULT_CHANNEL = 'default';
 
 export type PricingPrismEnv = 'prod' | 'dev' | 'off';
+export type PricingCheckoutMode = 'direct' | 'console';
 
 export interface GoPricingRow {
   slug: string;
@@ -51,6 +52,7 @@ export interface OpenTvPricingCmsConfig {
   source: 'prism' | 'fallback';
   environment: PricingPrismEnv;
   locale: string;
+  checkoutMode: PricingCheckoutMode;
   membershipResourceId?: string;
   planPerks?: PlanPerks;
   presetsUsd: number[];
@@ -72,6 +74,7 @@ export interface OpenTvPricingCmsConfig {
 
 export const DEFAULT_PRESETS_USD = [20, 40, 100, 200, 400] as const;
 export const DEFAULT_MIN_CUSTOM_USD = 10;
+export const MAX_CUSTOM_RECHARGE_USD = 999_999;
 export const DEFAULT_LARGE_AMOUNT_THRESHOLD_USD = 1000;
 export const DEFAULT_FIRST_TOPUP_BONUS_PERCENT = 50;
 export const DEFAULT_SALES_CONTACT_EMAIL = 'support@open-design.ai';
@@ -91,6 +94,7 @@ export function buildFallbackPricingConfig(
     source: 'fallback',
     environment,
     locale,
+    checkoutMode: 'direct',
     presetsUsd: [...DEFAULT_PRESETS_USD],
     minCustomUsd: DEFAULT_MIN_CUSTOM_USD,
     largeAmountThresholdUsd: DEFAULT_LARGE_AMOUNT_THRESHOLD_USD,
@@ -251,21 +255,47 @@ const sharedPricingTopupTierSchema = z.object({
   title: z.string().min(1).optional(),
   badge: z.string().min(1).optional(),
   amountUsd: z.number().int().positive(),
-  bonusPercent: z.number().positive().max(200),
+  bonusPercent: z.number().int().positive().max(200),
 });
 
+const pricingCheckoutModeSchema = z.enum(['direct', 'console']);
+
 const sharedPricingContentSchema = z.object({
+  checkoutMode: z.unknown().optional(),
+  desktopCheckoutMode: z.unknown().optional(),
   campaign: z
     .object({
       enabled: z.boolean().optional(),
       topup: z
         .object({
+          checkoutMode: z.unknown().optional(),
           tiers: z.array(sharedPricingTopupTierSchema).min(1).optional(),
         })
         .optional(),
     })
     .optional(),
 });
+
+/**
+ * Tolerant parser for the remote checkout mode fallback switch on the shared Pricing
+ * resource (`campaign.topup.checkoutMode`, top-level `desktopCheckoutMode`, or `checkoutMode`).
+ * Returns null if absent or unrecognized so v5/v6 payloads remain fully compatible.
+ */
+export function parseSharedPricingCheckoutMode(content: unknown): PricingCheckoutMode | null {
+  if (!content || typeof content !== 'object') return null;
+  const record = content as Record<string, unknown>;
+  const campaign = record.campaign && typeof record.campaign === 'object'
+    ? (record.campaign as Record<string, unknown>)
+    : undefined;
+  const topup = campaign?.topup && typeof campaign.topup === 'object'
+    ? (campaign.topup as Record<string, unknown>)
+    : undefined;
+  for (const candidate of [topup?.checkoutMode, record.desktopCheckoutMode, record.checkoutMode]) {
+    const parsed = pricingCheckoutModeSchema.safeParse(candidate);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
 
 /**
  * Dual-compatible v5/v6 parser for the shared Pricing resource (read-only).
@@ -307,6 +337,7 @@ const desktopModelRateSchema = z.object({
  * Prism resource hosted under the `od-motion` workspace.
  */
 export const desktopPricingResourceSchema = z.object({
+  checkoutMode: z.enum(['direct', 'console']).optional(),
   membershipResourceId: z.uuid().optional().catch(undefined),
   presetsUsd: z.array(z.number().int().min(DEFAULT_MIN_CUSTOM_USD)).min(1).max(10).optional(),
   minCustomUsd: z.number().int().min(1).max(10_000).transform(value => Math.max(DEFAULT_MIN_CUSTOM_USD, value)).optional(),

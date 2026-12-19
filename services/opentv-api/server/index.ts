@@ -141,7 +141,7 @@ import {
 } from './projects/store.ts';
 import { loadGraphModels, normalizeCanvasMedia } from './projects/account-models.ts';
 import { ProjectSchemaError } from './projects/schema.ts';
-import type { PrismTemplateCatalog, PrismTemplateCatalogOptions } from './projects/prism-templates.ts';
+import { injectPrismBootstrapIntoHtml, type PrismTemplateCatalog, type PrismTemplateCatalogOptions } from './projects/prism-templates.ts';
 import { TemplateStore } from './projects/templates.ts';
 import { ProjectWatcher } from './projects/watcher.ts';
 import { cancelLocalH3, getLocalH3LaunchStatus, setLocalH3InstallPolicy, startLocalH3, stopLocalH3 } from './providers/h3-install.ts';
@@ -374,7 +374,7 @@ export async function createServer(
   }
 
   const diagnosticsRecorder = new DiagnosticsRecorder(150, desktopFailure);
-  const failure = (scope: 'job' | 'mcp' | 'template_sync' | 'pricing_sync' | 'remake') =>
+  const failure = (scope: 'job' | 'mcp' | 'template_sync' | 'pricing_sync') =>
     (error: unknown) => diagnosticsRecorder.record({ scope, errorCategory: classifyDiagnosticError(error).category });
   const executor = new WorkflowExecutor(
     store,
@@ -3558,11 +3558,11 @@ export async function createServer(
     if (!config().featureFlags.pricingPageEnabled) c.res = unavailable();
   });
   app.route(standaloneApiPrefix + '/billing', membershipRoutes(providers, failure('pricing_sync'), options.membershipConfig));
-  app.route(standaloneApiPrefix + '/billing', rechargeRoutes(() => providers.getAccountStatus()));
+  app.route(standaloneApiPrefix + '/billing', rechargeRoutes(refresh => providers.getAccountStatus(refresh), undefined, locale => getOpenTvPricingConfig({ locale, maxAgeMs: 2_000, onFailure: failure('pricing_sync') }).then(cfg => cfg.checkoutMode), { pendingStorePath: path.join(path.dirname(providers.configPath), 'pending-recharge.json') }));
   api.get('/pricing/go', async c => c.json(await goPricing()));
   api.get('/pricing/config', async c => {
     c.header('Cache-Control', 'no-store');
-    return c.json(await getOpenTvPricingConfig({ locale: c.req.query('locale'), onFailure: failure('pricing_sync') }));
+    return c.json(await getOpenTvPricingConfig({ locale: c.req.query('locale'), forceRefresh: c.req.query('refresh') !== 'false' && c.req.query('refresh') !== '0', onFailure: failure('pricing_sync') }));
   });
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);
@@ -3585,7 +3585,7 @@ export async function createServer(
     }
   };
 
-  const remake = lazyRemake({ hosted: !!options.canAccessProject, store, providers, tracker, onProjectCreated: watchCreatedProject }, failure('remake'));
+  const remake = lazyRemake({ hosted: !!options.canAccessProject, store, providers, tracker, onProjectCreated: watchCreatedProject });
   app.all('/mcp', async (c) => {
     const { handleMcpHttp } = await import('./mcp/http.ts');
     const { adaptService } = await remake();
@@ -3729,7 +3729,7 @@ export async function createServer(
     // Bootstrap the same public snapshot before the first route or promo can mount.
     if (runtime) html = html.replace('<html ', `<html data-runtime-config="${encodeURIComponent(JSON.stringify(config()))}" `);
     html = injectUiPreferencesIntoHtml(markPending(html), uiPreferencesBootstrap);
-    html = injectTrackingRuntimeConfigIntoHtml(withApiEnvironment(html), trackingConfig);
+    html = injectTrackingRuntimeConfigIntoHtml(injectPrismBootstrapIntoHtml(withApiEnvironment(html), undefined, templateStore.prismCatalog.mode === 'off'), trackingConfig);
     return new Response(html, {
       status: 200,
       headers: noStoreHtmlHeaders,

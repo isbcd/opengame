@@ -127,7 +127,7 @@ import {
   getAgentLinkProfile as getOpenDesignAgentLinkProfile,
   getAgentSessionIdentity, getOpenDesignCacheEpoch, localCanvasDraftScope,
   listOpenDesignModelsWithWarnings, listOpenDesignTextModels,
-  logoutOpenDesign,
+  logoutOpenDesign, endpointMismatchAccountStatus,
   startLogin as startOpenDesignLogin,
   type GetAccountStatusOptions, type StartLoginOptions,
 } from './opendesign.ts';
@@ -1180,10 +1180,10 @@ export class ProviderService {
 
   async getAccountStatus(refresh = false): Promise<AccountStatus> {
     const scope = await this.getOpenDesignScopeOptions();
-    const status = await getOpenDesignAccountStatus(refresh, scope).catch((error): AccountStatus => {
-      if (!(error instanceof KeychainUnavailableError)) throw error;
-      return { mode: 'byok', signedIn: false, connectorInstalled: false, checkedAt: new Date().toISOString(),
-        credentialError: error.code, error: error.message };
+    const status = await getOpenDesignAccountStatus(refresh, scope).catch(async (error): Promise<AccountStatus> => {
+      if (error instanceof KeychainUnavailableError) return { mode: 'byok', signedIn: false, connectorInstalled: false, checkedAt: new Date().toISOString(), credentialError: error.code, error: error.message };
+      const mismatch = await endpointMismatchAccountStatus(error); if (mismatch) return mismatch;
+      throw error;
     });
     const providers = await this.loadInternalProviders(true);
     const hasByokKey = providers.some(isByokProviderReady);
