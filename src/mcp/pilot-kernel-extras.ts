@@ -2,11 +2,8 @@ import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { isDesignCatalogId } from '../../shared/design-catalog.ts';
 import { designRoutes } from '../../shared/design-project.ts';
 import { resolveAcquireGameKitRequest } from '../../shared/game-runtime-kit.ts';
-import {
-  extractParamsToTopLevel,
-  hoistTopLevelIntoParams,
-  normalizeGameKernelArgs,
-} from '../../shared/opendesign-kernel-tools.ts';
+import { normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
+import { normalizePilotAssetReadArgs, normalizePilotAssetWriteArgs } from './pilot-kernel-arg-normalization.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import {
@@ -33,63 +30,6 @@ type Args = Record<string, unknown>;
 const BUILTIN_PROP_KIT_RE = /^opengame-kits:[a-z0-9_-]+\/[a-z0-9_-]+$/;
 const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
-const VALID_ASSET_STUDIOS = new Set(['game', 'design', 'motion']);
-const ASSET_READ_PARAM_KEYS = ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'] as const;
-const ASSET_WRITE_TOP_LEVEL_KEYS = ['requestId', 'assetId', 'catalogId', 'name'] as const;
-const ASSET_WRITE_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  import: ['projectId', 'gameId', 'versionId', 'path', 'paths', 'url', 'sourceUrl', 'source', 'checkJobId', 'expectedModality', 'targetProjectId', 'parentVersionId'],
-  update: ['trashed', 'currentVersionId'],
-  acquire_catalog: ['projectId', 'gameId', 'palette', 'catalogIds', 'expectedRevision', 'revision'],
-};
-
-/**
- * Tolerantly normalize workspace-scoped `opendesign_asset_read` inputs without mutating `rawArgs`.
- * Explicitly rejects `projectId` rather than silently dropping a requested project filter.
- */
-export function normalizePilotAssetReadArgs(rawArgs: Args): Args {
-  const out: Args = { ...rawArgs };
-  const rawParams = isPlainRecord(out.params) ? out.params : undefined;
-  if (out.projectId !== undefined || rawParams?.projectId !== undefined) {
-    throw new ToolInputError(
-      'opendesign_asset_read searches workspace-level assets and does not filter by projectId; omit projectId and filter with source ("upload" | "generated" | "game" | "render") or query.',
-      'projectId',
-      'invalid_combination',
-    );
-  }
-  if (typeof out.studio === 'string' && VALID_ASSET_STUDIOS.has(out.studio)) {
-    delete out.studio;
-  }
-  extractParamsToTopLevel(out, ASSET_READ_PARAM_KEYS, { dropEmptyParams: true });
-  if ((out.action === 'get' || out.action === 'read') && out.assetId === undefined && typeof out.id === 'string' && out.id.trim()) {
-    out.assetId = out.id.trim();
-    delete out.id;
-  } else if (out.action === 'brand_kit_get' && out.kitId === undefined && typeof out.id === 'string' && out.id.trim()) {
-    out.kitId = out.id.trim();
-    delete out.id;
-  }
-  if (out.query === undefined && typeof out.q === 'string') {
-    out.query = out.q;
-    delete out.q;
-  }
-  return out;
-}
-
-/**
- * Tolerantly normalize workspace-scoped `opendesign_asset_write` flat-vs-nested inputs
- * without mutating `rawArgs` or bypassing conflict, scope, or `sourcePath` guards.
- */
-export function normalizePilotAssetWriteArgs(rawArgs: Args): Args {
-  const out: Args = { ...rawArgs };
-  if (typeof out.studio === 'string' && VALID_ASSET_STUDIOS.has(out.studio)) {
-    delete out.studio;
-  }
-  extractParamsToTopLevel(out, ASSET_WRITE_TOP_LEVEL_KEYS);
-  if (typeof out.action === 'string') {
-    const hoistKeys = ASSET_WRITE_HOIST_KEYS[out.action];
-    if (hoistKeys) hoistTopLevelIntoParams(out, hoistKeys);
-  }
-  return out;
-}
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
   'projectId',
   'sessionId',
@@ -465,13 +405,7 @@ export async function handlePilotAssetRead(
 
   const action = String(args.action);
   if (action === 'brand_kit_list') {
-    return {
-      result: {
-        items: [],
-        total: 0,
-        cloudMode: 'p1_readonly',
-      },
-    };
+    return { result: { items: [], total: 0, cloudMode: 'p1_readonly' } };
   }
   if (action === 'brand_kit_get') {
     const kitId = typeof args.kitId === 'string' && args.kitId.trim() ? args.kitId.trim() : undefined;

@@ -2,10 +2,10 @@ import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/des
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { gameTools } from '../../shared/game-tools.ts';
+import { inferGameCustomizeSubAction } from '../../shared/kernel-arg-normalization.ts';
 import {
   assertProjectWriteMetaFieldScope,
   getKernelTool,
-  inferGameCustomizeSubAction,
   inferGameTuneSubAction,
   normalizeGameKernelArgs,
   type KernelToolDefinition,

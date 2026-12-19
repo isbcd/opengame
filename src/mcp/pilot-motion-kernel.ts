@@ -15,11 +15,9 @@ import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { describeGameRuntimeKitReference, listGameRuntimeKits } from '../../shared/game-runtime-kit.ts';
-import {
-  assertProjectWriteMetaFieldScope,
-  extractParamsToTopLevel,
-  hoistTopLevelIntoParams,
-} from '../../shared/opendesign-kernel-tools.ts';
+import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
+import { deriveFallbackMotionTitle, normalizeCloudCatalogArgs, normalizeMotionKernelArgs } from './pilot-kernel-arg-normalization.ts';
+export { normalizeCloudCatalogArgs, normalizeMotionKernelArgs };
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -32,14 +30,6 @@ const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as co
 const MOTION_PROJECT_TYPES = new Set(['natural_language', 'template', 'reference_video']);
 const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel']);
 const MOTION_WORK_ROUND_SUB_ACTIONS = new Set(['begin', 'complete_generation', 'record_display', 'record_review', 'open']);
-const MOTION_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  export: ['subAction', 'workId', 'expectedRevision', 'versionId', 'jobId', 'compositionPath', 'audio', 'review'],
-  canvas: ['expectedRevision', 'expectedVersionId', 'compositionPath', 'ratio', 'fit', 'summary'],
-  work_round: ['subAction', 'mode', 'generation', 'sessionId', 'workId', 'embedded', 'presentation', 'expectedRevision', 'expectedVersionId', 'review', 'display'],
-};
-const CATALOG_ID_ALIASES = ['skillId', 'templateId', 'designSystemId', 'scenarioId', 'craftId', 'catalogId'] as const;
-const CATALOG_QUERY_ALIASES = ['q', 'search', 'keyword'] as const;
-const CATALOG_PARAM_KEYS = ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'] as const;
 
 const CLOUD_GAME_SKILLS = Object.freeze([
   {
@@ -278,33 +268,6 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
     default:
       throw new ToolInputError(`Unsupported design catalog action '${action}'.`, 'action', 'invalid_enum');
   }
-}
-
-export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
-  if (!isPlainRecord(rawArgs)) return rawArgs;
-  const out: Args = { ...rawArgs };
-  extractParamsToTopLevel(out, CATALOG_PARAM_KEYS, { dropEmptyParams: true });
-  if (out.id === undefined) {
-    for (const alias of CATALOG_ID_ALIASES) {
-      const candidate = out[alias];
-      if (typeof candidate === 'string' && candidate.trim()) {
-        out.id = candidate.trim();
-        delete out[alias];
-        break;
-      }
-    }
-  }
-  if (out.query === undefined) {
-    for (const alias of CATALOG_QUERY_ALIASES) {
-      const candidate = out[alias];
-      if (typeof candidate === 'string') {
-        out.query = candidate;
-        delete out[alias];
-        break;
-      }
-    }
-  }
-  return out;
 }
 
 async function getGameTemplateCard(id: string) {
@@ -755,61 +718,6 @@ export async function dispatchCloudCatalog(
   }
 
   throw new ToolInputError(`Unsupported catalog kind '${kind}'.`, 'kind', 'invalid_enum');
-}
-
-function deriveFallbackMotionTitle(requirements: string): string | undefined {
-  const sanitized = requirements.replace(/[\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!sanitized) return undefined;
-  return sanitized.length > 80 ? sanitized.slice(0, 80).trim() : sanitized;
-}
-
-export function normalizeMotionKernelArgs(name: string, rawArgs: unknown): unknown {
-  if (!isPlainRecord(rawArgs) || rawArgs.studio !== 'motion') return rawArgs;
-  const out: Args = { ...rawArgs };
-  const action = out.action;
-
-  // Accept legacy `id` alias as `projectId` on project-targeted Motion tools, matching Game Studio.
-  const acceptsProjectIdAlias =
-    (name === 'opendesign_project_read' && action !== 'list')
-    || name === 'opendesign_file_read'
-    || name === 'opendesign_file_write'
-    || (name === 'opendesign_project_write' && action !== 'create')
-    || name === 'opendesign_verify'
-    || name === 'opendesign_studio_action';
-  if (
-    acceptsProjectIdAlias
-    && out.projectId === undefined
-    && typeof out.id === 'string'
-    && out.id.trim().length > 0
-  ) {
-    out.projectId = out.id.trim();
-    delete out.id;
-  }
-
-  if (name === 'opendesign_file_write') {
-    extractParamsToTopLevel(out, ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary']);
-  } else if (name === 'opendesign_project_write') {
-    extractParamsToTopLevel(out, ['requestId']);
-    if (action === 'create') {
-      extractParamsToTopLevel(out, ['title', 'requirements', 'prompt', 'projectType', 'templateId', 'referenceVideoId', 'referenceUrl', 'namingLanguage', 'sessionId']);
-    } else if (action === 'restore_version') {
-      extractParamsToTopLevel(out, ['versionId', 'expectedRevision', 'expectedVersionId']);
-      hoistTopLevelIntoParams(out, ['presentation']);
-    } else if (action === 'update_meta') {
-      extractParamsToTopLevel(out, ['title']);
-      hoistTopLevelIntoParams(out, ['expectedTitle']);
-    } else if (action === 'duplicate') {
-      extractParamsToTopLevel(out, ['title']);
-    }
-  } else if (name === 'opendesign_studio_action') {
-    extractParamsToTopLevel(out, ['requestId']);
-    if (typeof action === 'string') {
-      const hoistKeys = MOTION_STUDIO_ACTION_HOIST_KEYS[action];
-      if (hoistKeys) hoistTopLevelIntoParams(out, hoistKeys);
-    }
-  }
-
-  return out;
 }
 
 function assertNoNestedIdentityOrControls(
