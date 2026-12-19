@@ -18,9 +18,18 @@ import {
   parseGatewayRetryAfterMs,
 } from '../../src/services/opendesign-adapter.ts';
 import {
+  classifyMediaGenerationFailure,
   processMediaGenerateJob,
   type PlatformModelGateway,
 } from '../../src/workers/media-generate.ts';
+import {
+  DEFAULT_QUEUED_CAP_PER_WORKSPACE,
+  DEFAULT_RUNNING_CAP_PER_WORKSPACE,
+  DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS,
+  defaultMaxBusyQueueWindowMs,
+  resolveQueuedCapPerWorkspace,
+  resolveRunningCapPerWorkspace,
+} from '../../src/workers/media-queue-policy.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 
 const WID = '11111111-1111-4111-8111-111111111111';
@@ -799,6 +808,238 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         /Concurrent|Concurrency full/,
       );
       assert.equal(rollbackRow.state, 'failed', 'failed delayJob must roll back to terminal failed instead of orphaned queued state');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('splits Queued Cap (80) from Running Cap (12), yields without burning retries, and anchors 30m window to busy start (OPEND-7848)', async () => {
+    assert.equal(DEFAULT_QUEUED_CAP_PER_WORKSPACE, 80);
+    assert.equal(DEFAULT_RUNNING_CAP_PER_WORKSPACE, 12);
+    assert.equal(DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 30 * 60_000);
+    assert.equal(resolveQueuedCapPerWorkspace({}), 80);
+    assert.equal(resolveRunningCapPerWorkspace({}), 12);
+    assert.equal(defaultMaxBusyQueueWindowMs('video', {}), 30 * 60_000);
+    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96' }), 96);
+    assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16' }), 16);
+    assert.equal(defaultMaxBusyQueueWindowMs('video', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '2400000' }), 2_400_000);
+
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-running-cap-7848-'));
+    try {
+      const makeRunningCapDb = (runningCount: number, row: MutableJobRow) => {
+        const select = () => {
+          const chain = Object.assign(
+            Promise.resolve([{ count: runningCount }]),
+            {
+              from: (): unknown => chain,
+              where: (): unknown => chain,
+              limit: async () => [{ state: row.state, claimToken: row.claimToken }],
+              for: (): unknown => chain,
+            },
+          );
+          return chain;
+        };
+        const exec: Record<string, unknown> = {
+          select,
+          update: (table: unknown) => ({
+            set: (patch: Record<string, unknown>) => ({
+              where: () => {
+                const apply = () => {
+                  if (table !== jobs) return [{ id: row.id }];
+                  if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
+                    Object.assign(row, patch);
+                    return [{ ...row }];
+                  }
+                  if (patch.state === 'queued' && patch.stage === 'queued_busy') {
+                    Object.assign(row, patch);
+                    return [{ id: row.id }];
+                  }
+                  if (patch.state === 'failed') {
+                    Object.assign(row, patch);
+                    return [{ id: row.id }];
+                  }
+                  return [{ id: row.id }];
+                };
+                return Object.assign(Promise.resolve().then(apply), { returning: () => Promise.resolve().then(apply) });
+              },
+            }),
+          }),
+          transaction: async <T>(fn: (tx: Database) => Promise<T>) => fn(exec as unknown as Database),
+        };
+        return exec as unknown as Database;
+      };
+
+      // 1. Running cap saturated -> cooperative yield without burning busyRequeueCount, even when created 40m ago.
+      const rowCap: MutableJobRow = {
+        id: JID,
+        workspaceId: WID,
+        projectId: null,
+        state: 'queued',
+        stage: 'queued',
+        progress: 0,
+        claimToken: null,
+        workerId: null,
+        remoteId: null,
+        remoteTerminal: false,
+        savePending: false,
+        failureStage: null,
+        errorCode: null,
+        errorMessage: null,
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'kling-2.6',
+          prompt: 'Queued 40m ago',
+          parameters: {},
+          assetName: 'Scene 1',
+        },
+        resultJson: null,
+        createdAt: new Date(Date.now() - 40 * 60_000),
+        updatedAt: new Date(),
+        startedAt: null,
+        terminalAt: null,
+      };
+
+      let submitCalls = 0;
+      const delays: number[] = [];
+      const capRes = await processMediaGenerateJob(
+        {
+          db: makeRunningCapDb(12, rowCap),
+          storage: {} as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-cap-1',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { submitCalls += 1; return { remoteTaskId: 'unused' }; },
+            async pollTask() { throw new Error('unused'); },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxRunningPerWorkspace: 12,
+          delayJob: async (ms) => { delays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: JID, workspaceId: WID },
+      );
+
+      assert.equal(submitCalls, 0);
+      assert.equal(delays.length, 1);
+      assert.equal(capRes.state, 'requeued');
+      assert.equal(rowCap.inputPayload.__busyRequeueCount, 0, 'Running Cap yield must not burn upstream busy retries');
+      assert.equal(rowCap.inputPayload.__busyQueueReason, 'concurrency_limit');
+      assert.equal(typeof rowCap.inputPayload.__busyWindowStartedAt, 'number');
+
+      // 2. Window expiration is measured from __busyWindowStartedAt (31m ago -> fail immediately), not createdAt.
+      const rowExpiredWindow: MutableJobRow = {
+        ...rowCap,
+        id: '55555555-5555-4555-8555-555555555555',
+        state: 'queued',
+        stage: 'queued_busy',
+        claimToken: null,
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'kling-2.6',
+          prompt: 'Expired busy window',
+          parameters: {},
+          assetName: 'Scene 2',
+          __busyRequeueCount: 1,
+          __busyWindowStartedAt: Date.now() - 31 * 60_000,
+        },
+      };
+      await assert.rejects(
+        processMediaGenerateJob(
+          {
+            db: makeRunningCapDb(12, rowExpiredWindow),
+            storage: {} as never,
+            library: new FakeLibraryFileStore(),
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'w-cap-expired',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { return { remoteTaskId: 'unused' }; },
+              async pollTask() { throw new Error('unused'); },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            maxRunningPerWorkspace: 12,
+            delayJob: async () => {},
+          },
+          'generate_media',
+          { jobId: rowExpiredWindow.id, workspaceId: WID },
+        ),
+        /running media cap/i,
+      );
+
+      // 3. 503 database_unavailable -> cooperative requeue respecting Retry-After + internal_error/infra failure mapping.
+      const rowDbBusy: MutableJobRow = {
+        ...rowCap,
+        id: '66666666-6666-4666-8666-666666666666',
+        state: 'queued',
+        stage: 'queued',
+        claimToken: null,
+        inputPayload: {
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'DB transient',
+          parameters: {},
+          assetName: 'DB Retry',
+        },
+      };
+      const dbDelays: number[] = [];
+      const dbBusyRes = await processMediaGenerateJob(
+        {
+          db: makeRunningCapDb(0, rowDbBusy),
+          storage: {} as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-db-busy',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() {
+              throw new GatewayError('database_unavailable', 'Database temporarily unavailable', {
+                status: 503,
+                retryable: true,
+                retryAfterMs: 6_000,
+              });
+            },
+            async pollTask() { throw new Error('unused'); },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          delayJob: async (ms) => { dbDelays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: rowDbBusy.id, workspaceId: WID },
+      );
+      assert.equal(dbBusyRes.state, 'requeued');
+      assert.ok(dbDelays[0] >= 6_000, `Expected delay >= Retry-After 6000ms, got ${dbDelays[0]}`);
+      assert.equal(rowDbBusy.inputPayload.__busyRequeueCount, 1);
+      assert.equal(rowDbBusy.inputPayload.__busyQueueReason, 'server_busy');
+
+      assert.deepEqual(classifyMediaGenerationFailure('DATABASE_UNAVAILABLE', 'upstream'), {
+        failureStage: 'upstream',
+        failureCode: 'internal_error',
+        failureCategory: 'infra',
+      });
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

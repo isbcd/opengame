@@ -84,7 +84,7 @@ import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runti
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
-import type { AudioKind } from '../../shared/audio-kind.ts';
+import { classifyAudioKind, type AudioKind } from '../../shared/audio-kind.ts';
 import {
   buildCloudIntegrationInfo,
   externalAgentUnavailable,
@@ -329,6 +329,7 @@ import {
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
+import { resolveQueuedCapPerWorkspace } from '../workers/media-queue-policy.ts';
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
 import { isAssetLease, renewAssetLease, resolveAssetWorkspace } from '../auth/preview-asset-lease.ts';
@@ -443,7 +444,6 @@ import {
 } from '../studio/index.ts';
 
 const DEFAULT_RUNTIME_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const MAX_ACTIVE_MEDIA_GENERATIONS = 20;
 const WELCOME_CACHE_LIMIT = 10_000;
 const PREVIEW_PROJECT_PATH_RE = /^\/api\/projects\/([^/]+)\/preview(?:\/.*)?$/;
 const PREVIEW_GAME_PLAY_PATH_RE = /^\/(?:motion-api|cloud-api)\/games\/([^/]+)\/play(?:\/.*)?$/;
@@ -475,8 +475,6 @@ const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
 };
-
-const ACTIVE_JOB_STATES = ['queued', 'running', 'cancelling'] as const;
 
 export type ApiQueuesPort = StudioQueuesPort &
   Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport' | 'waitForMediaIngestJob' | 'removeFinishedMediaIngestJob'>;
@@ -1248,16 +1246,9 @@ function createCloudMediaJobsPort(deps: {
     }
     const actorUserId = auth.appUserId ?? auth.userId;
     const requestedMode =
-      input.mode === 'text-to-image' ||
-      input.mode === 'text-to-video' ||
-      input.mode === 'text-to-audio' ||
-      input.mode === 'text-to-speech'
+      input.mode === 'text-to-image' || input.mode === 'text-to-video' || input.mode === 'text-to-audio' || input.mode === 'text-to-speech'
         ? input.mode
-        : modality === 'image'
-          ? 'text-to-image'
-          : modality === 'video'
-            ? 'text-to-video'
-            : 'text-to-audio';
+        : modality === 'image' ? 'text-to-image' : modality === 'video' ? 'text-to-video' : 'text-to-audio';
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt || prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
       throw new CloudError('INVALID_ARGUMENT', `prompt must contain 1-${MAX_GENERATION_PROMPT_LENGTH} characters`, {
@@ -1277,7 +1268,8 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
-    const mode = requestedMode;
+    const mode = modality === 'audio' && requestedMode === 'text-to-audio' && classifyAudioKind(modelId, requestedMode) === 'speech'
+      ? 'text-to-speech' : requestedMode;
 
     const requestId =
       typeof input.requestId === 'string' && input.requestId.trim()
@@ -1527,17 +1519,12 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
 
-    const activeRows = await deps.db
+    const queuedCap = resolveQueuedCapPerWorkspace();
+    const queuedRows = await deps.db
       .select({ id: jobs.id })
       .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          inArray(jobs.state, [...ACTIVE_JOB_STATES]),
-        ),
-      );
-    if (activeRows.length >= MAX_ACTIVE_MEDIA_GENERATIONS) {
+      .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.kind, 'media_generate'), eq(jobs.state, 'queued')));
+    if (queuedRows.length >= queuedCap) {
       try {
         const safeModelId =
           String(telemetryModelId || modelId || 'unknown')
@@ -1588,7 +1575,7 @@ function createCloudMediaJobsPort(deps: {
       }
       throw new CloudError(
         'RATE_LIMITED',
-        `Workspace already has ${MAX_ACTIVE_MEDIA_GENERATIONS} active media generation jobs.`,
+        `Workspace already has ${queuedCap} queued media generation jobs.`,
         { status: 429, applied: false },
       );
     }

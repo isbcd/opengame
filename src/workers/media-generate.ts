@@ -9,11 +9,6 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
 import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
-import {
-  BALANCE_GATE_ERROR_CODES,
-  CONCURRENCY_GATE_ERROR_CODES,
-  PLAN_GATE_ERROR_CODES,
-} from '../../shared/monetization-gate.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { workspaces } from '../db/schema/auth.ts';
 import {
@@ -24,7 +19,7 @@ import {
   sanitizeV2EntityId,
   sanitizeV2UpstreamErrorCode,
 } from '../../tracking/v2/contract.ts';
-import { GatewayError, normalizeGatewayErrorCode } from '../services/model-gateway.ts';
+import { GatewayError } from '../services/model-gateway.ts';
 import type {
   V2BillingRoute,
   V2Caller,
@@ -53,6 +48,22 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
+import {
+  CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
+  classifyPreSubmitBusyError,
+  classifyRemoteTerminalBusyError,
+  computeBusyRequeueDelayMs,
+  countWorkspaceRunningMediaJobs,
+  defaultMaxBusyQueueWindowMs,
+  defaultMaxBusyRequeues,
+  resolveCloudMediaPollTimeoutMs,
+  resolveRunningCapPerWorkspace,
+  type CloudBusyClassification,
+} from './media-queue-policy.ts';
+export { CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS, resolveCloudMediaPollTimeoutMs };
+
+const isCommandCancelledError = (error: unknown): boolean => error instanceof Error && error.message === 'COMMAND_CANCELLED';
 import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
 import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
 import {
@@ -161,6 +172,7 @@ export interface MediaGenerateDeps {
   readonly delayJob?: (delayMs: number) => Promise<void>;
   readonly maxBusyRequeues?: number;
   readonly maxBusyQueueWindowMs?: number;
+  readonly maxRunningPerWorkspace?: number;
   readonly busyBaseDelayMs?: number;
   readonly jitterUnit?: () => number;
 }
@@ -223,188 +235,11 @@ interface ParsedGenerationInput {
   traceId?: string;
   submitIdempotencyKey?: string;
   busyRequeueCount: number;
+  busyWindowStartedAt?: number;
   cachedUploadedInputs: GatewayUploadedInput[];
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
-const MAX_SINGLE_STEP_RETRY_AFTER_MS = 60_000;
-const BUSY_JITTER_RATIO = 0.2;
-const TRANSIENT_SERVER_BUSY_CODES = new Set<string>([
-  'rate_limited',
-  'rate_limit_exceeded',
-  'upstream_rate_limited',
-  'server_busy',
-  'upstream_capacity_unavailable',
-  'too_many_requests',
-]);
-
-function defaultMaxBusyRequeues(modality: AssetModality): number {
-  return modality === 'video' ? 10 : 5;
-}
-
-function defaultMaxBusyQueueWindowMs(modality: AssetModality): number {
-  return modality === 'video' ? 10 * 60_000 : 90_000;
-}
-
-function defaultBusyBaseDelayMs(modality: AssetModality): number {
-  return modality === 'video' ? 8_000 : 4_000;
-}
-
-function defaultMaxSingleStepDelayMs(modality: AssetModality): number {
-  return modality === 'video' ? 60_000 : 30_000;
-}
-
-type CloudBusyClassification = {
-  canRequeue: boolean;
-  kind?: 'pre_submit_busy' | 'remote_terminal_busy';
-  queueReason?: 'concurrency_limit' | 'server_busy';
-  retryAfterMs?: number;
-};
-
-function isHardNonQueueableErrorCode(code: string): boolean {
-  if (!code) return false;
-  return (
-    PLAN_GATE_ERROR_CODES.has(code)
-    || BALANCE_GATE_ERROR_CODES.has(code)
-    || code === 'model_limit_exceeded'
-    || code === 'unauthorized'
-    || code === 'unauthenticated'
-    || code === 'forbidden_api_key'
-    || code === 'invalid_request'
-    || code === 'asset_too_large'
-    || code === 'unsupported_media_type'
-    || code === 'upstream_timeout'
-    || code === 'timeout'
-  );
-}
-
-const isCommandCancelledError = (error: unknown): boolean => error instanceof Error && error.message === 'COMMAND_CANCELLED';
-
-function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
-  if (!error || typeof error !== 'object') return { canRequeue: false };
-  if ((error instanceof Error && error.name === 'TimeoutError') || isCommandCancelledError(error)) return { canRequeue: false };
-  const outcomeUnknown =
-    error instanceof GatewayError
-      ? error.outcomeUnknown
-      : (error as { outcomeUnknown?: unknown }).outcomeUnknown === true;
-  if (outcomeUnknown) return { canRequeue: false };
-
-  const status =
-    error instanceof GatewayError
-      ? error.status
-      : error instanceof ProviderError
-        ? error.status
-        : typeof (error as { status?: unknown }).status === 'number'
-          ? ((error as { status: number }).status)
-          : undefined;
-  if (status === 408 || status === 504) return { canRequeue: false };
-
-  const rawCode =
-    error instanceof GatewayError
-      ? error.code
-      : typeof (error as { code?: unknown }).code === 'string'
-        ? (error as { code: string }).code
-        : '';
-  const rawUpstream =
-    error instanceof GatewayError
-      ? (error.upstreamCode ?? '')
-      : error instanceof ProviderError
-        ? (error.upstreamCode ?? '')
-        : '';
-  const code = rawCode ? normalizeGatewayErrorCode(rawCode) : '';
-  const upstream = rawUpstream ? normalizeGatewayErrorCode(rawUpstream) : '';
-
-  if (isHardNonQueueableErrorCode(code) || isHardNonQueueableErrorCode(upstream)) {
-    return { canRequeue: false };
-  }
-
-  const retryAfterMs =
-    error instanceof GatewayError && typeof error.retryAfterMs === 'number' && error.retryAfterMs > 0
-      ? error.retryAfterMs
-      : undefined;
-  if (retryAfterMs !== undefined && retryAfterMs > MAX_SINGLE_STEP_RETRY_AFTER_MS) {
-    return { canRequeue: false };
-  }
-
-  const isConcurrency =
-    (code !== '' && CONCURRENCY_GATE_ERROR_CODES.has(code))
-    || (upstream !== '' && CONCURRENCY_GATE_ERROR_CODES.has(upstream));
-  const isBusy =
-    isConcurrency
-    || TRANSIENT_SERVER_BUSY_CODES.has(code)
-    || TRANSIENT_SERVER_BUSY_CODES.has(upstream)
-    || status === 429;
-  if (!isBusy) return { canRequeue: false };
-
-  return {
-    canRequeue: true,
-    kind: 'pre_submit_busy',
-    queueReason: isConcurrency ? 'concurrency_limit' : 'server_busy',
-    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-  };
-}
-
-function classifyRemoteTerminalBusyError(
-  pollError: NonNullable<GatewayTaskPollResult['error']>,
-): CloudBusyClassification {
-  if (pollError.outcomeUnknown) return { canRequeue: false };
-  const code = pollError.code ? normalizeGatewayErrorCode(pollError.code) : '';
-  const upstream = pollError.upstreamCode ? normalizeGatewayErrorCode(pollError.upstreamCode) : '';
-  if (isHardNonQueueableErrorCode(code) || isHardNonQueueableErrorCode(upstream)) {
-    return { canRequeue: false };
-  }
-  const retryAfterMs =
-    typeof pollError.retryAfterMs === 'number' && pollError.retryAfterMs > 0
-      ? pollError.retryAfterMs
-      : undefined;
-  if (retryAfterMs !== undefined && retryAfterMs > MAX_SINGLE_STEP_RETRY_AFTER_MS) {
-    return { canRequeue: false };
-  }
-  const isConcurrency =
-    (code !== '' && CONCURRENCY_GATE_ERROR_CODES.has(code))
-    || (upstream !== '' && CONCURRENCY_GATE_ERROR_CODES.has(upstream));
-  const isRetryableServerBusy =
-    pollError.retryable === true
-    && (TRANSIENT_SERVER_BUSY_CODES.has(code) || TRANSIENT_SERVER_BUSY_CODES.has(upstream));
-  if (!isConcurrency && !isRetryableServerBusy) {
-    return { canRequeue: false };
-  }
-  return {
-    canRequeue: true,
-    kind: 'remote_terminal_busy',
-    queueReason: isConcurrency ? 'concurrency_limit' : 'server_busy',
-    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-  };
-}
-
-function computeBusyRequeueDelayMs(params: {
-  modality: AssetModality;
-  requeueIndex: number;
-  retryAfterMs?: number;
-  baseDelayMs?: number;
-  jitterUnit?: () => number;
-}): number {
-  const base = params.baseDelayMs ?? defaultBusyBaseDelayMs(params.modality);
-  const maxStep = defaultMaxSingleStepDelayMs(params.modality);
-  const exp = Math.min(maxStep, base * (2 ** Math.max(0, params.requeueIndex - 1)));
-  const unitRaw = params.jitterUnit ? params.jitterUnit() : Math.random();
-  const unit = Number.isFinite(unitRaw) ? Math.min(1, Math.max(0, unitRaw)) : 0.5;
-  const jitteredExp = Math.max(10, Math.round(exp * (1 + (unit * 2 - 1) * BUSY_JITTER_RATIO)));
-  if (params.retryAfterMs !== undefined && params.retryAfterMs > 0) {
-    const cappedRetryAfter = Math.min(params.retryAfterMs, MAX_SINGLE_STEP_RETRY_AFTER_MS);
-    const jitteredRetryAfter = Math.round(cappedRetryAfter * (1 + unit * BUSY_JITTER_RATIO));
-    return Math.max(jitteredExp, jitteredRetryAfter);
-  }
-  return jitteredExp;
-}
-export const CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS: Readonly<Record<AssetModality, number>> = {
-  image: 15 * 60_000,
-  audio: 15 * 60_000,
-  video: 30 * 60_000,
-};
-export function resolveCloudMediaPollTimeoutMs(modality: AssetModality): number {
-  return CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS[modality];
-}
 const MAX_TRANSIENT_POLL_ERRORS = 5;
 
 function parseLocation(raw: unknown): LibraryFileLocation | undefined {
@@ -530,6 +365,10 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
       typeof raw.__busyRequeueCount === 'number' && Number.isInteger(raw.__busyRequeueCount) && raw.__busyRequeueCount >= 0
         ? raw.__busyRequeueCount
         : 0,
+    busyWindowStartedAt:
+      typeof raw.__busyWindowStartedAt === 'number' && Number.isFinite(raw.__busyWindowStartedAt) && raw.__busyWindowStartedAt > 0
+        ? raw.__busyWindowStartedAt
+        : undefined,
     cachedUploadedInputs: Array.isArray(raw.__cachedUploadedInputs)
       ? raw.__cachedUploadedInputs
           .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
@@ -831,6 +670,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
     const tryCooperativeBusyRequeue = async (
       busy: CloudBusyClassification,
+      options?: { countAsUpstreamBusyRequeue?: boolean },
     ): Promise<Record<string, unknown> | null> => {
       if (
         !busy.canRequeue
@@ -841,24 +681,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       ) {
         return null;
       }
+      const countAsUpstream = options?.countAsUpstreamBusyRequeue ?? true;
       const maxRequeues = deps.maxBusyRequeues ?? defaultMaxBusyRequeues(spec.modality);
-      if (spec.busyRequeueCount >= maxRequeues) {
-        return null;
-      }
-      const nextRequeueCount = spec.busyRequeueCount + 1;
+      if (countAsUpstream && spec.busyRequeueCount >= maxRequeues) return null;
+      const nextRequeueCount = countAsUpstream ? spec.busyRequeueCount + 1 : spec.busyRequeueCount;
       const delayMs = computeBusyRequeueDelayMs({
         modality: spec.modality,
-        requeueIndex: nextRequeueCount,
+        requeueIndex: countAsUpstream ? nextRequeueCount : 1,
         retryAfterMs: busy.retryAfterMs,
         baseDelayMs: deps.busyBaseDelayMs,
         jitterUnit: deps.jitterUnit,
       });
       const maxWindowMs = deps.maxBusyQueueWindowMs ?? defaultMaxBusyQueueWindowMs(spec.modality);
-      const createdAtMs = claimedJob?.createdAt ? claimedJob.createdAt.getTime() : startedRunMs;
-      const elapsedSinceCreatedMs = Math.max(0, Date.now() - createdAtMs);
-      if (maxWindowMs <= 0 || elapsedSinceCreatedMs + delayMs > maxWindowMs) {
-        return null;
-      }
+      const busyWindowStartedAt = spec.busyWindowStartedAt ?? startedRunMs;
+      const elapsedInBusyWindowMs = Math.max(0, Date.now() - busyWindowStartedAt);
+      if (maxWindowMs <= 0 || elapsedInBusyWindowMs + delayMs > maxWindowMs) return null;
 
       const nextSubmitKey =
         busy.kind === 'remote_terminal_busy'
@@ -870,6 +707,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       const nextInputPayload: Record<string, unknown> = {
         ...rawInputRecord,
         __busyRequeueCount: nextRequeueCount,
+        __busyWindowStartedAt: busyWindowStartedAt,
         __busyQueueReason: resolvedQueueReason,
         __busyNextAttemptAt: nextAttemptAt,
         __submitIdempotencyKey: nextSubmitKey,
@@ -985,6 +823,20 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         : null);
 
     if (!remoteId) {
+      if (name === 'generate_media') {
+        const runningCap = deps.maxRunningPerWorkspace ?? resolveRunningCapPerWorkspace();
+        if (runningCap > 0 && (await countWorkspaceRunningMediaJobs(deps.db, workspaceId, jobId)) >= runningCap) {
+          const requeued = await tryCooperativeBusyRequeue(
+            { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'concurrency_limit' },
+            { countAsUpstreamBusyRequeue: false },
+          );
+          if (requeued) return requeued;
+          throw new GatewayError('concurrency_limit', `Workspace running media cap (${runningCap}) wait window exceeded`, {
+            status: 429,
+            retryable: false,
+          });
+        }
+      }
       try {
         const uploadedInputs: GatewayUploadedInput[] = [];
         if (
@@ -1042,7 +894,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
         remoteId = submitted.remoteTaskId;
       } catch (submitErr) {
-        if (currentStage === 'upstream') {
+        if (currentStage === 'upstream' && !isCommandCancelledError(submitErr)) {
           const requeued = await tryCooperativeBusyRequeue(classifyPreSubmitBusyError(submitErr));
           if (requeued) return requeued;
         }
@@ -1291,7 +1143,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const preparedOutputs: Array<{
       sha256: string;
       sizeBytes: number;
-      bytes: Buffer;
+      localPath: string;
       probed: ProbedMediaInfo;
     }> = [];
 
@@ -1307,7 +1159,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       await writeGatewayOutputToFile(deps.gateway, callCtx, output, localPath);
       const probed = await probeFn(localPath, spec.modality);
       const normalized = await normalizeSdrPngFileIfApplicable(localPath, probed.mimeType);
-      const bytes = await readFile(localPath);
       const sha256 = normalized.sha256;
 
       const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
@@ -1326,7 +1177,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         }
       }
 
-      preparedOutputs.push({ sha256, sizeBytes: bytes.byteLength, bytes, probed });
+      preparedOutputs.push({ sha256, sizeBytes: normalized.sizeBytes, localPath, probed });
     }
 
     savePending = true;
@@ -1342,12 +1193,15 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }));
     const locations: LibraryFileLocation[] = [];
     for (const [index, item] of preparedOutputs.entries()) {
-      locations.push(await library.put({
+      locations.push(await commitLocalFileToLibrary({
+        library,
         workspaceId,
         assetId: placements[index].assetId,
         versionId: placements[index].versionId,
         filename: `media.${item.probed.extension}`,
-        body: item.bytes,
+        filePath: item.localPath,
+        sha256: item.sha256,
+        sizeBytes: item.sizeBytes,
         contentType: item.probed.mimeType,
       }));
     }
