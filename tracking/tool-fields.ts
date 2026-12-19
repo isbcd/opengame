@@ -784,9 +784,13 @@ function superAgentErrorProp(reported: Error | undefined, key: 'exitCode' | 'exi
 
 function superAgentErrorFields(error: unknown) {
   const reported = error instanceof Error ? error : undefined;
-  const source = reported?.cause instanceof Error ? reported.cause : reported;
-  const rawCode = source && 'code' in source && typeof source.code === 'string' ? source.code : '';
-  const status = source && 'status' in source && typeof source.status === 'number' ? source.status : undefined;
+  const cause = reported?.cause instanceof Error ? reported.cause : undefined;
+  const rawCode = [reported, cause]
+    .map(item => (item && 'code' in item && typeof item.code === 'string' ? item.code : ''))
+    .find(Boolean) ?? '';
+  const status = [reported, cause]
+    .map(item => (item && 'status' in item && typeof item.status === 'number' ? item.status : undefined))
+    .find(value => value !== undefined);
   const message = reported?.message ?? (typeof error === 'string' ? error : '');
   const exitCodeRaw = superAgentErrorProp(reported, 'exitCode');
   const exitSignalRaw = superAgentErrorProp(reported, 'exitSignal');
@@ -864,6 +868,11 @@ export function superAgentError(error: unknown, cancelled = false): SuperAgentEr
     || rawCode === 'MODEL_SERVICE_ERROR'
     || rawCode === 'BAD_REQUEST'
   ) return 'MODEL_ERROR';
+  if (
+    rawCode === 'SKILLS_UNAVAILABLE'
+    || rawCode === 'PILOT_UNAVAILABLE'
+    || rawCode === 'RUNTIME_UNAVAILABLE'
+  ) return 'RUNTIME_UNAVAILABLE';
   // JSON-RPC -32000 is a generic implementation-defined server error (agents use it for auth, missing sessions and
   // more), so it is reported only through error_signature and never decides the category on its own.
   // Classify explicit transport/gateway network failures before generic "abort" wording so

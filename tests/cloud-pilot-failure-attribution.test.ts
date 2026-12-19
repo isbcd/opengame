@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { SettledEvent } from '@powerformer-internal/pilot-sdk';
-import { pilotInputRequestId } from '../gateway/cloud/pilot/run.ts';
+import { PILOT_MESSAGES, pilotInputRequestId } from '../gateway/cloud/pilot/run.ts';
 import {
   clearCloudTrackingActorCacheForTests,
   installCloudTrackingBridgeHooks,
@@ -19,7 +19,7 @@ import type { CloudBridgeTurnFinishedEvent } from '../shared/cloud-tracking-brid
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import { resetMetricsForTests } from '../src/observability/metrics.ts';
-import { superAgentErrorAttribution } from '../tracking/tool-fields.ts';
+import { superAgentError, superAgentErrorAttribution } from '../tracking/tool-fields.ts';
 import { fixture } from './fixtures.ts';
 
 type InputRecord = { state: 'processing' | 'failed'; reason: string | null; finalCursor: string | null };
@@ -349,5 +349,143 @@ test('pre-turn pilot_unavailable keeps runtime_start while mid-turn 502 model_se
       [turns[1].outcome, turns[1].failureStage, turns[1].failureCode, turns[1].failureCategory],
       ['failure', 'model', 'model_error', 'upstream'],
     );
+  });
+}));
+
+test('wrapper preserves outer code over cause, skills_unavailable keeps runtime/infra, and model_account_unsupported maps to entitlement_required', () => {
+  const wrappedModelErr = pilotFailureWithCode(new Error(PILOT_MESSAGES.turnFailed), 'model_error');
+  assert.equal(superAgentError(wrappedModelErr), 'MODEL_ERROR');
+  assert.equal(superAgentErrorAttribution(wrappedModelErr).error_code, 'MODEL_ERROR');
+
+  const wrappedOverCause = pilotFailureWithCode(
+    Object.assign(new Error('raw inner failure', { cause: Object.assign(new Error('cause'), { code: 'ECONNRESET', status: 502 }) })),
+    'model_error',
+  );
+  // Outer `code` overrides inner cause code so Pilot classification is never masked by wrapped cause fields.
+  const wrappedOuter = Object.assign(
+    new Error(PILOT_MESSAGES.turnFailed, { cause: Object.assign(new Error('upstream'), { code: 'ECONNRESET', status: 502 }) }),
+    { code: 'model_error' },
+  );
+  assert.equal(superAgentError(wrappedOverCause), 'MODEL_ERROR');
+  assert.equal(superAgentError(wrappedOuter), 'MODEL_ERROR');
+
+  const skillsErr = Object.assign(
+    new Error(PILOT_MESSAGES.temporarilyUnavailable, { cause: Object.assign(new Error('503 Unavailable'), { status: 503 }) }),
+    { code: 'skills_unavailable' },
+  );
+  const skillsAttribution = superAgentErrorAttribution(skillsErr);
+  assert.equal(skillsAttribution.error_code, 'RUNTIME_UNAVAILABLE');
+  assert.equal(skillsAttribution.error_detail, 'runtime_unavailable');
+  assert.deepEqual(
+    classifySuperAgentV2TurnFailure({
+      failedStage: 'session',
+      errorAttribution: skillsAttribution,
+      isTimeout: false,
+      turnToolFailureCount: 0,
+      pilotFailure: { code: 'skills_unavailable', canContinue: true },
+    }),
+    { stage: 'runtime_start', code: 'runtime_unavailable', category: 'infra' },
+  );
+
+  const accountUnsupported = superAgentErrorAttribution(new Error('This model is not supported by the selected account'));
+  assert.deepEqual(accountUnsupported, {
+    error_code: 'MODEL_ERROR',
+    error_domain: 'user_env',
+    error_detail: 'model_account_unsupported',
+  });
+  assert.deepEqual(
+    classifySuperAgentV2TurnFailure({
+      failedStage: 'session',
+      errorAttribution: accountUnsupported,
+      isTimeout: false,
+      turnToolFailureCount: 0,
+    }),
+    { stage: 'model', code: 'entitlement_required', category: 'user' },
+  );
+  assert.deepEqual(
+    classifySuperAgentV2TurnFailure({
+      failedStage: 'turn',
+      errorAttribution: accountUnsupported,
+      isTimeout: false,
+      turnToolFailureCount: 1,
+      pilotReason: 'model_error',
+    }),
+    { stage: 'model', code: 'entitlement_required', category: 'user' },
+  );
+});
+
+test('mid-turn bridge offline and spawn ENOENT stay in runtime_start/infra while keeping failedStage turn in warning log', t => fixture(async store => {
+  resetMetricsForTests();
+  const stub = createAttributionPilotStub();
+  const warnCalls: Array<Record<string, unknown>> = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    if (args[0] === '[super-agent] Turn failed' && args[1] && typeof args[1] === 'object') {
+      warnCalls.push(args[1] as Record<string, unknown>);
+    }
+  });
+  await withCloudAttributionService(t, store, stub, async ({ service, runtime, turns }) => {
+    const bridgeChat = await service.create({ engine: 'codex', model: 'vela/model-a' });
+    const reqBridge = pilotInputRequestId(bridgeChat.id, 'mid-bridge');
+    await service.start(bridgeChat.id, { requestId: 'mid-bridge', text: 'Inspect files' }, runtime);
+    await waitUntil(() => stub.inputs.has(reqBridge), 'Pilot holds mid-turn input');
+    stub.pushToolTurn('call-b', 'index.html');
+    await waitUntil(() => Boolean(service.active.get(bridgeChat.id)?.chat.messages.some(m => m.role === 'tool')), 'tool recorded');
+    await service.stop(bridgeChat.id, new Error('Bridge machine is offline'), 'failed');
+
+    const enoentChat = await service.create({ engine: 'codex', model: 'vela/model-a' });
+    const reqEnoent = pilotInputRequestId(enoentChat.id, 'mid-enoent');
+    await service.start(enoentChat.id, { requestId: 'mid-enoent', text: 'Inspect files' }, runtime);
+    await waitUntil(() => stub.inputs.has(reqEnoent), 'Pilot holds mid-turn input');
+    stub.pushToolTurn('call-e', 'game.js');
+    await waitUntil(() => Boolean(service.active.get(enoentChat.id)?.chat.messages.some(m => m.role === 'tool')), 'tool recorded');
+    await service.stop(enoentChat.id, Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }), 'failed');
+
+    const skillsChat = await service.create({ engine: 'codex', model: 'vela/model-a' });
+    await service.start(skillsChat.id, { requestId: 'pre-skills', text: 'Start' }, runtime);
+    await waitUntil(() => stub.inputs.has(pilotInputRequestId(skillsChat.id, 'pre-skills')), 'Pilot holds skills turn');
+    await service.stop(
+      skillsChat.id,
+      Object.assign(new Error(PILOT_MESSAGES.temporarilyUnavailable), { code: 'skills_unavailable' }),
+      'failed',
+    );
+
+    assert.deepEqual(
+      classifySuperAgentV2TurnFailure({
+        failedStage: 'finalize',
+        errorAttribution: { error_code: 'RUNTIME_UNAVAILABLE', error_domain: 'unknown', error_detail: 'runtime_unavailable' },
+        isTimeout: false,
+        turnToolFailureCount: 1,
+      }),
+      { stage: 'runtime_start', code: 'runtime_unavailable', category: 'infra' },
+    );
+    assert.deepEqual(
+      classifySuperAgentV2TurnFailure({
+        failedStage: 'finalize',
+        errorAttribution: { error_code: 'SPAWN_FAILED', error_domain: 'user_env', error_detail: 'local_env_broken' },
+        isTimeout: false,
+        turnToolFailureCount: 1,
+      }),
+      { stage: 'runtime_start', code: 'sandbox_start_failed', category: 'infra' },
+    );
+
+    assert.equal(turns.length, 3);
+    assert.deepEqual(
+      [turns[0].outcome, turns[0].failureStage, turns[0].failureCode, turns[0].failureCategory],
+      ['failure', 'runtime_start', 'runtime_unavailable', 'infra'],
+    );
+    assert.deepEqual(
+      [turns[1].outcome, turns[1].failureStage, turns[1].failureCode, turns[1].failureCategory],
+      ['failure', 'runtime_start', 'sandbox_start_failed', 'infra'],
+    );
+    assert.deepEqual(
+      [turns[2].outcome, turns[2].failureStage, turns[2].failureCode, turns[2].failureCategory],
+      ['failure', 'runtime_start', 'runtime_unavailable', 'infra'],
+    );
+    assert.equal(warnCalls.length, 3);
+    assert.equal(warnCalls[0].failedStage, 'turn');
+    assert.equal(warnCalls[0].rawErrCode, 'RUNTIME_UNAVAILABLE');
+    assert.equal(warnCalls[1].failedStage, 'turn');
+    assert.equal(warnCalls[1].rawErrCode, 'SPAWN_FAILED');
+    assert.equal(warnCalls[2].rawErrCode, 'RUNTIME_UNAVAILABLE');
   });
 }));

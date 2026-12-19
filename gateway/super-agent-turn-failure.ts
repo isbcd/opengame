@@ -52,7 +52,7 @@ export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSign
     };
   }
   // Pilot can reject the plan before the first progress event advances the stage.
-  if (signals.pilotFailureCode === 'model_not_entitled') {
+  if (signals.pilotFailureCode === 'model_not_entitled' || rawErrDetail === 'model_account_unsupported') {
     return { stage: 'model', code: 'entitlement_required', category: 'user' };
   }
   // Content-policy refusals can also arrive before any progress, so they win over the runtime-start fallback.
@@ -81,8 +81,8 @@ export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSign
     failedStage === 'resolve'
     || failedStage === 'spawn'
     || failedStage === 'initialize'
-    || (failedStage !== 'turn' && failedStage !== 'finalize'
-      && (rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED'))
+    || rawErrCode === 'RUNTIME_UNAVAILABLE'
+    || rawErrCode === 'SPAWN_FAILED'
   ) {
     return {
       stage: 'runtime_start',
