@@ -8,7 +8,7 @@ import {
   resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { optOutOfOdSilentSignIn, beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -16,7 +16,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, subscribeOdSessionChanges } from './odSessionChannel';
+import { announceOdSessionChange, noteOdSessionAccount, subscribePlatformSession, subscribeOdSessionChanges } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -626,17 +626,32 @@ function rereadHostedAccount(): void {
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
 subscribeOdSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
 
+if (hasDocumentCloudAuthMeta()) subscribePlatformSession(type => {
+  if (type === 'changed') {
+    rereadHostedAccount();
+    dispatchPrivateAccountChanged(false, true);
+    return;
+  }
+  optOutOfOdSilentSignIn();
+  if (type === 'signed_out') {
+    retireRemoteSession();
+    dispatchPrivateAccountChanged(true, true);
+  }
+});
+
+function retireRemoteSession(): void {
+  suppressOneTapAfterConfirmedLogout();
+  markAuthenticatedSession(false);
+  markHostedAccountSignedOut();
+  resetMotionTrackingIdentity();
+  if (!isDesktopApp()) queueMicrotask(() => {
+    if (getPrivateSwrIdentity() === null) redirectAfterLogout();
+  });
+}
+
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
-    suppressOneTapAfterConfirmedLogout();
-    markAuthenticatedSession(false);
-    markHostedAccountSignedOut();
-    resetMotionTrackingIdentity();
-    // The originating tab has already purged origin-wide storage. Leave any
-    // open private route in this tab as well after the synchronous invalidation.
-    if (!isDesktopApp()) queueMicrotask(() => {
-      if (getPrivateSwrIdentity() === null) redirectAfterLogout();
-    });
+    retireRemoteSession();
   } else if (change === 'scope-cleared') {
     // A 401 or an identity transition can clear the scope before a verified account
     // summary arrives. Hide the previous account immediately without opting out of sign-in.

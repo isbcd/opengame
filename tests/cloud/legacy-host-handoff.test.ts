@@ -649,6 +649,18 @@ function runPage(html: string, storage: Record<string, string>): string {
 }
 
 describe('legacy host hand-off page hooks', () => {
+  it('returns to gateway recovery without collecting the same drafts twice', async () => {
+    const f = await fixture({ mountLikeApi: true });
+    const { userId, workspaceId } = await f.user();
+    const original = await createBrowserSession(f.store, { userId, workspaceId });
+    for (const token of [null, original.token]) {
+      const result = await handOff(f, token, { returnTo: '/studio/draft-recovery' });
+      assert.equal(result.page.status, 302);
+      assert.equal(result.complete.headers.get('location')?.split('#')[0], '/studio/draft-recovery');
+      assert.equal(Boolean(result.session), Boolean(token));
+    }
+  });
+
   it('carries the drafts when mounted like the API entrypoint', async () => {
     const f = await fixture({ mountLikeApi: true });
     const { userId, workspaceId } = await f.user();

@@ -18,6 +18,24 @@ export interface OdSessionChangedMessage {
   readonly reason: OdSessionChangeReason;
 }
 
+type PlatformSessionEvent = 'signing_out' | 'signed_out' | 'changed';
+
+/** The original cloud host shares this channel with the platform logout page. */
+export function subscribePlatformSession(onEvent: (type: PlatformSessionEvent) => void): () => void {
+  if (readPublicBase() || typeof window === 'undefined' || typeof BroadcastChannel !== 'function') return () => {};
+  try {
+    const channel = new BroadcastChannel('od-auth-session');
+    channel.onmessage = ({ data }) => {
+      const type = typeof data === 'string' ? data : data?.type;
+      if (type === 'signing_out' || type === 'signed_out' || type === 'changed') onEvent(type);
+    };
+    return () => channel.close();
+  } catch {
+    // fail-open: the next focus refresh still checks the session.
+    return () => {};
+  }
+}
+
 /** Last signed-in account this browser announced, so a changed identity can be announced as a switch. */
 const LAST_ACCOUNT_KEY = 'od.session.lastAccount.v1';
 const REASONS: ReadonlySet<string> = new Set(['logout', 'login', 'switch']);

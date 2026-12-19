@@ -1,7 +1,7 @@
 // Must stay first: installs the merged-site URL translation. Tracking wraps fetch later and still sees internal paths.
 import './publicBaseBoot';
 // Then write back drafts carried from the original host and clear `#og_carry`, before anything reads the address bar.
-import './draftCarryBoot';
+import { migratingDrafts } from './draftCarryBoot';
 import { captureLandingAttribution } from '../../tracking/browser-attribution';
 import { installTrackingContextFetch } from './utils/trackingContextFetch';
 import { studioPathname } from './utils/publicBase';
@@ -28,7 +28,7 @@ import.meta.hot?.dispose(unbindPreloadErrorReload);
 // Mount still waits for localization; the page uses its normal Suspense boundary.
 const locale = parseLocalizedModelHubPath(studioPathname())?.locale ?? readLocale();
 const initialShell = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('#root > .motion-loading');
-void import('./main').catch(error => {
+if (!migratingDrafts) void import('./main').catch(error => {
   // Vite attempts a bounded reload for vite:preloadError, and a speculative
   // warm import defers that decision to the next task. Let it run first; if
   // the required main chunk still failed without triggering a reload (for

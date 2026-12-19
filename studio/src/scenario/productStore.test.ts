@@ -235,4 +235,21 @@ describe('My products in the legacy host hand-off', () => {
     expect(await refreshStudioProducts()).toEqual([]);
     expect(calls.map(call => call.method)).toEqual(['GET']);
   });
+
+  it('imports the gateway queue in scoped batches of at most 200', async () => {
+    const { calls } = stubLibrary();
+    enableServerLibrary();
+    const key = 'om.studio.products.handoff.v1';
+    const other = { scope: 'user-b:workspace-b', products: [product('other')] };
+    safeLocalStorage()!.setItem(key, JSON.stringify([
+      other, { scope: SCOPE_A, products: Array.from({ length: 201 }, (_, i) => product('p' + i)) },
+    ]));
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    await refreshStudioProducts();
+    expect(calls.map(({ body, method, path }) => {
+      const { expectedScope, products } = body as { expectedScope: string; products: StudioProduct[] };
+      return [method, path, expectedScope, products.length];
+    })).toEqual([200, 1].map(size => ['POST', '/motion-api/products/import', SCOPE_A, size]));
+    expect(JSON.parse(safeLocalStorage()!.getItem(key)!)).toEqual([other]);
+  });
 });

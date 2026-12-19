@@ -299,6 +299,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // fail-closed: without a stored code the merged host falls back to normal sign-in.
       return noSession('code_store_failed');
     }
+    // The gateway already collected the drafts before asking us to establish the session.
+    if (returnTo === `${mergedBase.pagePrefix}/draft-recovery`) {
+      return new Response(null, { status: 302, headers: protectiveHeaders(new Headers({ Location: `${completeUrl}?code=${code}#` })) });
+    }
     return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, deps, `${record.userId}:${record.workspaceId}`);
   });
 

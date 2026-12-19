@@ -1,4 +1,4 @@
-import { fromPublic, readPublicBase, type PublicBase } from '../../../shared/public-base';
+import { apiPath, fromPublic, readPublicBase, type PublicBase } from '../../../shared/public-base';
 import {
   CARRY_CONVERSATION_DRAFT_PREFIX,
   CARRY_GUEST_SEND_DRAFT_KEY,
@@ -62,6 +62,29 @@ export interface ApplyDraftCarryOptions {
   readonly sessionStorage?: Storage | null;
   readonly localStorage?: Storage | null;
   readonly now?: number;
+}
+
+// The merged shell writes a timestamp only for a requested migration, before entering Studio in this tab.
+export const DRAFT_MIGRATION_REQUEST = 'og.draftMigration.requestedAt.v1';
+
+export function startRequestedMigration(navigate: (path: string) => void): boolean {
+  const base = readPublicBase();
+  if (!base || window.top !== window) return false;
+  const storage = safeSessionStorage();
+  if (!storage) return false;
+  try {
+    const requested = storage.getItem(DRAFT_MIGRATION_REQUEST);
+    if (!requested) return false;
+    storage.removeItem(DRAFT_MIGRATION_REQUEST);
+    const age = Date.now() - Number(requested);
+    if (!Number.isFinite(age) || age < 0 || age > DRAFT_CARRY_EXPECTED_TTL_MS) return false;
+    storage.removeItem(DRAFT_CARRY_EXPECTED_KEY);
+    navigate(apiPath('/auth/draft-carry/start', base));
+    return true;
+  } catch {
+    // fail-open: without usable tab storage the gateway cannot recover its one-time key.
+    return false;
+  }
 }
 
 type ProductCarry = { scope: string; products: readonly unknown[] };

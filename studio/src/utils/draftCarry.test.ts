@@ -9,9 +9,9 @@ import {
   decodeDraftCarry,
   draftCarryFragment,
 } from '../../../shared/draft-carry';
-import { applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
+import { DRAFT_MIGRATION_REQUEST, startRequestedMigration, applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
-import { matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
+import { matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts, savePersistedStudioDraft } from '../motion/authRecoveryStore';
 
 const PENDING = 'openmotion.auth.pending-draft.v1';
 const GUEST = 'om:sa-guest-send-draft';
@@ -429,4 +429,26 @@ describe('draft carry write-back on the merged host', () => {
     const imports = [...entrySource.matchAll(/^import\s+(?:[^'"]+from\s+)?['"]([^'"]+)['"]/gm)].map(match => match[1]);
     expect(imports.slice(0, 2)).toEqual(['./publicBaseBoot', './draftCarryBoot']);
   });
+});
+
+it('starts the gateway once before session resolution and retires a legacy carry', () => {
+  const paths: string[] = [];
+  const start = () => startRequestedMigration(path => paths.push(path));
+  session().setItem(DRAFT_MIGRATION_REQUEST, String(Date.now()));
+  expect(start()).toBe(false);
+  addMeta();
+  expectDraftCarry();
+  expect(start()).toBe(true);
+  expect(start()).toBe(false);
+  session().setItem(DRAFT_MIGRATION_REQUEST, String(Date.now() - 610_000));
+  expect(start()).toBe(false);
+  expect(paths).toEqual(['/studio/_api/game/auth/draft-carry/start']);
+  land('/studio/#og_carry=abc', false);
+  expect(applyDraftCarry().status).toBe('unexpected');
+});
+
+it('persists uploaded workspace asset versions before leaving the original host', () => {
+  const references = [{ reference: { assetId: 'a', versionId: 'v' }, name: 'photo' }];
+  savePersistedStudioDraft('image', { modality: 'image', references });
+  expect(JSON.parse(session().getItem(STUDIO)!).image.references).toEqual(references);
 });

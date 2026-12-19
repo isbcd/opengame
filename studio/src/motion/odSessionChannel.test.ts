@@ -9,6 +9,7 @@ import {
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
   subscribeOdSessionChanges,
+  subscribePlatformSession,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
 
@@ -129,4 +130,28 @@ it('treats the next account after a sign-out on the OpenDesign site as a sign-in
   expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'login']);
   unsubscribe();
   page.close();
+});
+
+it('accepts platform logout objects and switch strings only on the original host', async () => {
+  const page = new BroadcastChannel('od-auth-session');
+  const events: string[] = [];
+  const unsubscribe = subscribePlatformSession(type => events.push(type));
+  try {
+    page.postMessage({ type: 'signing_out' });
+    page.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+    page.postMessage('changed');
+    page.postMessage({ type: 'unexpected' });
+    await settle();
+    expect(events).toEqual(['signing_out', 'signed_out', 'changed']);
+    unsubscribe();
+    useMergedSite();
+    const stop = subscribePlatformSession(type => events.push(type));
+    page.postMessage('changed');
+    await settle();
+    stop();
+    expect(events).toHaveLength(3);
+  } finally {
+    unsubscribe();
+    page.close();
+  }
 });
