@@ -982,3 +982,100 @@ test('writeBackPilotWorkflowTurn recomputes missing-only brief fields on SCENARI
     assert.equal(saved.brief.productName, 'User Concurrent Mug Title');
     assert.equal(saved.brief.idea, 'Insulated ceramic travel mug for morning commuters');
   }));
+
+test('writeBackPilotWorkflowTurn ignores unchanged pending receipts from earlier turns during foreground and background polling', () =>
+  fixture(async store => {
+    const records = memoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+    const { run } = await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'wb-pending-scope-create',
+      brief: { pageUrl: 'https://brand.example.com/p/speaker' },
+    });
+
+    const OLD_PENDING_VID_ID = '88888888-8888-4888-8888-888888888811';
+    const OLD_PENDING_VID_VER = '99999999-9999-4999-8999-999999999911';
+    const NEW_TURN_IMG_ID = '88888888-8888-4888-8888-888888888812';
+    const NEW_TURN_IMG_VER = '99999999-9999-4999-8999-999999999912';
+
+    const polledPaths: string[] = [];
+    const result = await writeBackPilotWorkflowTurn({
+      chat: {
+        id: 'chat-pending-scope',
+        messages: [
+          {
+            id: 'u-pending-2',
+            role: 'user',
+            text: 'Generate new hero banner only',
+            createdAt: 300,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'Speaker Kit' }],
+          },
+        ],
+        artifacts: [],
+      },
+      directory: store.directory,
+      turnStartedAt: 300,
+      turnUserMessageId: 'u-pending-2',
+      pilotRequestId: 'og-turn:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:44444444-4444-4444-8444-444444444444',
+      outcomeState: 'idle',
+      // Only `assets/new-turn-hero.png` changed in this turn; `videos/old-slow.mp4` is unchanged from an earlier turn.
+      turnChangedOutputPaths: new Set(['assets/new-turn-hero.png']),
+      indexedReceipts: [
+        { path: 'videos/old-slow.mp4', status: 'pending', jobId: 'job-old-unchanged-video' },
+        { path: 'assets/new-turn-hero.png', status: 'pending', jobId: 'job-new-turn-hero' },
+      ],
+      outputsProjectId: 'shelf-out-pending-scope',
+      outputsCommittedRevision: 'rev-pending-2',
+      foregroundDelaysMs: [0],
+      backgroundDelaysMs: [0],
+      libraryAccess: {
+        index: async ({ checkPath }) => {
+          if (checkPath) polledPaths.push(checkPath);
+          if (checkPath === 'videos/old-slow.mp4') {
+            return {
+              queued: 0,
+              receipts: [{ path: 'videos/old-slow.mp4', status: 'confirmed', assetId: OLD_PENDING_VID_ID, versionId: OLD_PENDING_VID_VER }],
+            };
+          }
+          return {
+            queued: 0,
+            receipts: [{ path: 'assets/new-turn-hero.png', status: 'confirmed', assetId: NEW_TURN_IMG_ID, versionId: NEW_TURN_IMG_VER }],
+          };
+        },
+        queueCancelledOutputs: async () => {},
+        versionFile: async () => null,
+      },
+      scenarioAccess: {
+        records,
+        designStudioEnabled: true,
+        publicOrigin: 'https://app.example.com',
+        resolveAsset: async ({ assetId }) => {
+          if (assetId === OLD_PENDING_VID_ID) {
+            return {
+              asset: { id: OLD_PENDING_VID_ID, name: 'old-slow.mp4', modality: 'video', currentVersionId: OLD_PENDING_VID_VER, versions: [], tags: [], createdAt: 350, updatedAt: 350, trashed: false } as any,
+              version: { id: OLD_PENDING_VID_VER, number: 1, filename: 'old-slow.mp4', mimeType: 'video/mp4', bytes: 8192, sha256: 'old', createdAt: 350 } as any,
+            };
+          }
+          if (assetId === NEW_TURN_IMG_ID) {
+            return {
+              asset: { id: NEW_TURN_IMG_ID, name: 'new-turn-hero.png', modality: 'image', currentVersionId: NEW_TURN_IMG_VER, versions: [], tags: [], createdAt: 350, updatedAt: 350, trashed: false } as any,
+              version: { id: NEW_TURN_IMG_VER, number: 1, filename: 'new-turn-hero.png', mimeType: 'image/png', bytes: 2048, sha256: 'new', createdAt: 350 } as any,
+            };
+          }
+          return null;
+        },
+      },
+    });
+
+    // The unchanged prior-turn pending file was never polled, queued for background reconcile, or synced.
+    assert.deepEqual(polledPaths, ['assets/new-turn-hero.png']);
+    assert.equal(result.addedPoolCount, 1);
+    assert.equal(result.pendingReceiptsCount, undefined);
+    assert.equal(result.reconcilePromise, undefined);
+
+    const saved = (await runs.get(run.id)).run;
+    assert.equal(saved.pool.length, 1);
+    assert.equal((saved.pool[0].ref as { assetId: string }).assetId, NEW_TURN_IMG_ID);
+    assert.equal(saved.steps['sales-film'].iterations.length, 0);
+    assert.equal(saved.steps['product-images'].iterations.length, 1);
+  }));

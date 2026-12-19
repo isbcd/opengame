@@ -75,6 +75,8 @@ type DiscoveredAssetRef = {
   versionId: string;
   label?: string;
   modalityHint?: 'image' | 'video' | 'audio';
+  /** True when discovered via Shelf index receipts (immediate or polled). */
+  fromReceipt?: boolean;
   /** True when the asset came only from an immediately-confirmed Shelf receipt (may predate this turn). */
   immediateConfirmed?: boolean;
 };
@@ -185,11 +187,14 @@ async function pollPendingReceiptsPass(
     libraryAccess?: LibraryAccess;
     delaysMs: readonly number[];
     unrefTimers?: boolean;
+    turnChangedOutputPaths?: ReadonlySet<string>;
   },
 ): Promise<{ confirmed: DiscoveredAssetRef[]; remaining: PendingReceiptItem[] }> {
   const confirmed: DiscoveredAssetRef[] = [];
   const seen = new Set<string>();
-  let remaining = [...pending];
+  let remaining = options.turnChangedOutputPaths
+    ? pending.filter(item => options.turnChangedOutputPaths!.has(item.path))
+    : [...pending];
 
   if (!remaining.length || !options.outputsProjectId || !options.outputsCommittedRevision || !options.libraryAccess) {
     return { confirmed, remaining };
@@ -211,6 +216,7 @@ async function pollPendingReceiptsPass(
         }) as { receipts?: ShelfIndexReceipt[] } | undefined;
         const latest = res?.receipts?.[0];
         if (latest?.status === 'confirmed') {
+          if (options.turnChangedOutputPaths && !options.turnChangedOutputPaths.has(latest.path)) continue;
           const key = `${latest.assetId}:${latest.versionId}`;
           if (!seen.has(key)) {
             seen.add(key);
@@ -219,6 +225,8 @@ async function pollPendingReceiptsPass(
               versionId: latest.versionId,
               label: labelFromPath(latest.path),
               modalityHint: inferModalityFromPath(latest.path),
+              fromReceipt: true,
+              immediateConfirmed: false,
             });
           }
         } else if (!latest || latest.status === 'pending') {
@@ -251,10 +259,8 @@ async function resolveConfirmedReceipts(
   const pending: PendingReceiptItem[] = [];
 
   for (const receipt of initialReceipts) {
+    if (options.turnChangedOutputPaths && !options.turnChangedOutputPaths.has(receipt.path)) continue;
     if (receipt.status === 'confirmed') {
-      if (options.turnChangedOutputPaths && !options.turnChangedOutputPaths.has(receipt.path)) {
-        continue;
-      }
       const key = `${receipt.assetId}:${receipt.versionId}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -263,6 +269,7 @@ async function resolveConfirmedReceipts(
           versionId: receipt.versionId,
           label: labelFromPath(receipt.path),
           modalityHint: inferModalityFromPath(receipt.path),
+          fromReceipt: true,
           immediateConfirmed: true,
         });
       }
@@ -276,7 +283,7 @@ async function resolveConfirmedReceipts(
     const key = `${asset.assetId}:${asset.versionId}`;
     if (!seen.has(key)) {
       seen.add(key);
-      confirmed.push({ ...asset, immediateConfirmed: false });
+      confirmed.push(asset);
     }
   }
 
@@ -395,8 +402,13 @@ async function syncAssetsToScenarioRun(
     if (existingAssetKeys.has(key)) continue;
     const prev = byKey.get(key);
     if (!prev) byKey.set(key, item);
-    else if (prev.immediateConfirmed && !item.immediateConfirmed) {
-      byKey.set(key, { ...prev, ...item, immediateConfirmed: false });
+    else if ((prev.immediateConfirmed && !item.immediateConfirmed) || (prev.fromReceipt && !item.fromReceipt)) {
+      byKey.set(key, {
+        ...prev,
+        ...item,
+        fromReceipt: Boolean(prev.fromReceipt && item.fromReceipt),
+        immediateConfirmed: Boolean(prev.immediateConfirmed && item.immediateConfirmed),
+      });
     }
   }
   const uniqueCandidates = [...byKey.values()];
@@ -409,8 +421,10 @@ async function syncAssetsToScenarioRun(
     try {
       const resolved = await scenarioAccess.resolveAsset({ assetId: candidate.assetId, versionId: candidate.versionId });
       if (!resolved) continue;
-      if (candidate.immediateConfirmed) {
-        if (!hasTurnChangedOutputPaths && turnStartedAt > 0 && resolved.version.createdAt < turnStartedAt) continue;
+      if (candidate.immediateConfirmed && !hasTurnChangedOutputPaths && turnStartedAt > 0 && resolved.version.createdAt < turnStartedAt) {
+        continue;
+      }
+      if (candidate.fromReceipt) {
         const priorSync = await scenarioAccess.records
           .readReceipt(SYNCED_ASSET_RECEIPT_SCOPE, `${runId}:${candidate.assetId}:${candidate.versionId}`)
           // fail-open: unreadable sync-ledger receipt falls back to timestamp and pool checks.
@@ -577,6 +591,7 @@ export async function writeBackPilotWorkflowTurn(
           libraryAccess: input.libraryAccess,
           delaysMs: [backgroundDelaysMs[idx]],
           unrefTimers: true,
+          turnChangedOutputPaths: input.turnChangedOutputPaths,
         });
         remaining = pass.remaining;
         if (!pass.confirmed.length) continue;
@@ -708,12 +723,7 @@ export async function writeBackPilotWorkflowTurn(
           }
         }
       } catch (error) {
-        log('Cloud workflow writeback failed to link motion project', {
-          chatId: input.chat.id,
-          runId: binding.runId,
-          motionProjectId: motionArtifact.projectId,
-          error: (error as Error)?.message,
-        });
+        log('Cloud workflow writeback failed to link motion project', { chatId: input.chat.id, runId: binding.runId, motionProjectId: motionArtifact.projectId, error: (error as Error)?.message });
       }
     }
   }
@@ -742,11 +752,7 @@ export async function writeBackPilotWorkflowTurn(
         briefUpdated = true;
       }
     } catch (error) {
-      log('Cloud workflow writeback failed to update brief', {
-        chatId: input.chat.id,
-        runId: binding.runId,
-        error: (error as Error)?.message,
-      });
+      log('Cloud workflow writeback failed to update brief', { chatId: input.chat.id, runId: binding.runId, error: (error as Error)?.message });
     }
   }
 
@@ -768,11 +774,7 @@ export async function writeBackPilotWorkflowTurn(
       currentRun = recorded.run;
       socialPostsCount = summary.socialPosts.length;
     } catch (error) {
-      log('Cloud workflow writeback failed to save social posts', {
-        chatId: input.chat.id,
-        runId: binding.runId,
-        error: (error as Error)?.message,
-      });
+      log('Cloud workflow writeback failed to save social posts', { chatId: input.chat.id, runId: binding.runId, error: (error as Error)?.message });
     }
   }
 
