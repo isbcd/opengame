@@ -1,4 +1,4 @@
-import { Server } from 'node:http';
+import { Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Logger } from './logger.ts';
 
@@ -21,21 +21,30 @@ export interface HttpServerDrainOptions {
 export const DEFAULT_HTTP_DRAIN_TIMEOUT_MS = 5_000;
 
 /**
- * server.close() only reaps connections that are idle when it runs. Retire each
- * HTTP/1 socket as its last in-flight response flushes, including raw bridge
- * responses whose headers have already been sent. Preserve pipelined requests.
+ * server.close() reaps sockets idle at that instant. Mark the last outstanding
+ * response on each HTTP/1 socket before the bridge drains. Closing on finish
+ * alone races an immediate reuse by the peer before it sees the TCP FIN.
  */
-export function retireDrainingSockets(server: ClosableHttpServer, shutdown: Pick<ShutdownCoordinator, 'isShuttingDown'>) {
+export function retireDrainingSockets(server: ClosableHttpServer, shutdown: Pick<ShutdownCoordinator, 'isShuttingDown' | 'register'>) {
   if (!(server instanceof Server)) return;
-  const pending = new WeakMap<Socket, number>();
+  const last = new Map<Socket, ServerResponse>();
+  const retire = (res: ServerResponse) => {
+    if (!res.headersSent && !res.destroyed) res.setHeader('Connection', 'close');
+  };
   server.prependListener('request', (req, res) => {
     const socket = req.socket;
-    pending.set(socket, (pending.get(socket) ?? 0) + 1);
-    res.once('finish', () => {
-      const remaining = (pending.get(socket) ?? 1) - 1;
-      pending.set(socket, remaining);
-      if (!remaining && shutdown.isShuttingDown() && socket.writable) socket.end();
+    // HTTP/1 replies flush in request order. Never end a pipelined socket early.
+    last.set(socket, res);
+    if (shutdown.isShuttingDown()) retire(res);
+    res.once('close', () => {
+      if (last.get(socket) !== res) return;
+      last.delete(socket);
+      // A streaming response can already have committed its headers.
+      if (shutdown.isShuttingDown() && res.writableFinished && socket.writable) socket.end();
     });
+  });
+  shutdown.register('http-keep-alive', () => {
+    for (const res of last.values()) retire(res);
   });
 }
 

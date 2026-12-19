@@ -97,6 +97,7 @@ for (const mode of ['control', 'SIGTERM', 'legacy']) test('full API ' + mode, { 
     let bodyText = '';
     for await (const chunk of reply) bodyText += chunk;
     assert.equal(reply.statusCode, 200);
+    assert.equal(reply.headers.connection, drain ? 'close' : 'keep-alive');
     assert.equal(JSON.parse(bodyText).conversation.id, id);
     timeline.push({ at: Date.now(), event: 'post-complete', status: reply.statusCode, connection: reply.headers.connection });
     if (drain) assert.equal((await a.exit)[0], 0);
