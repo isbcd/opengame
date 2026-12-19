@@ -1,11 +1,26 @@
-import { useCallback } from 'react';
-import { useI18n as useHostI18n } from '../../../../studio/src/i18n/I18n';
+import { createContext, useCallback, useContext, type ReactNode } from 'react';
+import { workbenchHost } from '../platform/hosted-runtime';
 import { OPEN_DESIGN_MESSAGES } from './messages';
 import type { Locale } from './types';
 
 export type { Locale };
 
 const SUPPORTED_LOCALES = new Set<string>(Object.keys(OPEN_DESIGN_MESSAGES));
+const OpenDesignLocaleContext = createContext<string | null>(null);
+
+export function OpenDesignLocaleProvider({
+  locale,
+  children,
+}: {
+  locale: string;
+  children: ReactNode;
+}) {
+  return (
+    <OpenDesignLocaleContext.Provider value={locale}>
+      {children}
+    </OpenDesignLocaleContext.Provider>
+  );
+}
 
 function mapHostLocale(raw: string): Locale {
   if (SUPPORTED_LOCALES.has(raw)) return raw as Locale;
@@ -26,9 +41,14 @@ function interpolate(template: string, params?: Record<string, string | number>)
   );
 }
 
+function useResolvedLocale(): Locale {
+  const ctxLocale = useContext(OpenDesignLocaleContext);
+  const rawLocale = ctxLocale ?? workbenchHost()?.snapshot().locale ?? 'en';
+  return mapHostLocale(rawLocale);
+}
+
 export function useT() {
-  const { locale: rawLocale } = useHostI18n();
-  const locale = mapHostLocale(rawLocale);
+  const locale = useResolvedLocale();
   return useCallback(
     (key: string, params?: Record<string, string | number>) => {
       const table = OPEN_DESIGN_MESSAGES[locale] ?? OPEN_DESIGN_MESSAGES.en;
@@ -40,8 +60,7 @@ export function useT() {
 }
 
 export function useI18n() {
-  const { locale: rawLocale } = useHostI18n();
-  const locale = mapHostLocale(rawLocale);
+  const locale = useResolvedLocale();
   const t = useT();
   return { locale, t };
 }

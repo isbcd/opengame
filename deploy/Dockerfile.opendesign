@@ -1,0 +1,93 @@
+# syntax=docker/dockerfile:1.10
+# Independent container build for OpenDesign Cloud API (`opendesign-api`) in the monorepo.
+# Handshake contract:
+#   - Target: `api` (linux/amd64)
+#   - Secret: `--secret id=npm_registry`
+#   - Migrate command: `node services/opendesign-api/dist/db/migrate.js`
+#   - Server command:  `node services/opendesign-api/dist/server.js`
+#   - Non-root USER 1000:1000 (`node`), read-only rootfs compatible (`HOME=/tmp`, `TMPDIR=/tmp`)
+#   - Physically excludes `src/`, `gateway/`, `studio/`, FFmpeg, Chromium, and Game assets.
+
+ARG NODE_VERSION=26.11.1
+
+# -----------------------------------------------------------------------------
+# Stage 1: build — compile services/opendesign-api TypeScript with contracts
+# -----------------------------------------------------------------------------
+FROM node:${NODE_VERSION}-bookworm-slim AS build
+WORKDIR /app
+
+COPY packages/opendesign-contracts/ ./packages/opendesign-contracts/
+COPY services/opendesign-api/package.json services/opendesign-api/package-lock.json ./services/opendesign-api/
+
+WORKDIR /app/services/opendesign-api
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false \
+    --mount=type=cache,target=/root/.npm \
+    if [ -n "${OPENGAME_NPM_REGISTRY:-}" ]; then \
+      env "npm_config_@powerformer-internal:registry=${OPENGAME_NPM_REGISTRY}" \
+        npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    else \
+      npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    fi
+
+WORKDIR /app
+COPY services/opendesign-api/tsconfig.json services/opendesign-api/tsconfig.tests.json ./services/opendesign-api/
+COPY services/opendesign-api/src/ ./services/opendesign-api/src/
+
+WORKDIR /app/services/opendesign-api
+RUN npm run build
+
+# -----------------------------------------------------------------------------
+# Stage 2: api — lean production runtime (HTTP :4173 + Prometheus metrics :9090)
+# -----------------------------------------------------------------------------
+FROM node:${NODE_VERSION}-bookworm-slim AS api
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    tini \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --chown=node:node packages/opendesign-contracts/package.json ./packages/opendesign-contracts/package.json
+COPY --chown=node:node services/opendesign-api/package.json services/opendesign-api/package-lock.json ./services/opendesign-api/
+
+WORKDIR /app/services/opendesign-api
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false \
+    --mount=type=cache,target=/root/.npm \
+    if [ -n "${OPENGAME_NPM_REGISTRY:-}" ]; then \
+      env "npm_config_@powerformer-internal:registry=${OPENGAME_NPM_REGISTRY}" \
+        npm ci --omit=dev --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    else \
+      npm ci --omit=dev --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    fi
+
+WORKDIR /app
+COPY --from=build --chown=node:node /app/services/opendesign-api/dist ./services/opendesign-api/dist
+COPY --chown=node:node services/opendesign-api/migrations/ ./services/opendesign-api/migrations/
+COPY --chown=node:node services/opendesign-api/data/ ./services/opendesign-api/data/
+COPY --chown=node:node library/design/templates/ ./library/design/templates/
+COPY --chown=node:node library/design/systems/ ./library/design/systems/
+
+ENV NODE_ENV=production \
+    BIND_HOST=0.0.0.0 \
+    PORT=4173 \
+    METRICS_HOST=0.0.0.0 \
+    METRICS_PORT=9090 \
+    HOME=/tmp \
+    TMPDIR=/tmp
+
+USER 1000:1000
+
+# Smoke-verify compiled modules and SQL migration files before publishing image.
+RUN node -e " \
+  import('./services/opendesign-api/dist/app.js'); \
+  import('./services/opendesign-api/dist/db/migrate.js').then(async ({ listMigrationFiles }) => { \
+    const files = await listMigrationFiles(); \
+    if (!files.length) throw new Error('opendesign-api SQL migrations missing'); \
+  });"
+
+EXPOSE 4173 9090
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||'4173')+'/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["tini", "--"]
+CMD ["node", "services/opendesign-api/dist/server.js"]

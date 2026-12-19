@@ -279,10 +279,9 @@ export function RouteViewport({
   }, [navigatePage]);
   const activeRoute = resolveActiveWorkspaceRoute(page, { templatesPage, standaloneMcp });
   const designStudioCloudActive = Boolean(
-    designStudioEnabled && opendesignCloudEnabled && page.designScene && !settings && !templatesPage,
+    designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
-  const keepAliveRouteId =
-    activeRoute.id === 'game' || (designStudioCloudActive && activeRoute.id === 'design') ? 'agent' : activeRoute.id;
+  const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive ? (['agent'] as const) : []),
@@ -849,11 +848,11 @@ export function RouteViewport({
       ) : (
         visibleSettings && visibleSettings !== 'brand-kit' && (
           <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter
-              hasProject={Boolean(projectId)}
+            <LazySettingsCenter hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}
               onHome={openHome}
+              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
               onSection={openSettings}
               openConnections={entry => openSettings('mcp', entry)}
               mcp={mcpPage}

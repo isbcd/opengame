@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
+import { buffer } from "node:stream/consumers";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -74,6 +76,22 @@ test("the dev shell resolves the lazy workspace and only redirects the mounted b
   assert.equal(workspace.id, resolve("../../studio/src/super-agent/SuperAgentWorkspace.tsx"));
   const transformed = await server.transformRequest("/fixtures/workspace.ts");
   assert.match(transformed.code, /SuperAgentWorkspace\.tsx/);
+});
+
+test("the Game dev server serves guest promo media outside the package root", async (t) => {
+  const server = await createServer({
+    configFile: resolve("vite.dev.config.ts"),
+    server: { port: 0, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: "silent",
+  });
+  t.after(() => server.close());
+  await server.listen();
+  const poster = resolve("../../studio/public/editor-assets/epm-animated-ui-kit-poster.webp");
+  const url = new URL("/@fs/" + poster.replaceAll("\\", "/"), server.resolvedUrls.local[0]);
+  const response = await new Promise((resolve, reject) => get(url, resolve).on("error", reject));
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(await buffer(response), readFileSync(poster));
 });
 
 test("standalone, static and lazy imports resolve to the right files", async (t) => {

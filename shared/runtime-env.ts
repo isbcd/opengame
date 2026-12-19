@@ -144,6 +144,7 @@ export const ENV = {
   devVitePort: 'APP_DEV_VITE_PORT',
   devStudioBackend: 'APP_DEV_STUDIO_BACKEND',
   devLocalBackend: 'APP_DEV_LOCAL_BACKEND',
+  devOpenDesignApiOrigin: 'APP_DEV_OPENDESIGN_API_ORIGIN',
   remoteStudioOrigin: 'APP_REMOTE_STUDIO_ORIGIN',
   remoteStudioCookie: 'APP_REMOTE_STUDIO_COOKIE',
   remoteStudioToken: 'APP_REMOTE_STUDIO_TOKEN',

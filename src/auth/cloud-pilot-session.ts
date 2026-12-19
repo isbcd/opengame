@@ -73,10 +73,12 @@ export async function resolveCloudPilotWriteAccess(
     authMode?: AuthContext['authMode'];
     amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
     fresh?: boolean;
+    onVerified?: (identity: { workspaceId: string; appUserId: string; workspaceMemberId: string; workspaceType: 'personal' | 'team' }) => void;
   },
 ): Promise<boolean> {
   const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
   if (!membership || !hasMinRole(membership, 'editor')) return false;
+  if (options?.fresh && options.authMode === 'oidc' && !options.amrIdentity) return false;
   if (options?.authMode === 'oidc' && options.amrIdentity) {
     if (!membership.user.oidcSub) return false;
     try {
@@ -85,7 +87,8 @@ export async function resolveCloudPilotWriteAccess(
         ...(options.fresh && { bypassCache: true }),
       });
       if (lookup.kind !== 'ok' || !lookup.data.workspace) return false;
-      if (options.fresh && (lookup.data.authUserId !== membership.user.oidcSub ||
+      if (options.fresh && (!lookup.data.active || lookup.data.status !== 'active' || !lookup.data.appUserId ||
+          !lookup.data.workspace.workspaceMemberId || lookup.data.authUserId !== membership.user.oidcSub ||
           lookup.data.appUserId !== membership.user.appUserId ||
           lookup.data.workspace.workspaceId !== membership.workspace.externalWorkspaceId ||
           !['active', 'billing_past_due'].includes(lookup.data.workspace.lifecycleState))) return false;
@@ -93,8 +96,12 @@ export async function resolveCloudPilotWriteAccess(
       if (!hasMinRole({ role: lookup.data.workspace.role === 'member' ? 'editor' : lookup.data.workspace.role }, 'editor')) {
         return false;
       }
+      const ws = lookup.data.workspace;
+      options.onVerified?.({
+        workspaceId: ws.workspaceId, workspaceMemberId: ws.workspaceMemberId,
+        workspaceType: ws.workspaceType, appUserId: lookup.data.appUserId,
+      });
     } catch {
-      // fail-open: AMR lookup failure intentionally fails closed to read-only project mount
       return false;
     }
   }

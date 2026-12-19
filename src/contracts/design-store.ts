@@ -29,7 +29,7 @@ export interface DesignRecordStore {
   remove(id: string): Promise<void>;
   versions(id: string): Promise<DesignVersionLog>;
   /** Records a version and makes it the current one. */
-  addVersion(id: string, version: DesignVersion): Promise<void>;
+  addVersion(id: string, version: DesignVersion): Promise<string | void>;
   setCurrentVersion(id: string, versionId: string): Promise<void>;
   /** The project's review comments; empty when it has none. */
   comments(id: string): Promise<DesignComment[]>;
@@ -48,7 +48,7 @@ export interface DesignRecordStore {
 
 /** Where design project files are kept: one folder per project on the desktop, one Shelf project in the cloud. */
 export interface DesignFileStore {
-  snapshot(project: StoredDesignProject): Promise<DesignSnapshot>;
+  snapshot(project: StoredDesignProject, options?: { agentHead?: boolean }): Promise<DesignSnapshot>;
   /** The revision of the current files, which may be cheaper to learn than the files themselves. */
   revision(project: StoredDesignProject): Promise<string>;
   /** A file of the current files, or of `version`; null when there is no such file. */

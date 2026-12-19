@@ -9,6 +9,7 @@ import { CloudWorkspace } from '../../../packages/opendesign-studio/src/componen
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import type { CompanionEvent, designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
 import { installWorkbenchHost, type WorkbenchHost, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
+import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OpenDesignRouterProvider, type OpenDesignRoute } from '../../../packages/opendesign-studio/src/router';
 import type { DesignSystemSummary, DesignTemplate } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
@@ -210,6 +211,7 @@ export default function OpenDesignStudioSurface({
       onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
       onToggleFullscreen,
       storage: {
+        migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
           try {
             return readStorage(area, 'od.cloud.state');
@@ -319,23 +321,25 @@ export default function OpenDesignStudioSurface({
         </div>
       )}
       {runtime !== undefined ? (
-        <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>
-          <CloudWorkspace
-            context={activeContext}
-            workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
-            pilotEnabled={false}
-            catalogOnly={catalogOnly}
-            activeScenario={activeScenario}
-            externalRevision={externalRevision}
-            onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
-            onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
-            workspaceRevoked={workspaceRevoked}
-            onUnsavedDraftChange={setHasUnsavedDraft}
-            select={select}
-            logout={logout}
-            refreshSession={refresh}
-          />
-        </OpenDesignRouterProvider>
+        <OpenDesignLocaleProvider locale={locale}>
+          <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>
+            <CloudWorkspace
+              context={activeContext}
+              workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
+              pilotEnabled={false}
+              catalogOnly={catalogOnly}
+              activeScenario={activeScenario}
+              externalRevision={externalRevision}
+              onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
+              onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
+              workspaceRevoked={workspaceRevoked}
+              onUnsavedDraftChange={setHasUnsavedDraft}
+              select={select}
+              logout={logout}
+              refreshSession={refresh}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>
       ) : null}
     </div>
   );

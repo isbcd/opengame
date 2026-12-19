@@ -12,6 +12,7 @@ import { checkLayout } from './check-layout.ts';
 import { checkRouting } from './check-routing.ts';
 import { checkRuntimeEnv } from './check-runtime-env.ts';
 import { checkSecurity } from './check-security.ts';
+import { checkServiceBoundaries } from './check-service-boundaries.ts';
 import { checkTrackingV2 } from './check-tracking-v2.ts';
 import { checkGameDownloadIndex } from './game-template-publication.ts';
 import { getWorkflow, markdownAnchors, markdownHrefs, workflowLinkAnchors, workflowRegistry, phase1WorkflowNames, packagedSkills, opendesignKernelSkills } from '../shared/workflow.ts';
@@ -72,7 +73,7 @@ export async function check() {
     assert.ok(mcp.mcpServers.openmotion.env_vars.includes(name), `.mcp.json must forward ${name}`);
   }
   assert.equal(marketplace.plugins[0].source.path, './');
-  for (const folder of ['src', 'web', 'shared', 'scripts', 'tests', 'gateway', 'tracking', 'packages/opengame-sdk/src', 'packages/opendesign-cloud/src']) {
+  for (const folder of ['src', 'web', 'shared', 'scripts', 'tests', 'gateway', 'tracking', 'packages/opengame-sdk/src']) {
     await stripTypeScriptRecursive(path.join(root, folder));
   }
   for (const file of ['server.ts', 'browser.ts', 'workspace.ts', 'mcp.ts', 'mcp-tools.ts', 'editor-runtime.ts', 'phase1.ts', 'phase1-versions.ts', 'project-archive.ts', 'project-management.ts', 'design-projects.ts', 'game-projects.ts', 'motion-projects.ts', 'catalog-service.ts', 'kernel-dispatcher.ts', 'review-comments.ts', 'inline-video.ts', 'preview.ts', 'hyperframes.ts', 'template-library.ts', 'template-catalog.ts', 'prism-templates.ts', 'editor-server.ts', 'drizzle.config.ts']) {
@@ -196,6 +197,7 @@ export async function check() {
   await checkRouting();
   await checkRuntimeEnv();
   await checkSecurity();
+  await checkServiceBoundaries();
   await checkTrackingV2();
   await checkDesign();
   await checkLayout();

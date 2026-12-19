@@ -46,7 +46,7 @@ export default defineConfig({
   ],
   server: {
     fs: {
-      allow: ["studio/src", "packages", "shared", "tracking", "node_modules", "templates/games", "library/game-previews"]
+      allow: ["studio/src", "studio/public/editor-assets", "packages", "shared", "tracking", "node_modules", "templates/games", "library/game-previews"]
         .map((path) => resolve(import.meta.dirname, "../..", path)),
     },
     host: "127.0.0.1", port: 5173, strictPort: true,

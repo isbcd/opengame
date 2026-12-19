@@ -1831,8 +1831,9 @@ export class DesignProjects {
       files: snapshot.files.map(f => ({ path: f.path, sha256: f.sha256, size: f.size })),
       ...retained,
     };
-    await this.records.addVersion(stored.id, version);
-    return version;
+    // The remote store may have already created a version for this Shelf revision.
+    const savedId = await this.records.addVersion(stored.id, version);
+    return savedId ? { ...version, id: savedId } : version;
   }
 
   /** Records a new project with its first files and first version. */
@@ -1915,7 +1916,7 @@ export class DesignProjects {
   ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; contentChanged: boolean }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
-      const snapshot = await this.files.snapshot(stored);
+      const snapshot = await this.files.snapshot(stored, { agentHead: true });
       const { versions } = await this.records.versions(stored.id);
       const latest = versions.at(-1);
       if (latest && versionRevision(latest) === snapshot.revision) {
