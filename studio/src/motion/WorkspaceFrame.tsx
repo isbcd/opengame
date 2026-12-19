@@ -1,3 +1,4 @@
+import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -186,8 +187,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     lastAgentChat.current = null;
   }
   const skillBriefs = useRef(new Map<string, SkillParameters>());
-  const studioDrafts = useRef(new Map<string, AssetDraft>());
-  const [studioVisit, setStudioVisit] = useState(0);
+  const { studioDrafts, studioVisit, setStudioVisit } = useStudioDraftBoundary();
   const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
