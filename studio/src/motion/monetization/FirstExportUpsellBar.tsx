@@ -16,6 +16,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 import { openBalanceGate } from './monetizationGateBus';
+import { resolveMonthlyToAnnualPlan } from './highArpuUpsell';
 import './wave2Upsell.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
@@ -180,7 +181,10 @@ export function FirstExportUpsellBar({
     };
   }, [accountKey, cooldownState.accountKey]);
 
-  const tierOffer = !dismissed && !cooldownBlocked ? resolveTieredUpsellAudience(account, { allowGuest: false }) : null;
+  const tierOffer =
+    !dismissed && !cooldownBlocked && resolveMonthlyToAnnualPlan(account) === null
+      ? resolveTieredUpsellAudience(account, { allowGuest: false })
+      : null;
   const eligible = Boolean(tierOffer);
   const targetTier: UpgradeTargetTier = tierOffer?.targetTier ?? 'plus';
 

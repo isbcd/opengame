@@ -19,6 +19,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
 import { deliverableUpsellStudioId, FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { MonthlyToAnnualNudgeBar } from '../motion/monetization/MonthlyToAnnualNudgeBar';
 import { isMediaArtifact } from './assetPresentation';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
@@ -1021,6 +1022,7 @@ export function ArtifactDeliverableCard({
           </>
         )}
         {upsellStudioId && <FirstExportUpsellBar studioId={upsellStudioId} pageName="creative_studio" placementId={`cloud_web__artifact_ready__${upsellStudioId}__all__e15_deliverable`} className="om-sa-deliverable-upsell" />}
+        {!unfinishedGame && <MonthlyToAnnualNudgeBar artifactId={artifact.id} artifactKind={artifact.kind} pageName="creative_studio" />}
       </div>
 
       {lightboxMedia && (
