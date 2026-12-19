@@ -53,6 +53,7 @@ Open `http://127.0.0.1:5173/studios/tv`:
 - `/api/opentv/*`, `/api/*`, `/motion-api/*`, `/auth/*`, SuperAgent (Pilot), and AMR model calls proxy straight to the target cloud/lane backend using the signed-in browser session (or set `APP_DEV_OPENTV_API_ORIGIN=http://127.0.0.1:4173` to point `/api/opentv/*` at a local `services/opentv-api` process).
 - If you only run `npm run dev` (without `--opentv`), `/opentv-app/*` transparently proxies from the target backend as well.
 - Independent OpenTV backend lives in `services/opentv-api/` (`deploy/Dockerfile.opentv`, separate `opentv` DB and migrate job).
+- For full OpenTV local dev (including hybrid local `services/opentv-api`, troubleshooting, and an agent startup prompt), see `docs/opentv-local-dev.md`.
 
 ## 3. Full-Stack Local Cloud Backend (Optional, Docker)
 

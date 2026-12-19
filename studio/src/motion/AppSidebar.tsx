@@ -1573,7 +1573,6 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Asset generation')}</h2>
               {(['image', 'video'] as const).map(kind => {
                 const active = isModalityActive(kind);
-                const product = EXTERNAL_PRODUCT_LINKS.find(link => link.id === (kind === 'image' ? 'nano3' : 'happywan'));
                 return (
                   <Button
                     key={kind}
@@ -1592,14 +1591,6 @@ export function AppSidebar({
                   >
                     <SidebarHoverIcon name={modalityIcons[kind]} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(mediaLabels[kind])}</span>
-                    {product && (
-                      <span className="om-app-sidebar-model-slot" aria-hidden="true">
-                        <span className="om-badge om-app-sidebar-model">
-                          {product.id === 'nano3' ? <NanoBananaMark monochrome /> : <HappyWanMark monochrome />}
-                          {product.label}
-                        </span>
-                      </span>
-                    )}
                   </Button>
                 );
               })}

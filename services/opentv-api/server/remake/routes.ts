@@ -97,42 +97,6 @@ async function streamLocalFile(
 const text = z.string().trim().max(8000);
 const label = z.string().trim().max(256);
 const model = label.regex(/^[\w.:-][\w./:@-]*$/).optional();
-const mode = z.enum(['swap_actor', 'rewrite_story']).optional();
-const settings = {
-  imageModel: model, videoModel: model, audioModel: model, voiceId: label.nullable().optional(),
-};
-const cast = {
-  ...settings, actorPrompt: text.optional(), customTweak: text.optional(),
-  libraryItemId: label.optional(), name: label.optional(),
-};
-const session = {
-  ...cast, mode, storyPremise: text.optional(), title: label.optional(),
-};
-const createSchema = z.object({
-  ...session, sampleId: label.optional(), videoUrl: text.optional(),
-  inheritCastFromProjectId: label.regex(/^[a-zA-Z0-9_-]+$/).optional(),
-  startSec: z.coerce.number().finite().nonnegative().optional(),
-  endSec: z.coerce.number().finite().positive().optional(),
-}).strict();
-const manualRoleSchema = z.object({
-  shotIndex: z.number().int().nonnegative(), label: label.min(1).optional(),
-  box: z.object({
-    x: z.number().min(0).lt(1), y: z.number().min(0).lt(1),
-    w: z.number().min(0.02).max(1), h: z.number().min(0.02).max(1),
-  }).strict(),
-}).strict();
-const rolePatchSchema = z.object({
-  label: label.min(1).optional(), shotIndices: z.array(z.number().int().nonnegative()).max(60).optional(),
-  replacementCastId: label.min(1).nullable().optional(), libraryItemId: label.min(1).optional(),
-  actorPrompt: text.optional(),
-}).strict();
-const shotSchema = z.object({
-  keepOriginal: z.boolean().optional(), beatSummary: text.optional(), dialogue: text.optional(),
-  visualPrompt: text.optional(), cameraMood: text.optional(),
-}).strict();
-const jobSchema = z.object({
-  ...settings, shotIndex: z.number().int().nonnegative().optional(), force: z.boolean().optional(),
-}).strict();
 const lookupSchema = z.object({
   fileHash: z.string().trim().regex(/^[a-f0-9]{64}$/i).optional(),
   sampleId: label.optional(),
@@ -331,74 +295,8 @@ export function registerRemakeRoutes(app: Hono, opts: RegisterRemakeRoutesOption
       aspectRatio: z.enum(['9:16', '16:9', '1:1', '3:4', '4:3']).optional(),
       imageModel: model,
     }).strict().parse(await json(c));
-    return c.json(await service.generateCast(body, undefined, extractRequestTrackingContext(c.req.raw)), 201);
+    return c.json(await service.generateCast(body, extractRequestTrackingContext(c.req.raw)), 201);
   });
-  api.get('/sessions', async c => c.json({ sessions: await service.listSessions() }));
-  api.post('/sessions', async c => {
-    const { fields, videoFile, actorPhotoFile } = await input(c, true);
-    const result = await opts.store.withProjectCreation(() => service.createSession(
-      { ...createSchema.parse(fields), videoFile, actorPhotoFile },
-      extractRequestTrackingContext(c.req.raw),
-    ));
-    await Promise.resolve(opts.onProjectCreated?.(result.session.projectId)).catch(() => {});
-    return c.json(result, 201);
-  });
-  const base = '/sessions/:projectId';
-  api.get(base, async c => c.json({ session: await service.getSession(c.req.param('projectId')) }));
-  api.patch(base, async c => {
-    const patch = z.object({ ...session, activeCastId: label.optional() }).strict().parse(await json(c));
-    return c.json(await service.patchSession(c.req.param('projectId'), patch));
-  });
-  api.post(`${base}/roles/manual`, async c => {
-    const body = manualRoleSchema.parse(await json(c));
-    return c.json(await service.addManualRole(c.req.param('projectId'), body), 201);
-  });
-  api.patch(`${base}/roles/:roleId`, async c => {
-    const { fields, actorPhotoFile } = await input(c, false);
-    return c.json(await service.patchRole(c.req.param('projectId'), c.req.param('roleId'), {
-      ...rolePatchSchema.parse(fields), actorPhotoFile,
-    }));
-  });
-  api.post(`${base}/roles/merge`, async c => {
-    const { sourceRoleId, targetRoleId } = z.object({
-      sourceRoleId: label.min(1), targetRoleId: label.min(1),
-    }).strict().parse(await json(c));
-    return c.json(await service.mergeRoles(c.req.param('projectId'), sourceRoleId, targetRoleId));
-  });
-  api.delete(`${base}/roles/:roleId`, async c => {
-    if (c.req.raw.body) z.object({}).strict().parse(await json(c));
-    else if (mediaType(c) && mediaType(c) !== 'application/json') throw new RemakeError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Expected application/json.');
-    return c.json(await service.deleteRole(c.req.param('projectId'), c.req.param('roleId')));
-  });
-  api.post(`${base}/swap-actor`, async c => {
-    const { fields, actorPhotoFile } = await input(c, false);
-    return c.json(await service.swapActor(c.req.param('projectId'), {
-      ...z.object(cast).strict().parse(fields), actorPhotoFile,
-    }));
-  });
-  api.post(`${base}/rewrite-story`, async c => {
-    const body = z.object({ storyPremise: text.min(1), customTweak: text.optional() }).strict().parse(await json(c));
-    return c.json(await service.rewriteStory(c.req.param('projectId'), body));
-  });
-  api.patch(`${base}/shots/:index`, async c => {
-    const index = z.coerce.number().int().nonnegative().parse(c.req.param('index'));
-    return c.json(await service.patchShot(c.req.param('projectId'), index, shotSchema.parse(await json(c))));
-  });
-  for (const route of ['keyframes', 'audition', 'render-full'] as const) {
-    api.post(`${base}/${route}`, async c => {
-      const kind = route === 'render-full' ? 'render_full' : route;
-      return c.json(
-        await service.startJob(c.req.param('projectId'), kind, jobSchema.parse(await json(c)), extractRequestTrackingContext(c.req.raw)),
-        202,
-      );
-    });
-  }
-  for (const action of ['pause', 'resume', 'cancel'] as const) {
-    api.post(`${base}/jobs/:jobId/${action}`, async c => {
-      z.object({}).strict().parse(await json(c));
-      return c.json(await service.controlJob(c.req.param('projectId'), c.req.param('jobId'), action));
-    });
-  }
   api.get('/adapt/sessions', async c => {
     const sessions = await adaptService.listSessions();
     return c.json({ sessions });

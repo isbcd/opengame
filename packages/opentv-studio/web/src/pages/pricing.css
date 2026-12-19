@@ -27,6 +27,24 @@
 .tv-pricing :is(.tv-warning, .tm-error) { scroll-margin-top: var(--od-space-64); flex-wrap: wrap; }
 .tv-pricing .tm-error { margin-bottom: var(--od-space-12); }
 :is(.tv-warning, .tm-error) button { color: var(--otv-accent); }
+.tv-resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--od-space-8) var(--od-space-12);
+  margin-top: var(--od-space-12);
+  padding: var(--od-space-10) var(--od-space-14);
+  border-radius: var(--od-radius-lg);
+  background: var(--otv-accent-soft);
+  color: var(--otv-text-1);
+  font-size: var(--od-text-md);
+}
+.tv-resume-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-6);
+}
 .tv-checkout-error { scroll-margin-block: var(--od-space-12); justify-content: space-between; line-height: 1.4; }
 .tv-checkout-error button { flex-shrink: 0; color: inherit; }
 .tv-custom .tv-checkout-error { grid-column: 1 / -1; margin-top: 0; justify-self: end; max-width: 100%; }

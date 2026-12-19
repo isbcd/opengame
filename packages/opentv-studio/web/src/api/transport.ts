@@ -109,6 +109,9 @@ const standaloneFetch = (url: string, init?: RequestInit) => fetch(url, init);
 // Public CMS files live outside both API prefixes. Never route these
 // requests through the host with the user's signed-in session.
 export function fetchHomePlacements(language: Locale, signal: AbortSignal) {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.prismOff !== undefined) {
+    return Promise.resolve(undefined);
+  }
   return readHomePlacements(language, signal, standaloneFetch);
 }
 

@@ -11,7 +11,9 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiInformationLine from 'open-design-ui/icons/information-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
-import { type CheckoutIssue, amounts as defaultAmounts, preview, usd, useBilling, useOffers, usePricingCms } from '../components/billing/Billing';
+import { MAX_CUSTOM_RECHARGE_USD } from '@shared/prism-pricing';
+import { type CheckoutIssue, type PendingRecharge, amounts as defaultAmounts, preview, usd, useBilling, useOffers } from '../components/billing/Billing';
+import { external, getHost } from '../host';
 import { localizedSpec, estimateUnit } from '../i18n/pricing';
 import { rates, seedance26 } from '../components/billing/rates';
 import { repeatTiers as defaultRepeatTiers } from '../components/billing/bonus';
@@ -48,9 +50,12 @@ function ModelInfo({ slug, name, hint, preset }: {
 }
 
 export default function PricingPage() {
-  const { t: baseCopy, locale, busy, pending, checkout, signIn, wallet, workspaceId, signedIn, refresh, refreshing, stale, issue } = useBilling();
-  const cmsConfig = usePricingCms(locale);
+  const {
+    t: baseCopy, locale, busy, pending, checkout, signIn, wallet, workspaceId, signedIn,
+    pendingRecharge, clearPendingRecharge, cmsConfig, cmsReady, refresh, refreshing, stale, issue,
+  } = useBilling();
   const t = cmsConfig.copyOverrides ? { ...baseCopy, ...cmsConfig.copyOverrides } : baseCopy;
+  const consoleMode = !preview && cmsConfig.checkoutMode === 'console';
   const presetAmounts = cmsConfig.presetsUsd.length > 0 ? cmsConfig.presetsUsd : defaultAmounts;
   const activeRepeatTiers = cmsConfig.repeatTiers.length > 0 ? cmsConfig.repeatTiers : defaultRepeatTiers;
   const firstInfo = t.firstInfo.replace('{percent}', String(cmsConfig.firstTopUpBonusPercent));
@@ -58,16 +63,22 @@ export default function PricingPage() {
   const minCustomUsd = cmsConfig.minCustomUsd;
   const largeAmountThresholdUsd = cmsConfig.largeAmountThresholdUsd;
   const [category, select] = useState('all');
+  const [walletFocusSeq, setWalletFocusSeq] = useState(0);
+  const focusWallet = () => setWalletFocusSeq(n => n + 1);
   const [editedAmount, setCustom] = useState<string>();
   const custom = editedAmount ?? String(minCustomUsd);
   const minimumLabel = t.min.replace('{minimum}', usd(minCustomUsd));
-  const amount = Number(custom);
+  const trimmedCustom = custom.trim();
+  const wholeCustom = /^[1-9]\d*$/.test(trimmedCustom);
+  const amount = wholeCustom ? Number(trimmedCustom) : Number.NaN;
   const forbidden = wallet?.canRecharge === false || issue === 'forbidden';
   const warning = issue ?? (forbidden ? 'forbidden' : undefined);
   const [failure, setFailure] = useState<{ source: number | 'custom' | 'login'; reason: CheckoutIssue }>();
   const accountNotice = useRef<HTMLDivElement>(null);
   const errorNotice = useRef<HTMLDivElement>(null);
   const submitted = useRef(false);
+  const resumedRef = useRef<PendingRecharge | null>(null);
+  const prefilledRef = useRef<PendingRecharge | null>(null);
   useEffect(() => {
     setFailure(undefined);
   }, [signedIn, workspaceId]);
@@ -82,17 +93,18 @@ export default function PricingPage() {
   useEffect(() => {
     if (!failure) return;
     errorNotice.current?.scrollIntoView({ block: 'nearest' });
-    if (failure.reason === 'workspaceRetry') return;
+    if (failure.reason === 'workspaceRetry' || failure.reason === 'offerChanged') return;
     const timer = window.setTimeout(() => setFailure(undefined), 5000);
     return () => window.clearTimeout(timer);
   }, [failure]);
 
-  async function startCheckout(source: number | 'custom', bonus?: number) {
+  async function startCheckout(source: number | 'custom', bonus?: number, overrideAmount?: number) {
+    focusWallet();
     setFailure(undefined);
     submitted.current = true;
     const reason = source === 'custom'
-      ? await checkout(amount, 'custom', bonus)
-      : await checkout(source, 'preset', bonus);
+      ? await checkout(overrideAmount ?? amount, 'custom', bonus)
+      : await checkout(overrideAmount ?? source, 'preset', bonus);
     if (reason) setFailure({ source, reason });
   }
 
@@ -112,9 +124,54 @@ export default function PricingPage() {
   });
   const showOffers = preview || first || repeat;
   const max = first ? wallet?.firstRechargeMaxUsd : undefined;
-  const aboveLimit = max != null && amount > max;
-  const valid = /^\d+$/.test(custom) && amount >= minCustomUsd && Number.isSafeInteger(amount * 100) && !aboveLimit;
-  const topUpLabel = (value: number) => t.topUpAmount.replace('{amount}', usd(value));
+  const nativeExternal = getHost().available(external);
+  const pendingValid = Boolean(
+    pendingRecharge &&
+    signedIn &&
+    wallet?.canRecharge &&
+    !stale &&
+    !warning &&
+    !busy &&
+    Date.now() < pendingRecharge.expiresAt &&
+    pendingRecharge.amount >= minCustomUsd &&
+    (max == null || pendingRecharge.amount <= max),
+  );
+  const resumeHandlersRef = useRef({ bonusFor, startCheckout, clearPendingRecharge });
+  resumeHandlersRef.current = { bonusFor, startCheckout, clearPendingRecharge };
+  useEffect(() => () => {
+    // Clear stashed signed-out recharge intent when leaving /pricing so returning minutes later never auto-opens Stripe.
+    resumeHandlersRef.current.clearPendingRecharge();
+  }, []);
+  useEffect(() => {
+    if (!cmsReady || !pendingRecharge || !signedIn || !wallet?.canRecharge || stale || warning || busy) return;
+    const { bonusFor: readBonus, startCheckout: launchCheckout, clearPendingRecharge: clearPending } = resumeHandlersRef.current;
+    if (Date.now() >= pendingRecharge.expiresAt) {
+      clearPending();
+      return;
+    }
+    const exceedsMax = max != null && pendingRecharge.amount > max;
+    if (pendingRecharge.amount < minCustomUsd || exceedsMax) {
+      if (pendingRecharge.kind === 'custom') setCustom(String(pendingRecharge.amount));
+      clearPending();
+      return;
+    }
+    if (nativeExternal) {
+      if (resumedRef.current === pendingRecharge) return;
+      resumedRef.current = pendingRecharge;
+      clearPending();
+      if (pendingRecharge.kind === 'custom') setCustom(String(pendingRecharge.amount));
+      const bonus = readBonus(pendingRecharge.amount);
+      void launchCheckout(pendingRecharge.kind === 'custom' ? 'custom' : pendingRecharge.amount, bonus, pendingRecharge.amount);
+      return;
+    }
+    if (pendingRecharge.kind === 'custom' && prefilledRef.current !== pendingRecharge) {
+      prefilledRef.current = pendingRecharge;
+      setCustom(String(pendingRecharge.amount));
+    }
+  }, [cmsReady, pendingRecharge, signedIn, wallet, stale, warning, busy, max, minCustomUsd, nativeExternal]);
+  const aboveLimit = max != null && wholeCustom && amount > max;
+  const valid = wholeCustom && amount >= minCustomUsd && amount <= MAX_CUSTOM_RECHARGE_USD && !aboveLimit;
+  const topUpLabel = (value: number) => consoleMode ? t.openRecharge : t.topUpAmount.replace('{amount}', usd(value));
   const opening = signedIn ? t.opening : t.openingLogin;
   const customBonus = valid ? bonusFor(amount) : undefined;
   const context = pricingContext(signedIn, stale ? undefined : wallet);
@@ -133,7 +190,7 @@ export default function PricingPage() {
     trackUiClick('pricing', 'custom_amount', {
       ...context,
       validation: valid ? 'valid' : aboveLimit ? 'above_limit'
-        : /^\d+$/.test(custom) && amount < minCustomUsd ? 'below_minimum' : 'invalid',
+        : wholeCustom && amount < minCustomUsd ? 'below_minimum' : 'invalid',
       ...(valid ? pricingAmount('custom', amount, customBonus) : {}),
     });
   }
@@ -210,7 +267,7 @@ export default function PricingPage() {
     const membership = source === 'membership';
     const large = !membership && valid && amount >= largeAmountThresholdUsd;
     return <div className="tv-sales" data-large={large}>
-      {membership ? t.higherUsage : t.sales}
+      {membership ? t.higherUsage : t.sales.replace('{threshold}', usd(largeAmountThresholdUsd))}
       <a onClick={() => {
         if (!preview) trackUiClick('pricing', 'contact_sales', membership
           ? { signed_in: signedIn, placement: 'membership' }
@@ -222,7 +279,15 @@ export default function PricingPage() {
   }
   return <section className="tv-pricing">
     <LazyStyle id="pricing" css={pricingCss} />
-    <MembershipView busy={busy} contact={salesContact('membership')}>
+    <MembershipView
+      busy={signedIn && pending !== undefined}
+      walletFocusSeq={walletFocusSeq}
+      onTabChange={next => {
+        setFailure(undefined);
+        if (next === 'plans') clearPendingRecharge();
+      }}
+      contact={salesContact('membership')}
+    >
     <div className="tv-title" ref={walletHeading}>
       <div className="tv-title-heading">
         <h1>{t.title}</h1>
@@ -241,6 +306,8 @@ export default function PricingPage() {
             icon={<RiRefreshLine size={16} aria-hidden="true" />}
             className="tv-refresh" loading={refreshing} disabled={busy || refreshing}
             onClick={() => {
+              focusWallet();
+              setFailure(undefined);
               trackUiClick('pricing', 'refresh_balance', context);
               refresh();
             }}
@@ -252,12 +319,42 @@ export default function PricingPage() {
       {failure?.source === 'login' ? t.loginFailed : t[warning]}
       {warning === 'expired' && <Button type="button" variant="plain" disabled={busy}
         onClick={async () => {
+          focusWallet();
           setFailure(undefined);
           const reason = await signIn('login');
           if (reason) setFailure({ source: 'login', reason });
         }}>{pending === 'login' ? t.openingLogin : t.loginAgain}</Button>}
     </div>}
-    <p>{preview ? t.scope : t.checkoutInfo}
+    {!nativeExternal && pendingValid && pendingRecharge && (
+      <div className="tv-resume-banner" role="status" data-testid="pricing-resume-banner">
+        <span>{t.resumePrompt.replace('{amount}', usd(pendingRecharge.amount))}</span>
+        <div className="tv-resume-actions">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              const resumed = pendingRecharge;
+              clearPendingRecharge();
+              if (Date.now() >= resumed.expiresAt) return;
+              const bonus = bonusFor(resumed.amount);
+              void startCheckout(resumed.kind === 'custom' ? 'custom' : resumed.amount, bonus, resumed.amount);
+            }}
+          >
+            {t.resumeAction.replace('{amount}', usd(pendingRecharge.amount))}
+          </Button>
+          <IconButton
+            type="button"
+            variant="plain"
+            icon={<RiCloseLine size={14} />}
+            aria-label={t.dismiss}
+            onClick={clearPendingRecharge}
+          />
+        </div>
+      </div>
+    )}
+    <p>{preview ? t.scope : consoleMode ? t.checkoutInfo : t.directCheckoutInfo}
       {first && (' ' + firstInfo)}
       {repeat && (' ' + t.repeatInfo)}
     </p>
@@ -279,7 +376,7 @@ export default function PricingPage() {
               <span className="tv-bonus">+{usd(bonus / 100)} {first ? t.first : t.repeat}</span>
             )}
           </div>
-          {showOffers && <div>{signedIn && bonus != null ? (t.receive + ' ') + usd(total) : t.before}</div>}
+          {showOffers && !(max != null && n > max) && <div>{signedIn && bonus != null ? (t.receive + ' ') + usd(total) : t.before}</div>}
           <div className="tv-estimates">
             {cards.map(m => <div key={m.slug} data-unit={m.unit}>
               <img src={`/model-icons/${m.icon}.svg`} alt="" />
@@ -312,6 +409,7 @@ export default function PricingPage() {
       $
       <input id="tv-amount" placeholder={minimumLabel} inputMode="numeric" value={custom} aria-invalid={!valid} readOnly={pending === 'custom'}
         onChange={e => {
+          focusWallet();
           if (failure?.source === 'custom') setFailure(undefined);
           dirty.current = true;
           setCustom(e.target.value);
@@ -325,7 +423,7 @@ export default function PricingPage() {
         </span>)}
       </output>}
       <Button type="submit" variant="primary" size="lg" className="tv-pay" aria-busy={pending === 'custom'} disabled={!valid || disabled}>
-        {pending === 'custom' ? opening : valid ? topUpLabel(amount) : t.pay}</Button>
+        {pending === 'custom' ? opening : consoleMode ? t.openRecharge : valid ? topUpLabel(amount) : t.pay}</Button>
       {feedback('custom')}
     </form>
     {salesContact('topup')}
