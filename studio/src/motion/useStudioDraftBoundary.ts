@@ -7,9 +7,12 @@ import { subscribeStudioDraftReset } from './studioDraftSession';
 export function useStudioDraftBoundary() {
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
+  // Opening a seeded Studio scene changes studioVisit but must preserve the library draft.
+  const [assetLibraryEpoch, setAssetLibraryEpoch] = useState(0);
   useEffect(() => subscribeStudioDraftReset(() => {
     studioDrafts.current.clear();
+    setAssetLibraryEpoch(epoch => epoch + 1);
     setStudioVisit(visit => visit + 1);
   }, retireUnclaimedStudioIntent), []);
-  return { studioDrafts, studioVisit, setStudioVisit };
+  return { studioDrafts, studioVisit, setStudioVisit, assetLibraryEpoch };
 }

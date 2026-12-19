@@ -52,26 +52,23 @@ export function applyStudioUrlPrefill(
   };
 }
 
-/** A delayed catalog must not replace text entered while its template was loading. */
-export function cancelPendingRemix(): void {
-  if (!window.location.search.includes('remix')) return;
+const prefillKeys = ['prompt', 'ratio', 'aspect', 'duration'];
+
+/** Consuming or cancelling a template also discards the prefill it superseded. */
+export function clearStudioRemixParams(): void {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has('remix')) return;
-  url.searchParams.delete('remix');
-  window.history.replaceState(window.history.state, '', url);
+  if (url.searchParams.has('remix')) clearParams(url, ['remix', ...prefillKeys]);
 }
 
 /** Remove consumed composer prefill params from the current URL without altering history state. */
 export function clearStudioUrlPrefillParams(): boolean {
   if (typeof window === 'undefined') return false;
-  const url = new URL(window.location.href);
-  let changed = false;
-  for (const key of ['prompt', 'ratio', 'aspect', 'duration']) {
-    if (url.searchParams.has(key)) {
-      url.searchParams.delete(key);
-      changed = true;
-    }
-  }
-  if (changed) window.history.replaceState(window.history.state, '', url);
-  return changed;
+  return clearParams(new URL(window.location.href), prefillKeys);
+}
+
+function clearParams(url: URL, keys: string[]): boolean {
+  if (!keys.some(key => url.searchParams.has(key))) return false;
+  for (const key of keys) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, '', url);
+  return true;
 }
