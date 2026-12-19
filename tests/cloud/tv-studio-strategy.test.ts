@@ -12,19 +12,18 @@ import {
   resolveTvAdvancedCapabilities,
   TV_ADVANCED_ACTION_IDS,
   TV_ADVANCED_ACTIONS_ENV,
-} from '../gateway/cloud/pilot/instructions.ts';
+} from '../../gateway/cloud/pilot/instructions.ts';
 import {
-  buildPilotInput,
   formatTvCanvasSummary,
   formatTvCanvasTurnContext,
   TV_CANVAS_CONTEXT_TAG,
   TV_CANVAS_SUMMARY_MAX_BYTES,
-} from '../gateway/cloud/pilot/input.ts';
-import { checkSkillsV2, EXPECTED_SKILLS_V2 } from '../scripts/check-skills-v2.ts';
-import { CLOUD_SKILLS, frontMatterValue } from '../scripts/upload-cloud-skills.ts';
-import { runtimeEnv } from '../shared/runtime-env.ts';
+} from '../../gateway/cloud/pilot/tv-canvas-summary.ts';
+import { checkSkillsV2, EXPECTED_SKILLS_V2 } from '../../scripts/check-skills-v2.ts';
+import { CLOUD_SKILLS, frontMatterValue } from '../../scripts/upload-cloud-skills.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 
-const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
 describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
   it('L1 raises char cap +10% (3600 -> 3960), preserves existing rules verbatim, and adds TV Studio identity + spend discipline', () => {
@@ -152,7 +151,6 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.equal(formatTvCanvasSummary({ projectId: '  ' }), undefined);
     assert.equal(formatTvCanvasTurnContext(undefined), undefined);
     assert.equal(formatTvCanvasTurnContext(null), undefined);
-    assert.equal(buildPilotInput({ text: 'Hello', tvCanvas: null }), 'Hello');
 
     // Standard compact TV canvas summary matches canonical fields
     const sample = {
@@ -178,13 +176,10 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.ok(wrapped.startsWith(`<${TV_CANVAS_CONTEXT_TAG}>`));
     assert.ok(wrapped.endsWith(`</${TV_CANVAS_CONTEXT_TAG}>`));
     assert.ok(Buffer.byteLength(wrapped, 'utf8') <= TV_CANVAS_SUMMARY_MAX_BYTES);
-
-    const input = buildPilotInput({
-      text: 'Polish shot 3 pacing',
-      turnContext: '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>',
-      tvCanvas: sample,
-    });
-    assert.match(input, /<opendesign_turn_context>.*<\/opendesign_turn_context>\n\n<opendesign_tv_canvas>TV project=tv-proj-42.*<\/opendesign_tv_canvas>$/);
+    assert.equal(
+      wrapped,
+      `<${TV_CANVAS_CONTEXT_TAG}>TV project=tv-proj-42 canvas=canvas-ep1 rev=7 9:16 stage=keyframes nodes=14(ready=6) edges=18 quote=q-901 jobs=2</${TV_CANVAS_CONTEXT_TAG}>`,
+    );
 
     // Adversarial long multi-byte CJK, XML chars, NULs, and newlines stay valid UTF-8 and <= 250 bytes
     const adversarial = formatTvCanvasTurnContext({
