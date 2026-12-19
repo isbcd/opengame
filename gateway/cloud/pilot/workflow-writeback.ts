@@ -372,6 +372,7 @@ type PoolSyncContext = {
   runId: string;
   chatId: string;
   turnKey: string;
+  turnKeyHash: string;
   turnStartedAt: number;
   hasTurnChangedOutputPaths: boolean;
   log: (message: string, detail?: Record<string, unknown>) => void;
@@ -383,7 +384,7 @@ async function syncAssetsToScenarioRun(
   initialRun: ScenarioRun,
   requestId: string,
 ): Promise<{ run: ScenarioRun; addedCount: number }> {
-  const { scenario, runs, readRun, host, scenarioAccess, runId, chatId, turnKey, turnStartedAt, hasTurnChangedOutputPaths, log } = ctx;
+  const { scenario, runs, readRun, host, scenarioAccess, runId, chatId, turnKeyHash, turnStartedAt, hasTurnChangedOutputPaths, log } = ctx;
   let currentRun = initialRun;
   if (!candidates.length || !scenarioAccess.resolveAsset) return { run: currentRun, addedCount: 0 };
 
@@ -414,7 +415,7 @@ async function syncAssetsToScenarioRun(
           .readReceipt(SYNCED_ASSET_RECEIPT_SCOPE, `${runId}:${candidate.assetId}:${candidate.versionId}`)
           // fail-open: unreadable sync-ledger receipt falls back to timestamp and pool checks.
           .catch(() => null);
-        if (priorSync && priorSync.inputHash !== turnKey) continue;
+        if (priorSync && priorSync.inputHash !== turnKeyHash) continue;
       }
       if (resolved.asset.modality === 'image' || resolved.asset.modality === 'video' || resolved.asset.modality === 'audio') {
         modality = resolved.asset.modality;
@@ -451,7 +452,7 @@ async function syncAssetsToScenarioRun(
     for (const entry of added.syncedEntries) {
       await scenarioAccess.records
         .writeReceipt(SYNCED_ASSET_RECEIPT_SCOPE, `${runId}:${entry.ref.assetId}:${entry.ref.versionId}`, {
-          inputHash: turnKey,
+          inputHash: turnKeyHash,
           result: { synced: true },
         })
         // fail-open: pool items are already committed; ledger write failure does not roll back writeback.
@@ -478,6 +479,7 @@ export async function writeBackPilotWorkflowTurn(
   if (!scenario) return { written: false };
 
   const turnKey = (input.pilotRequestId || input.turnUserMessageId || String(input.turnStartedAt)).slice(0, 96);
+  const turnKeyHash = createHash('sha256').update(turnKey).digest('hex');
   const runs = new ScenarioRuns(input.directory, undefined, undefined, input.scenarioAccess.records);
   const log = input.log ?? (() => {});
   const readRun = async (): Promise<ScenarioRun> => (await runs.get(binding.runId)).run;
@@ -541,6 +543,7 @@ export async function writeBackPilotWorkflowTurn(
     runId: binding.runId,
     chatId: input.chat.id,
     turnKey,
+    turnKeyHash,
     turnStartedAt: input.turnStartedAt,
     hasTurnChangedOutputPaths: Boolean(input.turnChangedOutputPaths),
     log,

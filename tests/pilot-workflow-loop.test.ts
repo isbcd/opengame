@@ -45,6 +45,11 @@ function memoryScenarioStore(): ScenarioRecordStore {
       return hit ? structuredClone(hit) : null;
     },
     async writeReceipt(scope, requestId, receipt) {
+      // Mirror PostgreSQL `idempotency_receipts.input_hash` (`char(64)`) so over-length hashes fail locally.
+      assert.ok(
+        typeof receipt.inputHash === 'string' && receipt.inputHash.length > 0 && receipt.inputHash.length <= 64,
+        `Receipt inputHash must fit char(64), got length ${receipt.inputHash?.length}`,
+      );
       receipts.set(`${scope}:${requestId}`, structuredClone(receipt));
     },
     async withLock(work) {
@@ -805,6 +810,11 @@ test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns afte
       const beforeTurn1 = await snapshotWorkflowOutputsBeforeTurn(store.directory, chatTurn1, 'u1');
       assert.equal(beforeTurn1?.get('assets/old-chat-image.png'), 'etag-old');
 
+      // Realistic ~82-char `og-turn:<chatUuid>:<reqUuid>` Pilot request IDs must still fit PG `char(64)` input_hash.
+      const turn1PilotRequestId = 'og-turn:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11111111-1111-4111-8111-111111111111';
+      const turn2PilotRequestId = 'og-turn:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:22222222-2222-4222-8222-222222222222';
+      const turn3PilotRequestId = 'og-turn:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:33333333-3333-4333-8333-333333333333';
+
       // Pilot writes `turn1-hero.png` during Turn 1; `old-chat-image.png` stays unchanged.
       shelfFiles.push({ path: 'assets/turn1-hero.png', size: 2048, etag: 'etag-t1' });
       await indexAndWriteBackPilotTurnOutputs({
@@ -813,7 +823,7 @@ test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns afte
         setCancelledOutputs: () => {},
         turnStartedAt: 100,
         turnUserMessageId: 'u1',
-        pilotRequestId: 'req-scope-1',
+        pilotRequestId: turn1PilotRequestId,
         outputsBeforeTurn: beforeTurn1,
         outcome: { state: 'idle', revisions: { 'shelf-out-scope': 'rev-1' } },
       });
@@ -823,6 +833,11 @@ test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns afte
       assert.equal(afterTurn1.pool.length, 1);
       assert.equal((afterTurn1.pool[0].ref as { assetId: string }).assetId, IMG_ASSET_ID);
       assert.equal(afterTurn1.steps['product-images'].iterations.length, 1);
+
+      // Verify the persisted sync-ledger receipt uses a 64-char SHA-256 hex digest.
+      const ledgerReceipt = await records.readReceipt('pilot-wb-asset', `${run.id}:${IMG_ASSET_ID}:${IMG_VERSION_ID}`);
+      assert.ok(ledgerReceipt);
+      assert.match(ledgerReceipt.inputHash, /^[a-f0-9]{64}$/);
 
       // User removes `turn1-hero.png` from the run pool before Turn 2.
       const afterRemove = (await runs.removePool({
@@ -849,7 +864,7 @@ test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns afte
         setCancelledOutputs: () => {},
         turnStartedAt: 300,
         turnUserMessageId: 'u2',
-        pilotRequestId: 'req-scope-2',
+        pilotRequestId: turn2PilotRequestId,
         outputsBeforeTurn: beforeTurn2,
         outcome: { state: 'idle', revisions: { 'shelf-out-scope': 'rev-2' } },
       });
@@ -865,9 +880,9 @@ test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns afte
       const resumedFallback = await writeBackPilotWorkflowTurn({
         chat: chatTurn2,
         directory: store.directory,
-        turnStartedAt: 400,
+        turnStartedAt: 100,
         turnUserMessageId: 'u2',
-        pilotRequestId: 'req-scope-3-resumed',
+        pilotRequestId: turn3PilotRequestId,
         outcomeState: 'idle',
         indexedReceipts: [
           { path: 'assets/old-chat-image.png', status: 'confirmed', assetId: PREEXISTING_ASSET_ID, versionId: PREEXISTING_VERSION_ID },
