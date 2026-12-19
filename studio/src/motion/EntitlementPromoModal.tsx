@@ -6,9 +6,10 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
-import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { buildCloudSubscriptionUrl } from './accountOffer';
 import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
@@ -313,15 +314,33 @@ function EntitlementMarketingModal({
       return;
     }
     markExternalCheckoutPending(hookId, entryId, attribution);
-    const pricingUrl = campaignPricingUrl(locale, productCampaignSource('header_pricing'), entryId, {
-      ...resolveTemplateAttribution(attribution),
-      studioId: attribution?.studioId,
-      modality: attribution?.modality,
-      hookId,
-      persistAuthContext: true,
-    });
-    const page = window.open(pricingUrl, '_blank');
-    if (page) page.opener = null;
+    const resolvedTemplateAttr = resolveTemplateAttribution(attribution);
+    const targetUrl = getCachedCloudDisklessMode()
+      ? buildCloudSubscriptionUrl(
+          {
+            hookId,
+            entryId,
+            studioId: attribution?.studioId,
+            modality: attribution?.modality,
+            gameId: resolvedTemplateAttr.gameId,
+            templateId: resolvedTemplateAttr.templateId,
+          },
+          undefined,
+          { requireAuth: true },
+        )
+      : campaignPricingUrl(locale, productCampaignSource('header_pricing'), entryId, {
+          ...resolvedTemplateAttr,
+          studioId: attribution?.studioId,
+          modality: attribution?.modality,
+          hookId,
+          persistAuthContext: true,
+        });
+    const page = window.open(targetUrl, '_blank');
+    if (page) {
+      try { page.opener = null; } catch { /* COOP */ }
+    } else if (!isDesktopApp()) {
+      window.location.assign(targetUrl);
+    }
     setBusy(false);
     onClose();
   };

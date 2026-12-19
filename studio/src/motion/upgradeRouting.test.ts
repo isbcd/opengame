@@ -276,17 +276,16 @@ function openedHandoffUrl(): URL {
   return new URL(String(call?.[0]));
 }
 
-it('opens the cloud upgrade handoff inside a guest click, never the local account service', async () => {
+it('navigates the current tab to the cloud upgrade handoff inside a guest click, never the local account service', async () => {
   setCachedCloudDisklessMode(true);
   setMotionSignedIn(false);
-  // The shared mock returns null (a blocked popup); this click needs the tab the browser allowed.
-  vi.mocked(window.open).mockReturnValue({} as Window);
   const report = vi.fn();
   const event = clickOn('https://open-design.ai/pricing/');
   routeUpgradeClick(event, 'openmotion_header_pricing', entryId, { context: { studioId: 'header', modality: 'all' }, report });
-  // Synchronously, so the browser still counts this as the click's own navigation.
-  expect(window.open).toHaveBeenCalledOnce();
-  const handoff = openedHandoffUrl();
+  // Same-tab navigation avoids popup blockers and stale guest tabs after sign-in + checkout return.
+  expect(assign).toHaveBeenCalledOnce();
+  expect(window.open).not.toHaveBeenCalled();
+  const handoff = new URL(String(assign.mock.calls[0]?.[0]));
   expect(handoff.pathname).toBe('/auth/upgrade-handoff');
   // `requireAuth=1` signs a guest in first and still binds the landing to the visitor's own console session.
   expect(handoff.searchParams.get('requireAuth')).toBe('1');
@@ -300,19 +299,36 @@ it('opens the cloud upgrade handoff inside a guest click, never the local accoun
   expect(event.preventDefault).toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
   expect(report).toHaveBeenCalledExactlyOnceWith('sign_in');
-  expect(assign).not.toHaveBeenCalled();
 });
 
-it('falls back to Pricing when the browser blocks the cloud handoff tab', async () => {
+it('keeps the cloud handoff (never unbound Pricing) even when window.open returns null for a guest click', async () => {
   setCachedCloudDisklessMode(true);
   setMotionSignedIn(false);
   const pricing = campaignPricingUrl('en', 'opengame_publish_unlisted', entryId, { studioId: 'game', modality: 'all' });
   const report = vi.fn();
   routeUpgradeClick(clickOn(pricing), 'opengame_publish_unlisted', entryId, { context: { studioId: 'game', modality: 'all' }, report });
   await flush();
+  expect(window.open).not.toHaveBeenCalled();
+  expect(assign).toHaveBeenCalledOnce();
+  const handoff = new URL(String(assign.mock.calls[0]?.[0]));
+  expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+  expect(handoff.searchParams.get('requireAuth')).toBe('1');
+  expect(report).toHaveBeenCalledExactlyOnceWith('sign_in');
+});
+
+it('falls back to same-tab cloud handoff instead of unbound Pricing when popup is blocked for a signed-in click', async () => {
+  setCachedCloudDisklessMode(true);
+  setMotionSignedIn(true);
+  // window.open is mocked to return null by default in beforeEach (blocked popup)
+  const report = vi.fn();
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId, { context: { studioId: 'game', modality: 'image' }, report });
+  await flush();
   expect(window.open).toHaveBeenCalledOnce();
-  expect(assign).toHaveBeenCalledExactlyOnceWith(pricing);
-  expect(report).toHaveBeenCalledExactlyOnceWith('landing_pricing');
+  expect(assign).toHaveBeenCalledOnce();
+  const handoff = new URL(String(assign.mock.calls[0]?.[0]));
+  expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+  expect(handoff.searchParams.get('requireAuth')).toBe('1');
+  expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
 });
 
 it('opens the cloud handoff for a signed-in click instead of the local subscription service', async () => {
