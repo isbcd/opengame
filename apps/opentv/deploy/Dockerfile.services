@@ -1,0 +1,31 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-fund --no-audit --ignore-scripts
+COPY tsconfig.server.json ./
+COPY deploy/tsconfig.json deploy/
+COPY server server
+COPY shared shared
+RUN ./node_modules/.bin/tsc -p deploy/tsconfig.json && cp -r server/db/migrations dist/server/db/ \
+    && npm prune --omit=dev --no-audit --no-fund --ignore-scripts
+
+FROM node:24-bookworm-slim AS prod-base
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build --chmod=644 /app/package.json ./
+COPY --from=build /app/node_modules node_modules
+
+FROM prod-base AS api
+COPY --from=build --chmod=u=rwX,go=rX /app/dist dist
+USER node
+EXPOSE 4173
+CMD ["node", "dist/server/cloud/index.js"]
+
+FROM prod-base AS worker-media
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g --no-audit --no-fund sculta-3d@0.4.7 && npm cache clean --force
+ENV npm_config_offline=true XDG_CACHE_HOME=/tmp/.cache
+COPY --from=build --chmod=u=rwX,go=rX /app/dist dist
+USER node
+CMD ["node", "dist/server/cloud/workers/media/index.js"]

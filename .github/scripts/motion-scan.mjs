@@ -83,6 +83,7 @@ export function privacyFindings(name, text, kind = 'source') {
   // Only the owner-approved public Feishu invitation in the product READMEs, the shared community link and its
   // bundled Studio asset is exempt. Pin the complete URL by digest so adjacent private URLs and changed invitations fail.
   const publicCommunityFiles = ['README.md', 'README.zh-CN.md', 'README.ja.md', 'docs/README.zh-CN.md', 'docs/README.ja.md', 'studio/src/motion/CommunityLink.tsx'];
+  const opentvCommunityFile = 'apps/opentv/web/src/components/common/CommunityChat.tsx';
   // The npm installer archive keeps the same files under its single `package/` root.
   const publicCommunityFile = kind === 'package' ? name.replace(/^package\//, '') : name;
   const isBundledStudioAsset = /^studio\/build\/editor-assets\/[^/]+\.js$/.test(publicCommunityFile);
@@ -97,6 +98,7 @@ export function privacyFindings(name, text, kind = 'source') {
     const digest = createHash('sha256').update(url).digest('hex');
     if (isApprovedRootNpmrc && digest === approvedInternalRegistryUrlDigest) return false;
     if (publicCommunity && digest === 'cdaa2df32c0d9bf45afbca7946308385962fef9b104b6962196172e797fd9bc7') return false;
+    if (publicCommunityFile === opentvCommunityFile && digest === 'f04f6e59a4f4f65f45387998a146092e5046654c5224d519105ae61f5dc8ca3c') return false;
     if (isBundledStudioAsset && approvedBundledCollectorDigests.has(digest)) return false;
     return true;
   })) add('internal-link');

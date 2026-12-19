@@ -1,6 +1,6 @@
 {
   "size": {
-    "ignore": ["**/vendor/**", "library/**", "templates/**", "template-library/**"]
+    "ignore": ["**/vendor/**", "library/**", "templates/**", "template-library/**", "apps/opentv/**"]
   },
   "clones": {
     "ignore": [
@@ -24,7 +24,8 @@
       "**/*.generated.*",
       "**/.github/**",
       "**/template-library/**",
-      "**/templates/**"
+      "**/templates/**",
+      "apps/opentv/**"
     ]
   },
   "verify": {

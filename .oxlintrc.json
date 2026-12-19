@@ -11,7 +11,8 @@
     "studio/src/i18n/**",
     "library/**",
     "templates/**",
-    "template-library/**"
+    "template-library/**",
+    "apps/opentv/**"
   ],
   "rules": {
     "od/no-shell-imports-product": [

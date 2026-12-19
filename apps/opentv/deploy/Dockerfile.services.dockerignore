@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.server.json
+!deploy/tsconfig.json
+!shared/
+!server/request-guard.ts
+!server/cloud/
+!server/db/
