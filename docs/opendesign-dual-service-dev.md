@@ -1,0 +1,269 @@
+# OpenDesign Dual-Service Local Development & Debugging Guide
+
+OpenDesign Cloud runs inside this monorepo as an **isolated dual-service architecture** (`opengame-api` + `opendesign-api`) sharing one public app origin and one cookie-less preview origin via path-based routing:
+
+| Host | Path Prefix | Target Service |
+| --- | --- | --- |
+| App origin (`APP_PUBLIC_ORIGIN`) | `/api/design/*` | `opendesign-api` (`services/opendesign-api/`) |
+| App origin (`APP_PUBLIC_ORIGIN`) | All other paths (`/`, `/auth/*`, `/api/*`, `/motion-api/*`) | `opengame-api` (`src/` + `gateway/`) |
+| Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | `/s/*`, `/p/*`, `/private/*` | `opendesign-api` (returns `403 PREVIEW_ORIGIN_ISOLATED` with zero `Set-Cookie` on non-allowlisted paths) |
+| Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | All other preview paths | `opengame-api` |
+
+> Never commit internal hostnames, session cookies, or tokens. `.env.local` is already ignored by `.gitignore`.
+
+---
+
+## Prerequisites
+
+- **Node.js**: `>= 24` (`26.11.1` matches CI and Dockerfiles).
+- **Root dependencies**: run `npm install` at the repository root.
+- **OpenDesign API dependencies** (only required for Mode B / Mode C):
+
+```bash
+npm --prefix services/opendesign-api install
+npm --prefix services/opendesign-api run build
+```
+
+---
+
+## Mode A · Frontend & Studio UI Development (Recommended, ~0.5s Startup, Zero Docker)
+
+Use this mode for ~90% of day-to-day UI, copy, layout, and SuperAgent UX work across `studio/src/` and `packages/opendesign-studio/src/`.
+
+1. Add one line to `.env.local` at the repository root pointing to a deployed dual-service lane (or fixed test environment):
+
+```bash
+APP_REMOTE_STUDIO_ORIGIN=https://<your-dual-service-lane-host>
+```
+
+2. Start Studio Vite HMR:
+
+```bash
+npm run dev
+```
+
+3. Open `http://127.0.0.1:5173/design/prototype`:
+   - Edits in both `studio/src/` and `packages/opendesign-studio/src/` hot-reload immediately.
+   - Sign in directly from the page (or open `/__dev-auth`) to use real OIDC sessions, SuperAgent (Pilot), AMR models, and `/api/design/*` on the target lane.
+   - Vite automatically syncs `<meta name="cloud-features">` (including `opendesignCloud`) and rewrites `Origin`/`Referer` so cookie-authenticated writes pass CSRF checks.
+
+---
+
+## Mode B · Local `opendesign-api` + Studio HMR (Hybrid Backend Debugging)
+
+Use this mode when modifying `services/opendesign-api/` while keeping Studio HMR local:
+
+1. Start Postgres (and Redis/S3 if testing readiness probes or archive uploads), then run the independent `opendesign-api` migrations (**never rely on runtime lazy migrations**):
+
+```bash
+DATABASE_URL="postgres://<od_user>:<od_pass>@127.0.0.1:5432/opendesign_dev" \
+  node services/opendesign-api/dist/db/migrate.js
+```
+
+2. Start `opendesign-api` on a local port (for example `4174`):
+
+```bash
+NODE_ENV=development \
+AUTH_MODE=dev \
+ALLOW_INSECURE_DEV_AUTH=true \
+BIND_HOST=127.0.0.1 \
+PORT=4174 \
+METRICS_PORT=9091 \
+APP_PUBLIC_ORIGIN=http://127.0.0.1:5173 \
+PREVIEW_PUBLIC_ORIGIN=http://localhost:4175 \
+DATABASE_URL="postgres://<od_user>:<od_pass>@127.0.0.1:5432/opendesign_dev" \
+SHELF_BASE_URL=http://127.0.0.1:4180 \
+OPENGAME_INTERNAL_BASE_URL=http://127.0.0.1:4173 \
+OPENGAME_SESSION_RESOLVE_TOKEN="<dedicated-contract1-token-min-16-chars>" \
+OPENDESIGN_SUPERAGENT_SERVICE_TOKEN="<dedicated-contract2-token-min-16-chars>" \
+DESIGN_PRIVATE_PREVIEW_SECRET="<dedicated-secret-min-32-chars>" \
+  node services/opendesign-api/dist/server.js
+```
+
+3. Launch Studio Vite with `APP_DEV_OPENDESIGN_API_ORIGIN` so `/api/design/*` routes to your local `opendesign-api`:
+
+```bash
+APP_DEV_OPENDESIGN_API_ORIGIN=http://127.0.0.1:4174 npm run dev
+```
+
+---
+
+## Mode C · Full Local Dual-Service Stack (Isolated Dual DBs, Zero Remote Dependency)
+
+Use this mode to verify cross-service contracts, DB role isolation, preview origin isolation, and `/agent/<conversationId>` E2E flows completely offline.
+
+### 1. Provision Two Mutually Isolated PostgreSQL Databases & Roles
+
+Start Docker Postgres + Redis + S3 (e.g. via `deploy/docker-compose.services.yml`) and create two separate databases whose roles cannot connect to each other's database:
+
+```sql
+CREATE ROLE opengame_dev LOGIN PASSWORD 'opengame_dev_pass';
+CREATE ROLE opendesign_dev LOGIN PASSWORD 'opendesign_dev_pass';
+
+CREATE DATABASE opengame_dev OWNER opengame_dev;
+CREATE DATABASE opendesign_dev OWNER opendesign_dev;
+
+REVOKE CONNECT ON DATABASE opengame_dev FROM PUBLIC;
+GRANT  CONNECT ON DATABASE opengame_dev TO opengame_dev;
+
+REVOKE CONNECT ON DATABASE opendesign_dev FROM PUBLIC;
+GRANT  CONNECT ON DATABASE opendesign_dev TO opendesign_dev;
+```
+
+### 2. Run Both Independent Migration Jobs
+
+```bash
+# 1) opengame DB migrations
+DATABASE_URL="postgres://opengame_dev:opengame_dev_pass@127.0.0.1:5432/opengame_dev" \
+  node --experimental-strip-types src/db/migrate.ts
+
+# 2) opendesign DB migrations (idempotent; exit 0)
+npm --prefix services/opendesign-api run build
+DATABASE_URL="postgres://opendesign_dev:opendesign_dev_pass@127.0.0.1:5432/opendesign_dev" \
+  node services/opendesign-api/dist/db/migrate.js
+```
+
+### 3. Start Both Services with Distinct Internal Contract Tokens
+
+Both internal tokens **must be independent** (`parseConfig` and `opendesign-api` startup reject token reuse):
+
+- **Contract 1 (`opendesign-api` → `opengame-api`)**: `OPENGAME_INTERNAL_BASE_URL` + `OPENGAME_SESSION_RESOLVE_TOKEN` (`POST /api/internal/session/resolve` & `POST /api/internal/session/workspace`, Header `x-internal-service-token`).
+- **Contract 2 (`opengame-api` → `opendesign-api`)**: `OPENDESIGN_INTERNAL_BASE_URL` + `OPENDESIGN_SUPERAGENT_SERVICE_TOKEN` (`POST /api/internal/design/*`, Header `x-internal-service-token`).
+
+Example terminal 1 — **`opengame-api`** (port `18770`):
+
+```bash
+NODE_ENV=development \
+APP_PRODUCT=opengame \
+APP_DEPLOYMENT_MODE=cloud \
+APP_TRACKING_ENV=test \
+STUDIO_CSP_ENFORCE=false \
+AUTH_MODE=dev \
+ALLOW_INSECURE_DEV_AUTH=true \
+MODEL_GATEWAY_MODE=mock \
+BIND_HOST=127.0.0.1 \
+PORT=18770 \
+APP_PUBLIC_ORIGIN=http://127.0.0.1:5173 \
+PREVIEW_PUBLIC_ORIGIN=http://localhost:18776 \
+DATABASE_URL="postgres://opengame_dev:opengame_dev_pass@127.0.0.1:5432/opengame_dev" \
+REDIS_URL="redis://127.0.0.1:6379" \
+S3_ENDPOINT="http://127.0.0.1:9000" \
+S3_BUCKET="opengame" \
+S3_ACCESS_KEY_ID="openmotion" \
+S3_SECRET_ACCESS_KEY="openmotion_local_dev" \
+OPENGAME_SESSION_RESOLVE_TOKEN="local_contract1_session_token_012345" \
+OPENDESIGN_INTERNAL_BASE_URL="http://127.0.0.1:18771" \
+OPENDESIGN_SUPERAGENT_SERVICE_TOKEN="local_contract2_superagent_token_6789" \
+  node --experimental-strip-types src/entrypoints/api.ts
+```
+
+Example terminal 2 — **`opendesign-api`** (port `18771`, requires a local or staging `SHELF_BASE_URL`):
+
+```bash
+NODE_ENV=development \
+AUTH_MODE=dev \
+ALLOW_INSECURE_DEV_AUTH=true \
+BIND_HOST=127.0.0.1 \
+PORT=18771 \
+METRICS_PORT=18779 \
+APP_PUBLIC_ORIGIN=http://127.0.0.1:5173 \
+PREVIEW_PUBLIC_ORIGIN=http://localhost:18776 \
+DATABASE_URL="postgres://opendesign_dev:opendesign_dev_pass@127.0.0.1:5432/opendesign_dev" \
+REDIS_URL="redis://127.0.0.1:6379" \
+SHELF_BASE_URL="http://127.0.0.1:18772" \
+OPENGAME_INTERNAL_BASE_URL="http://127.0.0.1:18770" \
+OPENGAME_SESSION_RESOLVE_TOKEN="local_contract1_session_token_012345" \
+OPENDESIGN_SUPERAGENT_SERVICE_TOKEN="local_contract2_superagent_token_6789" \
+DESIGN_PRIVATE_PREVIEW_SECRET="local_private_preview_secret_0123456789abcdef" \
+  node services/opendesign-api/dist/server.js
+```
+
+Example terminal 3 — **Studio Vite HMR** (splits `/api/design/*` → `18771`, all other routes → `18770`):
+
+```bash
+APP_DEV_STUDIO_BACKEND=http://127.0.0.1:18770 \
+APP_DEV_OPENDESIGN_API_ORIGIN=http://127.0.0.1:18771 \
+  npx vite --config studio/vite.dev.config.ts --port 5173
+```
+
+---
+
+## Architecture Boundaries & Verification Commands
+
+All contributors must preserve the physical directory boundaries enforced by `.oxlintrc.json` and `scripts/check-service-boundaries.ts`:
+
+- `src/**` and `gateway/**` **must not** import `services/opendesign-api/**`.
+- `services/opendesign-api/**` **must not** import `src/**`, `gateway/**`, or `studio/**`.
+- `packages/opendesign-studio/**` **must not** import `studio/**`, `src/**`, `gateway/**`, or `services/**` (inject host capabilities via `studio/src/opendesign/OpenDesignStudioSurface.tsx`).
+- `packages/opendesign-contracts/**` **must contain pure TypeScript types only** (zero runtime code, zero DB schema/ORM imports).
+- Never modify root `package.json` / `package-lock.json` for `opendesign-api` dependencies; keep them isolated inside `services/opendesign-api/package.json`.
+
+### Pre-PR Verification Suite
+
+```bash
+# 1. Service boundaries, security, i18n, routing, skills & TS syntax checks
+npm run check
+
+# 2. Typechecks & Studio production build
+npm run typecheck:cloud
+npm run typecheck:studio
+npm run build:studio
+
+# 3. opengame-side Contract 1 / Contract 2 / boundary tests
+node --experimental-strip-types --test tests/cloud/dual-service-opengame-contracts.test.ts
+
+# 4. opendesign-api build, typecheck & full test suite
+npm --prefix services/opendesign-api run build
+npm --prefix services/opendesign-api run typecheck
+npm --prefix services/opendesign-api test
+
+#    (Optional: include real dual-PG Contract 2 & two-phase offline migration tests)
+TEST_OPENDESIGN_DATABASE_URL="postgres://opendesign_dev:opendesign_dev_pass@127.0.0.1:5432/opendesign_dev" \
+TEST_OPENGAME_DATABASE_URL="postgres://opengame_dev:opengame_dev_pass@127.0.0.1:5432/opengame_dev" \
+  npm --prefix services/opendesign-api test
+
+# 5. Studio navigation tests
+npm run test:studio -- studio/src/motion/WorkspacePageNavigation.test.tsx
+
+# 6. Independent opendesign-api Docker image build (read-only rootfs, non-root 1000:1000)
+docker build --target api -f deploy/Dockerfile.opendesign -t opendesign-api:local .
+```
+
+### Offline Two-Phase Legacy Data Migration CLI
+
+Legacy `public.design_projects` / `public.design_project_versions` migration runs strictly offline via `services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js` (zero file copy; reuses existing `shelf_project_id` references):
+
+```bash
+# Pass 1 (after dark release, before cutover) — outputs JSON with watermarkIso (T1)
+OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." \
+  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=full
+
+# Pass 2 (immediately after closing legacy /motion-api/design/* writes)
+OPENGAME_DATABASE_URL="..." OPENDESIGN_DATABASE_URL="..." \
+  node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=incremental --since="<T1_ISO>"
+```
+
+---
+
+## Coding Agent Quickstart Prompt
+
+Paste this prompt directly into any coding agent (Codex, Claude Code, Antigravity, Cursor) when onboarding onto `cloud/opendesign`:
+
+```text
+You are working on the `cloud/opendesign` branch of `nexu-io/opengame`, which uses a single-repo dual-service architecture (`opengame-api` + `opendesign-api`).
+
+Before making changes or launching local debugging, read:
+1. `docs/opendesign-dual-service-dev.md`
+2. `docs/local-studio-dev.md`
+3. `scripts/check-service-boundaries.ts`
+
+Hard rules you must follow:
+- Keep `src/` + `gateway/` (`opengame-api`) and `services/opendesign-api/` (`opendesign-api`) physically isolated: zero cross-directory imports, zero shared DB/schema, zero lazy runtime migrations, zero cross-DB SQL, and zero direct Shelf writes for Design from `opengame-api`.
+- Runtime communication between services goes exclusively over:
+  - Contract 1 (`opendesign-api` -> `opengame-api`): `POST /api/internal/session/resolve` and `/workspace` (`OPENGAME_SESSION_RESOLVE_TOKEN`)
+  - Contract 2 (`opengame-api` -> `opendesign-api`): `POST /api/internal/design/*` (`OPENDESIGN_SUPERAGENT_SERVICE_TOKEN`, strictly distinct from Contract 1)
+- Keep `packages/opendesign-contracts/` pure TypeScript types only and keep `packages/opendesign-studio/` free of any imports from `studio/**` (inject host capabilities through `studio/src/opendesign/OpenDesignStudioSurface.tsx`).
+- Keep `services/opendesign-api` dependencies strictly inside `services/opendesign-api/package.json` (do not modify root `package.json`).
+
+Help me start local debugging using Mode A (against my remote lane URL) or Mode C (full local isolated dual-DB stack with mock Shelf if I have no lane URL), verify `/design/prototype` and `/agent/<conversationId>` end-to-end, and run `npm run check`, `npm run typecheck:cloud`, `npm run typecheck:studio`, and `npm --prefix services/opendesign-api test` after any edits.
+```

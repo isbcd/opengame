@@ -2,6 +2,8 @@
 
 All contributors (product, ops, frontend, backend, and coding agents) use one unified local command—`npm run dev`—so local Studio always renders the exact same cloud UI variant as deployed environments.
 
+> Working on OpenDesign Cloud (`cloud/opendesign` dual-service architecture: `opengame-api` + `opendesign-api`)? See [`docs/opendesign-dual-service-dev.md`](./opendesign-dual-service-dev.md) for dual-service local debugging, isolated dual-DB setup, contract verification, and the agent quickstart prompt.
+
 ## 1. One-Time Setup
 
 1. Ensure Node.js matches the version pinned in `.github/workflows/ci.yml` (`>= 22.18.0`).
