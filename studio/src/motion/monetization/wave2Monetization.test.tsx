@@ -28,7 +28,8 @@ import {
   ReturningUserUpsellBar,
   resetReturningUpsellCooldown,
 } from './ReturningUserUpsellBar';
-import { McpFreeUpgradeStrip, SkillMcpUpgradeCard } from './SkillMcpUpgradeCard';
+import { SkillMcpUpgradeCard } from './SkillMcpUpgradeCard';
+import { buildCloudSubscriptionUrl } from '../accountOffer';
 import { clearUpgradeIntent, peekUpgradeIntent } from '../upgradeIntent';
 
 const mocks = vi.hoisted(() => ({
@@ -59,6 +60,7 @@ vi.mock('../trackingV2', () => ({
   getV2ActivePageContext: () => ({ page: 'studio', studio: 'design', workType: 'design' }),
   isTrackingV2Protocol: () => true,
   appendV2CheckoutParams: vi.fn(),
+  trackV2ElementViewed: vi.fn(),
   trackV2ElementViewedWithEntryId: mocks.trackV2ElementViewedWithEntryId,
   trackV2ElementClicked: mocks.trackV2ElementClicked,
 }));
@@ -181,8 +183,8 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
     });
   });
 
-  describe('E19 · Skill / Plugins & MCP lightweight upgrade cards', () => {
-    it('renders SkillMcpUpgradeCard for Free/Go with paired V2 entry_id and exact placementId, hides for Plus+', async () => {
+  describe('E19 · Skill detail high-intent upgrade card', () => {
+    it('renders SkillMcpUpgradeCard in skill_detail for Free/Go with paired V2 entry_id, placementId, plan & plan_id, and hides for Plus+', async () => {
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="zh-CN">
@@ -210,55 +212,31 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
         entryId: viewedEntryId,
         placementId: 'cloud_web__skills__none__all__skl_upgrade_motionmaxxing',
       });
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      const ctaParams = new URL(cta.href).searchParams;
+      expect(ctaParams.get('plan')).toBe('plus');
+      expect(ctaParams.get('plan_id')).toBe('plus');
 
       // Plus+ accounts never see the card.
       mocks.account = { state: 'signed-in', appUserId: 'user-plus', plan: 'plus', billingUnavailable: false };
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="zh-CN">
-            <SkillMcpUpgradeCard surface="plugins" />
+            <SkillMcpUpgradeCard surface="skill_detail" skillId="motionmaxxing" compact />
           </I18nProvider>,
         );
       });
-      expect(host.querySelector('[data-testid="e19-plugins-upgrade-card"]')).toBeNull();
-    });
-
-    it('renders McpFreeUpgradeStrip for signed-in Free/Go with mcp_setup_upgrade placementId and hides for guests/Plus+', async () => {
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <McpFreeUpgradeStrip account={{ state: 'signed-in', plan: 'free', billingUnavailable: false }} />
-            <MonetizationGateModal />
-          </I18nProvider>,
-        );
-      });
-
-      const strip = host.querySelector('[data-testid="e19-mcp-upgrade-strip"]');
-      expect(strip).not.toBeNull();
-      const btn = strip!.querySelector<HTMLButtonElement>('button')!;
-      await act(async () => { btn.click(); });
-
-      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-      expect(new URL(cta.href).searchParams.get('od_placement_id')).toBe('cloud_web__mcp_connect__none__all__mcp_setup_upgrade');
-
-      // Signed-out guests already have the dedicated sign-in strip, so McpFreeUpgradeStrip stays hidden.
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <McpFreeUpgradeStrip account={{ state: 'signed-out' }} />
-          </I18nProvider>,
-        );
-      });
-      expect(host.querySelector('[data-testid="e19-mcp-upgrade-strip"]')).toBeNull();
+      expect(host.querySelector('[data-testid="e19-skill-detail-upgrade-card"]')).toBeNull();
     });
   });
 
-  describe('E15 · FirstExportUpsellBar verified copy & deliverable studio mapping', () => {
-    it('shows only verified Plus multimodal benefits and zero unverified claims', async () => {
+  describe('E15 · FirstExportUpsellBar verified copy, tiered ladder & plan_id protocol', () => {
+    it('shows Free->Plus, Plus->Pro, Pro->Max with verified copy, hides Max/Ultra, and syncs plan & plan_id', async () => {
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="en">
             <FirstExportUpsellBar studioId="design" placementId="cloud_web__artifact_ready__design__all__e15_deliverable" />
+            <MonetizationGateModal />
           </I18nProvider>,
         );
       });
@@ -266,10 +244,38 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       const bar = host.querySelector('[data-testid="first-export-upsell-bar"]')!;
       expect(bar.textContent).not.toMatch(/20 concurrent|30\+|3 cloud deploys/i);
       expect(bar.textContent).toMatch(/multimodal/i);
+      expect(bar.getAttribute('data-target-plan')).toBe('plus');
       expect(bar.getAttribute('data-placement-id')).toBe('cloud_web__artifact_ready__design__all__e15_deliverable');
       expect(deliverableUpsellStudioId('game-project')).toBe('game');
       expect(deliverableUpsellStudioId('design-project')).toBe('design');
       expect(deliverableUpsellStudioId('motion-export')).toBe('motion');
+
+      // Plus -> Pro (2K HD + Seedream 5.5) with plan=pro&plan_id=pro
+      mocks.account = { state: 'signed-in', appUserId: 'user-plus', plan: 'plus', billingUnavailable: false };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <FirstExportUpsellBar studioId="design" placementId="cloud_web__artifact_ready__design__all__e15_deliverable" />
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+      const proBar = host.querySelector('[data-testid="first-export-upsell-bar"]')!;
+      expect(proBar.getAttribute('data-target-plan')).toBe('pro');
+      expect(proBar.textContent).toMatch(/2K/i);
+      expect(proBar.textContent).toMatch(/Seedream 5\.5/i);
+      await act(async () => { proBar.querySelector<HTMLButtonElement>('button')!.click(); });
+      const proCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      expect(new URL(proCta.href).searchParams.get('plan')).toBe('pro');
+      expect(new URL(proCta.href).searchParams.get('plan_id')).toBe('pro');
+
+      const cloudUrl = buildCloudSubscriptionUrl(
+        { hookId: 'export_done_upsell', entryId: '33333333-4444-4555-8666-777777777777', studioId: 'design', placementId: 'cloud_web__artifact_ready__design__all__e15_deliverable' },
+        { state: 'signed-in', authMode: 'dev', consoleUrl: 'https://open-design.ai' },
+        { recommendedPlan: 'pro' },
+      );
+      expect(new URL(cloudUrl).searchParams.get('plan')).toBe('pro');
+      expect(new URL(cloudUrl).searchParams.get('plan_id')).toBe('pro');
     });
   });
 
@@ -385,6 +391,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
       expect(new URL(cta.href).searchParams.get('od_placement_id')).toBe('cloud_web__studio__design__image__res_lock_4k');
       expect(new URL(cta.href).searchParams.get('plan')).toBe('max');
+      expect(new URL(cta.href).searchParams.get('plan_id')).toBe('max');
     });
   });
 
@@ -401,7 +408,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       updatedAt: 0,
     };
 
-    it('renders during working state for Free/Go, hides for Plus+, and dismisses without cancelling job', async () => {
+    it('ladders Free->Plus, Plus->Pro, Pro->Max during working state, hides for Max/Ultra/Team, and dismisses without cancelling job', async () => {
       const onCancel = vi.fn();
       await act(async () => {
         root.render(
@@ -413,6 +420,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
 
       const bar = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
       expect(bar).not.toBeNull();
+      expect(bar!.getAttribute('data-target-plan')).toBe('plus');
       expect(bar!.getAttribute('data-placement-id')).toBe('cloud_web__studio__motion__video__wait_upsell');
 
       const dismiss = bar!.querySelector<HTMLButtonElement>('button[aria-label]');
@@ -422,17 +430,48 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
       expect(onCancel).not.toHaveBeenCalled();
 
-      // Plus+ stays clean
+      // Plus -> Pro
       resetGenerationWaitUpsellDismissal();
       mocks.account = { state: 'signed-in', appUserId: 'user-plus', plan: 'plus', billingUnavailable: false };
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="en">
-            <AssetGenerationCard job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+            <AssetGenerationCard key="plus" job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
           </I18nProvider>,
         );
       });
-      expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      const proWait = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
+      expect(proWait).not.toBeNull();
+      expect(proWait!.getAttribute('data-target-plan')).toBe('pro');
+      expect(proWait!.textContent).toMatch(/2K|Seedream 5\.5/i);
+
+      // Pro -> Max
+      resetGenerationWaitUpsellDismissal();
+      mocks.account = { state: 'signed-in', appUserId: 'user-pro', plan: 'pro', billingUnavailable: false };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <AssetGenerationCard key="pro" job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+          </I18nProvider>,
+        );
+      });
+      const maxWait = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
+      expect(maxWait).not.toBeNull();
+      expect(maxWait!.getAttribute('data-target-plan')).toBe('max');
+
+      // Max / Ultra / Team stay clean
+      for (const topPlan of ['max', 'ultra', 'team']) {
+        resetGenerationWaitUpsellDismissal();
+        mocks.account = { state: 'signed-in', appUserId: `user-${topPlan}`, plan: topPlan, billingUnavailable: false };
+        await act(async () => {
+          root.render(
+            <I18nProvider initialLocale="en">
+              <AssetGenerationCard key={topPlan} job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+            </I18nProvider>,
+          );
+        });
+        expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      }
     });
   });
 

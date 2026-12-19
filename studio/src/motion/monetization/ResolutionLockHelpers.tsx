@@ -77,6 +77,7 @@ export function LockedResolutionYearEndHint({
   options,
   model,
   openPopover,
+  visible,
   resolutionHintEntryId,
   setResolutionHintEntryId,
   isLockedResolution,
@@ -88,6 +89,7 @@ export function LockedResolutionYearEndHint({
   options: ReadonlyArray<{ value: string | number | boolean; label: string }>;
   model: Model;
   openPopover: string | null;
+  visible?: boolean;
   resolutionHintEntryId: string;
   setResolutionHintEntryId: (id: string) => void;
   isLockedResolution?: (value: string) => boolean;
@@ -127,7 +129,7 @@ export function LockedResolutionYearEndHint({
         window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
       }}
     >
-      {openPopover !== null && (
+      {(visible ?? openPopover !== null) && (
         <YearEndExposure
           exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)}
           report={() => {

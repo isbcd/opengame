@@ -22,6 +22,8 @@ import { openPlanGate } from './monetizationGateBus';
 import './wave2Upsell.css';
 
 export type UpsellAudience = 'guest' | 'free' | null;
+export type UpgradeTargetTier = 'plus' | 'pro' | 'max';
+export type TieredUpsellAudience = { audience: 'guest' | 'free'; targetTier: UpgradeTargetTier } | null;
 
 /**
  * Resolves whether a user should see a Free/Go/Guest upgrade prompt.
@@ -41,9 +43,39 @@ export function resolveUpsellAudience(
   return null;
 }
 
+/**
+ * Resolves the real tier-by-tier upgrade ladder for E15 & E21:
+ * Guest/Free/Go -> Plus, Plus -> Pro, Pro -> Max, Max/Ultra/Team/Enterprise -> hidden.
+ */
+export function resolveTieredUpsellAudience(
+  account: AccountSummary | null | undefined,
+  options?: { allowGuest?: boolean },
+): TieredUpsellAudience {
+  const allowGuest = options?.allowGuest ?? true;
+  if (account?.state === 'signed-in') {
+    if (account.billingUnavailable) return null;
+    const normalized = account.plan?.trim().toLowerCase();
+    if (!normalized || planMediaEntitlement(normalized) === 'not-included') {
+      return { audience: 'free', targetTier: 'plus' };
+    }
+    if (normalized === 'plus' || normalized === 'go plus' || normalized === 'go_plus') {
+      return { audience: 'free', targetTier: 'pro' };
+    }
+    if (normalized === 'pro' || normalized === 'go pro' || normalized === 'go_pro') {
+      return { audience: 'free', targetTier: 'max' };
+    }
+    return null;
+  }
+  if (!allowGuest) return null;
+  if (account?.state === 'signed-out' || isKnownCloudGuest()) {
+    return { audience: 'guest', targetTier: 'plus' };
+  }
+  return null;
+}
+
 export interface InlineUpgradeStripProps {
   testId: string;
-  surface: 'plugins' | 'skills' | 'skill_detail' | 'mcp' | 'wait' | 'returning';
+  surface: 'skill_detail' | 'wait' | 'returning';
   title: string;
   subtitle?: string;
   ctaLabel: string;
@@ -225,6 +257,7 @@ export function InlineUpgradeStrip({
       role="status"
       data-testid={testId}
       data-surface={surface}
+      data-target-plan={requiredPlan}
       data-campaign={campaign ? 'year-end' : 'standard'}
       data-compact={compact ? 'true' : undefined}
       data-placement-id={placementId}

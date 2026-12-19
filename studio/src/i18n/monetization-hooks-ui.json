@@ -135,7 +135,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "升级 Plus 解锁云端生图与多模态旗舰模型",
     "{count} used": "{count} 人用过",
     "Welcome back — unlock cloud multimodal creation with Plus": "欢迎回来！升级 Plus 解锁全套云端多模态创作",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "在每个项目中直接使用云端生图、视频与音频旗舰模型，免配任何 API Key。"
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "在每个项目中直接使用云端生图、视频与音频旗舰模型，免配任何 API Key。",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "升级到 Pro，解锁 2K 超清生图与 Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "解锁 2K 超清生图、Seedream 5.5 旗舰模型与高速优先队列。",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "升级到 Max，解锁 4K 超清生图与更大创作额度",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "解锁 4K 超清图像输出，畅享跨工作室更高月度创作额度。",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "升级 Pro 解锁 2K 超清生图、Seedream 5.5 旗舰模型与高速队列",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "升级 Max 解锁 4K 超清生图与更大月度创作额度"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -273,7 +279,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Plus にアップグレードしてホスト型画像・マルチモーダルモデルを解放",
     "{count} used": "{count} 回使用",
     "Welcome back — unlock cloud multimodal creation with Plus": "おかえりなさい — Plus でクラウドマルチモーダル制作を解放",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API キー不要で、すべてのプロジェクトからクラウドの画像・動画・音声主力モデルを利用できます。"
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API キー不要で、すべてのプロジェクトからクラウドの画像・動画・音声主力モデルを利用できます。",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Pro にアップグレードして 2K 高精細画像と Seedream 5.5 を解放",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "2K 画像出力、Seedream 5.5 フラッグシップモデル、高速優先キューを利用できます。",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Max にアップグレードして 4K 超高精細画像と大容量枠を解放",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "4K 画像出力と、すべてのスタジオで使える大容量の月間生成枠を解放します。",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Pro で 2K 高精細画像、Seedream 5.5、高速優先キューを解放",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Max で 4K 超高精細画像と大容量の月間生成枠を解放"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -411,7 +423,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Plus로 업그레이드하여 호스팅 이미지 및 멀티모달 모델 잠금 해제",
     "{count} used": "{count}회 사용",
     "Welcome back — unlock cloud multimodal creation with Plus": "다시 오신 것을 환영합니다 — Plus로 클라우드 멀티모달 제작 잠금 해제",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API 키 없이 모든 프로젝트에서 클라우드 이미지·비디오·오디오 플래그십 모델을 사용하세요."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API 키 없이 모든 프로젝트에서 클라우드 이미지·비디오·오디오 플래그십 모델을 사용하세요.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Pro로 업그레이드하여 2K HD 이미지와 Seedream 5.5 잠금 해제",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "2K 이미지 출력, Seedream 5.5 플래그십 모델 및 빠른 우선 대기열을 이용할 수 있습니다.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Max로 업그레이드하여 4K 초고화질 이미지와 더 큰 할당량 잠금 해제",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "모든 스튜디오에서 4K 이미지 출력과 더 넉넉한 월간 생성 할당량을 제공합니다.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Pro로 업그레이드하여 2K HD 이미지, Seedream 5.5 및 빠른 우선 대기열 잠금 해제",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Max로 업그레이드하여 4K 초고화질 이미지와 더 큰 월간 생성 할당량 잠금 해제"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -549,7 +567,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Auf Plus upgraden für gehostete Bild- & Multimodal-Modelle",
     "{count} used": "{count}× genutzt",
     "Welcome back — unlock cloud multimodal creation with Plus": "Willkommen zurück — multimodale Cloud-Erstellung mit Plus freischalten",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Nutze Flaggschiff-Modelle für Bild, Video und Audio in jedem Projekt ganz ohne API-Keys."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Nutze Flaggschiff-Modelle für Bild, Video und Audio in jedem Projekt ganz ohne API-Keys.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Auf Pro upgraden für 2K-HD-Bilder & Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Schalte 2K-Bildausgabe, das Flaggschiff-Modell Seedream 5.5 und eine schnellere Prioritätswarteschlange frei.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Auf Max upgraden für 4K-Ultra-HD-Bilder & höheres Kontingent",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Schalte 4K-Bildausgabe und ein höheres monatliches Erstellungskontingent in allen Studios frei.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Auf Pro upgraden für 2K-HD-Bilder, Seedream 5.5 & schnellere Prioritätswarteschlange",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Auf Max upgraden für 4K-Ultra-HD-Bilder & höheres monatliches Kontingent"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -687,7 +711,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Passez à Plus pour débloquer les modèles image et multimodaux hébergés",
     "{count} used": "{count} utilisations",
     "Welcome back — unlock cloud multimodal creation with Plus": "Bon retour — débloquez la création multimodale cloud avec Plus",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Accédez aux modèles phares cloud image, vidéo et audio dans chaque projet sans aucune clé API."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Accédez aux modèles phares cloud image, vidéo et audio dans chaque projet sans aucune clé API.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Passez à Pro pour les images 2K HD et Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Débloquez la génération 2K, le modèle phare Seedream 5.5 et la file prioritaire rapide.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Passez à Max pour les images 4K ultra-HD et un quota élargi",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Débloquez la sortie image 4K et un quota mensuel de création plus élevé dans tous les studios.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Passez à Pro pour les images 2K HD, Seedream 5.5 et la file prioritaire rapide",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Passez à Max pour les images 4K ultra-HD et un quota mensuel plus élevé"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -825,7 +855,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Перейдите на Plus, чтобы открыть облачные модели изображений и мультимодальную генерацию",
     "{count} used": "Использовано: {count}",
     "Welcome back — unlock cloud multimodal creation with Plus": "С возвращением — откройте облачную мультимодальную генерацию с Plus",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Используйте облачные флагманские модели изображений, видео и аудио в каждом проекте без API-ключей."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Используйте облачные флагманские модели изображений, видео и аудио в каждом проекте без API-ключей.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Перейдите на Pro для 2K HD-изображений и Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Откройте генерацию в 2K, флагманскую модель Seedream 5.5 и ускоренную приоритетную очередь.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Перейдите на Max для 4K Ultra-HD изображений и увеличенной квоты",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Откройте вывод изображений в 4K и расширенный ежемесячный лимит генерации во всех студиях.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Перейдите на Pro для 2K HD-изображений, Seedream 5.5 и приоритетной очереди",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Перейдите на Max для 4K Ultra-HD изображений и увеличенной месячной квоты"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -963,7 +999,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Mejora a Plus para desbloquear modelos alojados de imagen y multimodales",
     "{count} used": "{count} usos",
     "Welcome back — unlock cloud multimodal creation with Plus": "Bienvenido de nuevo — desbloquea la creación multimodal en la nube con Plus",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Usa los modelos insignia en la nube de imagen, video y audio en cada proyecto sin claves API."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Usa los modelos insignia en la nube de imagen, video y audio en cada proyecto sin claves API.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Mejora a Pro para imágenes 2K HD y Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Desbloquea salida de imagen 2K, el modelo insignia Seedream 5.5 y cola prioritaria más rápida.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Mejora a Max para imágenes 4K ultra-HD y mayor cuota",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Desbloquea salida de imagen 4K y una mayor cuota mensual de creación en todos los estudios.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Mejora a Pro para imágenes 2K HD, Seedream 5.5 y cola prioritaria rápida",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Mejora a Max para imágenes 4K ultra-HD y mayor cuota mensual"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1101,7 +1143,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Faça upgrade para o Plus para desbloquear modelos hospedados de imagem e multimodais",
     "{count} used": "{count} usos",
     "Welcome back — unlock cloud multimodal creation with Plus": "Bem-vindo de volta — desbloqueie a criação multimodal na nuvem com o Plus",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Use modelos principais de imagem, vídeo e áudio na nuvem em todos os projetos sem chaves de API."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Use modelos principais de imagem, vídeo e áudio na nuvem em todos os projetos sem chaves de API.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Faça upgrade para o Pro e libere imagens 2K HD e Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Desbloqueie saída de imagem 2K, o modelo principal Seedream 5.5 e fila prioritária mais rápida.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Faça upgrade para o Max e libere imagens 4K ultra-HD e cota maior",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Desbloqueie saída de imagem 4K e maior cota mensal de criação em todos os estúdios.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Faça upgrade para o Pro: imagens 2K HD, Seedream 5.5 e fila prioritária rápida",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Faça upgrade para o Max: imagens 4K ultra-HD e maior cota mensal"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1239,7 +1287,13 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Passa a Plus per sbloccare i modelli ospitati di immagini e multimodali",
     "{count} used": "{count} utilizzi",
     "Welcome back — unlock cloud multimodal creation with Plus": "Bentornato — sblocca la creazione multimodale cloud con Plus",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Usa i modelli di punta cloud per immagini, video e audio in ogni progetto senza chiavi API."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "Usa i modelli di punta cloud per immagini, video e audio in ogni progetto senza chiavi API.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "Passa a Pro per immagini 2K HD e Seedream 5.5",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "Sblocca output immagine 2K, il modello di punta Seedream 5.5 e la coda prioritaria veloce.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "Passa a Max per immagini 4K ultra-HD e quota più ampia",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Sblocca output immagine 4K e una quota mensile di creazione più ampia in tutti gli studi.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "Passa a Pro per immagini 2K HD, Seedream 5.5 e coda prioritaria veloce",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "Passa a Max per immagini 4K ultra-HD e quota mensile più ampia"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1377,6 +1431,12 @@
     "Upgrade to Plus to unlock hosted image & multimodal models": "Barındırılan görsel ve çok modlu modeller için Plus planına yükseltin",
     "{count} used": "{count} kullanım",
     "Welcome back — unlock cloud multimodal creation with Plus": "Tekrar hoş geldiniz — Plus ile bulut çok modlu üretimi açın",
-    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API anahtarı olmadan her projede bulut görsel, video ve ses amiral gemisi modellerini kullanın."
+    "Unlock cloud image, video, and audio flagship models across every project with zero API keys.": "API anahtarı olmadan her projede bulut görsel, video ve ses amiral gemisi modellerini kullanın.",
+    "Upgrade to Pro for 2K HD images & Seedream 5.5": "2K HD görseller ve Seedream 5.5 için Pro planına yükseltin",
+    "Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.": "2K görsel çıktısı, Seedream 5.5 amiral gemisi modeli ve daha hızlı öncelikli kuyruğun kilidini açın.",
+    "Upgrade to Max for 4K ultra-HD images & larger quota": "4K ultra-HD görseller ve daha yüksek kota için Max planına yükseltin",
+    "Unlock 4K image output and higher monthly creation allowance across studios.": "Tüm stüdyolarda 4K görsel çıktısı ve daha yüksek aylık üretim kotasının kilidini açın.",
+    "Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue": "2K HD görseller, Seedream 5.5 ve hızlı öncelikli kuyruk için Pro planına yükseltin",
+    "Upgrade to Max for 4K ultra-HD images & higher creation allowance": "4K ultra-HD görseller ve daha yüksek aylık kota için Max planına yükseltin"
   }
 }

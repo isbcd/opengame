@@ -106,8 +106,8 @@ describe('FirstExportUpsellBar', () => {
     );
   });
 
-  it('stays hidden for Plus and above accounts', async () => {
-    mocks.account = { state: 'signed-in', plan: 'plus', billingUnavailable: false };
+  it('ladders Plus -> Pro, Pro -> Max, and stays hidden for Max / Ultra / Team accounts', async () => {
+    mocks.account = { state: 'signed-in', appUserId: 'user-plus', plan: 'plus', billingUnavailable: false };
     await act(async () => {
       root.render(
         <I18nProvider>
@@ -115,9 +115,43 @@ describe('FirstExportUpsellBar', () => {
         </I18nProvider>,
       );
     });
+    const plusBar = host.querySelector('[data-testid="first-export-upsell-bar"]');
+    expect(plusBar).not.toBeNull();
+    expect(plusBar!.getAttribute('data-target-plan')).toBe('pro');
+    expect(plusBar!.textContent).toContain('Seedream 5.5');
+    const proBtn = Array.from(plusBar!.querySelectorAll('button')).find(b => /Upgrade to Pro/i.test(b.textContent ?? ''))!;
+    await act(async () => { proBtn.click(); });
+    expect(mocks.openBalanceGate).toHaveBeenCalledWith(expect.objectContaining({ requiredPlan: 'pro' }));
 
-    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
-    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    mocks.openBalanceGate.mockClear();
+    mocks.account = { state: 'signed-in', appUserId: 'user-pro', plan: 'pro', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    const proBar = host.querySelector('[data-testid="first-export-upsell-bar"]');
+    expect(proBar).not.toBeNull();
+    expect(proBar!.getAttribute('data-target-plan')).toBe('max');
+    const maxBtn = Array.from(proBar!.querySelectorAll('button')).find(b => /Upgrade to Max/i.test(b.textContent ?? ''))!;
+    await act(async () => { maxBtn.click(); });
+    expect(mocks.openBalanceGate).toHaveBeenCalledWith(expect.objectContaining({ requiredPlan: 'max' }));
+
+    for (const topPlan of ['max', 'ultra', 'team']) {
+      mocks.trackV2ElementViewedWithEntryId.mockClear();
+      mocks.account = { state: 'signed-in', appUserId: `user-${topPlan}`, plan: topPlan, billingUnavailable: false };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+      expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    }
   });
 
   it('dismisses permanently once closed and tracks V2 dismiss', async () => {

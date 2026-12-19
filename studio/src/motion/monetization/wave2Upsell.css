@@ -48,17 +48,6 @@
   color: var(--motion-strong);
 }
 
-.om-wave2-upsell-strip[data-surface="mcp"] {
-  border-radius: 0;
-  justify-content: center;
-  padding: var(--motion-space-8) var(--motion-space-16);
-}
-
-.om-wave2-upsell-strip[data-surface="plugins"],
-.om-wave2-upsell-strip[data-surface="skills"] {
-  margin-bottom: var(--motion-space-16);
-}
-
 .om-wave2-upsell-strip[data-surface="skill_detail"] {
   flex-direction: column;
   align-items: stretch;
@@ -95,10 +84,6 @@
   gap: var(--motion-space-8);
   min-width: 0;
   flex: 1 1 220px;
-}
-
-.om-wave2-upsell-strip[data-surface="mcp"] .om-wave2-upsell-lead {
-  flex: 0 1 auto;
 }
 
 .om-wave2-upsell-icon {
@@ -285,55 +270,82 @@
   margin: var(--motion-space-8) var(--motion-space-12) var(--motion-space-10);
 }
 
-/* E20: Resolution lock badges (Pro / Max) aligned 1:1 with Atlas Item 05 .om-picker-lock-badge */
+/* E20: Compact inline resolution lock tag (Pro / Max) — zero heavy pill box, preserves equal segment width */
 .om-res-lock-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--motion-space-4);
+  gap: 2px;
   flex: none;
-  margin-inline-start: var(--motion-space-4);
-  padding: 1px var(--motion-space-6);
-  border-radius: var(--motion-radius-full);
-  border: 1px solid color-mix(in srgb, var(--motion-border) 88%, transparent);
-  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
-  color: var(--motion-muted);
-  font-size: var(--motion-text-xs);
+  margin-inline-start: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--motion-dim);
+  font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-medium);
-  line-height: 1.3;
+  line-height: 1;
   white-space: nowrap;
 }
 
 .om-res-lock-badge > svg {
   flex: none;
-  opacity: 0.85;
+  opacity: 0.78;
 }
 
-/* E22: Subtle template usage count chip */
+/* E22: Industry-standard minimal bottom metadata row (Figma Community / CapCut style — never covers artwork) */
+.om-template-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  width: 100%;
+  min-width: 0;
+  padding: var(--motion-space-6) 2px 0;
+  box-sizing: border-box;
+}
+
+.om-template-card-meta-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1.35;
+  color: var(--motion-text);
+  text-align: left;
+}
+
+.om-home-template-grid .om-home-template-card.om-hub-showcase-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: visible;
+  background: transparent;
+}
+
+.om-home-template-grid .om-home-template-card.om-hub-showcase-card .om-hub-showcase-media {
+  width: 100%;
+  border-radius: var(--motion-radius-lg);
+  overflow: hidden;
+}
+
 .om-template-usage-badge {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  flex: none;
   font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
+  font-weight: var(--motion-weight-regular);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
-  color: var(--motion-muted);
+  color: var(--motion-dim);
   white-space: nowrap;
 }
 
-.om-template-usage-badge--overlay {
-  padding: 2px 7px;
-  border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-bg) 74%, transparent);
-  color: var(--motion-strong);
-  backdrop-filter: blur(8px);
-}
-
-.om-template-usage-corner {
-  position: absolute;
-  top: var(--motion-space-8);
-  right: var(--motion-space-8);
-  z-index: 3;
-  pointer-events: none;
+.om-template-usage-badge > svg {
+  flex: none;
+  opacity: 0.72;
 }

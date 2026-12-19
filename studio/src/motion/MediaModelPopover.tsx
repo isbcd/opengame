@@ -58,6 +58,7 @@ export function MediaModelPopover({
     filtering: boolean;
     badge?: ReactNode;
     description?: string;
+    footer?: ReactNode;
     tier: (model: Model) => { locked: boolean; badge: ReactNode };
   };
 }) {
@@ -189,6 +190,7 @@ export function MediaModelPopover({
             </div>
           )}
         </div>
+        {dock?.footer}
         {onOpenModelSettings && (
           <div className="om-sa-model-menu-foot">
             <Button

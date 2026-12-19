@@ -382,7 +382,7 @@ function publicCampaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
-    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   });
@@ -407,13 +407,16 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & { persistAuthContext?: boolean; studioId?: string },
+  signedInBinding?: PricingHandoffBinding & { persistAuthContext?: boolean; studioId?: string; modality?: MonetizationModality; placementId?: string; recommendedPlan?: 'plus' | 'pro' | 'max' },
 ): string {
   const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext || signedInBinding?.studioId
+    signedInBinding?.persistAuthContext || signedInBinding?.studioId || signedInBinding?.modality || signedInBinding?.placementId || signedInBinding?.recommendedPlan
       ? {
           ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
           ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
+          ...(signedInBinding.modality ? { modality: signedInBinding.modality } : {}),
+          ...(signedInBinding.placementId ? { placementId: signedInBinding.placementId } : {}),
+          ...(signedInBinding.recommendedPlan ? { recommendedPlan: signedInBinding.recommendedPlan } : {}),
         }
       : undefined;
   const direct = publicCampaignPricingUrl(locale, source, entryId, directContext);

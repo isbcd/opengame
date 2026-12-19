@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
 import { useI18n } from '../../i18n/I18n';
@@ -14,6 +13,7 @@ import { newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 import { openBalanceGate } from './monetizationGateBus';
 import './wave2Upsell.css';
 
@@ -84,6 +84,19 @@ const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitl
   },
 };
 
+const HIGHER_TIER_COPY: Record<Exclude<UpgradeTargetTier, 'plus'>, { title: string; subtitle: string; cta: string }> = {
+  pro: {
+    title: 'Upgrade to Pro for 2K HD images & Seedream 5.5',
+    subtitle: 'Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.',
+    cta: 'Upgrade to Pro',
+  },
+  max: {
+    title: 'Upgrade to Max for 4K ultra-HD images & larger quota',
+    subtitle: 'Unlock 4K image output and higher monthly creation allowance across studios.',
+    cta: 'Upgrade to Max',
+  },
+};
+
 export function deliverableUpsellStudioId(kind: string): 'motion' | 'game' | 'design' | null {
   if (kind === 'game-project') return 'game';
   if (kind === 'design-project' || kind === 'brand-kit' || kind === 'asset-image') return 'design';
@@ -129,12 +142,9 @@ export function FirstExportUpsellBar({
     };
   }, [accountKey]);
 
-  const eligible = Boolean(
-    !dismissed
-      && account?.state === 'signed-in'
-      && !account.billingUnavailable
-      && planMediaEntitlement(account.plan) === 'not-included',
-  );
+  const tierOffer = !dismissed ? resolveTieredUpsellAudience(account, { allowGuest: false }) : null;
+  const eligible = Boolean(tierOffer);
+  const targetTier: UpgradeTargetTier = tierOffer?.targetTier ?? 'plus';
 
   useEffect(() => {
     if (!eligible || routeCtx.suppressed || viewedAccountRef.current === accountKey) return;
@@ -165,7 +175,9 @@ export function FirstExportUpsellBar({
 
   if (!eligible) return null;
 
-  const copy = STUDIO_COPY[studioId];
+  const copy = targetTier === 'plus'
+    ? { ...STUDIO_COPY[studioId], cta: 'Upgrade to Plus' }
+    : HIGHER_TIER_COPY[targetTier];
 
   function handleUpgrade() {
     const clickedId = entryIdRef.current;
@@ -188,6 +200,7 @@ export function FirstExportUpsellBar({
     const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
     openBalanceGate({
       reason: 'plan_not_included',
+      requiredPlan: targetTier,
       pageName,
       studioId,
       modality: 'all',
@@ -223,6 +236,7 @@ export function FirstExportUpsellBar({
       className={className ? `om-first-export-upsell-bar ${className}` : 'om-first-export-upsell-bar'}
       role="status"
       data-testid="first-export-upsell-bar"
+      data-target-plan={targetTier}
       data-campaign={campaign ? 'year-end' : 'standard'}
       data-placement-id={resolvedPlacementId}
     >
@@ -248,7 +262,7 @@ export function FirstExportUpsellBar({
       </div>
       <div className="om-first-export-upsell-actions">
         <Button size="sm" variant="plain" type="button" className="om-wave2-upsell-cta" onClick={handleUpgrade}>
-          {t('Upgrade to Plus')}
+          {t(copy.cta)}
         </Button>
         <IconButton
           size="sm"

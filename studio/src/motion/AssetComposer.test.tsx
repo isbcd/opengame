@@ -1277,7 +1277,7 @@ it.each([
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
     await click(picker('Provider'));
     await click(picker('Generation model'));
-    expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
+    if (modality === 'image') expect(document.querySelector('.om-picker-yearend-footer')).not.toBeNull(); else expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
     const names = optionNames();
     expect(names).toContain(modality === 'video' ? 'Wan 2.7' : 'GPT Image 2.6 Sunburst');
     expect(names.includes('Seedream 5.5')).toBe(modality === 'image' && sceneId !== 'remove-background');

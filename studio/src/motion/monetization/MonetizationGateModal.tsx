@@ -345,7 +345,7 @@ export function MonetizationGateModal() {
         ...(gate.placementId ? { placementId: gate.placementId } : {}),
       }),
       undefined,
-      { requireAuth: true, persistAuthContext: false },
+      { requireAuth: true, persistAuthContext: false, ...(recommendedTier ? { recommendedPlan: recommendedTier } : {}) },
     )
     : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
@@ -435,7 +435,7 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         undefined,
-        { requireAuth: true },
+        { requireAuth: true, ...(recommendedTier ? { recommendedPlan: recommendedTier } : {}) },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),

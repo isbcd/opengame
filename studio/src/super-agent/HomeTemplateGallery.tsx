@@ -290,11 +290,14 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
           />
         )}
         {badge && <span className="om-hub-showcase-model-tag">{t(badge)}</span>}
-        <TemplateUsageBadge templateId={item.id} heatWeight={0.55} overlay className="om-template-usage-corner" />
         <span className="om-hub-showcase-overlay">
           <strong className="om-hub-showcase-title" title={title}>{title}</strong>
           <span className="om-hub-showcase-cta">{remix}</span>
         </span>
+      </span>
+      <span className="om-template-card-meta">
+        <span className="om-template-card-meta-title" title={title}>{title}</span>
+        <TemplateUsageBadge templateId={item.id} heatWeight={0.55} />
       </span>
     </Button>
   );

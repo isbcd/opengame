@@ -454,6 +454,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
           options={options}
           model={model}
           openPopover={openPopover}
+          visible={openPopover !== null || isImageDock}
           resolutionHintEntryId={resolutionHintEntryId}
           setResolutionHintEntryId={setResolutionHintEntryId}
           isLockedResolution={isLockedResolution}
@@ -499,7 +500,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
     const options = choicesFor(field);
     return (
       <>
-        <div className={pillGroupClass} role="group" aria-label={t(field.label)}>
+        <div className={pillGroupClass} data-field-key={field.key} role="group" aria-label={t(field.label)}>
           {field.key === 'background' && !options.some(option => option.value === 'auto') && (
             <Button variant="plain" className={pillClass} aria-pressed={value(field) === undefined}
               onClick={() => set(field, undefined)}>{t(combined ? 'Smart' : 'Auto')}</Button>

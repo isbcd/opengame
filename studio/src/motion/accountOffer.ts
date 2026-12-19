@@ -135,7 +135,7 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
 export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId' | 'placementId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
+  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge'; recommendedPlan?: 'plus' | 'pro' | 'max' },
 ): string {
   const params = new URLSearchParams({
     billing: options?.billing ?? 'plan',
@@ -149,6 +149,7 @@ export function buildCloudSubscriptionUrl(
       attribution.studioId ?? 'settings',
       attribution.modality ?? 'all',
     ),
+    ...(options?.recommendedPlan ? { plan: options.recommendedPlan, plan_id: options.recommendedPlan } : {}),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });

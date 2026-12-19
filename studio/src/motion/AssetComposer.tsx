@@ -1029,7 +1029,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
     : showPicker ? (studio || accountNotIncluded ? <>
       <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
-        hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
+        hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace && !isDock}
         accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
         onLockedModelClick={onLockedModelClick}
         popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
@@ -1060,7 +1060,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onLockedParameterClick={() => openGrantPricing('plan_locked')}
     isLockedResolution={isLockedHighRes}
     lockedResolutionTier={lockedHighResTier}
-    suppressCampaign={mediaWorkspace}
+    suppressCampaign={mediaWorkspace && !isDock}
     renderImagePicker={isDock && studio ? settings => renderModelPicker({
       ...settings,
       automatic: resolvedModels.automatic,
