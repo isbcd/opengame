@@ -251,13 +251,26 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const passthrough = deps.config.APP_MERGED_SITE_PASSTHROUGH;
   const stateName = (hash: string) => passthrough ? LEGACY_HANDOFF_STATE_COOKIE + '_' + hash : LEGACY_HANDOFF_STATE_COOKIE;
   const authorizationKey = (hash: string) => `om:auth:legacy-handoff:authorization:${hash}`;
-  function pendingGroup(cookies: Record<string, string>, base: PublicBase): string | undefined {
+  const readClaim = cache.get.bind(cache);
+  async function pendingGroup(cookies: Record<string, string>, base: PublicBase): Promise<string | undefined> {
+    const seen = new Set<string>();
     for (const [name, value] of Object.entries(cookies)) {
       if (!name.startsWith(LEGACY_HANDOFF_STATE_COOKIE + '_')) continue;
       const previous = parseStateCookie(value, base, true);
       if (!previous) continue;
       const hash = sha256Hex(previous.state);
-      if (stateName(hash) === name) return previous.group ?? hash;
+      if (stateName(hash) !== name) continue;
+      const group = previous.group ?? hash;
+      if (seen.has(group)) continue;
+      seen.add(group);
+      // A closed tab can leave a valid target cookie after its sibling consumed the claim.
+      // This read only selects a group. Completion must still win the atomic GETDEL.
+      try {
+        if (await readClaim(authorizationKey(group)) === base.origin) return group;
+      } catch {
+        // On an uncertain read, keep the existing group rather than issuing a competing claim.
+        return group;
+      }
     }
   }
   const attemptKey = (hash: string, origin: string, target: string) =>
@@ -288,7 +301,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const cookies = parseCookies(c.req.header('cookie'));
     // Two completions can already be on the wire before either browser response sets an OIDC cookie.
     // Link overlapping starts to one atomic authorization claim, but keep their return targets independent.
-    const group = silent && pendingGroup(cookies, base);
+    const group = silent && await pendingGroup(cookies, base);
     const state = randomBase64Url(32) + (silent && CLIENT_ATTEMPT.test(clientAttempt) ? '.' + clientAttempt : '')
       + (group ? '~' + group : '');
     const target = new URL(LEGACY_HANDOFF_PAGE_PATH, appOrigin);

@@ -107,6 +107,7 @@ interface Fixture {
   readonly endSessionHints: string[];
   readonly stoppedPilotSessions: string[];
   nonce?: string;
+  offline?: boolean;
   amrStatus: 'active' | 'banned';
   user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
 }
@@ -890,6 +891,7 @@ async function offlineOidc(config: AppConfig, f: Fixture) {
     },
     jwks: async () => keys.publicKey,
     fetcher: async () => {
+      if (f.offline) throw new TypeError('Simulated network interruption');
       const token = await new SignJWT({ sub: 'ba_usr_1', nonce: f.nonce, email: 'ba_usr_1@example.test' })
         .setProtectedHeader({ alg: 'RS256' }).setIssuer(cfg.issuer).setAudience(cfg.clientId)
         .setIssuedAt().setExpirationTime('1h').sign(keys.privateKey);
@@ -951,33 +953,85 @@ describe('L17 passthrough top-level silent sign-in', () => {
     assert.equal(cookieValue(await callback('code=test'), 'om_sso_session'), null);
   });
 
+  for (const fault of ['session write', 'network interruption', 'temporarily_unavailable']) {
+    it(`allows a successful retry after a transient ${fault}`, async () => {
+      const f = await fresh();
+      const first = await begin(f);
+      const create = f.store.createSession.bind(f.store);
+      let writes = 0;
+      if (fault === 'session write') {
+        f.store.createSession = async () => {
+          writes++;
+          throw new Error('Simulated session write failure');
+        };
+      }
+      f.offline = fault === 'network interruption';
+      const failed = await first.callback(fault === 'temporarily_unavailable' ? 'error=temporarily_unavailable' : 'code=test');
+      assert.equal(writes, fault === 'session write' ? 1 : 0);
+      assert.equal(failed.headers.get('location'), returnTo);
+      assert.equal(cookieValue(failed, 'om_sso_session'), null);
+      assert.equal(cookieValue(failed, 'om_handoff_failed_' + attempt), null);
+      f.store.createSession = create;
+      f.offline = false;
+      const retry = await begin(f);
+      const success = await retry.callback('code=test');
+      assert.equal(success.headers.get('location'), returnTo);
+      assert.equal(await signedIn(f, cookieValue(success, 'om_sso_session')!.value), (await f.user()).userId);
+    });
+  }
+
+  async function sharedBrowser(dual: boolean) {
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({
+      APP_MERGED_SITE_ORIGIN: dual ? SITE + ', https://second.example.test' : SITE,
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }) });
+    const jar = new Map<string, string>();
+    const step = async (path: string, beforeCookieWrite = false) => {
+      const url = new URL(path, SITE);
+      const cookie = [...jar].filter(([key]) => !beforeCookieWrite || !key.startsWith('om_oidc_silent_'))
+        .map(([key, value]) => key + '=' + value).join('; ');
+      const response = await f.app.request(url.pathname + url.search, {
+        headers: url.origin === SITE ? { ...GATEWAY, ...NAV, cookie } : NAV,
+      });
+      assert.equal(response.status, 302);
+      for (const header of response.headers.getSetCookie()) {
+        const [key, value] = header.split(';')[0]!.split('=');
+        if (value) jar.set(key!, value);
+        else jar.delete(key!);
+      }
+      return new URL(response.headers.get('location')!, url);
+    };
+    const start = async (page: string, id: string) => {
+      const params = new URLSearchParams({ returnTo: page, attempt: id });
+      return step((await step('/studio/auth/legacy-handoff/start?' + params)).href);
+    };
+    return { start, step, jar };
+  }
+
   for (const dual of [false, true]) {
+    it(`ignores an abandoned state after another tab consumed its claim (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { start, step } = await sharedBrowser(dual);
+      const abandoned = await start('/studio/game', attempt);
+      t.mock.timers.tick(16000);
+      const b = await step((await start(returnTo, 'b'.repeat(32))).href);
+      assert.equal(b.searchParams.get('prompt'), 'none');
+      const back = await step('/studio/auth/callback?error=login_required&state=' + b.searchParams.get('state'));
+      assert.equal(back.pathname + back.search, returnTo);
+      t.mock.timers.tick(16000);
+      const c = await start('/studio/editor/c?file=another%2Ftarget', 'c'.repeat(32));
+      const d = await start('/studio/sound', 'd'.repeat(32));
+      const winner = await step(c.href);
+      assert.equal(winner.searchParams.get('prompt'), 'none');
+      assert.equal((await step(d.href, true)).pathname, '/studio/sound');
+      assert.equal((await step(abandoned.href, true)).pathname, '/studio/game');
+      const result = await step('/studio/auth/callback?error=interaction_required&state=' + winner.searchParams.get('state'));
+      assert.equal(result.pathname + result.search, '/studio/editor/c?file=another%2Ftarget');
+    });
+
     it(`preserves both slow tab destinations and skips an abandoned transaction without a cooldown (dual=${dual})`, async t => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-      const f = await fixture({ mountLikeApi: true, config: makeConfig({
-        APP_MERGED_SITE_ORIGIN: dual ? SITE + ', https://second.example.test' : SITE,
-        APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
-      }) });
-      const jar = new Map<string, string>();
-      const step = async (path: string, beforeCookieWrite = false) => {
-        const url = new URL(path, SITE);
-        const cookie = [...jar].filter(([key]) => !beforeCookieWrite || !key.startsWith('om_oidc_silent_'))
-          .map(([key, value]) => key + '=' + value).join('; ');
-        const response = await f.app.request(url.pathname + url.search, {
-          headers: url.origin === SITE ? { ...GATEWAY, ...NAV, cookie } : NAV,
-        });
-        assert.equal(response.status, 302);
-        for (const header of response.headers.getSetCookie()) {
-          const [key, value] = header.split(';')[0]!.split('=');
-          if (value) jar.set(key!, value);
-          else jar.delete(key!);
-        }
-        return new URL(response.headers.get('location')!, url);
-      };
-      const start = async (page: string, id: string) => {
-        const params = new URLSearchParams({ returnTo: page, attempt: id });
-        return step((await step('/studio/auth/legacy-handoff/start?' + params)).href);
-      };
+      const { start, step, jar } = await sharedBrowser(dual);
       const a = await start('/studio/game', attempt);
       t.mock.timers.tick(16000);
       const b = await start(returnTo, 'b'.repeat(32));

@@ -16,3 +16,17 @@ export function silentSignInCookie(state: string, tx: string, secure: boolean): 
     httpOnly: true, secure, sameSite: 'Lax', path: '/auth', maxAgeSec: SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
   });
 }
+
+const HANDOFF_COOLDOWN_ERRORS = new Set([
+  'login_required', 'interaction_required', 'account_selection_required', 'consent_required', 'access_denied',
+]);
+
+/** Called only for verified authorization responses. Transient errors must remain retryable. */
+export function markHandoffDenial(headers: Headers, state: string, error: string, secure: boolean): void {
+  if (!HANDOFF_COOLDOWN_ERRORS.has(error)) return;
+  const id = /^([a-f0-9]{32})\./.exec(state.slice(HANDOFF_SILENT_PREFIX.length))?.[1];
+  if (!id) return;
+  headers.append('Set-Cookie', serializeCookie('om_handoff_failed_' + id, '1', {
+    httpOnly: false, secure, sameSite: 'Lax', path: '/', maxAgeSec: SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
+  }));
+}
