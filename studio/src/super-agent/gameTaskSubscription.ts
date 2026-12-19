@@ -1,10 +1,11 @@
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { usesHostedStudioAccount } from '../utils/cloudFeatures';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { followGameTask } from './gameTaskStream';
 
 export function gameTaskResumeEnabled() {
   return import.meta.env?.VITE_GAME_TASK_RESUME_ENABLED === '1'
-    && usesHostedStudioAccount();
+    && usesHostedStudioAccount(getCachedCloudDisklessMode());
 }
 
 type Receipt = { id: string; supported: boolean; updatedAt: number };
