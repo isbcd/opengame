@@ -201,6 +201,7 @@ function cookieValue(response: Response, name: string): { value: string; header:
 /** Runs start → application-host page → complete like a browser; each step can be altered. */
 async function handOff(f: Fixture, oldToken: string | null, options: {
   passthrough?: boolean;
+  attempt?: string;
   returnTo?: string;
   mergedCookies?: string[];
   alterCode?: (code: string) => string;
@@ -208,11 +209,12 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   beforeComplete?: () => Promise<void>;
 } = {}) {
   const prefix = options.passthrough ? '/studio' : '';
-  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
+  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}${options.attempt ? '&attempt=' + options.attempt : ''}`, {
     headers: { ...GATEWAY, ...NAV },
   });
   assert.equal(start.status, 302);
-  const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+  const stateName = start.headers.getSetCookie().find(h => h.startsWith(LEGACY_HANDOFF_STATE_COOKIE))!.split('=')[0]!;
+  const state = cookieValue(start, stateName)!;
   const pageUrl = new URL(start.headers.get('location')!);
   const page = await f.app.request(pageUrl.pathname + pageUrl.search, {
     headers: { ...NAV, ...(oldToken ? { cookie: `${SESSION_COOKIE_NAME}=${oldToken}` } : {}) },
@@ -230,7 +232,7 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   if (code && options.alterCode) completeUrl.searchParams.set('code', options.alterCode(code));
   await options.beforeComplete?.();
   const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
-  const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(stateValue)}`] : [])];
+  const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${stateName}=${encodeURIComponent(stateValue)}`] : [])];
   assert.equal(completeUrl.origin + completeUrl.pathname, options.passthrough ? SITE + prefix + '/auth/legacy-handoff/complete' : COMPLETE);
   const complete = await f.app.request(`${prefix}/auth/legacy-handoff/complete${completeUrl.search}`, {
     headers: { ...GATEWAY, ...NAV, ...(cookies.length ? { cookie: cookies.join('; ') } : {}) },
@@ -833,7 +835,8 @@ it('binds the application-host hop, code, session cookie and logout to each init
     const headers = { ...NAV, host: gateway, [MERGED_SITE_ORIGIN_HEADER]: origin };
     const original = await createBrowserSession(f.store, user);
     const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=%2Fstudio%2Fmotion', { headers });
-    const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+    const stateName = start.headers.getSetCookie().find(h => h.startsWith(LEGACY_HANDOFF_STATE_COOKIE))!.split('=')[0]!;
+    const state = cookieValue(start, stateName)!;
     assert.match(state.header, /Path=\/studio\/auth\/legacy-handoff/);
     assert.doesNotMatch(state.header, /domain=/i);
     const old = new URL(start.headers.get('location')!);
@@ -847,7 +850,7 @@ it('binds the application-host hop, code, session cookie and logout to each init
     assert.ok(target.searchParams.get('code'));
     const complete = (site: string) => f.app.request(target.pathname + target.search, {
       headers: { ...headers, [MERGED_SITE_ORIGIN_HEADER]: site,
-        cookie: LEGACY_HANDOFF_STATE_COOKIE + '=' + encodeURIComponent(state.value) },
+        cookie: stateName + '=' + encodeURIComponent(state.value) },
     });
     // Even copying the state cookie and code together cannot redeem them at the other host.
     assert.equal(cookieValue(await complete(other), SESSION_COOKIE_NAME), null);
@@ -900,8 +903,9 @@ describe('L17 passthrough top-level silent sign-in', () => {
     APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
   }) });
   const returnTo = '/studio/motion?templates=1';
+  const attempt = 'a'.repeat(32);
   async function begin(f: Fixture, target = returnTo) {
-    const result = await handOff(f, null, { passthrough: true, returnTo: target });
+    const result = await handOff(f, null, { passthrough: true, returnTo: target, attempt });
     assert.equal(result.completeUrl.searchParams.get('error'), 'no_session');
     const authorize = new URL(result.complete.headers.get('location')!, SITE);
     assert.equal(authorize.pathname, '/oauth/authorize');
@@ -925,6 +929,7 @@ describe('L17 passthrough top-level silent sign-in', () => {
     const responses = await Promise.all([callback('code=test'), callback('code=test')]);
     const issued = responses.filter(r => cookieValue(r, 'om_sso_session'));
     assert.equal(issued.length, 1);
+    for (const response of responses) assert.equal(cookieValue(response, 'om_handoff_failed_' + attempt), null);
     assert.equal(issued[0]!.headers.get('location'), returnTo);
     assert.equal(await signedIn(f, cookieValue(issued[0]!, 'om_sso_session')!.value), (await f.user()).userId);
   });
@@ -933,7 +938,7 @@ describe('L17 passthrough top-level silent sign-in', () => {
     const f = await fresh();
     const { result, callback, cookie } = await begin(f);
     const replay = await f.app.request(result.completeUrl.pathname + result.completeUrl.search, {
-      headers: { ...GATEWAY, ...NAV, cookie: LEGACY_HANDOFF_STATE_COOKIE + '=' + result.state.value },
+      headers: { ...GATEWAY, ...NAV, cookie: result.state.header.split(';')[0]! },
     });
     assert.equal(replay.headers.get('location'), returnTo + '#');
     const otherTab = await handOff(f, null, { passthrough: true, returnTo, mergedCookies: [cookie] });
@@ -941,9 +946,53 @@ describe('L17 passthrough top-level silent sign-in', () => {
     const guest = await callback('error=login_required');
     assert.equal(guest.status, 302);
     assert.equal(guest.headers.get('location'), returnTo);
+    assert.match(cookieValue(guest, 'om_handoff_failed_' + attempt)!.header, /Path=\/studio; Max-Age=120; SameSite=Lax; Secure/);
     assert.equal(cookieValue(guest, 'om_sso_session'), null);
     assert.equal(cookieValue(await callback('code=test'), 'om_sso_session'), null);
   });
+
+  for (const dual of [false, true]) {
+    it(`preserves both slow tab destinations and skips an abandoned transaction without a cooldown (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const f = await fixture({ mountLikeApi: true, config: makeConfig({
+        APP_MERGED_SITE_ORIGIN: dual ? SITE + ', https://second.example.test' : SITE,
+        APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+      }) });
+      const jar = new Map<string, string>();
+      const step = async (path: string, beforeCookieWrite = false) => {
+        const url = new URL(path, SITE);
+        const cookie = [...jar].filter(([key]) => !beforeCookieWrite || !key.startsWith('om_oidc_silent_'))
+          .map(([key, value]) => key + '=' + value).join('; ');
+        const response = await f.app.request(url.pathname + url.search, {
+          headers: url.origin === SITE ? { ...GATEWAY, ...NAV, cookie } : NAV,
+        });
+        assert.equal(response.status, 302);
+        for (const header of response.headers.getSetCookie()) {
+          const [key, value] = header.split(';')[0]!.split('=');
+          if (value) jar.set(key!, value);
+          else jar.delete(key!);
+        }
+        return new URL(response.headers.get('location')!, url);
+      };
+      const start = async (page: string, id: string) => {
+        const params = new URLSearchParams({ returnTo: page, attempt: id });
+        return step((await step('/studio/auth/legacy-handoff/start?' + params)).href);
+      };
+      const a = await start('/studio/game', attempt);
+      t.mock.timers.tick(16000);
+      const b = await start(returnTo, 'b'.repeat(32));
+      const authorize = await step(a.href);
+      assert.equal(authorize.searchParams.get('prompt'), 'none');
+      // B's request left the browser before A's authorization cookie was received.
+      const skipped = await step(b.href, true);
+      assert.equal(skipped.pathname + skipped.search, returnTo);
+      assert.equal([...jar.keys()].some(key => key.startsWith('om_handoff_failed_')), false);
+      const back = await step('/studio/auth/callback?error=login_required&state=' + authorize.searchParams.get('state'));
+      assert.equal(back.pathname, '/studio/game');
+      assert.ok(jar.has('om_handoff_failed_' + attempt));
+      assert.equal(jar.has('om_handoff_failed_' + 'b'.repeat(32)), false);
+    });
+  }
 
   it('does not start after a state, intent or account change', async () => {
     const f = await fresh();
@@ -956,7 +1005,7 @@ describe('L17 passthrough top-level silent sign-in', () => {
       { mergedCookies: ['om_oidc_tx=interactive'] },
     ]) {
       const { complete } = await handOff(f, null, { passthrough: true, returnTo, ...changes });
-      assert.equal(complete.headers.get('location'), returnTo + '#');
+      assert.equal(complete.headers.get('location'), 'alterStateCookie' in changes ? '/studio#' : returnTo + '#');
     }
     assert.equal(await signedIn(f, active.token), user.userId);
   });
@@ -1006,8 +1055,8 @@ describe('L17 passthrough top-level silent sign-in', () => {
     const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=' + encodeURIComponent(returnTo), {
       headers: { ...GATEWAY, ...NAV },
     });
-    const cookie = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!.header.split(';')[0]!;
-    const guest = await f.app.request('/studio/auth/legacy-handoff/complete?error=no_session', {
+    const cookie = start.headers.getSetCookie()[0]!.split(';')[0]!;
+    const guest = await f.app.request('/studio/auth/legacy-handoff/complete?error=no_session&sh=' + new URL(start.headers.get('location')!).searchParams.get('sh'), {
       headers: { ...GATEWAY, ...NAV, cookie },
     });
     assert.equal(guest.headers.get('location'), returnTo + '#');

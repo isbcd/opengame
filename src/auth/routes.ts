@@ -1025,6 +1025,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const txCookieValue = silentSignIn ? silentSignIn.txCookieValue : (cookies[OIDC_TX_COOKIE_NAME] ?? null);
     // Only the top-level attempt returns to a business page. Frame misses still use the frame sentinel.
     const handoff = state.startsWith(HANDOFF_SILENT_PREFIX);
+    // Only a verified failed authorization can start the tab's cooldown. This hint grants no access.
+    const markFailedHandoff = (headers: Headers) => {
+      const id = handoff && /^([a-f0-9]{32})\./.exec(state.slice(HANDOFF_SILENT_PREFIX.length))?.[1];
+      if (id) {
+        headers.append('Set-Cookie', serializeCookie('om_handoff_failed_' + id, '1', {
+          httpOnly: false, secure: secureCookie, sameSite: 'Lax', path: '/', maxAgeSec: 120,
+        }));
+      }
+    };
     const miss = (target?: string) => handoff ? target ?? '/' : silentSignInMissLocation(target ?? SILENT_SIGNIN_COMPLETE_PATH);
     const attempt = new OidcAttempt(Boolean(silentSignIn));
     const restartSecret = cookies[OIDC_RESTART_COOKIE];
@@ -1063,6 +1072,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           // signed-out state. AMR owns `signin_finished` reporting.
           const headers = new Headers();
           clearAttemptCookies(headers);
+          if (verified) markFailedHandoff(headers);
           headers.set('Location', miss(verified ? returnTo : undefined));
           return new Response(null, { status: 302, headers });
         }
@@ -1216,6 +1226,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         // A silent attempt must never strand the user on an error page; interactive sign-in still reports errors.
         const headers = new Headers();
         clearAttemptCookies(headers);
+        if (verifiedPopup) markFailedHandoff(headers);
         headers.set('Location', miss(verifiedPopup?.returnTo));
         return new Response(null, { status: 302, headers });
       }

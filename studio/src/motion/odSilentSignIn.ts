@@ -146,16 +146,27 @@ function isPassthrough(): boolean {
 }
 
 // Only the tab returning from this round trip may release its shared state-cookie guard.
-function finishHandoff(signedIn: boolean): void {
-  if (!isPassthrough()) return;
+function finishHandoff(signedIn: boolean): boolean {
+  if (!isPassthrough()) return false;
   const storage = safeSessionStorage();
   try {
     const lease = storage?.getItem(handoffLeaseKey);
     if (lease && lease === readStorage(handoffLeaseKey)) writeStorage(handoffLeaseKey, null);
     storage?.removeItem(handoffLeaseKey);
     if (signedIn) storage?.removeItem(targetsKey);
+    if (!storage || !lease || signedIn) return false;
+    const [, attempt, target] = lease.split(':');
+    if (!attempt || !target) return false;
+    if (document.cookie.split('; ').includes('om_handoff_failed_' + attempt + '=1')) {
+      const attempts: Record<string, number> = JSON.parse(storage.getItem(targetsKey) ?? '{}');
+      attempts[target] = Date.now();
+      storage.setItem(targetsKey, JSON.stringify(attempts));
+    }
+    // A skipped or interrupted round trip suppresses only this landing, never the next visit.
+    return target === String(hashMessageKey(window.location.pathname + window.location.search));
   } catch {
-    // fail-open: The shared guard expires even when browser storage becomes inaccessible.
+    // fail-open: Stay on the guest page if the pending navigation cannot be checked.
+    return true;
   }
 }
 
@@ -200,6 +211,7 @@ function navigateToHandoff(passthrough: boolean): void {
   if (!base || !storage) return;
   const returnTo = window.location.pathname + window.location.search;
   const now = Date.now();
+  const params = new URLSearchParams({ returnTo });
   try {
     if (passthrough) {
       // Keep query values out of storage and remember A across an A → B → A redirect.
@@ -209,10 +221,11 @@ function navigateToHandoff(passthrough: boolean): void {
         if (!(time <= now && now - time < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS)) delete attempts[key];
       }
       if (attempts[target] !== undefined) return;
-      attempts[target] = now;
       storage.setItem(targetsKey, JSON.stringify(attempts));
       // A normal return releases immediately. Bound the delay for abandoned navigations.
-      const lease = (now + handoffLeaseMs) + ':' + crypto.randomUUID();
+      const attempt = crypto.randomUUID().replaceAll('-', '');
+      params.set('attempt', attempt);
+      const lease = [now + handoffLeaseMs, attempt, target].join(':');
       storage.setItem(handoffLeaseKey, lease);
       writeStorage(handoffLeaseKey, lease);
     } else {
@@ -226,7 +239,7 @@ function navigateToHandoff(passthrough: boolean): void {
   }
   // Only this tab accepts the drafts the hand-off brings back (`applyDraftCarry` consumes the marker).
   expectDraftCarry(storage);
-  odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${new URLSearchParams({ returnTo })}`, base));
+  odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${params}`, base));
 }
 
 /**
@@ -239,10 +252,10 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
-  finishHandoff(false);
+  const returning = finishHandoff(false);
   inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
-    if (!authenticated && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
+    if (!authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;
   }).finally(() => {
     inflight = null;

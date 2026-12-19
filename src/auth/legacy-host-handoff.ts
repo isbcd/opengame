@@ -75,6 +75,8 @@ const STATE_TTL_SEC = 120;
 export const LEGACY_HANDOFF_CODE_TTL_SEC = 60;
 const RANDOM_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
+const CLIENT_ATTEMPT = /^[a-f0-9]{32}$/;
+const PASSTHROUGH_STATE = /^([A-Za-z0-9_-]{43})(?:\.([a-f0-9]{32}))?(?:~([a-f0-9]{64}))?$/;
 const MAX_RETURN_TO_LENGTH = 2048;
 
 export function legacyHandoffCodeKey(codeHash: string): string {
@@ -150,13 +152,14 @@ function encodeStateCookie(state: string, returnTo: string): string {
   return `${state}.${Buffer.from(returnTo, 'utf8').toString('base64url')}`;
 }
 
-function parseStateCookie(value: string | undefined, base: PublicBase): { state: string; returnTo: string } | null {
+function parseStateCookie(value: string | undefined, base: PublicBase, passthrough = false) {
   if (!value) return null;
-  const dot = value.indexOf('.');
+  const dot = passthrough ? value.lastIndexOf('.') : value.indexOf('.');
   const state = value.slice(0, dot);
-  if (dot < 0 || !RANDOM_32_BYTES.test(state)) return null;
+  const parts = passthrough ? PASSTHROUGH_STATE.exec(state) : RANDOM_32_BYTES.exec(state);
+  if (dot < 0 || !parts) return null;
   const returnTo = legacyHandoffReturnTo(Buffer.from(value.slice(dot + 1), 'base64url').toString('utf8'), base);
-  return returnTo ? { state, returnTo } : null;
+  return returnTo ? { state, returnTo, attempt: parts[2], group: parts[3] } : null;
 }
 
 /** `navigation` for a top-level document navigation, `unknown` for a browser without fetch metadata, else `rejected`. */
@@ -244,6 +247,19 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const codeKey = (code: string, origin: string) =>
     legacyHandoffCodeKey(sha256Hex(multiple ? origin + ':' + code : code));
   const silent = deps.config.APP_MERGED_SITE_PASSTHROUGH && deps.config.AUTH_MODE === 'oidc' ? deps.oidc : undefined;
+  // A later tab must not replace the earlier tab's target or clear its pending cookie.
+  const passthrough = deps.config.APP_MERGED_SITE_PASSTHROUGH;
+  const stateName = (hash: string) => passthrough ? LEGACY_HANDOFF_STATE_COOKIE + '_' + hash : LEGACY_HANDOFF_STATE_COOKIE;
+  const authorizationKey = (hash: string) => `om:auth:legacy-handoff:authorization:${hash}`;
+  function pendingGroup(cookies: Record<string, string>, base: PublicBase): string | undefined {
+    for (const [name, value] of Object.entries(cookies)) {
+      if (!name.startsWith(LEGACY_HANDOFF_STATE_COOKIE + '_')) continue;
+      const previous = parseStateCookie(value, base, true);
+      if (!previous) continue;
+      const hash = sha256Hex(previous.state);
+      if (stateName(hash) === name) return previous.group ?? hash;
+    }
+  }
   const attemptKey = (hash: string, origin: string, target: string) =>
     `om:auth:legacy-handoff:attempt:${hash}:${sha256Hex(origin + target)}`;
   const missKey = (hash: string) => `om:auth:legacy-handoff:miss:${hash}`;
@@ -268,7 +284,13 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (c.req.method !== 'GET') return refusal(405);
     if (navigationKind(c.req.raw) === 'rejected') return refusal(403);
     const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), base) ?? base.pagePrefix;
-    const state = randomBase64Url(32);
+    const clientAttempt = c.req.query('attempt') ?? '';
+    const cookies = parseCookies(c.req.header('cookie'));
+    // Two completions can already be on the wire before either browser response sets an OIDC cookie.
+    // Link overlapping starts to one atomic authorization claim, but keep their return targets independent.
+    const group = silent && pendingGroup(cookies, base);
+    const state = randomBase64Url(32) + (silent && CLIENT_ATTEMPT.test(clientAttempt) ? '.' + clientAttempt : '')
+      + (group ? '~' + group : '');
     const target = new URL(LEGACY_HANDOFF_PAGE_PATH, appOrigin);
     const hash = sha256Hex(state);
     if (multiple) {
@@ -280,17 +302,20 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       }
     }
     if (silent && navigationKind(c.req.raw) === 'navigation') {
-      const cookies = parseCookies(c.req.header('cookie'));
       // Bind the whole round trip to this browser's sign-in intent, including a logout while away.
       const binding = silentSessionBinding(cookies);
-      // fail-open: Without the intent record only the existing legacy session transfer can run.
-      await cache.set(attemptKey(hash, base.origin, returnTo), binding, STATE_TTL_SEC).catch(() => {});
+      try {
+        if (!group) await cache.set(authorizationKey(hash), base.origin, STATE_TTL_SEC);
+        await cache.set(attemptKey(hash, base.origin, returnTo), binding, STATE_TTL_SEC);
+      } catch {
+        log.info('Legacy hand-off will skip silent authorization', { reason: 'cache_unavailable' });
+      }
     }
     target.searchParams.set('sh', hash);
     target.searchParams.set('returnTo', returnTo);
     const headers = protectiveHeaders(new Headers({ Location: target.toString() }));
     headers.set(MERGED_SITE_KEEP_LOCATION_HEADER, '1');
-    headers.append('Set-Cookie', serializeCookie(LEGACY_HANDOFF_STATE_COOKIE, encodeStateCookie(state, returnTo), {
+    headers.append('Set-Cookie', serializeCookie(stateName(hash), encodeStateCookie(state, returnTo), {
       httpOnly: true, secure: isHttpsOrigin(base.origin), sameSite: 'Lax', path: STATE_COOKIE_PATH, maxAgeSec: STATE_TTL_SEC,
     }));
     return new Response(null, { status: 302, headers });
@@ -310,9 +335,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (!mergedBase) return refusal(403);
     const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
     const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), mergedBase) ?? mergedBase.pagePrefix;
+    const selector = passthrough ? '&sh=' + stateHash : '';
     const noSession = (reason: string, miss?: string) => {
       log.info('Legacy sign-in hand-off found no session', { reason });
-      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?error=no_session` + (miss ? '&miss=' + miss : '') }));
+      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?error=no_session` + (miss ? '&miss=' + miss : '') + selector }));
       return new Response(null, { status: 302, headers });
     };
     if (navigation !== 'navigation') return noSession('no_fetch_metadata');
@@ -359,7 +385,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     }
     if (deps.config.APP_MERGED_SITE_PASSTHROUGH) {
       // Transfer the session without rendering collectors or inheriting a caller's fragment.
-      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?code=${code}#` }));
+      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?code=${code}${selector}#` }));
       return new Response(null, { status: 302, headers });
     }
     return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, deps, `${record.userId}:${record.workspaceId}`);
@@ -372,9 +398,14 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const navigation = navigationKind(c.req.raw);
     if (navigation === 'rejected') return refusal(403);
     const cookies = parseCookies(c.req.header('cookie'));
-    const pending = parseStateCookie(cookies[LEGACY_HANDOFF_STATE_COOKIE], base);
+    const hash = c.req.query('sh') ?? '';
+    const name = stateName(hash);
+    const parsed = !passthrough || SHA256_HEX.test(hash) ? parseStateCookie(cookies[name], base, passthrough) : null;
+    const pending = parsed && (!passthrough || timingSafeStringEqual(sha256Hex(parsed.state), hash)) ? parsed : null;
     const headers = protectiveHeaders(new Headers());
-    headers.append('Set-Cookie', clearCookie(LEGACY_HANDOFF_STATE_COOKIE, isHttpsOrigin(base.origin), STATE_COOKIE_PATH));
+    if (!passthrough || pending) {
+      headers.append('Set-Cookie', clearCookie(name, isHttpsOrigin(base.origin), STATE_COOKIE_PATH));
+    }
     // The page's local data rides in the URL fragment, which a redirect without one keeps. Only a hand-off that ends
     // with this person signed in keeps it; every other outcome replaces it with an empty fragment, so another account
     // signed in on the merged host never receives it.
@@ -390,7 +421,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const raw = RANDOM_32_BYTES.test(code) ? await getdel(codeKey(code, base.origin)).catch(() => null) : null;
     const miss = c.req.query('miss') ?? '';
     if (silent && pending && navigation === 'navigation' && RANDOM_32_BYTES.test(miss) &&
-        new URL(c.req.url).search === '?error=no_session&miss=' + miss) {
+        new URL(c.req.url).search === '?error=no_session&miss=' + miss + '&sh=' + hash) {
       // fail-open: An unreadable proof returns the visitor to the guest page.
       const proof = await getdel(missKey(sha256Hex(miss))).catch(() => null);
       const expected = JSON.stringify([sha256Hex(pending.state), base.origin, fallback, silentSessionBinding(cookies)]);
@@ -404,9 +435,13 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
         if (token && await resolveBrowserSession(deps.store, token, sessionOptions)) {
           return finish(fallback, 'already_signed_in');
         }
+        if (await getdel(authorizationKey(pending.group ?? hash)) !== base.origin) {
+          return finish(fallback, 'silent_already_claimed');
+        }
+        const attempt = pending.attempt;
         const login = await silent.startLogin(fallback, {
           callbackUrl: base.origin + base.authPrefix + '/auth/callback',
-          prompt: 'none', statePrefix: HANDOFF_SILENT_PREFIX, trackingSuppressed: true,
+          prompt: 'none', statePrefix: HANDOFF_SILENT_PREFIX + (attempt ? attempt + '.' : ''), trackingSuppressed: true,
         });
         await silent.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
         headers.append('Set-Cookie', silentSignInCookie(login.state, login.txCookieValue, isHttpsOrigin(base.origin)));

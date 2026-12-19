@@ -219,12 +219,45 @@ describe('merged host page fallback', () => {
     });
     afterEach(() => vi.restoreAllMocks());
 
+    async function failedReturn() {
+      const attempt = new URL(navigations.at(-1)!, location.origin).searchParams.get('attempt');
+      expect(attempt).toMatch(/^[a-f0-9]{32}$/);
+      document.cookie = 'om_handoff_failed_' + attempt + '=1; Path=/studio';
+      await signedOutVisit();
+    }
+
+    it('skips only the landing when another tab abandoned authorization', async () => {
+      await signedOutVisit();
+      safeSessionStorage()?.clear();
+      now += 16000;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+      now += 105000;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(3);
+    });
+
+    it('starts the cooldown at the failed callback, not at navigation', async () => {
+      await signedOutVisit();
+      now += 16000;
+      await failedReturn();
+      now += 599999;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+      now++;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+    });
+
     it('stays offline and retries the same destination at the ten-minute boundary', async () => {
       const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
       await signedOutVisit();
       expect(navigations).toHaveLength(0);
       online.mockReturnValue(true);
       await signedOutVisit();
+      await failedReturn();
       now += 599999;
       await signedOutVisit();
       expect(navigations).toHaveLength(1);
@@ -236,6 +269,7 @@ describe('merged host page fallback', () => {
     it('allows a new target immediately without looping back to a failed target', async () => {
       const original = window.location.href;
       await signedOutVisit();
+      await failedReturn();
       window.history.replaceState(null, '', '/studio/motion?templates=1');
       await signedOutVisit();
       expect(navigations).toHaveLength(2);
@@ -249,6 +283,7 @@ describe('merged host page fallback', () => {
 
     it('keeps logout suppression until a confirmed sign-in resets the window', async () => {
       await signedOutVisit();
+      await failedReturn();
       optOutOfOdSilentSignIn();
       expect(await signedOutVisit()).toBeNull();
       resetOdSilentSignInAfterSignIn();
