@@ -386,22 +386,26 @@ const V2_GATE_CLICK_ELEMENTS = {
  * Same page / area as the Execution timeline cards (`chat` / `entitlement_gate`); page `chat` keeps the cards apart
  * from the entitlement gate modal (page `studio`) they open with the same entry.
  */
-export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string | undefined) {
+export function reportAgentGateViewV2(
+  hookId: EntitlementHookId,
+  entryId: string | undefined,
+  studio?: NonNullable<Parameters<typeof trackV2ElementViewed>[1]>['studio'],
+) {
   trackV2ElementViewed({
     page: 'chat', area: 'entitlement_gate', element: 'gate',
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game', viewKey: entryId });
+  }, { studio: studio ?? 'game', viewKey: entryId });
 }
 /** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
 export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
-  entryId: string | undefined, options: { recharge?: boolean } = {}) {
+  entryId: string | undefined, options: { recharge?: boolean; studio?: NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'] } = {}) {
   const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
     page: 'chat', area: 'entitlement_gate', ...v2Element,
     // Only an upgrade opens Pricing; a top-up (recharge) does not navigate there, as in the gate modal.
     ...(v2Element.element === 'upgrade' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game' });
+  }, { studio: options.studio ?? 'game' });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,

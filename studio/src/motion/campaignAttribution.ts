@@ -191,6 +191,8 @@ export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();
 
 /** Where the click happened: top banner, header Pricing, or a monetization gate/touchpoint. */
+export const studioFreeGateSource = 'opengame_studio_free_gate';
+
 export type CampaignEntrySource =
   | 'openmotion_onetap'
   | 'openmotion_bf_banner'
@@ -203,7 +205,7 @@ export type CampaignEntrySource =
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
   | 'opengame_resolution_gate'
-  | 'opengame_studio_free_gate'
+  | typeof studioFreeGateSource
   | 'opengame_agent_upgrade'
   | 'opengame_agent_tier_upgrade'
   | 'opengame_agent_billing_attention'
