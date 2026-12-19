@@ -19,7 +19,8 @@ import { PricingEntry } from './PricingEntry';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
+import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './AppsCornerEntries.module.css';
 
 const OPEN_DESIGN_SITE = 'https://open-design.ai';
@@ -132,7 +133,21 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
 
   const signedIn = account?.state === 'signed-in';
   const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
+  const isMax = isMaxPlanTier(activePlan);
   const show = campaign && !isUltraPlanTier(activePlan);
+  const yearEnd = yearEndFields('ye_02', {
+    account,
+    campaign: show,
+    ...(show && isMax ? { targetTier: 'ultra' as const } : {}),
+  });
+  const afterExposure = useYearEndExposure(
+    !routeCtx.suppressed && show && account !== null,
+    yearEndExposureKey(yearEnd, `gift_${entryId}`),
+    () => {
+      reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'yearend_modal', entry_id: entryId });
+      reportYearEndViewV2('pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds());
+    },
+  );
   if (!show) return null;
 
   const normalizedPlan = activePlan?.trim().toLowerCase() ?? 'free';
@@ -178,6 +193,7 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
         page_name: trackingPage,
         area: 'header',
         element: 'open_pricing',
+        ...yearEnd,
         hook_id: 'yearend_modal',
         entry_id: clickedId,
         destination,
@@ -186,7 +202,7 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
     setOpen(false);
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   };
 
   return (
@@ -273,8 +289,25 @@ export function TopBarBalanceUpgradePill({
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing');
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
 
+  const campaign = useBlackFridayActive();
   const signedIn = account?.state === 'signed-in';
+  const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
+  const isMax = isMaxPlanTier(activePlan);
+  const showCampaignOffer = campaign && !isUltraPlanTier(activePlan);
   const wallet = signedIn && !account.billingUnavailable && account.balance != null ? formatBalance(account.balance) : null;
+  const yearEnd = yearEndFields('ye_02', {
+    account,
+    campaign: showCampaignOffer,
+    ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}),
+  });
+  const afterExposure = useYearEndExposure(
+    !routeCtx.suppressed && signedIn && wallet !== null,
+    yearEndExposureKey(yearEnd, `bal_${entryId}`),
+    () => {
+      reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
+      reportYearEndViewV2('pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds());
+    },
+  );
   if (!signedIn || wallet === null) {
     return <PricingEntry trackingPage={trackingPage} layout="header" hideCampaignBadge />;
   }
@@ -309,6 +342,7 @@ export function TopBarBalanceUpgradePill({
         page_name: trackingPage,
         area: 'header',
         element: 'open_pricing',
+        ...yearEnd,
         hook_id: 'header_pricing',
         entry_id: clickedId,
         destination,
@@ -316,7 +350,7 @@ export function TopBarBalanceUpgradePill({
     };
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   };
 
   return (
