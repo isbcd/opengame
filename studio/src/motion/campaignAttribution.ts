@@ -390,8 +390,8 @@ function publicCampaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
-    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
-    ...(context?.billingCycle ? { billing_cycle: context.billingCycle } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
+    ...(context?.billingCycle ? { interval: context.billingCycle, billing_interval: context.billingCycle, billing_cycle: context.billingCycle } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   });

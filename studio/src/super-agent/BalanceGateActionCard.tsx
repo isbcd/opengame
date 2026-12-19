@@ -6,7 +6,7 @@ import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { formatBalance, planLabel, quotaShare } from '../motion/BalanceEntry';
+import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -58,7 +58,6 @@ export function BalanceGateActionCard({
   const isPaid = audience === 'paid';
   const nextHigherPlan = nextHigherPlanForSubscriber(signedInPlan);
   const showCampaignPromo = campaign && !isUltraPlanTier(signedInPlan);
-  const planText = signedInPlan ? planLabel(signedInPlan, t) : null;
 
   const balanceText = account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
@@ -67,10 +66,10 @@ export function BalanceGateActionCard({
     ? quotaShare(account.quota)
     : null;
 
-  const title = t('Top up OpenDesign balance');
-  const description = isPaid
-    ? t('Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.')
-    : t('Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.');
+  const title = t('Credits required to continue');
+  const description = t(
+    'Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.',
+  );
 
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';
@@ -232,7 +231,7 @@ export function BalanceGateActionCard({
     onRotateEntryId();
   }
 
-  const hasMetrics = Boolean(planText || balanceText || quotaPercent !== null);
+  const hasMetrics = Boolean(balanceText || quotaPercent !== null);
 
   return (
     <div
@@ -247,7 +246,7 @@ export function BalanceGateActionCard({
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
-            <RemixIcon name="error-warning-line" size={15} />
+            <RemixIcon name="bank-card-line" size={15} />
           </span>
           <strong>{title}</strong>
         </div>
@@ -260,12 +259,6 @@ export function BalanceGateActionCard({
         <p id={descriptionId}>{description}</p>
         {hasMetrics && (
           <div className="om-sa-action-card-kv-list">
-            {planText && (
-              <div className="om-sa-action-card-kv">
-                <span>{t('Current plan')}</span>
-                <strong>{planText}</strong>
-              </div>
-            )}
             {balanceText && (
               <div className="om-sa-action-card-kv">
                 <span>{t('Current balance')}</span>
@@ -303,6 +296,7 @@ export function BalanceGateActionCard({
                   rel="noopener noreferrer"
                   data-cta="view_higher_plans"
                   onClick={handleHigherPlansAnchor}
+                  onAuxClick={event => { if (event.button === 1) handleHigherPlansAnchor(event); }}
                 >
                   {t('View higher plans')}
                 </a>
@@ -327,6 +321,7 @@ export function BalanceGateActionCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={event => handleRechargeAnchor(event, 'topup_continue')}
+                  onAuxClick={event => { if (event.button === 1) handleRechargeAnchor(event, 'topup_continue'); }}
                 >
                   <span>{t('Top up $10 to continue')}</span>
                 </a>
@@ -354,6 +349,7 @@ export function BalanceGateActionCard({
                   rel="noopener noreferrer"
                   data-cta="one_time_topup"
                   onClick={event => handleRechargeAnchor(event, 'one_time_pack')}
+                  onAuxClick={event => { if (event.button === 1) handleRechargeAnchor(event, 'one_time_pack'); }}
                 >
                   {t('Top up $10 once (no auto-renew)')}
                 </a>
@@ -378,6 +374,7 @@ export function BalanceGateActionCard({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={handlePlusMonthlyAnchor}
+                  onAuxClick={event => { if (event.button === 1) handlePlusMonthlyAnchor(event); }}
                 >
                   <span>{t('Upgrade to Plus Monthly')}</span>
                 </a>

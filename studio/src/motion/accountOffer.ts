@@ -161,8 +161,8 @@ export function buildCloudSubscriptionUrl(
       attribution.studioId ?? 'settings',
       attribution.modality ?? 'all',
     ),
-    ...(options?.recommendedPlan ? { plan: options.recommendedPlan } : {}),
-    ...(options?.billingCycle ? { billing_cycle: options.billingCycle } : {}),
+    ...(options?.recommendedPlan ? { plan: options.recommendedPlan, plan_id: options.recommendedPlan } : {}),
+    ...(options?.billingCycle ? { interval: options.billingCycle, billing_interval: options.billingCycle, billing_cycle: options.billingCycle } : {}),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });

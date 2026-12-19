@@ -104,8 +104,11 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
     expect(card).not.toBeNull();
     expect(card?.dataset.audience).toBe('free_or_go');
+    expect(card?.textContent).not.toContain('Current plan');
     expect(card?.textContent).not.toContain('Current progress');
     expect(card?.textContent).not.toContain('Saved — continues automatically');
+    expect(card?.textContent).toContain('Credits required to continue');
+    expect(card?.textContent).toContain('Your available balance is too low to continue calling multimodal tools.');
 
     expect(viewSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -240,6 +243,9 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     expect(primary.textContent).toContain('Upgrade to Plus Monthly');
     const primaryUrl = new URL(primary.href);
     expect(primaryUrl.searchParams.get('plan')).toBe('plus');
+    expect(primaryUrl.searchParams.get('plan_id')).toBe('plus');
+    expect(primaryUrl.searchParams.get('interval')).toBe('monthly');
+    expect(primaryUrl.searchParams.get('billing_interval')).toBe('monthly');
     expect(primaryUrl.searchParams.get('billing_cycle')).toBe('monthly');
     expect(primaryUrl.searchParams.get('od_placement_id')).toContain('motion');
 
