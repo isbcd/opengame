@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
+import { formatTrashTimestamp } from '../../../packages/opendesign-studio/src/components/cloud/trash-copy';
 import {
   createDesignCloudClient,
   type DesignProjectSummary,
@@ -96,6 +97,25 @@ afterEach(() => {
   installWorkbenchHost(undefined);
   document.body.innerHTML = '';
   window.history.replaceState({}, '', '/');
+});
+
+describe('formatTrashTimestamp', () => {
+  it('formats PostgreSQL whole-hour and compact timezone offsets instead of returning raw microseconds', () => {
+    for (const stamp of [
+      '2026-12-19 08:15:30.654321+00',
+      '2026-12-19 08:15:30.654321+08',
+      '2026-12-19 08:15:30.654321-0530',
+    ]) {
+      const formatted = formatTrashTimestamp(stamp, 'en');
+      expect(formatted).not.toBe(stamp);
+      expect(formatted).not.toContain('654321');
+      expect(formatted).toContain('2026');
+    }
+  });
+
+  it('falls back to the raw string when the timestamp is genuinely unparseable', () => {
+    expect(formatTrashTimestamp('not-a-timestamp', 'en')).toBe('not-a-timestamp');
+  });
 });
 
 describe('design-cloud-client trash endpoints', () => {

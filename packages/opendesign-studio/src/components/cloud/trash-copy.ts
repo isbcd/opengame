@@ -87,7 +87,14 @@ export function trashCopy(locale: Locale): CloudTrashCopy {
  * the raw microsecond string sent back to `/restore` or `/delete`.
  */
 export function formatTrashTimestamp(raw: string, locale: Locale): string {
-  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  let normalized = raw.trim().replace(' ', 'T');
+  if (normalized.includes('T')) {
+    // PostgreSQL CAST(timestamptz AS TEXT) emits offset forms like `+00`, `+08`, or `-0530`.
+    // ECMAScript Date requires `Z` or `±HH:MM`, so expand those offsets before parsing.
+    normalized = normalized
+      .replace(/([+-]\d{2})$/, '$1:00')
+      .replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  }
   const parsed = new Date(normalized);
   if (Number.isNaN(parsed.getTime())) return raw;
   return parsed.toLocaleString(locale, {
