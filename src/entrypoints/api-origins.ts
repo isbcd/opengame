@@ -1,3 +1,4 @@
+import { mergedSiteOrigins } from '../infra/merged-site.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { resolveCorsAllowedOrigins } from '../infra/storage.ts';
@@ -8,7 +9,7 @@ export function resolveApiCorsAllowedOrigins(
   return resolveCorsAllowedOrigins(
     config.APP_PUBLIC_ORIGIN,
     // The merged host serves the Studio under a path prefix and calls the API like the application origin does.
-    [config.PREVIEW_PUBLIC_ORIGIN, config.APP_MERGED_SITE_ORIGIN && new URL(config.APP_MERGED_SITE_ORIGIN).origin]
+    [config.PREVIEW_PUBLIC_ORIGIN, ...mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN)]
       .filter((origin): origin is string => Boolean(origin)),
   );
 }

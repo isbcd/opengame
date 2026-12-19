@@ -120,6 +120,8 @@ export interface VerifiedOidcTransaction {
 }
 
 interface CallbackContext {
+  /** When multiple origins share a transaction store, null selects the application's default callback. */
+  expectedCallbackUrl?: string | null;
   state: string;
   txCookieValue?: string | null;
   iss?: string | null;
@@ -419,6 +421,9 @@ export class OidcService {
     input.attempt.reason = 'binding_failed';
     if (!input.txCookieValue || typeof tx.txSecretHash !== 'string' ||
         !timingSafeStringEqual(sha256Hex(input.txCookieValue), tx.txSecretHash)) return null;
+
+    if (input.expectedCallbackUrl !== undefined &&
+        (tx.callbackUrl ?? this.cfg.callbackUrl) !== (input.expectedCallbackUrl ?? this.cfg.callbackUrl)) return null;
 
     // Only a bound server transaction can supply the random cross-service correlation id.
     if (isUuid(tx.attemptId)) input.attempt.id = tx.attemptId;

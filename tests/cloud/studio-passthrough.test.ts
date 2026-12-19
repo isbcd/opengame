@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { apiPath, assetPath, fromPublic, toPublic } from '../../shared/public-base.ts';
 import { publicBillingReturn } from '../../src/auth/merged-site-auth.ts';
 import { legacyHandoffReturnTo } from '../../src/auth/legacy-host-handoff.ts';
+import { resolveApiCorsAllowedOrigins } from '../../src/entrypoints/api-origins.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase } from '../../src/infra/merged-site.ts';
@@ -158,4 +159,121 @@ it('keeps isolated previews frameable by merged Studio without rewriting legacy 
     headers: { 'x-od-public-origin': MERGED_ORIGIN },
   });
   assert.equal(legacy.headers.get('content-security-policy'), policy);
+});
+
+it('validates every exact origin and selects one for documents, login and billing', async t => {
+  const other = 'https://second.example.test';
+  const list = MERGED_ORIGIN + ', ' + other + '/';
+  const multi = { ...env, APP_MERGED_SITE_ORIGIN: list };
+  const settings = parseConfig({ ...MERGED_SITE_BASE_ENV, ...multi });
+  assert.equal(configuredMergedSiteBase(settings), null);
+  assert.deepEqual(resolveApiCorsAllowedOrigins(settings), [settings.APP_PUBLIC_ORIGIN, MERGED_ORIGIN, other]);
+  const preview = new Hono();
+  installMergedSite(preview, { ...settings, PREVIEW_PUBLIC_ORIGIN: 'https://isolated.example.test' });
+  const policy = 'frame-ancestors ' + settings.APP_PUBLIC_ORIGIN;
+  preview.get('/play', () => new Response('ok', { headers: { 'content-security-policy': policy } }));
+  const framed = await preview.request('https://isolated.example.test/play');
+  assert.equal(framed.headers.get('content-security-policy'), [policy, MERGED_ORIGIN, other].join(' '));
+  for (const invalid of ['', ' ', MERGED_ORIGIN, MERGED_ORIGIN + '/', 'https://*.example.test',
+    'https://user@host.example.test', other + '/path', other + '?q=x', other + '#test', config.APP_PUBLIC_ORIGIN]) {
+    assert.throws(() => parseConfig({ ...MERGED_SITE_BASE_ENV, ...env,
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + invalid }), /APP_MERGED_SITE_ORIGIN/);
+  }
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, multi);
+  for (const origin of [MERGED_ORIGIN, other]) {
+    const selected = { ...headers, 'x-od-public-origin': origin };
+    const page = await app.request('/studio/motion', { headers: selected });
+    assert.ok((await page.text()).includes('data-origin="' + origin + '"'));
+    const login = await app.request('/studio/auth/login?returnTo=' + encodeURIComponent(origin + '/studio/motion'),
+      { headers: selected });
+    const url = new URL(login.headers.get('location')!);
+    assert.equal(url.searchParams.get('redirect_uri'), origin + '/studio/auth/callback');
+    assert.equal(url.searchParams.get('return'), '/motion');
+    assert.doesNotMatch(login.headers.get('set-cookie')!, /domain=/i);
+    const req = new Request('https://gateway.example.test/auth/upgrade-handoff', { headers: selected });
+    assert.equal(publicBillingReturn(settings, req, origin + '/studio/motion?task=t'),
+      origin + '/studio/motion?task=t&billingReturn=1');
+    const foreign = origin === other ? MERGED_ORIGIN : other;
+    assert.equal(publicBillingReturn(settings, req, foreign + '/studio/motion'),
+      origin + '/studio/settings/subscription?billingReturn=1');
+  }
+  for (const value of [list, other + '/', other + '.invalid', 'https://outside.example.test']) {
+    assert.equal((await app.request('/studio/auth/login', {
+      headers: { ...headers, 'x-od-public-origin': value },
+    })).status, 403);
+  }
+});
+
+it('ignores multiple origins without passthrough and on direct application requests', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origins = [MERGED_ORIGIN, 'https://second.example.test'];
+  const list = { APP_MERGED_SITE_ORIGIN: origins.join(',') };
+  const plain = createMergedSiteTestApp(root);
+  const legacy = new URL(config.APP_PUBLIC_ORIGIN);
+  const login = { path: '/auth/login?returnTo=%2Fmotion', name: 'legacy login' };
+  const baseline = await captureResponse(plain, login, { host: legacy.host });
+  for (const mode of [undefined, 'false', 'true']) {
+    const opts = { ...list, APP_MERGED_SITE_PASSTHROUGH: mode,
+      APP_MERGED_SITE_GATEWAY_HOST: mode === 'true' ? gateway : undefined };
+    const app = createMergedSiteTestApp(root, opts);
+    for (const origin of origins) {
+      const forged = { host: legacy.host, 'x-od-public-origin': origin, 'x-forwarded-host': gateway };
+      assert.deepEqual(await captureResponse(app, login, forged), baseline, String(mode));
+      const direct = (from: string) => app.request('/auth/logout', {
+        method: 'POST', headers: { ...forged, origin: from },
+      });
+      assert.equal((await direct(origin)).status, 403);
+      assert.equal((await direct(legacy.origin)).status, 200);
+    }
+    if (mode !== 'true') {
+      const settings = parseConfig({ ...MERGED_SITE_BASE_ENV, ...opts });
+      assert.equal(settings.APP_MERGED_SITE_ORIGIN, undefined);
+      assert.deepEqual(resolveApiCorsAllowedOrigins(settings), [legacy.origin]);
+    }
+  }
+});
+
+it('requires the selected origin for passthrough logout before translating request headers', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, env);
+  for (const origin of [config.APP_PUBLIC_ORIGIN, 'null', MERGED_ORIGIN + '/path', '']) {
+    const response = await app.request('/studio/auth/logout', {
+      method: 'POST', headers: { ...headers, origin, 'sec-fetch-site': 'same-origin', referer: MERGED_ORIGIN + '/studio/' },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.has('set-cookie'), false);
+  }
+});
+
+it('allows originless logout only for same-origin fetches and checks the selected host with multiple origins', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const second = 'https://second.example.test';
+  const single = createMergedSiteTestApp(root, env);
+  const multi = createMergedSiteTestApp(root, { ...env, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + second });
+  const request = async (app: typeof single, selected: string, host: string, site: string, status: number) => {
+    const res = await app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: { ...headers, host, 'x-od-public-origin': selected, 'sec-fetch-site': site, referer: selected + '/studio/' },
+    });
+    assert.equal(res.status, status);
+    if (status === 200) assert.deepEqual(await res.json(), { ok: true });
+    else assert.equal(res.headers.has('set-cookie'), false);
+  };
+  await request(single, MERGED_ORIGIN, gateway, 'same-origin', 200);
+  await request(single, MERGED_ORIGIN, gateway, 'cross-site', 403);
+  for (const selected of [MERGED_ORIGIN, second]) {
+    const host = new URL(selected).host;
+    const other = new URL(selected === MERGED_ORIGIN ? second : MERGED_ORIGIN).host;
+    await request(multi, selected, host, 'same-origin', 200);
+    await request(multi, selected, other, 'same-origin', 403);
+    await request(multi, selected, gateway, 'same-origin', 403);
+    for (const site of ['same-site', 'cross-site', 'none', '']) {
+      await request(multi, selected, host, site, 403);
+    }
+  }
 });

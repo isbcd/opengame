@@ -11,6 +11,7 @@ import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-bas
 import {
   MERGED_SITE_KEEP_LOCATION_HEADER,
   isPassthroughGateway,
+  mergedSiteOrigins,
   publicLocation,
   publicServerPath,
   publicSetCookie,
@@ -111,16 +112,32 @@ async function rewriteSignInPage(c: Context, base: PublicBase): Promise<void> {
   c.res = response;
 }
 
+function acceptsLogoutOrigin(request: Request, base: PublicBase, multiple: boolean): boolean {
+  const origin = request.headers.get('origin');
+  if (origin !== null) return origin === base.origin;
+  if (request.headers.get('sec-fetch-site')?.trim().toLowerCase() !== 'same-origin') return false;
+  if (!multiple) return true;
+  // The trusted forwarded host identifies the gateway. Check the original Host independently.
+  const selected = new URL(base.origin);
+  const host = request.headers.get('host');
+  return host !== null && normalizeHostForOrigin(host, selected) === selected.host;
+}
+
 export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandler {
   const appOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
-  const mergedOrigin = config.APP_MERGED_SITE_ORIGIN ? new URL(config.APP_MERGED_SITE_ORIGIN).origin : null;
+  const origins = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
   const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   return async (c, next) => {
-    const base = mergedOrigin ? resolveMergedSiteBase(config, c.req.raw) : null;
+    const base = origins.length ? resolveMergedSiteBase(config, c.req.raw) : null;
+    // After origin translation the application host and the selected host would be indistinguishable.
+    if (base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.method === 'POST' &&
+        c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
+      return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
+    }
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
-    if (!mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
+    if (!origins.length || c.res === RESPONSE_ALREADY_SENT) return;
     if (!base && config.APP_MERGED_SITE_PASSTHROUGH) {
       if (!preview || preview.origin === appOrigin) return;
       const host = resolveIncomingRequestHost(c.req.raw, config.TRUST_PROXY_HOPS);
@@ -130,7 +147,7 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     if (!base && !framing) return;
     if (base) await rewriteSignInPage(c, base);
     const headers = writableHeaders(c);
-    allowMergedHostFraming(headers, appOrigin, mergedOrigin);
+    for (const origin of base ? [base.origin] : origins) allowMergedHostFraming(headers, appOrigin, origin);
     if (!base) return;
     const location = headers.get('Location');
     const keepLocation = headers.has(MERGED_SITE_KEEP_LOCATION_HEADER);
