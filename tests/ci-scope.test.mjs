@@ -714,7 +714,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
 // Root test files without an OpenGame workflow command.
 const unscheduledSuites = [
   'asset-routing.test.ts', 'assets-use.test.ts', 'brand-story-tracking.test.ts', 'bundled-npm-runtime.test.ts',
-  'codex-host-handoff.test.ts', 'cold-start.test.ts', 'dsh-distribution.test.ts', 'dsh-integration.test.ts',
+  'codex-host-handoff.test.ts', 'cold-start.test.ts', 'design-export-tracking.test.ts', 'dsh-distribution.test.ts', 'dsh-integration.test.ts',
   'dsh-release.test.ts', 'dsh-template-cards.test.ts', 'final-video-delivery.test.ts', 'final-video-ui.test.ts',
   'game-3d-vendor-kits.test.ts', 'game-harness-generalization.test.ts', 'game-projects.test.ts',
   'inline-video-preview.test.ts', 'inline-video-result.test.ts', 'install-guide.test.ts', 'install-public-skill.test.ts', 'integration.test.ts',
