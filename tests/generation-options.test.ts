@@ -60,7 +60,7 @@ test('account first-frame video rejects fixed ratios before submitting, uploads 
       return Response.json({ task_id: `task-${submits.length}`, status: 'queued' }, { status: 202 });
     }
     if (method === 'GET' && /^\/videos\/tasks\/task-\d+$/.test(apiPath)) {
-      return Response.json({ task_id: apiPath.split('/').at(-1), status: 'succeeded', model: 'wan-2.7' });
+      return Response.json({ task_id: apiPath.split('/').at(-1), status: 'succeeded', model: submits.at(-1)?.model });
     }
     if (method === 'GET' && /^\/videos\/tasks\/task-\d+\/content$/.test(apiPath)) {
       return new Response(Buffer.from('mp4'), { status: 200 });
@@ -86,9 +86,14 @@ test('account first-frame video rejects fixed ratios before submitting, uploads 
     assert.equal(submits.length, 0);
     await run({});
     await run({ ratio: 'adaptive' });
+    const seedance = { ...model, id: 'account:doubao-seedance-2-6-261215', modelId: 'doubao-seedance-2-6-261215', maxInputImages: 30 };
+    await account.generate({ ...job, model: seedance, parameters: { ratio: '9:16' } }, store.directory,
+      new AbortController().signal, async () => {}, firstFramePath,
+      [{ file: firstFramePath, mimeType: 'image/png', bytes: png.length, role: 'reference' }]);
     assert.deepEqual(submits, [
       { model: 'wan-2.7', prompt: 'Walk forward', images: [{ asset_id: 'upload-1', role: 'first_frame' }] },
       { ratio: 'adaptive', model: 'wan-2.7', prompt: 'Walk forward', images: [{ asset_id: 'upload-2', role: 'first_frame' }] },
+      { ratio: '9:16', model: seedance.modelId, prompt: 'Walk forward', images: [{ asset_id: 'upload-3', role: 'reference' }] },
     ]);
   } finally { account.close(); }
 }));

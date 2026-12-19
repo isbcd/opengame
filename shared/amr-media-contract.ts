@@ -160,6 +160,11 @@ export function isAmrFirstFrameRatioModel(modelId: unknown): boolean {
   return typeof modelId === 'string' && AMR_FIRST_FRAME_RATIO_MODELS.has(modelId);
 }
 
+// Seedance 2.6 permits fixed ratios for reference images. Only frame roles constrain geometry.
+export function amrRequiresFrameRoleForRatio(modelId: string): boolean {
+  return modelId === 'doubao-seedance-2-6-261215';
+}
+
 // ── 4. Spatial (3D & World) Contracts (ADR 0005 returns `{}`) ────────────────
 
 /** Formats accepted and advertised by OpenGame `3d-asset` (Three.js binary `.glb` import only). */

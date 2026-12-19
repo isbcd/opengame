@@ -35,14 +35,18 @@ test('Seedance 2.6 validates duration, resolution and frame-specific ratios', ()
   for (const duration of [4, 5, 30]) validateGenerationOptions(model, { duration, resolution: '4K', generate_audio: false });
   for (const duration of [-1, 3, 4.5, 31]) assert.throws(() => validateGenerationOptions(model, { duration }), /Duration/);
   assert.throws(() => validateGenerationOptions(model, { resolution: '480p' }), /Resolution/);
+  assert.equal(resolveGenerationParameters(model, { ratio: '9:16' }, true).ratio, '9:16');
+  assert.throws(() => resolveGenerationParameters(model, { ratio: '9:16' }, [{}]), /adaptive/);
   for (const role of ['first_frame', 'last_frame']) {
+    assert.throws(() => resolveGenerationParameters(model, { ratio: '9:16' }, [{ role }]), /adaptive/);
     const images = [{ asset_id: 'ma_frame', role }];
     assert.throws(() => resolveGenerationParameters(model, { images, ratio: '9:16' }), /adaptive/);
     assert.equal(resolveGenerationParameters(model, { images, ratio: 'adaptive' }).ratio, 'adaptive');
   }
   for (const role of ['reference', 'reference_image']) {
     const images = [{ asset_id: 'ma_ref', role }];
-    assert.equal(resolveGenerationParameters(model, { images, ratio: '9:16' }).ratio, '9:16');
+    assert.equal(resolveGenerationParameters(model, { images, ratio: '9:16' }, true).ratio, '9:16');
+    assert.equal(resolveGenerationParameters(model, { ratio: '9:16' }, [{ role }]).ratio, '9:16');
   }
 });
 
@@ -51,12 +55,13 @@ for (const provider of ['opendesign', 'account']) for (const modelId of ['wan-2.
     const model: Model = { id: `${provider}:${modelId}`, provider, modelId, label: modelId, modality: 'video', mode: 'text-to-video', source: 'live',
       defaults: { ratio: '16:9', duration: 5 }, nativeOptions: { ratios: { default: '16:9' } } };
     const explicit = { ratio: '9:16', duration: 4 };
-    assert.throws(() => resolveGenerationParameters(model, explicit, true), /First-frame video.*Remove parameters.ratio.*adaptive/);
-    for (const ratio of ['16:9', '', null, 1]) assert.throws(() => resolveGenerationParameters(model, { ratio }, true), /First-frame video/);
-    assert.deepEqual(resolveGenerationParameters(model, {}, true), { duration: 5 });
-    assert.deepEqual(resolveGenerationParameters(model, { ratio: 'adaptive' }, true), { duration: 5, ratio: 'adaptive' });
-    assert.deepEqual(resolveGenerationParameters({ ...model, defaults: { ratio: 'adaptive' } }, {}, true), { ratio: 'adaptive' });
-    assert.deepEqual(resolveGenerationParameters({ ...model, defaults: undefined }, {}, true), {});
+    const firstFrame = [{ role: 'first_frame' }];
+    assert.throws(() => resolveGenerationParameters(model, explicit, firstFrame), /First-frame video.*Remove parameters.ratio.*adaptive/);
+    for (const ratio of ['16:9', '', null, 1]) assert.throws(() => resolveGenerationParameters(model, { ratio }, firstFrame), /First-frame video/);
+    assert.deepEqual(resolveGenerationParameters(model, {}, firstFrame), { duration: 5 });
+    assert.deepEqual(resolveGenerationParameters(model, { ratio: 'adaptive' }, firstFrame), { duration: 5, ratio: 'adaptive' });
+    assert.deepEqual(resolveGenerationParameters({ ...model, defaults: { ratio: 'adaptive' } }, {}, firstFrame), { ratio: 'adaptive' });
+    assert.deepEqual(resolveGenerationParameters({ ...model, defaults: undefined }, {}, firstFrame), {});
     // Text-only generation keeps both saved and explicit fixed ratios, without mutating their source.
     assert.deepEqual(resolveGenerationParameters(model, {}), { ratio: '16:9', duration: 5 });
     assert.deepEqual(resolveGenerationParameters(model, explicit), explicit);
