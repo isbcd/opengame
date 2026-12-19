@@ -8,7 +8,7 @@
  * - Allowlist HTML + inline CSS sanitizer for safe `open` Shadow DOM rendering.
  */
 import { useEffect, useState } from 'react';
-import { captureLandingAttribution } from '../../../tracking/browser-attribution';
+import { captureLandingAttribution, applyPricingClickIds } from '../../../tracking/browser-attribution';
 import { LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
 
 export const GLOBAL_PLACEMENTS_RESOURCE_ID = 'f76fe5c9-8406-4024-95ed-2f512d4d11e7';
@@ -718,6 +718,9 @@ export function mergeAttributedPlacementHref(
       }
     }
 
+    if (target.pathname === '/auth/upgrade-handoff' || /\/pricing\/?$/.test(target.pathname)) {
+      applyPricingClickIds(target.searchParams, incoming, cookieHeader);
+    }
     return target.href;
   } catch {
     return options.fallbackAttributedUrl ?? '#';

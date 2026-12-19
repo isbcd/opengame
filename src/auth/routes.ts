@@ -1,7 +1,7 @@
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
 import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
-import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
+import { PRICING_CLICK_KEYS, pricingClickId, LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -110,6 +110,7 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'template_id',
   // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
   'plan',
+  ...PRICING_CLICK_KEYS,
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
@@ -276,6 +277,7 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
 const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']);
 
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
+  if (PRICING_CLICK_KEYS.some(candidate => candidate === key)) return pricingClickId(key, value);
   if (key === 'plan') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
   return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
@@ -334,6 +336,9 @@ function resolveSafeUpgradeTargetPath(
 
   for (const [key, value] of attributionParams.entries()) {
     merged.set(key, value);
+  }
+  if (!isPublicPricingTargetPath(pathname)) {
+    for (const key of PRICING_CLICK_KEYS) merged.delete(key);
   }
   const qs = merged.toString();
   return qs ? `${pathname}?${qs}` : pathname;
@@ -2288,8 +2293,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         // browser preference when that alone restores a valid Pricing ticket.
         if (params.has('od_locale') && (ticketTarget.pathname + ticketTarget.search).length > 512) {
           const fallback = new URL(ticketTarget);
+          // CMS links may retain a trailing slash. Only normalize the Pricing root.
+          if (fallback.pathname === '/pricing/') fallback.pathname = '/pricing';
           fallback.searchParams.delete('od_locale');
           if ((fallback.pathname + fallback.search).length <= 512) {
+            ticketTarget.pathname = fallback.pathname;
             ticketTarget.search = fallback.search;
             oauthLog.warn('Pricing handoff deferred locale selection to the landing page due to ticket length');
           }

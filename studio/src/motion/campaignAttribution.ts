@@ -1,5 +1,5 @@
 import { appendStudioReturnPage } from './billingReturn';
-import { appendLandingAttribution } from '../../../tracking/browser-attribution';
+import { appendLandingAttribution, applyPricingClickIds } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
@@ -388,6 +388,10 @@ function publicCampaignPricingUrl(
     ...(templateId ? { template_id: templateId } : {}),
   });
   appendLandingAttribution(searchParams);
+  if (typeof window !== 'undefined') {
+    applyPricingClickIds(searchParams, new URLSearchParams(window.location.search),
+      typeof document === 'undefined' ? '' : document.cookie ?? '');
+  }
   appendV2CheckoutParams(searchParams, {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,

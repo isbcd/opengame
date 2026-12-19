@@ -1145,6 +1145,53 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
         // DNT disables V2. CMS placements may supply a separate V2 entry.
         const { surface, device_id, hook_id, entry_id, tracking_context, utm_medium, utm_campaign, ...base } = campaign;
         const cms = { ...campaign, hook_id: 'campaign_cta', od_entry_source: 'bf_banner' };
+        const clicks = { gclid: 'g_1', gbraid: 'b_1', wbraid: 'w_1', twclid: 't_1' };
+        const banner = {
+          ...base, surface, device_id, entry_id, hook_id: 'campaign_cta', od_entry_source: 'bf_banner',
+        };
+        for (const suffix of ['', '/']) {
+          const targetPath = pathname + suffix;
+          const send = async (params: Record<string, string>) => {
+            const response = await routes.request(link({ ...params, targetPath, studioReturnPage: '/explore' }),
+              { headers: { ...headers, Accept: 'text/html' } });
+            const ticket = tickets.at(-1)!;
+            const url = new URL(ticket.targetPath, destination);
+            assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+            assert.equal(url.searchParams.get('od_entry_id'), campaign.od_entry_id);
+            assert.equal(ticket.billingReturnTo && new URL(ticket.billingReturnTo).pathname, returning ? '/explore' : undefined);
+            return { status: response.status, url, length: ticket.targetPath.length };
+          };
+          const short = await send({ ...banner, ...clicks });
+          assert.equal(short.status, 302);
+          assert.equal(short.url.pathname, returning ? '/dashboard' : '/pricing' + suffix);
+          assert.equal(short.url.searchParams.get('od_locale'), returning ? null : locale);
+          for (const [key, value] of Object.entries(clicks)) assert.equal(short.url.searchParams.get(key), value);
+
+          // A CMS trailing slash can be the last character preventing a 512-character fallback.
+          for (const size of [511, 512, 513, 512 + cost + suffix.length, 513 + cost + suffix.length]) {
+            if (returning) continue;
+            const distinct = { ...banner, ...clicks, entry_id: campaign.device_id, utm_source: 'x'.repeat(size - short.length + 6) };
+            const sent = await send(distinct);
+            const fallback: boolean = size > 512 && size - cost - suffix.length <= 512;
+            assert.equal(sent.length, fallback ? size - cost - suffix.length : size);
+            assert.equal(sent.status, sent.length <= 512 ? 302 : 303);
+            assert.equal(sent.url.pathname, fallback ? '/pricing' : '/pricing' + suffix);
+            assert.equal(sent.url.searchParams.get('od_locale'), fallback ? null : locale);
+            for (const [key, value] of Object.entries(distinct)) assert.equal(sent.url.searchParams.get(key), value);
+          }
+          for (const count of [17, 18]) {
+            const utm_source = '中'.repeat(count);
+            const sent = await send({ ...banner, utm_source });
+            assert.equal(sent.url.searchParams.get('utm_source'), utm_source);
+            assert.equal(sent.length, returning ? (count === 17 ? 525 : 534) : count === 17 ? 510 : 519 + cost + suffix.length);
+            assert.equal(sent.status, returning ? 400 : count === 17 ? 302 : 303);
+          }
+          const plan = await send({ ...cms, entry_id: campaign.device_id, plan: 'pro' });
+          assert.equal(plan.length, returning ? 529 : 514 + cost + suffix.length);
+          assert.equal(plan.status, returning ? 400 : 303);
+          assert.equal(plan.url.searchParams.get('plan'), 'pro');
+          assert.equal(plan.url.searchParams.get('entry_id'), campaign.device_id);
+        }
         const samples: [number, Record<string, string>][] = [
           [508, { ...base, tracking_context, utm_medium, utm_campaign, utm_content: '中'.repeat(13) }],
           [505, { ...cms, entry_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],
