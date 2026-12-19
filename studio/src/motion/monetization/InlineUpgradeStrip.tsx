@@ -75,7 +75,7 @@ export function resolveTieredUpsellAudience(
 
 export interface InlineUpgradeStripProps {
   testId: string;
-  surface: 'skill_detail' | 'wait' | 'returning';
+  surface: 'wait' | 'returning';
   title: string;
   subtitle?: string;
   ctaLabel: string;

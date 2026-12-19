@@ -30,7 +30,6 @@ import {
   ReturningUserUpsellBar,
   resetReturningUpsellCooldown,
 } from './ReturningUserUpsellBar';
-import { SkillMcpUpgradeCard } from './SkillMcpUpgradeCard';
 import { buildCloudSubscriptionUrl } from '../accountOffer';
 import { clearUpgradeIntent, peekUpgradeIntent } from '../upgradeIntent';
 
@@ -213,53 +212,6 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(option.getAttribute('data-active')).toBeNull();
       expect(option.querySelector('[data-testid="lock-pill"]')).not.toBeNull();
       expect(option.querySelectorAll(':scope > svg')).toHaveLength(0);
-    });
-  });
-
-  describe('E19 · Skill detail high-intent upgrade card', () => {
-    it('renders SkillMcpUpgradeCard in skill_detail for Free/Go with paired V2 entry_id, placementId, plan & plan_id, and hides for Plus+', async () => {
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="zh-CN">
-            <SkillMcpUpgradeCard surface="skill_detail" skillId="motionmaxxing" compact />
-            <MonetizationGateModal />
-          </I18nProvider>,
-        );
-      });
-
-      const card = host.querySelector('[data-testid="e19-skill-detail-upgrade-card"]');
-      expect(card).not.toBeNull();
-      expect(card!.getAttribute('data-placement-id')).toBe('cloud_web__skills__none__all__skl_upgrade_motionmaxxing');
-      expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
-      const viewedEntryId = mocks.trackV2ElementViewedWithEntryId.mock.calls[0][0].entry_id;
-
-      const btn = card!.querySelector<HTMLButtonElement>('button')!;
-      await act(async () => { btn.click(); });
-
-      expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
-        expect.objectContaining({ area: 'skills_library', element: 'upgrade', entry_id: viewedEntryId }),
-        { studio: 'none' },
-      );
-      expect(getMonetizationGateSnapshot()).toMatchObject({
-        kind: 'plan',
-        entryId: viewedEntryId,
-        placementId: 'cloud_web__skills__none__all__skl_upgrade_motionmaxxing',
-      });
-      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-      const ctaParams = new URL(cta.href).searchParams;
-      expect(ctaParams.get('plan')).toBe('plus');
-      expect(ctaParams.get('plan_id')).toBe('plus');
-
-      // Plus+ accounts never see the card.
-      mocks.account = { state: 'signed-in', appUserId: 'user-plus', plan: 'plus', billingUnavailable: false };
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="zh-CN">
-            <SkillMcpUpgradeCard surface="skill_detail" skillId="motionmaxxing" compact />
-          </I18nProvider>,
-        );
-      });
-      expect(host.querySelector('[data-testid="e19-skill-detail-upgrade-card"]')).toBeNull();
     });
   });
 

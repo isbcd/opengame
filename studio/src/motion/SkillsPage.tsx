@@ -27,7 +27,6 @@ import { motionApi } from './useWorkspace';
 import { isStreamableHttpTransport, setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { hasDismissedLocalAgentHandoff, TemplateAiMediaPrepStrip, TemplateCopiedHandoffCard } from './TemplateHandoffInfo';
-import { SkillMcpUpgradeCard } from './monetization/SkillMcpUpgradeCard';
 import { useCloudWebMode } from './entitlementModalBus';
 import { AssetPicker } from './AssetBrowser';
 import { Popover } from '../components/ui/Popover';
@@ -324,7 +323,6 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
       </div>
       <footer className="om-skill-footer">
         {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} kind="skill" onOpenConnections={chrome ? () => chrome.openConnections('home_composer') : undefined} onDismiss={() => setCopiedHandoff(false)} />}
-        <SkillMcpUpgradeCard surface="skill_detail" skillId={selected.id} compact />
         {studio && !comingSoon && onCreate && (recording
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
           : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
