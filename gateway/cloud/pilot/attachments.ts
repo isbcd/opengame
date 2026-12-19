@@ -28,7 +28,11 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.t
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
-import { buildPilotWorkflowContext } from './workflow-context.ts';
+import {
+  buildPilotWorkflowContext,
+  prioritizeWorkflowPoolAssets,
+  WORKFLOW_POOL_MOUNT_LIMIT,
+} from './workflow-context.ts';
 
 /** Upper bound for the attachment list, in UTF-8 bytes. */
 export const PILOT_ATTACHMENTS_MAX_BYTES = 16 * 1024;
@@ -344,9 +348,9 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       }
       const poolFiles: ResolvedWorkflowPoolFile[] = [];
       if (sources.libraryVersion) {
-        const assetPoolItems = bound.run.pool.filter(item => item.ref.type === 'asset').slice(0, 6);
+        const assetPoolItems = prioritizeWorkflowPoolAssets(bound.run.pool, WORKFLOW_POOL_MOUNT_LIMIT);
         for (const item of assetPoolItems) {
-          const ref = item.ref as Extract<typeof item.ref, { type: 'asset' }>;
+          const ref = item.ref;
           try {
             const version = await sources.libraryVersion(ref.assetId, ref.versionId);
             if (!version) continue;

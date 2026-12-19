@@ -10,6 +10,13 @@ import {
   WORKFLOW_CONTEXT_TAG,
   WORKFLOW_SUMMARY_FENCE,
 } from '../gateway/cloud/pilot/workflow-context.ts';
+import {
+  indexAndWriteBackPilotTurnOutputs,
+  setScenarioAccess,
+  snapshotWorkflowOutputsBeforeTurn,
+} from '../gateway/cloud/scenario-runs.ts';
+import { setGameShelfForTesting } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess } from '../gateway/cloud/shelf/library-index.ts';
 import { writeBackPilotWorkflowTurn } from '../gateway/cloud/pilot/workflow-writeback.ts';
 import { ScenarioRuns } from '../gateway/scenario-runs.ts';
 import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
@@ -112,7 +119,7 @@ test('preparePilotAttachments resolves bound workflow, stages pool photos to san
     source: 'upload',
     tags: ['product'],
     pinned: true,
-    createdAt: Date.now(),
+    addedAt: Date.now(),
   });
 
   const copiedFiles: Array<{ projectId: string; paths: string[] }> = [];
@@ -599,3 +606,364 @@ test('Cloud Pilot keeps 0 added L1/L2 bytes and 100% static Kernel v2 tool schem
   assert.ok(!pilotTurnKernelTools.some(tool => tool.name.startsWith('openmotion_')));
   assert.equal(JSON.stringify(pilotTurnKernelTools), JSON.stringify(pilotTurnKernelTools));
 });
+
+test('preparePilotAttachments prioritizes newly uploaded product photos when run pool exceeds six assets', async () => {
+  const scenario = findScenario('black-friday')!;
+  const records = memoryScenarioStore();
+  const runs = new ScenarioRuns('/tmp/pilot-workflow-pool-priority', undefined, undefined, records);
+  const { run } = await runs.create({
+    scenarioId: 'black-friday',
+    requestId: 'create-pool-priority',
+    locale: 'en',
+    brief: { pageUrl: 'https://shop.example.com/p/watch' },
+  });
+
+  // Populate 6 earlier generated assets (stills + videos) before uploading 2 new product photos.
+  for (let idx = 0; idx < 6; idx += 1) {
+    run.pool.push({
+      id: `pool-gen-${idx}`,
+      kind: idx % 2 === 0 ? 'image' : 'video',
+      ref: {
+        type: 'asset',
+        assetId: `10000000-0000-4000-8000-00000000000${idx}`,
+        versionId: `20000000-0000-4000-8000-00000000000${idx}`,
+      },
+      label: idx % 2 === 0 ? `generated-still-${idx}.png` : `generated-clip-${idx}.mp4`,
+      stepId: idx % 2 === 0 ? 'product-images' : 'sales-film',
+      source: 'agent',
+      tags: [],
+      pinned: false,
+      addedAt: 100 + idx,
+    });
+  }
+  const uploadedA = {
+    assetId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+    versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+    filename: 'product-front-upload.png',
+  };
+  const uploadedB = {
+    assetId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+    versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+    filename: 'product-side-upload.png',
+  };
+  run.pool.push(
+    {
+      id: 'pool-upload-a',
+      kind: 'image',
+      ref: { type: 'asset', assetId: uploadedA.assetId, versionId: uploadedA.versionId },
+      label: uploadedA.filename,
+      stepId: null,
+      source: 'upload',
+      tags: ['product'],
+      pinned: false,
+      addedAt: 500,
+    },
+    {
+      id: 'pool-upload-b',
+      kind: 'image',
+      ref: { type: 'asset', assetId: uploadedB.assetId, versionId: uploadedB.versionId },
+      label: uploadedB.filename,
+      stepId: null,
+      source: 'upload',
+      tags: [],
+      pinned: false,
+      addedAt: 600,
+    },
+  );
+
+  const copiedTargetPaths: string[] = [];
+  const prepared = await preparePilotAttachments(
+    [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'Watch Kit' }],
+    {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      libraryVersion: async (assetId, versionId) => {
+        const isUploadA = assetId === uploadedA.assetId;
+        const isUploadB = assetId === uploadedB.assetId;
+        const filename = isUploadA
+          ? uploadedA.filename
+          : isUploadB
+            ? uploadedB.filename
+            : `generated-${assetId.slice(-1)}.png`;
+        return {
+          filename,
+          mimeType: 'image/png',
+          sizeBytes: 1024,
+          shelf: { projectId: 'shelf-lib', path: `assets/${versionId}/${filename}`, revision: 'rev-1' },
+        };
+      },
+      workflowRun: async () => ({ scenario, run, designStudioEnabled: true, locale: 'en' }),
+      copyToGame: async (_projectId, files) => {
+        copiedTargetPaths.push(...files.map(f => f.path ?? f.from.path));
+      },
+    },
+  );
+
+  assert.ok(prepared);
+  const handed = await prepared.handOver({
+    target: { shelfProjectId: 'shelf-att', mountDir: '/workspace/refs/_attachments/' },
+    showImages: true,
+  });
+
+  // Cap stays bounded at 6 mounted pool files, and both newly uploaded product photos are mounted first.
+  assert.equal(copiedTargetPaths.length, 6);
+  assert.ok(copiedTargetPaths[0].endsWith(uploadedB.filename), `Expected newest upload first, got ${copiedTargetPaths[0]}`);
+  assert.ok(copiedTargetPaths[1].endsWith(uploadedA.filename), `Expected second upload next, got ${copiedTargetPaths[1]}`);
+  assert.ok(handed.attachments.some(att => att.uri.includes(uploadedA.assetId)));
+  assert.ok(handed.attachments.some(att => att.uri.includes(uploadedB.assetId)));
+
+  // L4 workflow context lists the uploaded product photos first with their mounted sandbox paths.
+  const ctxMatch = handed.text.match(new RegExp(`<${WORKFLOW_CONTEXT_TAG}>\\n([\\s\\S]*?)\\n</${WORKFLOW_CONTEXT_TAG}>`));
+  assert.ok(ctxMatch);
+  const parsedCtx = JSON.parse(ctxMatch[1]) as { existingAssets?: Array<{ assetId: string; path?: string }> };
+  assert.equal(parsedCtx.existingAssets?.[0]?.assetId, uploadedB.assetId);
+  assert.ok(parsedCtx.existingAssets?.[0]?.path?.endsWith(uploadedB.filename));
+  assert.equal(parsedCtx.existingAssets?.[1]?.assetId, uploadedA.assetId);
+  assert.ok(parsedCtx.existingAssets?.[1]?.path?.endsWith(uploadedA.filename));
+});
+
+test('writeBackPilotWorkflowTurn ignores unchanged outputs from prior turns after pool removal or first workflow attach', () =>
+  fixture(async store => {
+    const records = memoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+    const { run } = await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'wb-turn-scope-create',
+      brief: { pageUrl: 'https://brand.example.com/p/kettle' },
+    });
+
+    const PREEXISTING_ASSET_ID = '88888888-8888-4888-8888-888888888801';
+    const PREEXISTING_VERSION_ID = '99999999-9999-4999-8999-999999999901';
+    const TURN2_ASSET_ID = '88888888-8888-4888-8888-888888888802';
+    const TURN2_VERSION_ID = '99999999-9999-4999-8999-999999999902';
+
+    const assetMeta = new Map([
+      [PREEXISTING_ASSET_ID, { versionId: PREEXISTING_VERSION_ID, name: 'old-chat-image.png', createdAt: 50 }],
+      [IMG_ASSET_ID, { versionId: IMG_VERSION_ID, name: 'turn1-hero.png', createdAt: 150 }],
+      [TURN2_ASSET_ID, { versionId: TURN2_VERSION_ID, name: 'turn2-banner.png', createdAt: 350 }],
+    ]);
+
+    const scenarioAccess = {
+      records,
+      designStudioEnabled: true,
+      publicOrigin: 'https://app.example.com',
+      resolveAsset: async ({ assetId }: { assetId: string }) => {
+        const meta = assetMeta.get(assetId);
+        if (!meta) return null;
+        return {
+          asset: { id: assetId, name: meta.name, modality: 'image', currentVersionId: meta.versionId, versions: [], tags: [], createdAt: meta.createdAt, updatedAt: meta.createdAt, trashed: false } as any,
+          version: { id: meta.versionId, number: 1, filename: meta.name, mimeType: 'image/png', bytes: 1024, sha256: 'abc', createdAt: meta.createdAt } as any,
+        };
+      },
+    };
+
+    const shelfFiles = [
+      { path: 'assets/old-chat-image.png', size: 1024, etag: 'etag-old' },
+    ];
+    setScenarioAccess(store.directory, scenarioAccess);
+    setGameShelfForTesting({
+      list: async ({ revision }: { revision?: string } = {}) => ({
+        revision: revision ?? 'rev-cur',
+        entries: shelfFiles.map(file => ({ kind: 'file' as const, ...file })),
+      }),
+    } as any);
+    setLibraryAccess(store.directory, {
+      index: async ({ files }) => ({
+        queued: 0,
+        receipts: files.map(file => {
+          if (file.path === 'assets/old-chat-image.png') {
+            return { path: file.path, status: 'confirmed' as const, assetId: PREEXISTING_ASSET_ID, versionId: PREEXISTING_VERSION_ID };
+          }
+          if (file.path === 'assets/turn1-hero.png') {
+            return { path: file.path, status: 'confirmed' as const, assetId: IMG_ASSET_ID, versionId: IMG_VERSION_ID };
+          }
+          return { path: file.path, status: 'confirmed' as const, assetId: TURN2_ASSET_ID, versionId: TURN2_VERSION_ID };
+        }),
+      }),
+      queueCancelledOutputs: async () => {},
+      versionFile: async () => null,
+    });
+
+    try {
+      const chatTurn1: any = {
+        id: 'chat-turn-scope',
+        remote: { outputsShelfProjectId: 'shelf-out-scope' },
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            text: 'Generate hero image',
+            createdAt: 100,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'Kettle Kit' }],
+          },
+        ],
+        artifacts: [],
+      };
+
+      // Turn 1 starts when `old-chat-image.png` already existed in `_outputs` before the workflow attached.
+      const beforeTurn1 = await snapshotWorkflowOutputsBeforeTurn(store.directory, chatTurn1, 'u1');
+      assert.equal(beforeTurn1?.get('assets/old-chat-image.png'), 'etag-old');
+
+      // Pilot writes `turn1-hero.png` during Turn 1; `old-chat-image.png` stays unchanged.
+      shelfFiles.push({ path: 'assets/turn1-hero.png', size: 2048, etag: 'etag-t1' });
+      await indexAndWriteBackPilotTurnOutputs({
+        directory: store.directory,
+        chat: chatTurn1,
+        setCancelledOutputs: () => {},
+        turnStartedAt: 100,
+        turnUserMessageId: 'u1',
+        pilotRequestId: 'req-scope-1',
+        outputsBeforeTurn: beforeTurn1,
+        outcome: { state: 'idle', revisions: { 'shelf-out-scope': 'rev-1' } },
+      });
+
+      const afterTurn1 = (await runs.get(run.id)).run;
+      // Only Turn 1's new output entered the pool; pre-existing `old-chat-image.png` was NOT imported.
+      assert.equal(afterTurn1.pool.length, 1);
+      assert.equal((afterTurn1.pool[0].ref as { assetId: string }).assetId, IMG_ASSET_ID);
+      assert.equal(afterTurn1.steps['product-images'].iterations.length, 1);
+
+      // User removes `turn1-hero.png` from the run pool before Turn 2.
+      const afterRemove = (await runs.removePool({
+        runId: run.id,
+        expectedRevision: afterTurn1.revision,
+        requestId: 'user-remove-turn1',
+        poolItemId: afterTurn1.pool[0].id,
+      })).run;
+      assert.equal(afterRemove.pool.length, 0);
+
+      // Turn 2 runs with both `old-chat-image.png` and `turn1-hero.png` unchanged, and writes `turn2-banner.png`.
+      const chatTurn2: any = {
+        ...chatTurn1,
+        messages: [
+          ...chatTurn1.messages,
+          { id: 'u2', role: 'user', text: 'Create a second banner', createdAt: 300 },
+        ],
+      };
+      const beforeTurn2 = await snapshotWorkflowOutputsBeforeTurn(store.directory, chatTurn2, 'u2');
+      shelfFiles.push({ path: 'assets/turn2-banner.png', size: 3072, etag: 'etag-t2' });
+      await indexAndWriteBackPilotTurnOutputs({
+        directory: store.directory,
+        chat: chatTurn2,
+        setCancelledOutputs: () => {},
+        turnStartedAt: 300,
+        turnUserMessageId: 'u2',
+        pilotRequestId: 'req-scope-2',
+        outputsBeforeTurn: beforeTurn2,
+        outcome: { state: 'idle', revisions: { 'shelf-out-scope': 'rev-2' } },
+      });
+
+      const afterTurn2 = (await runs.get(run.id)).run;
+      // Removed Turn 1 asset is NOT re-added; only Turn 2's new asset is synced.
+      assert.equal(afterTurn2.pool.length, 1);
+      assert.equal((afterTurn2.pool[0].ref as { assetId: string }).assetId, TURN2_ASSET_ID);
+      assert.equal(afterTurn2.steps['product-images'].iterations.length, 2);
+
+      // Defense-in-depth (resumed turn without `turnChangedOutputPaths`): unchanged confirmed receipts
+      // from Turn 1 (both older timestamp and previously synced ledger) are still never re-added.
+      const resumedFallback = await writeBackPilotWorkflowTurn({
+        chat: chatTurn2,
+        directory: store.directory,
+        turnStartedAt: 400,
+        turnUserMessageId: 'u2',
+        pilotRequestId: 'req-scope-3-resumed',
+        outcomeState: 'idle',
+        indexedReceipts: [
+          { path: 'assets/old-chat-image.png', status: 'confirmed', assetId: PREEXISTING_ASSET_ID, versionId: PREEXISTING_VERSION_ID },
+          { path: 'assets/turn1-hero.png', status: 'confirmed', assetId: IMG_ASSET_ID, versionId: IMG_VERSION_ID },
+        ],
+        scenarioAccess,
+      });
+      assert.equal(resumedFallback.addedPoolCount, 0);
+      assert.equal((await runs.get(run.id)).run.pool.length, 1);
+    } finally {
+      setScenarioAccess(store.directory, undefined);
+      setLibraryAccess(store.directory, undefined);
+      setGameShelfForTesting(undefined);
+    }
+  }));
+
+test('writeBackPilotWorkflowTurn recomputes missing-only brief fields on SCENARIO_CONFLICT retry without overwriting concurrent edits', () =>
+  fixture(async store => {
+    const baseRecords = memoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, baseRecords);
+    const { run } = await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'wb-conflict-create',
+      brief: { pageUrl: 'https://brand.example.com/p/mug' },
+    });
+
+    // Inject a concurrent user edit right after `withRevisionRetry` reads the initial revision for `updateBrief`,
+    // forcing `SCENARIO_CONFLICT` on attempt 1 while populating `productName`.
+    let injectedConflict = false;
+    let readCount = 0;
+    const conflictRecords: ScenarioRecordStore = {
+      ...baseRecords,
+      async read(runId) {
+        readCount += 1;
+        // Read 1: initial currentRun read; Read 2: withRevisionRetry first read before updateBrief.
+        if (!injectedConflict && readCount === 2) {
+          const staleSnapshot = await baseRecords.read(runId);
+          injectedConflict = true;
+          await runs.updateBrief({
+            runId,
+            expectedRevision: run.revision,
+            requestId: 'concurrent-studio-edit',
+            brief: { productName: 'User Concurrent Mug Title' },
+          });
+          return staleSnapshot;
+        }
+        return baseRecords.read(runId);
+      },
+    };
+
+    const result = await writeBackPilotWorkflowTurn({
+      chat: {
+        id: 'chat-brief-conflict',
+        messages: [
+          {
+            id: 'u-conflict',
+            role: 'user',
+            text: 'Fill campaign from link',
+            createdAt: 100,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'Mug Kit' }],
+          },
+          {
+            id: 'a-conflict',
+            role: 'assistant',
+            createdAt: 200,
+            text: [
+              'Done!',
+              `\`\`\`${WORKFLOW_SUMMARY_FENCE}`,
+              JSON.stringify({
+                brief: {
+                  productName: 'Agent Stale Mug Title',
+                  idea: 'Insulated ceramic travel mug for morning commuters',
+                },
+              }),
+              '```',
+            ].join('\n'),
+          },
+        ],
+        artifacts: [],
+      },
+      directory: store.directory,
+      turnStartedAt: 100,
+      turnUserMessageId: 'u-conflict',
+      pilotRequestId: 'req-conflict-1',
+      outcomeState: 'idle',
+      scenarioAccess: {
+        records: conflictRecords,
+        designStudioEnabled: true,
+        publicOrigin: 'https://app.example.com',
+      },
+    });
+
+    assert.equal(injectedConflict, true);
+    assert.equal(result.briefUpdated, true);
+    const saved = (await runs.get(run.id)).run;
+    // Concurrent Studio edit survived retry; only the still-empty `idea` field was filled.
+    assert.equal(saved.brief.productName, 'User Concurrent Mug Title');
+    assert.equal(saved.brief.idea, 'Insulated ceramic travel mug for morning commuters');
+  }));

@@ -15,8 +15,10 @@ import type { SuperAgentChat, SuperAgentResourceAttachment } from '../../shared/
 import type { ScenarioRecordStore } from '../../src/contracts/scenario-store.ts';
 import { ScenarioRuns } from '../scenario-runs.ts';
 import { motionProjectLookupFor } from './motion-projects.ts';
+import type { PilotDeliveryEvidence } from './pilot/saved-delivery.ts';
+import { extractBoundWorkflowAttachment } from './pilot/workflow-context.ts';
 import { writeBackPilotWorkflowTurn } from './pilot/workflow-writeback.ts';
-import { gameShelf } from './shelf/client.ts';
+import { gameShelf, listShelfFilesAt, type ShelfFileEntry } from './shelf/client.ts';
 import { libraryAccessFor, type ShelfIndexReceipt } from './shelf/library-index.ts';
 import { chatOutputsShelfProject, indexChatOutputs, OUTPUTS_MOUNT } from './shelf/outputs.ts';
 
@@ -33,6 +35,28 @@ export type CloudScenarioAccess = {
 };
 
 const registered = new Map<string, CloudScenarioAccess>();
+const pendingTurnOutputBaselines = new Map<string, ReadonlyMap<string, string>>();
+const MAX_PENDING_BASELINES = 256;
+
+function baselineKey(chatId: string, pilotRequestId?: string): string | undefined {
+  return pilotRequestId ? `${chatId}:${pilotRequestId}` : undefined;
+}
+
+function rememberBaseline(key: string, baseline: ReadonlyMap<string, string>): void {
+  if (pendingTurnOutputBaselines.size >= MAX_PENDING_BASELINES) {
+    const oldest = pendingTurnOutputBaselines.keys().next().value;
+    if (oldest !== undefined) pendingTurnOutputBaselines.delete(oldest);
+  }
+  pendingTurnOutputBaselines.set(key, baseline);
+}
+
+function consumeBaseline(chatId: string, pilotRequestId?: string): ReadonlyMap<string, string> | undefined {
+  const key = baselineKey(chatId, pilotRequestId);
+  if (!key) return undefined;
+  const found = pendingTurnOutputBaselines.get(key);
+  if (found !== undefined) pendingTurnOutputBaselines.delete(key);
+  return found;
+}
 
 export function setScenarioAccess(directory: string, access: CloudScenarioAccess | undefined): void {
   if (access) registered.set(directory, access);
@@ -81,6 +105,38 @@ export function createCloudWorkflowRunLookup(
   };
 }
 
+/**
+ * Captures the conversation `_outputs` path->etag baseline before a workflow-bound Pilot turn so
+ * turn-end writeback only considers files created or modified during this turn.
+ */
+export async function snapshotWorkflowOutputsBeforeTurn(
+  directory: string,
+  chat: Pick<SuperAgentChat, 'id' | 'messages' | 'remote'>,
+  turnUserMessageId?: string,
+  pilotRequestId?: string,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  if (!scenarioAccessFor(directory)) return undefined;
+  if (!extractBoundWorkflowAttachment(chat.messages, turnUserMessageId)) return undefined;
+  const projectId = chatOutputsShelfProject(chat);
+  let baseline: ReadonlyMap<string, string> | undefined;
+  if (!projectId) {
+    baseline = new Map();
+  } else {
+    const shelf = gameShelf();
+    if (!shelf) return undefined;
+    try {
+      const { files } = await listShelfFilesAt(shelf, projectId);
+      baseline = new Map(files.map(file => [file.path, file.etag]));
+    } catch {
+      // fail-open: turn-end writeback falls back to version timestamps and synced-asset receipts.
+      return undefined;
+    }
+  }
+  const key = baselineKey(chat.id, pilotRequestId);
+  if (key) rememberBaseline(key, baseline);
+  return baseline;
+}
+
 export async function indexAndWriteBackPilotTurnOutputs(params: {
   directory: string;
   chat: SuperAgentChat;
@@ -92,6 +148,8 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
   turnUserMessageId?: string;
   turnArtifactIds?: ReadonlySet<string>;
   pilotRequestId?: string;
+  outputsBeforeTurn?: ReadonlyMap<string, string>;
+  pilotDelivery?: Pick<PilotDeliveryEvidence, 'media'>;
   outcome: { state: 'idle' | 'failed' | 'cancelled' | 'stopped'; revisions?: Record<string, string> };
   designProjects?: Pick<DesignProjects, 'get'>;
   skipWriteback?: boolean;
@@ -99,7 +157,9 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
   const projectId = chatOutputsShelfProject(params.chat);
   const library = libraryAccessFor(params.directory);
   const shelf = gameShelf();
+  const outputsBeforeTurn = params.outputsBeforeTurn ?? consumeBaseline(params.chat.id, params.pilotRequestId);
   let receipts: ShelfIndexReceipt[] = [];
+  let turnChangedOutputPaths: ReadonlySet<string> | undefined;
   if (projectId && library && shelf) {
     const committed = params.outcome.state === 'idle' ? params.outcome.revisions?.[projectId] : undefined;
     const writable = params.chat.remote?.session?.mounts?.some(mount =>
@@ -115,7 +175,20 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
             await pending;
           }
         } else {
-          receipts = await indexChatOutputs(shelf, projectId, library.index, committed);
+          let listedFiles: readonly ShelfFileEntry[] = [];
+          receipts = await indexChatOutputs(shelf, projectId, library.index, committed, files => {
+            listedFiles = files;
+          });
+          if (outputsBeforeTurn !== undefined) {
+            const changed = new Set<string>();
+            for (const entry of params.pilotDelivery?.media.values() ?? []) {
+              if (entry.file && !entry.file.gameId && entry.file.path) changed.add(entry.file.path);
+            }
+            for (const file of listedFiles) {
+              if (outputsBeforeTurn.get(file.path) !== file.etag) changed.add(file.path);
+            }
+            turnChangedOutputPaths = changed;
+          }
         }
       } catch (error) {
         if (cancelled) params.setCancelledOutputs(undefined);
@@ -136,6 +209,7 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
       pilotRequestId: params.pilotRequestId,
       outcome: params.outcome,
       indexedReceipts: receipts,
+      turnChangedOutputPaths,
       designProjects: params.designProjects,
     });
   }
@@ -150,6 +224,7 @@ async function runCloudPilotWorkflowWriteback(params: {
   pilotRequestId?: string;
   outcome: { state: 'idle' | 'failed' | 'cancelled' | 'stopped'; revisions?: Record<string, string> };
   indexedReceipts: readonly ShelfIndexReceipt[];
+  turnChangedOutputPaths?: ReadonlySet<string>;
   designProjects?: Pick<DesignProjects, 'get'>;
 }): Promise<void> {
   const scenarioAccess = scenarioAccessFor(params.directory);
@@ -168,6 +243,7 @@ async function runCloudPilotWorkflowWriteback(params: {
       pilotRequestId: params.pilotRequestId,
       outcomeState: params.outcome.state,
       indexedReceipts: params.indexedReceipts,
+      turnChangedOutputPaths: params.turnChangedOutputPaths,
       outputsProjectId,
       outputsCommittedRevision,
       libraryAccess: libraryAccessFor(params.directory),

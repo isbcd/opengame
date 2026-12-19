@@ -23,6 +23,7 @@ import { extractBoundWorkflowAttachment, parseWorkflowSummaryBlock } from './wor
 
 const DEFAULT_FOREGROUND_DELAYS_MS = [250, 500, 750, 1000, 1500] as const;
 const DEFAULT_BACKGROUND_DELAYS_MS = [2000, 4000, 6000, 8000, 10000, 15000, 15000] as const;
+const SYNCED_ASSET_RECEIPT_SCOPE = 'pilot-wb-asset';
 
 export type PilotWorkflowWritebackInput = {
   chat: Pick<SuperAgentChat, 'id' | 'messages' | 'artifacts'>;
@@ -33,6 +34,14 @@ export type PilotWorkflowWritebackInput = {
   pilotRequestId?: string;
   outcomeState: 'idle' | 'failed' | 'cancelled' | 'stopped';
   indexedReceipts?: readonly ShelfIndexReceipt[];
+  /**
+   * Relative `_outputs` paths created or modified during this turn (derived from pre-turn vs
+   * post-turn Shelf listings plus in-turn media writes). When provided, immediately-confirmed
+   * receipts are strictly limited to paths in this set; when omitted (e.g. resumed turns after a
+   * restart), writeback falls back to `version.createdAt >= turnStartedAt` and the durable
+   * per-run synced-asset ledger.
+   */
+  turnChangedOutputPaths?: ReadonlySet<string>;
   outputsProjectId?: string;
   outputsCommittedRevision?: string;
   libraryAccess?: LibraryAccess;
@@ -66,6 +75,8 @@ type DiscoveredAssetRef = {
   versionId: string;
   label?: string;
   modalityHint?: 'image' | 'video' | 'audio';
+  /** True when the asset came only from an immediately-confirmed Shelf receipt (may predate this turn). */
+  immediateConfirmed?: boolean;
 };
 
 type PendingReceiptItem = { path: string; jobId: string };
@@ -231,6 +242,7 @@ async function resolveConfirmedReceipts(
     outputsCommittedRevision?: string;
     libraryAccess?: LibraryAccess;
     delaysMs: readonly number[];
+    turnChangedOutputPaths?: ReadonlySet<string>;
   },
 ): Promise<{ confirmed: DiscoveredAssetRef[]; pending: PendingReceiptItem[] }> {
   if (!initialReceipts?.length) return { confirmed: [], pending: [] };
@@ -240,6 +252,9 @@ async function resolveConfirmedReceipts(
 
   for (const receipt of initialReceipts) {
     if (receipt.status === 'confirmed') {
+      if (options.turnChangedOutputPaths && !options.turnChangedOutputPaths.has(receipt.path)) {
+        continue;
+      }
       const key = `${receipt.assetId}:${receipt.versionId}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -248,6 +263,7 @@ async function resolveConfirmedReceipts(
           versionId: receipt.versionId,
           label: labelFromPath(receipt.path),
           modalityHint: inferModalityFromPath(receipt.path),
+          immediateConfirmed: true,
         });
       }
     } else if (receipt.status === 'pending') {
@@ -260,7 +276,7 @@ async function resolveConfirmedReceipts(
     const key = `${asset.assetId}:${asset.versionId}`;
     if (!seen.has(key)) {
       seen.add(key);
-      confirmed.push(asset);
+      confirmed.push({ ...asset, immediateConfirmed: false });
     }
   }
 
@@ -310,23 +326,44 @@ function buildCloudScenarioHost(
 
 async function withRevisionRetry<T>(
   readRun: () => Promise<ScenarioRun>,
-  mutate: (revision: number) => Promise<T>,
+  mutate: (run: ScenarioRun) => Promise<T>,
 ): Promise<T> {
   const first = await readRun();
   try {
-    return await mutate(first.revision);
+    return await mutate(first);
   } catch (error) {
     if (error instanceof ScenarioError && error.code === 'SCENARIO_CONFLICT') {
       const refreshed = await readRun();
-      return mutate(refreshed.revision);
+      return mutate(refreshed);
     }
     throw error;
   }
 }
 
-async function syncAssetsToScenarioRun(params: {
-  candidates: readonly DiscoveredAssetRef[];
-  currentRun: ScenarioRun;
+function computeMissingBriefPatch(
+  summaryBrief: Readonly<Record<string, string | string[]>>,
+  currentBrief: Readonly<Record<string, string | string[] | undefined>>,
+): Record<string, string | string[]> {
+  const patch: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(summaryBrief)) {
+    const existing = currentBrief[key];
+    const alreadySet = Array.isArray(existing)
+      ? existing.length > 0
+      : typeof existing === 'string' && existing.trim().length > 0;
+    if (!alreadySet) patch[key] = value;
+  }
+  return patch;
+}
+
+function poolAssetKeySet(pool: readonly PoolItem[]): Set<string> {
+  return new Set(
+    pool
+      .filter((item): item is PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> } => item.ref.type === 'asset')
+      .map(item => `${item.ref.assetId}:${item.ref.versionId}`),
+  );
+}
+
+type PoolSyncContext = {
   scenario: ScenarioDefinition;
   runs: ScenarioRuns;
   readRun: () => Promise<ScenarioRun>;
@@ -334,36 +371,51 @@ async function syncAssetsToScenarioRun(params: {
   scenarioAccess: CloudScenarioAccess;
   runId: string;
   chatId: string;
-  requestId: string;
+  turnKey: string;
+  turnStartedAt: number;
+  hasTurnChangedOutputPaths: boolean;
   log: (message: string, detail?: Record<string, unknown>) => void;
-}): Promise<{ run: ScenarioRun; addedCount: number }> {
-  const { candidates, scenario, runs, readRun, host, scenarioAccess, runId, chatId, requestId, log } = params;
-  let { currentRun } = params;
+};
+
+async function syncAssetsToScenarioRun(
+  ctx: PoolSyncContext,
+  candidates: readonly DiscoveredAssetRef[],
+  initialRun: ScenarioRun,
+  requestId: string,
+): Promise<{ run: ScenarioRun; addedCount: number }> {
+  const { scenario, runs, readRun, host, scenarioAccess, runId, chatId, turnKey, turnStartedAt, hasTurnChangedOutputPaths, log } = ctx;
+  let currentRun = initialRun;
   if (!candidates.length || !scenarioAccess.resolveAsset) return { run: currentRun, addedCount: 0 };
 
-  const existingAssetKeys = new Set(
-    currentRun.pool
-      .filter((item): item is PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> } => item.ref.type === 'asset')
-      .map(item => `${item.ref.assetId}:${item.ref.versionId}`),
-  );
-
-  const uniqueCandidates: DiscoveredAssetRef[] = [];
-  const seen = new Set<string>();
+  const existingAssetKeys = poolAssetKeySet(currentRun.pool);
+  const byKey = new Map<string, DiscoveredAssetRef>();
   for (const item of candidates) {
     const key = `${item.assetId}:${item.versionId}`;
-    if (existingAssetKeys.has(key) || seen.has(key)) continue;
-    seen.add(key);
-    uniqueCandidates.push(item);
+    if (existingAssetKeys.has(key)) continue;
+    const prev = byKey.get(key);
+    if (!prev) byKey.set(key, item);
+    else if (prev.immediateConfirmed && !item.immediateConfirmed) {
+      byKey.set(key, { ...prev, ...item, immediateConfirmed: false });
+    }
   }
+  const uniqueCandidates = [...byKey.values()];
   if (!uniqueCandidates.length) return { run: currentRun, addedCount: 0 };
 
-  const poolEntries: Array<{ ref: PoolRef; label?: string; stepId: string | null; source: PoolItem['source'] }> = [];
+  const poolEntries: Array<{ ref: Extract<PoolRef, { type: 'asset' }>; label?: string; stepId: string | null; source: PoolItem['source'] }> = [];
   for (const candidate of uniqueCandidates.slice(0, 30)) {
     let modality = candidate.modalityHint;
     let label = candidate.label;
     try {
       const resolved = await scenarioAccess.resolveAsset({ assetId: candidate.assetId, versionId: candidate.versionId });
       if (!resolved) continue;
+      if (candidate.immediateConfirmed) {
+        if (!hasTurnChangedOutputPaths && turnStartedAt > 0 && resolved.version.createdAt < turnStartedAt) continue;
+        const priorSync = await scenarioAccess.records
+          .readReceipt(SYNCED_ASSET_RECEIPT_SCOPE, `${runId}:${candidate.assetId}:${candidate.versionId}`)
+          // fail-open: unreadable sync-ledger receipt falls back to timestamp and pool checks.
+          .catch(() => null);
+        if (priorSync && priorSync.inputHash !== turnKey) continue;
+      }
       if (resolved.asset.modality === 'image' || resolved.asset.modality === 'video' || resolved.asset.modality === 'audio') {
         modality = resolved.asset.modality;
       }
@@ -385,20 +437,29 @@ async function syncAssetsToScenarioRun(params: {
   if (!poolEntries.length) return { run: currentRun, addedCount: 0 };
 
   try {
-    const added = await withRevisionRetry(readRun, revision =>
-      runs.addPool(
-        { runId, expectedRevision: revision, requestId, items: poolEntries, recordIteration: true },
+    const added = await withRevisionRetry(readRun, async latestRun => {
+      const latestKeys = poolAssetKeySet(latestRun.pool);
+      const freshEntries = poolEntries.filter(entry => !latestKeys.has(`${entry.ref.assetId}:${entry.ref.versionId}`));
+      if (!freshEntries.length) return { run: latestRun, poolItemIds: [] as string[], syncedEntries: [] as typeof poolEntries };
+      const res = await runs.addPool(
+        { runId, expectedRevision: latestRun.revision, requestId, items: freshEntries, recordIteration: true },
         host,
-      ),
-    );
+      );
+      return { run: res.run, poolItemIds: res.poolItemIds, syncedEntries: freshEntries };
+    });
     currentRun = added.run;
+    for (const entry of added.syncedEntries) {
+      await scenarioAccess.records
+        .writeReceipt(SYNCED_ASSET_RECEIPT_SCOPE, `${runId}:${entry.ref.assetId}:${entry.ref.versionId}`, {
+          inputHash: turnKey,
+          result: { synced: true },
+        })
+        // fail-open: pool items are already committed; ledger write failure does not roll back writeback.
+        .catch(() => {});
+    }
     return { run: currentRun, addedCount: added.poolItemIds.length };
   } catch (error) {
-    log('Cloud workflow writeback failed to add pool items', {
-      chatId,
-      runId,
-      error: (error as Error)?.message,
-    });
+    log('Cloud workflow writeback failed to add pool items', { chatId, runId, error: (error as Error)?.message });
     return { run: currentRun, addedCount: 0 };
   }
 }
@@ -461,6 +522,7 @@ export async function writeBackPilotWorkflowTurn(
     outputsCommittedRevision: input.outputsCommittedRevision,
     libraryAccess: input.libraryAccess,
     delaysMs: foregroundDelaysMs,
+    turnChangedOutputPaths: input.turnChangedOutputPaths,
   });
   const artifactAssets = collectTurnAssetRefsFromMessagesAndArtifacts(
     turnMessages,
@@ -470,9 +532,7 @@ export async function writeBackPilotWorkflowTurn(
   );
 
   const host = buildCloudScenarioHost(input.scenarioAccess, input.designProjects, input.motionLookup);
-  const synced = await syncAssetsToScenarioRun({
-    candidates: [...receiptResult.confirmed, ...artifactAssets],
-    currentRun,
+  const syncCtx: PoolSyncContext = {
     scenario,
     runs,
     readRun,
@@ -480,9 +540,17 @@ export async function writeBackPilotWorkflowTurn(
     scenarioAccess: input.scenarioAccess,
     runId: binding.runId,
     chatId: input.chat.id,
-    requestId: wbRequestId(turnKey, 'pool'),
+    turnKey,
+    turnStartedAt: input.turnStartedAt,
+    hasTurnChangedOutputPaths: Boolean(input.turnChangedOutputPaths),
     log,
-  });
+  };
+  const synced = await syncAssetsToScenarioRun(
+    syncCtx,
+    [...receiptResult.confirmed, ...artifactAssets],
+    currentRun,
+    wbRequestId(turnKey, 'pool'),
+  );
   currentRun = synced.run;
   addedPoolCount = synced.addedCount;
 
@@ -512,26 +580,15 @@ export async function writeBackPilotWorkflowTurn(
         try {
           const latestRun = await readRun();
           const lateKey = pass.confirmed.map(item => `${item.assetId}:${item.versionId}`).sort().join(',');
-          const lateSynced = await syncAssetsToScenarioRun({
-            candidates: pass.confirmed,
-            currentRun: latestRun,
-            scenario,
-            runs,
-            readRun,
-            host,
-            scenarioAccess: input.scenarioAccess,
-            runId: binding.runId,
-            chatId: input.chat.id,
-            requestId: wbRequestId(turnKey, `pool-late:${lateKey}`),
-            log,
-          });
+          const lateSynced = await syncAssetsToScenarioRun(
+            syncCtx,
+            pass.confirmed,
+            latestRun,
+            wbRequestId(turnKey, `pool-late:${lateKey}`),
+          );
           totalLateAdded += lateSynced.addedCount;
         } catch (error) {
-          log('Cloud workflow late receipt reconciliation failed', {
-            chatId: input.chat.id,
-            runId: binding.runId,
-            error: (error as Error)?.message,
-          });
+          log('Cloud workflow late receipt reconciliation failed', { chatId: input.chat.id, runId: binding.runId, error: (error as Error)?.message });
         }
       }
       if (remaining.length > 0) {
@@ -575,20 +632,25 @@ export async function writeBackPilotWorkflowTurn(
       );
     if (designArtifact?.projectId && currentRun.steps[webPageStep.id]?.links.designProjectId !== designArtifact.projectId) {
       try {
-        const linked = await withRevisionRetry(readRun, revision =>
-          runs.linkDesign(
+        const linked = await withRevisionRetry(readRun, async latestRun => {
+          if (latestRun.steps[webPageStep.id]?.links.designProjectId === designArtifact.projectId) {
+            return null;
+          }
+          return runs.linkDesign(
             {
               runId: binding.runId,
-              expectedRevision: revision,
+              expectedRevision: latestRun.revision,
               requestId: wbRequestId(turnKey, `design:${designArtifact.projectId}`),
               stepId: webPageStep.id,
               designProjectId: designArtifact.projectId!,
             },
             host,
-          ),
-        );
-        currentRun = linked.run;
-        linkedDesignProjectId = designArtifact.projectId;
+          );
+        });
+        if (linked) {
+          currentRun = linked.run;
+          linkedDesignProjectId = designArtifact.projectId;
+        }
       } catch (error) {
         log('Cloud workflow writeback failed to link design project', {
           chatId: input.chat.id,
@@ -622,20 +684,25 @@ export async function writeBackPilotWorkflowTurn(
               sessions: [],
             }),
           };
-          const linked = await withRevisionRetry(readRun, revision =>
-            runs.linkMotion(
+          const linked = await withRevisionRetry(readRun, async latestRun => {
+            if (latestRun.steps[videoStep.id]?.links.motionProjectId === motionArtifact.projectId) {
+              return null;
+            }
+            return runs.linkMotion(
               {
                 runId: binding.runId,
-                expectedRevision: revision,
+                expectedRevision: latestRun.revision,
                 requestId: wbRequestId(turnKey, `motion:${motionArtifact.projectId}`),
                 stepId: videoStep.id,
                 projectId: motionArtifact.projectId!,
               },
               motionHost,
-            ),
-          );
-          currentRun = linked.run;
-          linkedMotionProjectId = motionArtifact.projectId;
+            );
+          });
+          if (linked) {
+            currentRun = linked.run;
+            linkedMotionProjectId = motionArtifact.projectId;
+          }
         }
       } catch (error) {
         log('Cloud workflow writeback failed to link motion project', {
@@ -656,43 +723,37 @@ export async function writeBackPilotWorkflowTurn(
   const summary = parseWorkflowSummaryBlock(assistantText, scenario);
 
   if (summary?.brief) {
-    const missingOnlyPatch: Record<string, string | string[]> = {};
-    for (const [key, value] of Object.entries(summary.brief)) {
-      const existing = currentRun.brief[key];
-      const alreadySet = Array.isArray(existing)
-        ? existing.length > 0
-        : typeof existing === 'string' && existing.trim().length > 0;
-      if (!alreadySet) missingOnlyPatch[key] = value;
-    }
-    if (Object.keys(missingOnlyPatch).length > 0) {
-      try {
-        const updated = await withRevisionRetry(readRun, revision =>
-          runs.updateBrief({
-            runId: binding.runId,
-            expectedRevision: revision,
-            requestId: wbRequestId(turnKey, 'brief'),
-            brief: missingOnlyPatch,
-          }),
-        );
+    try {
+      const updated = await withRevisionRetry(readRun, async latestRun => {
+        const missingOnlyPatch = computeMissingBriefPatch(summary.brief!, latestRun.brief);
+        if (Object.keys(missingOnlyPatch).length === 0) return null;
+        return runs.updateBrief({
+          runId: binding.runId,
+          expectedRevision: latestRun.revision,
+          requestId: wbRequestId(turnKey, 'brief'),
+          brief: missingOnlyPatch,
+        });
+      });
+      if (updated) {
         currentRun = updated.run;
         briefUpdated = true;
-      } catch (error) {
-        log('Cloud workflow writeback failed to update brief', {
-          chatId: input.chat.id,
-          runId: binding.runId,
-          error: (error as Error)?.message,
-        });
       }
+    } catch (error) {
+      log('Cloud workflow writeback failed to update brief', {
+        chatId: input.chat.id,
+        runId: binding.runId,
+        error: (error as Error)?.message,
+      });
     }
   }
 
   const socialStep = findActiveStepForType(scenario, currentRun, 'social-pack');
   if (socialStep && summary?.socialPosts?.length) {
     try {
-      const recorded = await withRevisionRetry(readRun, revision =>
+      const recorded = await withRevisionRetry(readRun, latestRun =>
         runs.addIteration({
           runId: binding.runId,
-          expectedRevision: revision,
+          expectedRevision: latestRun.revision,
           requestId: wbRequestId(turnKey, 'social'),
           stepId: socialStep.id,
           iteration: {

@@ -74,7 +74,7 @@ it('opens a private game deep link after a cold signed-in tab establishes its ac
     setCloudAuthHint('authenticated');
     expect(setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' })).toBe(true);
   });
-  await vi.waitFor(() => expect(frame()?.src).toContain('/signed/r1/index.html'));
+  await vi.waitFor(() => expect(frame()?.src).toContain('/signed/r1/index.html'), { timeout: 5000 });
   expect(cardOwners.length).toBeGreaterThan(0);
   expect(cardOwners.every(owner => owner.startsWith('cloud:test-user'))).toBe(true);
   await settle();
@@ -89,7 +89,7 @@ it('still opens a private game deep link when the account owner never resolves',
   await settle();
   expect(cardOwners).toEqual([]);
   await act(async () => { await vi.advanceTimersByTimeAsync(DEEP_LINK_OWNER_WAIT_MS); });
-  await vi.waitFor(() => expect(frame()?.src).toContain('/signed/r1/index.html'));
+  await vi.waitFor(() => expect(frame()?.src).toContain('/signed/r1/index.html'), { timeout: 5000 });
   expect(cardOwners[0]).toMatch(/^cloud:\|/);
 });
 

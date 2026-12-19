@@ -6,7 +6,7 @@
  * asset paths, and flexible product-URL reading guidance per turn within a strict 4,096-byte UTF-8 cap.
  */
 import { isUuid } from '../../../shared/project-validation.ts';
-import { SCENARIO_LIMITS, type ScenarioRun, type SocialPost } from '../../../shared/scenario-runs.ts';
+import { SCENARIO_LIMITS, type PoolItem, type PoolRef, type ScenarioRun, type SocialPost } from '../../../shared/scenario-runs.ts';
 import {
   socialPlatforms,
   type ScenarioDefinition,
@@ -17,6 +17,49 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.t
 export const WORKFLOW_CONTEXT_TAG = 'opendesign_workflow_context';
 export const WORKFLOW_SUMMARY_FENCE = 'opendesign-workflow-summary';
 export const WORKFLOW_CONTEXT_MAX_BYTES = 4096;
+export const WORKFLOW_POOL_MOUNT_LIMIT = 6;
+
+const PRODUCT_REF_TAGS = new Set(['product', 'product-photo', 'reference', 'brand-ref', 'hero-product']);
+
+type AssetPoolItem = PoolItem & { ref: Extract<PoolRef, { type: 'asset' }> };
+
+function workflowPoolAssetPriority(item: AssetPoolItem): number {
+  const hasProductTag = Array.isArray(item.tags)
+    && item.tags.some(tag => typeof tag === 'string' && PRODUCT_REF_TAGS.has(tag.trim().toLowerCase()));
+  const isImage = item.kind === 'image';
+  if (isImage && (item.source === 'upload' || hasProductTag)) return 0;
+  if (item.source === 'upload' || item.source === 'workspace') return isImage ? 1 : 2;
+  if (item.pinned && isImage) return 3;
+  if (item.pinned) return 4;
+  return isImage ? 5 : 6;
+}
+
+/**
+ * Ranks asset pool entries so user-uploaded and product-tagged reference photos always take
+ * priority over older generated deliverables, breaking ties by pinned state and recency.
+ */
+export function prioritizeWorkflowPoolAssets(pool: readonly PoolItem[], limit: number): AssetPoolItem[] {
+  if (limit <= 0) return [];
+  const indexed: Array<{ item: AssetPoolItem; index: number; priority: number; addedAt: number }> = [];
+  for (let index = 0; index < pool.length; index += 1) {
+    const item = pool[index];
+    if (item.ref.type !== 'asset') continue;
+    const assetItem = item as AssetPoolItem;
+    indexed.push({
+      item: assetItem,
+      index,
+      priority: workflowPoolAssetPriority(assetItem),
+      addedAt: typeof assetItem.addedAt === 'number' && Number.isFinite(assetItem.addedAt) ? assetItem.addedAt : 0,
+    });
+  }
+  indexed.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.item.pinned !== b.item.pinned) return a.item.pinned ? -1 : 1;
+    if (a.addedAt !== b.addedAt) return b.addedAt - a.addedAt;
+    return b.index - a.index;
+  });
+  return indexed.slice(0, limit).map(entry => entry.item);
+}
 
 export type BoundWorkflowAttachment = {
   scenarioId: string;
@@ -154,11 +197,9 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
   }
 
   type ExistingAssetEntry = { label?: string; kind: string; assetId: string; versionId: string; path?: string };
-  let existingAssets: ExistingAssetEntry[] = run.pool
-    .filter(item => item.ref.type === 'asset')
-    .slice(0, 10)
+  let existingAssets: ExistingAssetEntry[] = prioritizeWorkflowPoolAssets(run.pool, 10)
     .map(item => {
-      const ref = item.ref as Extract<typeof item.ref, { type: 'asset' }>;
+      const ref = item.ref;
       const sandboxPath = poolAssetPaths?.get(`${ref.assetId}:${ref.versionId}`);
       return {
         label: clipText(item.label, 80),
