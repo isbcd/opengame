@@ -23,6 +23,7 @@ import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
@@ -900,7 +901,7 @@ export function DesignProjectEditor({
         option_value: sanitizeSnakeEnum(format),
         ...(workId ? { work_id: workId } : {}),
       },
-      { studio: 'design', workType: 'design' },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
     );
     setExporting(format);
     setExportOpen(false);
@@ -930,7 +931,7 @@ export function DesignProjectEditor({
         option_value: sanitizeSnakeEnum(editorId),
         ...(workId ? { work_id: workId } : {}),
       },
-      { studio: 'design', workType: 'design' },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
     );
     setOpenInOpen(false);
     try {
@@ -953,7 +954,7 @@ export function DesignProjectEditor({
         option_value: 'presenter',
         ...(workId ? { work_id: workId } : {}),
       },
-      { studio: 'design', workType: 'design' },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
     );
     const popup = window.open('', 'om-design-presenter', 'width=1200,height=760');
     if (!popup) { showToast(t('Pop-up blocked by browser'), 'error', 'feedback'); return; }

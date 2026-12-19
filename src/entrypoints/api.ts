@@ -750,6 +750,7 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onTurnFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onTurnFinished(actor, event),
   onFeedbackSubmitted: (actor, event) => activeCloudBridgeTrackingHooks?.onFeedbackSubmitted(actor, event),
   onGenerationFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onGenerationFinished?.(actor, event),
+  onExportFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onExportFinished?.(actor, event),
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
@@ -3757,6 +3758,36 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...(event.workId ? { work_id: event.workId } : {}),
           ...(event.chatId ? { chat_id: event.chatId } : {}),
           ...(event.turnId ? { turn_id: event.turnId } : {}),
+        },
+        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
+      );
+    },
+    onExportFinished(actor, event) {
+      cloudTracking.trackExportFinished(
+        {
+          accountId: actor.accountId,
+          workspaceId: actor.externalWorkspaceId,
+          workspaceType: actor.workspaceType,
+          email: actor.email ?? null,
+          studio: event.studio,
+          workType: event.workType,
+          surface: event.caller === 'external_client' ? 'external_mcp' : 'cloud_web',
+          traceId: actor.traceId ?? event.exportId,
+        },
+        {
+          export_id: event.exportId,
+          attempt_no: event.attemptNo,
+          work_id: event.workId,
+          format: event.format,
+          ...(event.hasManualEdit !== undefined ? { has_manual_edit: event.hasManualEdit } : {}),
+          ...(event.chatId ? { chat_id: event.chatId } : {}),
+          caller: event.caller,
+          ...(event.clientApp ? { client_app: event.clientApp } : {}),
+          outcome: event.outcome,
+          ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
+          ...(event.failureCode ? { failure_code: event.failureCode } : {}),
+          ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
+          duration_ms: event.durationMs,
         },
         event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
       );
