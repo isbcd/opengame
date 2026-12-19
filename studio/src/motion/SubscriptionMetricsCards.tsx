@@ -62,13 +62,15 @@ export function SubscriptionMetricsCards({
 
   const rawBalance = account.balance != null ? String(account.balance).trim() : '';
   const numericBalance = rawBalance ? Number(rawBalance.replace(/[^0-9.-]/g, '')) : NaN;
+  const freePlan = account.plan?.trim().toLowerCase() === 'free';
   const grantState = signupGrantState(account.signupGrant);
   const hasActiveTrialCredit = Boolean(
     signedIn
+    && freePlan
     && !account.billingUnavailable
     && (
       grantState === 'active'
-      || (grantState === 'unknown' && account.plan?.trim().toLowerCase() === 'free' && Number.isFinite(numericBalance) && numericBalance > 0)
+      || (grantState === 'unknown' && Number.isFinite(numericBalance) && numericBalance > 0)
     ),
   );
   const displayBalance = signedIn && rawBalance

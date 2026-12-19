@@ -31,7 +31,10 @@ export function TrialLowUpgradeBar({
   const { t, locale } = useI18n();
   const [opening, setOpening] = useState(false);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const signedIn = account?.state === 'signed-in';
   const freePlan = signedIn && account?.plan?.trim().toLowerCase() === 'free';
@@ -40,11 +43,11 @@ export function TrialLowUpgradeBar({
   const numericBalance = rawBalance ? Number(rawBalance.replace(/[^0-9.-]/g, '')) : NaN;
   const lowTrialBalance = Boolean(
     visible
-    && signedIn
+    && freePlan
     && !account?.billingUnavailable
     && (
       (grantState === 'active' && Number(account?.signupGrant?.remainingUsd) <= 0.03)
-      || (grantState === 'unknown' && freePlan && Number.isFinite(numericBalance) && numericBalance > 0 && numericBalance <= 0.03)
+      || (grantState === 'unknown' && Number.isFinite(numericBalance) && numericBalance > 0 && numericBalance <= 0.03)
     ),
   );
   if (!lowTrialBalance) return null;
@@ -106,7 +109,10 @@ export function ImageLoginSubmitButton({
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const handleClick = async () => {
     if (account?.state === 'authorizing') {

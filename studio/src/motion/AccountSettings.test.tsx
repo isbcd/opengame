@@ -1397,9 +1397,17 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
   }
 });
 
-it('shows the trial-credit image CTA only for active trial grants and hides it for paid balances', async () => {
+it('shows the trial-credit image CTA only for active trial grants on free plans and hides it for paid balances', async () => {
   const paid = await open({ state: 'signed-in', plan: 'plus', balance: '75.00', signupGrant: null }, 'en', 'subscription');
   expect(paid.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
+
+  const paidWithGrant = await open({
+    state: 'signed-in',
+    plan: 'plus',
+    balance: '75.00',
+    signupGrant: { status: 'active', remainingUsd: '0.02', expiresAt: '2099-01-01T00:00:00Z', allowedModels: ['gpt-image-2.6-flare'] },
+  }, 'en', 'subscription');
+  expect(paidWithGrant.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
 
   const exhausted = await open({
     state: 'signed-in',

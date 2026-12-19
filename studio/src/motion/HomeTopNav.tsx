@@ -234,11 +234,19 @@ export function HomeTopNav({
       if (imageTriggerRef.current?.contains(target) || imageMenuRef.current?.contains(target)) return;
       closeImageMenu(false);
     };
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (imageTriggerRef.current?.contains(target) || imageMenuRef.current?.contains(target)) return;
+      closeImageMenu(false);
+    };
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
     };
   }, [imageMenuOpen, closeImageMenu]);
 
@@ -352,7 +360,7 @@ export function HomeTopNav({
           onPointerLeave={event => { if (event.pointerType === 'mouse') scheduleCloseImageMenu(); }}
           onPointerDown={event => { lastImagePointerTypeRef.current = event.pointerType; }}
           onKeyDown={event => {
-            if (event.key === 'ArrowDown') {
+            if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               openImageMenu(true);
             } else if (event.key === 'Escape' && imageMenuOpen) {
@@ -480,7 +488,7 @@ export function HomeTopNav({
           role="region"
           aria-label={t('Image')}
           tabIndex={-1}
-          className="om-selection-panel om-media-mega-menu om-home-topnav-mega"
+          className="om-selection-panel om-home-topnav-mega"
           style={{ left: `${imageMenuPos.left}px`, top: `${imageMenuPos.top}px` }}
           onPointerEnter={event => { if (event.pointerType === 'mouse') clearImageMenuTimer(); }}
           onPointerLeave={event => { if (event.pointerType === 'mouse') scheduleCloseImageMenu(); }}
