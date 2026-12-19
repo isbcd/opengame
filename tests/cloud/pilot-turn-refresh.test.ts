@@ -56,9 +56,9 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     assert.ok(Math.abs(grant.expiresAt.getTime() - (Date.now() + 150 * 60 * 1000)) < 5_000);
   });
 
-  it('reads the turn limit from PILOT_TURN_TIMEOUT_MINUTES, 90 minutes by default', () => {
+  it('reads the turn limit from PILOT_TURN_TIMEOUT_MINUTES, 60 minutes by default', () => {
     const base = { DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock' };
-    assert.equal(parseConfig(base).PILOT_TURN_TIMEOUT_MINUTES, 90);
+    assert.equal(parseConfig(base).PILOT_TURN_TIMEOUT_MINUTES, 60);
     assert.equal(parseConfig({ ...base, PILOT_TURN_TIMEOUT_MINUTES: '45' }).PILOT_TURN_TIMEOUT_MINUTES, 45);
     assert.throws(() => parseConfig({ ...base, PILOT_TURN_TIMEOUT_MINUTES: '0' }));
   });
@@ -67,16 +67,16 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     const store = new InMemoryAuthStore();
     const nowMs = Date.now();
     const tokens = await issuePilotTurnTokens(store, SECRET, CLAIMS, undefined, nowMs);
-    assert.equal(tokens.expiresIn, 120 * 60);
+    assert.equal(tokens.expiresIn, 90 * 60);
     assert.deepEqual(verifyPilotTurnToken(tokens.accessToken, SECRET, { nowMs }), CLAIMS);
-    assert.deepEqual(verifyPilotTurnToken(tokens.accessToken, SECRET, { nowMs: nowMs + 119 * 60_000 }), CLAIMS);
-    assert.equal(verifyPilotTurnToken(tokens.accessToken, SECRET, { nowMs: nowMs + 120 * 60_000 }), null);
+    assert.deepEqual(verifyPilotTurnToken(tokens.accessToken, SECRET, { nowMs: nowMs + 89 * 60_000 }), CLAIMS);
+    assert.equal(verifyPilotTurnToken(tokens.accessToken, SECRET, { nowMs: nowMs + 90 * 60_000 }), null);
     const refresh = verifyPilotTurnRefreshToken(tokens.refreshToken, SECRET);
     assert.equal(refresh?.generation, 0);
     const grant = store.pilotTurnGrants.get(CLAIMS.turnId)!;
     assert.notEqual(grant.refreshNonceHash, refresh?.nonce, 'only a hash of the nonce is stored');
-    assert.equal(pilotTurnGrantTtlSec(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES), 120 * 60);
-    assert.ok(Math.abs(grant.expiresAt.getTime() - (Date.now() + 120 * 60 * 1000)) < 5_000);
+    assert.equal(pilotTurnGrantTtlSec(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES), 90 * 60);
+    assert.ok(Math.abs(grant.expiresAt.getTime() - (Date.now() + 90 * 60 * 1000)) < 5_000);
     assert.equal(await isPilotTurnGrantLive(store, CLAIMS), true);
     assert.equal(await isPilotTurnGrantLive(store, { ...CLAIMS, chatId: 'chat-2' }), false);
   });
@@ -86,8 +86,8 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     const startMs = Date.now() - 40 * 60_000;
     await issuePilotTurnTokens(store, SECRET, CLAIMS, undefined, startMs);
     const reissued = await issuePilotTurnTokens(store, SECRET, CLAIMS);
-    assert.ok(Math.abs(reissued.expiresIn - 80 * 60) <= 2, `expiresIn ${reissued.expiresIn}`);
-    assert.equal(store.pilotTurnGrants.get(CLAIMS.turnId)!.expiresAt.getTime(), startMs + 120 * 60_000);
+    assert.ok(Math.abs(reissued.expiresIn - 50 * 60) <= 2, `expiresIn ${reissued.expiresIn}`);
+    assert.equal(store.pilotTurnGrants.get(CLAIMS.turnId)!.expiresAt.getTime(), startMs + 90 * 60_000);
   });
 
   it('caps the access token at the 24 hours Pilot accepts, even with the longest turn limit', async () => {
@@ -101,7 +101,7 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
 
   it('refuses to issue tokens for a grant that has already expired', async () => {
     const store = new InMemoryAuthStore();
-    await issuePilotTurnTokens(store, SECRET, CLAIMS, undefined, Date.now() - 121 * 60_000);
+    await issuePilotTurnTokens(store, SECRET, CLAIMS, undefined, Date.now() - 91 * 60_000);
     await invalidGrant(issuePilotTurnTokens(store, SECRET, CLAIMS), /grant has expired/);
   });
 
@@ -266,7 +266,7 @@ describe('POST /oauth/token for the Pilot client (OPEND-6188)', () => {
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const body = (await res.json()) as Record<string, unknown>;
     assert.equal(body.token_type, 'Bearer');
-    assert.ok(Math.abs((body.expires_in as number) - 120 * 60) <= 2, `expires_in ${String(body.expires_in)}`);
+    assert.ok(Math.abs((body.expires_in as number) - 90 * 60) <= 2, `expires_in ${String(body.expires_in)}`);
     assert.deepEqual(verifyPilotTurnToken(body.access_token as string, SECRET), CLAIMS);
     assert.equal(verifyPilotTurnRefreshToken(body.refresh_token as string, SECRET)?.generation, 1);
   });

@@ -652,18 +652,11 @@ export class ModelGateway {
     const isProviderConcurrency = !isHardNonQueueable && rawUpstreamCode === 'provider_concurrency_exceeded';
     const explicitNotRetryable = error && typeof error === 'object' && (error as { retryable?: unknown }).retryable === false;
     const isBusyCode = !isHardNonQueueable && Boolean(rawUpstreamCode && (BUSY_UPSTREAM_CODES.has(rawUpstreamCode) || isConcurrencyCode));
-    const isPreSubmitBusy = !current.remoteId
-      && !isHardNonQueueable
-      && (
-        (status === 429 && (!rawUpstreamCode || isBusyCode))
-        || (status === 503 && isBusyCode)
-        || ((isConcurrencyCode || isProviderConcurrency) && (status === undefined || status === 429 || status === 503))
-      );
-    const isRemoteTerminalBusy = Boolean(
-      current.remoteTerminal
-      && isBusyCode
-      && (retryable || isConcurrencyCode || (isProviderConcurrency && !explicitNotRetryable)),
-    );
+    const isPreSubmitBusy = !current.remoteId && !isHardNonQueueable
+      && ((status === 429 && (!rawUpstreamCode || isBusyCode)) || (status === 503 && isBusyCode)
+        || ((isConcurrencyCode || isProviderConcurrency) && (status === undefined || status === 429 || status === 503)));
+    const isRemoteTerminalBusy = Boolean(current.remoteTerminal && isBusyCode
+      && (retryable || isConcurrencyCode || (isProviderConcurrency && !explicitNotRetryable)));
     const isBusy = isPreSubmitBusy
       || (Boolean(current.remoteTerminal) && isBusyCode)
       || (!isHardNonQueueable && status === 429 && (!rawUpstreamCode || isBusyCode));

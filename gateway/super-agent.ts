@@ -1368,10 +1368,9 @@ export function extractActionCardFromTool(
     ) {
       return actionCardForProviderSetupEntry('agent_media_balance_low');
     }
-    if (
-      CONCURRENCY_LIMIT_ERROR_RE.test(errorText)
-      && isOpenDesignAccountMediaCall(args, payload, errorText, context)
-    ) {
+  const isProviderCapPayload =
+    payload?.code === 'provider_concurrency_exceeded' || payload?.errorCode === 'provider_concurrency_exceeded';
+  if (!isProviderCapPayload && CONCURRENCY_LIMIT_ERROR_RE.test(errorText) && isOpenDesignAccountMediaCall(args, payload, errorText, context)) {
       return {
         id: 'action:concurrency_limit:agent_media_balance_low',
         kind: 'concurrency_limit',
@@ -7186,16 +7185,12 @@ export class SuperAgentConversations {
           : {}),
     };
     const nowMs = Date.now();
-    if (nextState === 'completed' && existing?.state !== 'completed') {
-      active.lastMediaCompletionAt = nowMs;
-    }
+    if (nextState === 'completed' && existing?.state !== 'completed') active.lastMediaCompletionAt = nowMs;
     active.liveMediaJobs.set(key, nextJob);
     // When a follow-up media generation starts or completes in the same turn, mark earlier failed attempts as superseded so they de-emphasize gracefully.
     if (nextState === 'running' || nextState === 'queued' || nextState === 'completed') {
       for (const [otherKey, otherJob] of active.liveMediaJobs.entries()) {
-        if (otherKey !== key && otherJob.state === 'failed' && !otherJob.superseded) {
-          active.liveMediaJobs.set(otherKey, { ...otherJob, superseded: true });
-        }
+        if (otherKey !== key && otherJob.state === 'failed' && !otherJob.superseded) active.liveMediaJobs.set(otherKey, { ...otherJob, superseded: true });
       }
     }
     const allJobs = [...active.liveMediaJobs.values()];
@@ -7211,29 +7206,15 @@ export class SuperAgentConversations {
     return nextJob;
   }
 
-  /**
-   * Extends the active turn deadline in bounded 10m leases while queued multimodal batch jobs
-   * are waiting for in-flight slots to finish. A wedged queue with zero completions caps at +20m
-   * above the base turn limit, whereas queues making active completion progress within the last
-   * 10m renew up to a 90m total turn ceiling.
-   */
-  private extendTurnDeadlineForMediaQueue(
-    active: ActiveSuperAgentChat,
-    allJobs: readonly SuperAgentLiveMediaJob[],
-    now: number,
-  ): void {
-    if (active.stopped || active.deleted || !active.baseTurnLimitMs) return;
-    const hasQueuedMedia = allJobs.some(job => job.state === 'queued');
-    if (!hasQueuedMedia) return;
+  /** Extends active turn deadline in 10m leases for queued media (+20m cap if stalled; up to 90m while completions land). */
+  private extendTurnDeadlineForMediaQueue(active: ActiveSuperAgentChat, allJobs: readonly SuperAgentLiveMediaJob[], now: number): void {
+    if (active.stopped || active.deleted || !active.baseTurnLimitMs || !allJobs.some(job => job.state === 'queued')) return;
     const leaseMs = 10 * 60_000;
-    const stalledCeilingAt = active.turnStartedAt + active.baseTurnLimitMs + 20 * 60_000;
-    const hasRecentCompletion =
-      typeof active.lastMediaCompletionAt === 'number'
-      && Number.isFinite(active.lastMediaCompletionAt)
-      && now - active.lastMediaCompletionAt <= leaseMs;
-    const ceilingAt = hasRecentCompletion
-      ? Math.max(stalledCeilingAt, active.turnStartedAt + 90 * 60_000)
-      : stalledCeilingAt;
+    const progressCeilingAt = active.turnStartedAt + Math.max(active.baseTurnLimitMs, 90 * 60_000);
+    const stalledCeilingAt = Math.min(progressCeilingAt, active.turnStartedAt + active.baseTurnLimitMs + 20 * 60_000);
+    const hasRecentCompletion = typeof active.lastMediaCompletionAt === 'number'
+      && Number.isFinite(active.lastMediaCompletionAt) && now - active.lastMediaCompletionAt <= leaseMs;
+    const ceilingAt = hasRecentCompletion ? progressCeilingAt : stalledCeilingAt;
     const currentDeadline = active.turnDeadlineAt ?? (active.turnStartedAt + active.baseTurnLimitMs);
     const candidateDeadline = Math.min(ceilingAt, now + leaseMs);
     if (candidateDeadline <= currentDeadline + 5_000) return;

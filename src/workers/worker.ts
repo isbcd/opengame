@@ -4,16 +4,7 @@ import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import { DelayedError, Worker, type Job } from 'bullmq';
-import { and, eq, inArray } from 'drizzle-orm';
 import { VERSION } from '../../shared/version.ts';
-import {
-  normalizeClientApp,
-  normalizeStudio,
-  normalizeWorkType,
-  normalizeWorkspaceType,
-  sanitizeV2EntityId,
-} from '../../tracking/v2/contract.ts';
-import type { V2Caller, V2Modality } from '../../tracking/v2/enums.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import {
@@ -25,8 +16,6 @@ import {
 } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { createDbHandle, type Database } from '../db/client.ts';
-import { asUpdate } from '../db/helpers.ts';
-import { jobs } from '../db/schema/jobs.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
@@ -56,7 +45,7 @@ import {
   validateRenderExportPayload,
 } from '../infra/queues.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
-import { RedisEventBus, gameTrailerRecordChannel, jobChannel, createRedisClient } from '../infra/redis.ts';
+import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
@@ -73,7 +62,10 @@ import {
   type PlatformModelGateway,
 } from './media-generate.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
-import { logMediaWorkerFailure } from './media-worker-logging.ts';
+import {
+  attachMediaWorkerFailureHandlers,
+  runWorkerJobWithLens,
+} from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
 import {
@@ -349,27 +341,10 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const coordination = new RedisMediaQueueCoordinationStore(generateStateConn);
   const downloadSemaphore = createMediaDownloadSemaphore();
 
-  const runJobWithLens = <T>(queue: string, job: Job, fn: () => Promise<T>): Promise<T> => {
-    if (!lens) return fn();
-    const { carrier } = extractTraceCarrier(job.data);
-    return lens.withCarrier(carrier, fn, {
-      requestId: job.id ? String(job.id) : undefined,
-      // Keep 4-ID log correlation while suppressing high-frequency 5s repeatable housekeeping root spans.
-      disableSpan: job.name === 'create_text_checkpoints',
-      spanName: `bullmq.${queue}.${job.name}`,
-      spanAttributes: {
-        'messaging.system': 'bullmq',
-        'messaging.destination.name': queue,
-        'messaging.operation.name': job.name,
-        ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
-      },
-    });
-  };
-
   const mediaIngestWorker = new Worker(
     QUEUE_NAMES.mediaIngest,
     async (job: Job) =>
-      runJobWithLens(QUEUE_NAMES.mediaIngest, job, () =>
+      runWorkerJobWithLens(lens, QUEUE_NAMES.mediaIngest, job, () =>
         runWithBullMqJobDuration(QUEUE_NAMES.mediaIngest, async () => {
           const name = job.name as MediaIngestJobName;
           const validated = validateMediaIngestPayload(name, job.data);
@@ -404,7 +379,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     QUEUE_NAMES.mediaGenerate,
     async (job: Job, token?: string) => {
       let scheduledDelay = false;
-      const outcome = await runJobWithLens(QUEUE_NAMES.mediaGenerate, job, () =>
+      const outcome = await runWorkerJobWithLens(lens, QUEUE_NAMES.mediaGenerate, job, () =>
         runWithBullMqJobDuration(
           QUEUE_NAMES.mediaGenerate,
           async () => {
@@ -459,7 +434,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const blobGcWorker = new Worker(
     QUEUE_NAMES.blobGc,
     async (job: Job) =>
-      runJobWithLens(QUEUE_NAMES.blobGc, job, () =>
+      runWorkerJobWithLens(lens, QUEUE_NAMES.blobGc, job, () =>
         runWithBullMqJobDuration(QUEUE_NAMES.blobGc, async () => {
           const name = job.name as BlobGcJobName;
           const validated = validateBlobGcPayload(name, job.data);
@@ -481,182 +456,15 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     },
   );
 
-  const pendingMediaFailures = new Set<Promise<void>>();
   const allWorkers = [mediaIngestWorker, mediaGenerateWorker, blobGcWorker];
-  for (const worker of allWorkers) {
-    instrumentBullMqWorker(worker.name, worker);
-    worker.on('failed', (job, error) => {
-      if (error instanceof DelayedError) return;
-      if (worker.name === QUEUE_NAMES.mediaGenerate && job?.finishedOn) {
-        const finalizeStalledRow = (async () => {
-          const raw = extractTraceCarrier(job.data).payload as { jobId?: unknown; workspaceId?: unknown } | null;
-          const failedJobId = typeof raw?.jobId === 'string' ? raw.jobId : '';
-          const failedWorkspaceId = typeof raw?.workspaceId === 'string' ? raw.workspaceId : '';
-          if (!failedJobId || !failedWorkspaceId) return;
-          const failNow = new Date();
-          const errorMessage =
-            error instanceof Error && error.message
-              ? error.message.slice(0, 500)
-              : 'Media worker stalled before task completion';
-          const settledRows = await db
-            .update(jobs)
-            .set(
-              asUpdate(jobs, {
-                state: 'failed',
-                stage: 'failed',
-                failureStage: 'generate',
-                remoteTerminal: false,
-                errorCode: 'WORKER_STALLED',
-                errorMessage,
-                workerId: null,
-                claimToken: null,
-                terminalAt: failNow,
-                updatedAt: failNow,
-              }),
-            )
-            .where(
-              and(
-                eq(jobs.id, failedJobId),
-                eq(jobs.workspaceId, failedWorkspaceId),
-                inArray(jobs.state, ['queued', 'running', 'cancelling']),
-              ),
-            )
-            .returning();
-          const settled = settledRows[0];
-          if (!settled) return;
-          await eventBus
-            .publish(jobChannel(failedJobId), {
-              jobId: failedJobId,
-              workspaceId: failedWorkspaceId,
-              projectId: settled.projectId ?? null,
-              kind: 'media_generate',
-              state: 'failed',
-              stage: 'failed',
-              progress: 0,
-              errorCode: 'WORKER_STALLED',
-              errorMessage,
-              remoteTerminal: false,
-              ts: failNow.getTime(),
-            })
-            .catch(() => {});
-          const payload =
-            settled.inputPayload && typeof settled.inputPayload === 'object' && !Array.isArray(settled.inputPayload)
-              ? (settled.inputPayload as Record<string, unknown>)
-              : {};
-          const rawModality = payload.modality;
-          const modality: V2Modality | null =
-            rawModality === 'image' || rawModality === 'video' || rawModality === 'audio' || rawModality === '3d'
-              ? rawModality
-              : null;
-          if (modality && cloudTracking) {
-            const rawCaller = payload.caller;
-            const caller: V2Caller =
-              rawCaller === 'user' || rawCaller === 'own_agent' || rawCaller === 'external_client'
-                ? rawCaller
-                : 'user';
-            const clientApp =
-              caller === 'external_client' && typeof payload.clientApp === 'string'
-                ? normalizeClientApp(payload.clientApp).clientApp
-                : undefined;
-            const queuedAtMs =
-              typeof payload.__attemptQueuedAtMs === 'number' && Number.isFinite(payload.__attemptQueuedAtMs)
-                ? payload.__attemptQueuedAtMs
-                : settled.createdAt.getTime();
-            const durationMs = Math.max(0, Math.round(failNow.getTime() - queuedAtMs));
-            const queueMs = settled.startedAt
-              ? Math.max(0, Math.round(settled.startedAt.getTime() - queuedAtMs))
-              : durationMs;
-            const workId = sanitizeV2EntityId(
-              settled.projectId ?? (typeof payload.workId === 'string' ? payload.workId : undefined),
-            );
-            cloudTracking.trackGenerationFinished(
-              {
-                accountId:
-                  (typeof payload.accountId === 'string' && payload.accountId.trim()) ||
-                  (typeof payload.appUserId === 'string' && payload.appUserId.trim()) ||
-                  (typeof payload.externalUserId === 'string' && payload.externalUserId.trim()) ||
-                  undefined,
-                workspaceId:
-                  (typeof payload.externalWorkspaceId === 'string' && payload.externalWorkspaceId.trim()) || null,
-                workspaceType: normalizeWorkspaceType(
-                  typeof payload.workspaceType === 'string' ? payload.workspaceType : 'personal',
-                ),
-                studio: normalizeStudio(
-                  typeof payload.studio === 'string'
-                    ? payload.studio
-                    : workId
-                      ? 'motion'
-                      : caller === 'own_agent'
-                        ? 'super_agent'
-                        : 'none',
-                ),
-                workType: normalizeWorkType(
-                  typeof payload.workType === 'string' ? payload.workType : workId ? 'motion' : 'none',
-                ),
-                surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
-                traceId:
-                  (typeof payload.traceId === 'string' && payload.traceId.trim()) ||
-                  settled.requestId ||
-                  settled.id,
-              },
-              {
-                generation_id: settled.id,
-                attempt_no:
-                  typeof payload.attemptNo === 'number' && Number.isInteger(payload.attemptNo) && payload.attemptNo >= 1
-                    ? payload.attemptNo
-                    : 1,
-                modality,
-                model_id:
-                  typeof payload.modelId === 'string' && payload.modelId.trim() ? payload.modelId.trim() : 'unknown',
-                model_provider:
-                  typeof payload.modelProvider === 'string' && payload.modelProvider.trim()
-                    ? payload.modelProvider.trim()
-                    : 'opendesign_gateway',
-                ...(typeof payload.capabilityId === 'string' && payload.capabilityId.trim()
-                  ? { capability_id: payload.capabilityId.trim() }
-                  : {}),
-                billing_route: payload.billingRoute === 'byok' ? 'byok' : 'platform',
-                caller,
-                ...(clientApp ? { client_app: clientApp } : {}),
-                outcome: 'failure',
-                failure_stage: settled.savePending ? 'save' : 'queue',
-                failure_code: 'internal_error',
-                failure_category: 'infra',
-                duration_ms: durationMs,
-                queue_ms: queueMs,
-                ...(workId ? { work_id: workId } : {}),
-                ...(sanitizeV2EntityId(typeof payload.chatId === 'string' ? payload.chatId : undefined)
-                  ? { chat_id: sanitizeV2EntityId(payload.chatId as string) }
-                  : {}),
-                ...(sanitizeV2EntityId(typeof payload.turnId === 'string' ? payload.turnId : undefined)
-                  ? { turn_id: sanitizeV2EntityId(payload.turnId as string) }
-                  : {}),
-              },
-            );
-          }
-        })().catch((settleErr) => {
-          logger.error('Failed to finalize terminal BullMQ media-generate failure in PG', {
-            bullJobId: job.id,
-            error: settleErr,
-          });
-        });
-        pendingMediaFailures.add(finalizeStalledRow);
-        void finalizeStalledRow.finally(() => pendingMediaFailures.delete(finalizeStalledRow));
-      }
-      const logFailure = () => logMediaWorkerFailure(logger, worker.name, job, error);
-      if (lens) {
-        lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {
-          requestId: job?.id ? String(job.id) : undefined,
-          disableSpan: true,
-        });
-      } else {
-        logFailure();
-      }
-    });
-    worker.on('error', (error) => {
-      logger.error('Media worker runtime error', { queue: worker.name, error });
-    });
-  }
+  const pendingMediaFailures = attachMediaWorkerFailureHandlers({
+    workers: allWorkers,
+    db,
+    eventBus,
+    cloudTracking,
+    logger,
+    lens,
+  });
 
   await queues.scheduleBlobGcRepeatable(config.BLOB_GC_GRACE_SECONDS);
 

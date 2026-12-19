@@ -1295,6 +1295,59 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
       activeStub.lastMediaCompletionAt = t0 + 83 * 60_000;
       renew(t0 + 85 * 60_000);
       assert.equal(activeStub.turnDeadlineAt, t0 + 90 * 60_000, 'active batch turn renewal caps at 90m total');
+
+      // Default 60m base turn limit: wedged queue caps at 80m (+20m), active completions cap at 90m;
+      // explicit 90m base turn limit: wedged queue never extends past 90m to 110m.
+      const default60Stub: Record<string, unknown> = {
+        chat: { id: 'chat-lease-60' },
+        stopped: false,
+        deleted: false,
+        turnStartedAt: t0,
+        baseTurnLimitMs: 60 * 60_000,
+        turnDeadlineAt: t0 + 60 * 60_000,
+        timer: setTimeout(() => {}, 60_000),
+      };
+      (default60Stub.timer as NodeJS.Timeout).unref?.();
+      try {
+        const renew60 = (now: number) =>
+          (sa as unknown as {
+            extendTurnDeadlineForMediaQueue: (
+              active: Record<string, unknown>,
+              allJobs: Array<{ state: string }>,
+              nowMs: number,
+            ) => void;
+          }).extendTurnDeadlineForMediaQueue(default60Stub, [{ state: 'queued' }], now);
+        renew60(t0 + 75 * 60_000);
+        assert.equal(default60Stub.turnDeadlineAt, t0 + 80 * 60_000, '60m default base caps stalled queue at 80m');
+        default60Stub.lastMediaCompletionAt = t0 + 82 * 60_000;
+        renew60(t0 + 85 * 60_000);
+        assert.equal(default60Stub.turnDeadlineAt, t0 + 90 * 60_000, '60m default base renews progressing queue to 90m');
+      } finally {
+        clearTimeout(default60Stub.timer as NodeJS.Timeout);
+      }
+
+      const explicit90Stub: Record<string, unknown> = {
+        chat: { id: 'chat-lease-90' },
+        stopped: false,
+        deleted: false,
+        turnStartedAt: t0,
+        baseTurnLimitMs: 90 * 60_000,
+        turnDeadlineAt: t0 + 90 * 60_000,
+        timer: setTimeout(() => {}, 60_000),
+      };
+      (explicit90Stub.timer as NodeJS.Timeout).unref?.();
+      try {
+        (sa as unknown as {
+          extendTurnDeadlineForMediaQueue: (
+            active: Record<string, unknown>,
+            allJobs: Array<{ state: string }>,
+            nowMs: number,
+          ) => void;
+        }).extendTurnDeadlineForMediaQueue(explicit90Stub, [{ state: 'queued' }], t0 + 88 * 60_000);
+        assert.equal(explicit90Stub.turnDeadlineAt, t0 + 90 * 60_000, '90m base never extends stalled queue to 110m');
+      } finally {
+        clearTimeout(explicit90Stub.timer as NodeJS.Timeout);
+      }
     } finally {
       clearTimeout(activeStub.timer as NodeJS.Timeout);
     }

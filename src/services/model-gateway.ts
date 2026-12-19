@@ -177,6 +177,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   signup_grant_insufficient: 'Your remaining signup gift is not enough for this image. View pricing to continue.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  provider_concurrency_exceeded:
+    'The model provider is temporarily at capacity. Wait a moment, then try again.',
   rate_limited:
     'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.',
   upstream_timeout:
@@ -280,7 +282,7 @@ export function classifyGatewayError(
   return {
     code,
     message: normalizeGatewayErrorMessage(code, status),
-    retryable: retryable ?? false,
+    retryable: retryable ?? code === 'provider_concurrency_exceeded',
     outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
     ...(upstreamCode ? { upstreamCode } : {}),
     ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),

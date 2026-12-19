@@ -66,7 +66,7 @@ const pgStatementTimeoutEnv = z.preprocess((value) => {
 }).default(30_000));
 
 /** Default hard limit of one Pilot turn in minutes (OPEND-6261). */
-export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 90;
+export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 60;
 
 const NON_PROD_CLOUD_TRACKING_ENVS = new Set(['test', 'staging', 'development', 'preview']);
 
