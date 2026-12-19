@@ -148,7 +148,7 @@ export function createCollabHandlers(deps: CollabDeps) {
         throw new CloudError('INVALID_ARGUMENT', 'Invalid comment status');
       }
       return updateComment(deps, {
-        ...ref, ...optional(data, 'body'), ...(status !== undefined && { status }),
+        ...ref, ...optional(data, 'body'), ...(isDesignCommentStatus(status) && { status }),
       });
     }),
     batchUpdateCommentsStatus: (ref: ProjectRef, json: unknown) => respond(() => {
