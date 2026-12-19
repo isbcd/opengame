@@ -620,7 +620,7 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
       json<DesignCommentRecord>(project(id) + '/comments', 'POST', { ...input, workspaceId }),
     updateComment: (id: string, commentId: string, input: Partial<Pick<DesignCommentRecord, 'body' | 'status'>>) =>
       json<DesignCommentRecord>(project(id) + '/comments/' + segment(commentId), 'PATCH', { ...input, workspaceId }),
-    batchUpdateCommentsStatus: (id: string, input: { commentIds: string[]; status: DesignCommentStatus; onlyOpen?: boolean }) =>
+    batchUpdateCommentsStatus: (id: string, input: { commentIds: string[]; status: DesignCommentStatus }) =>
       json<DesignCommentBatchStatusResult>(project(id) + '/comments/batch-status', 'PATCH', { ...input, workspaceId }),
     buildCommentPreviewUrl: (id: string, commentId: string) =>
       (workbenchHost()?.apiPrefix ?? '') + scoped(project(id) + '/comments/' + segment(commentId) + '/preview'),

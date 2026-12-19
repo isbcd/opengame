@@ -232,19 +232,6 @@ describe('OpenDesign Cloud unified package', () => {
         }),
       });
       assert.equal(batchRes.status, 200);
-      const update = async (status: string, onlyOpen = false) => {
-        const result = await router.request(`/projects/${created.projectId}/comments/batch-status`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspaceId: personalWs.workspaceId, commentIds: [comment.commentId], status, onlyOpen }),
-        });
-        assert.equal(result.status, 200);
-        return (await result.json() as { updatedIds: string[] }).updatedIds;
-      };
-      assert.deepEqual(await update('resolved'), [comment.commentId]);
-      assert.deepEqual(await update('pending_review', true), []);
-      assert.deepEqual(await update('open'), [comment.commentId]);
-      assert.deepEqual(await update('pending_review', true), [comment.commentId]);
-      assert.deepEqual(await update('pending_review', true), []);
 
       // 5. Streaming HTML and ZIP export
       const htmlExport = await router.request(
@@ -384,7 +371,11 @@ describe('OpenDesign Cloud unified package', () => {
       );
 
       // 1. Write via OpenGame SuperAgent's DesignRecordStore -> lands directly in opendesign schema
-      const records = createOpenDesignBackedDesignRecords(db).forOwner({ workspaceId, userId });
+      let permitted = false;
+      const records = createOpenDesignBackedDesignRecords(db, async owner => {
+        assert.deepEqual(owner, { workspaceId, userId });
+        return permitted;
+      }).forOwner({ workspaceId, userId });
       const now = Date.now();
       await records.save({
         id: agentProjectId,
@@ -459,10 +450,23 @@ describe('OpenDesign Cloud unified package', () => {
          ) VALUES ($1, $2, $3, $4, 'Tester', 'index.html', '{"selector":"h1"}'::jsonb, 'Make hero larger', 'open', 2)`,
         [commentId, agentProjectId, appUserId, userId],
       );
+      const versionId = versionLog.versions[1]!.id;
+      const status = async () => (await db.$client.query(
+        'SELECT status FROM opendesign.design_project_comments WHERE comment_id = $1', [commentId],
+      )).rows[0].status;
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId]);
+      assert.equal(await status(), 'open', 'revoked membership');
+      permitted = true;
+      await records.reviewSavedComments!(agentProjectId, versionLog.versions[0]!.id, [commentId]);
+      assert.equal(await status(), 'open', 'an unrelated version cannot mark the comment');
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId, commentId]);
+      assert.equal(await status(), 'pending_review', 'server delivery requires no active browser');
       const loadedComments = await records.comments(agentProjectId);
       assert.equal(loadedComments.length, 1);
       assert.equal(loadedComments[0]?.status, 'open');
       await records.setComments(agentProjectId, [{ ...loadedComments[0]!, status: 'resolved' }]);
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId]);
+      assert.equal(await status(), 'resolved', 'late delivery preserves manual resolution');
       const { rows: commentRows } = await db.$client.query<{ status: string }>(
         `SELECT status FROM opendesign.design_project_comments WHERE comment_id = $1`,
         [commentId],

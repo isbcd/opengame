@@ -1,21 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SuperAgentChat, SuperAgentMessage } from '../../../shared/super-agent';
-import { applyDesignReviews, completedDesignReviews } from './designReview';
-
-const batch = vi.fn();
-vi.mock('../../../packages/opendesign-studio/src/providers/design-cloud-client', () => ({
-  resolveDesignCloudRuntime: async () => ({ workspaceId: 'team', workspaceMemberId: 'member' }),
-  createDesignCloudClient: () => ({
-    listComments: async () => [
-      { commentId: 'a', status: 'open', canManage: true },
-      { commentId: 'b', status: 'resolved', canManage: true },
-      { commentId: 'c', status: 'open', canManage: false },
-      { commentId: 'd', status: 'open', canManage: true },
-    ],
-    batchUpdateCommentsStatus: batch,
-  }),
-}));
+import { completedDesignReviews } from './designReview';
 
 function snapshot(state: SuperAgentChat['state'], saved: string[] = [], id = 'turn') {
   const user: SuperAgentMessage = {
@@ -42,10 +28,8 @@ describe('Design review delivery', () => {
     expect(completedDesignReviews(null, saved).size).toBe(0);
     expect(completedDesignReviews(saved, saved).size).toBe(0);
   });
-  it('deduplicates attached comments and respects manual resolution and permissions', async () => {
+  it('deduplicates attached comments for the live editor refresh', () => {
     const batches = completedDesignReviews(running, saved);
     expect([...batches.get('p')!]).toEqual(['a', 'b', 'c']);
-    await applyDesignReviews(batches);
-    expect(batch).toHaveBeenCalledExactlyOnceWith('p', { commentIds: ['a'], status: 'pending_review', onlyOpen: true });
   });
 });

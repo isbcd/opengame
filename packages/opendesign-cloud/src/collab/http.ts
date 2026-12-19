@@ -163,7 +163,6 @@ export function createCollabHandlers(deps: CollabDeps) {
       return batchUpdateCommentsStatus(deps, {
         ...ref,
         commentIds: data.commentIds as string[],
-        onlyOpen: data.onlyOpen === true,
         status,
       });
     }),

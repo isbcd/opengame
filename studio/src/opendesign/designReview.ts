@@ -20,20 +20,3 @@ export function completedDesignReviews(previous: Snapshot | null, current: Snaps
   }
   return batches;
 }
-
-export async function applyDesignReviews(batches: Map<string, Set<string>>) {
-  const { createDesignCloudClient, resolveDesignCloudRuntime } = await import(
-    '../../../packages/opendesign-studio/src/providers/design-cloud-client'
-  );
-  const runtime = await resolveDesignCloudRuntime();
-  if (!runtime?.workspaceId || !runtime.workspaceMemberId) return;
-  const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
-  await Promise.all([...batches].map(async ([projectId, ids]) => {
-    const rows = await client.listComments(projectId);
-    const commentIds = rows.filter(row => ids.has(row.commentId) && row.canManage && row.status === 'open')
-      .map(row => row.commentId);
-    if (!commentIds.length) return;
-    await client.batchUpdateCommentsStatus(projectId, { commentIds, status: 'pending_review', onlyOpen: true });
-    window.dispatchEvent(new CustomEvent('od:comments-updated', { detail: { projectId } }));
-  }));
-}
