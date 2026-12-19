@@ -109,6 +109,10 @@ export function normalizeHttpRoute(rawPath: string): string {
   if (path.startsWith('/private/')) return '/private/:token';
   if (path === '/s' || path.startsWith('/s/')) return '/s/:slug';
   if (path === '/p' || path.startsWith('/p/')) return '/p/:slug';
+  if (/^(?:\/cloud)?\/artifact\/[^/]+\/[^/]+\/?$/.test(path)) return '/artifact/:projectId/:slug';
+  if (/^\/api\/share-auth\/(start|callback|dev-callback|session|logout)$/.test(path)) return path;
+  if (/^\/api\/design\/shares\/[^/]+\/meta$/.test(path)) return '/api/design/shares/:token/meta';
+  if (/^\/api\/design\/shares\/[^/]+\/comments$/.test(path)) return '/api/design/shares/:token/comments';
 
   if (/^\/api\/design\/templates\/[^/]+\/preview$/.test(path)) {
     return '/api/design/templates/:templateId/preview';
