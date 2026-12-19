@@ -87,6 +87,7 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
     await eof;
     assert.equal(data.match(/HTTP\/1.1 200 OK/g)?.length, 2);
     assert.ok(data.includes('\r\n\r\nfirstHTTP/1.1'));
+    assert.equal(data.match(/Connection: close/gi)?.length, 1);
     assert.ok(data.endsWith('\r\n\r\n' + body));
   });
 

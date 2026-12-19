@@ -6690,12 +6690,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       if (!resolved) reject(error);
     });
   });
-  retireDrainingSockets(server, shutdown);
   registerHttpShutdown(
     shutdown,
     () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
     isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore) : undefined,
   );
+  retireDrainingSockets(server, shutdown);
 
   // Periodic cleanup of anonymous DCR OAuth clients that never exchanged a token (spec §6.6).
   if (config.AUTH_MODE === 'oidc' && config.MCP_OAUTH_MODE === 'proxy') {
