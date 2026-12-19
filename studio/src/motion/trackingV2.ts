@@ -663,13 +663,17 @@ export function appendV2AuthHandoffParams(
 ): void {
   params.set('surface', 'cloud_web');
   const suppressed = Boolean(options?.suppressDeviceId) || isBrowserDnt() || userOptedOut;
-  const deviceId =
-    sanitizeV2Uuid(options?.deviceId) ??
-    (!suppressed && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
+  if (suppressed) {
+    // The same-origin login route would otherwise recover a stale device cookie.
+    params.set('tracking', 'off');
+    return;
+  }
+  const deviceId = sanitizeV2Uuid(options?.deviceId) ??
+    (typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
   if (deviceId) params.set('device_id', deviceId);
 
   const hookId = normalizeHookId(options?.hookId);
-  const entryId = sanitizeV2EntityId(options?.entryId);
+  const entryId = hookId ? sanitizeV2EntityId(options?.entryId) ?? generateRandomUuid() : undefined;
   if (hookId) params.set('hook_id', hookId);
   if (entryId) params.set('entry_id', entryId);
 
@@ -694,16 +698,14 @@ export function appendV2AuthHandoffParams(
   const testRunId = resolveActiveTestRunId();
   if (testRunId) params.set('test_run_id', testRunId);
 
-  if (!suppressed) {
-    writeV2AuthContext({
-      device_id: deviceId,
-      studio,
-      work_type: workType,
-      hook_id: hookId,
-      entry_id: entryId,
-      test_run_id: testRunId,
-    });
-  }
+  writeV2AuthContext({
+    device_id: deviceId,
+    studio,
+    work_type: workType,
+    hook_id: hookId,
+    entry_id: entryId,
+    test_run_id: testRunId,
+  });
 }
 
 export function appendV2CheckoutParams(
@@ -902,7 +904,7 @@ function enqueueV2Event(
     app_commit: sanitizeAppCommit(runtimeConfigState?.appCommit),
     ...(testRunId ? { test_run_id: testRunId } : {}),
     ...(traceId ? { trace_id: traceId } : {}),
-    studio: normalizeStudio(options?.ctx?.studio),
+    studio: options?.ctx?.studio || !activePage || !activeStudio || (properties.page !== undefined && properties.page !== activePage) ? normalizeStudio(options?.ctx?.studio) : activeStudio,
     work_type: normalizeWorkType(options?.ctx?.workType),
     device_id: deviceId,
     visit_id: visitId,

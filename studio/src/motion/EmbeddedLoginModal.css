@@ -219,8 +219,15 @@
   background: var(--motion-auth-ink);
   color: var(--motion-on-action);
 }
+.om-auth-recovery-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--motion-space-8) var(--motion-space-24);
+}
 .om-auth-footer { margin-top: var(--motion-space-8); }
-[data-motion-studio] .om-auth-surface button.om-auth-recovery {
+[data-motion-studio] .om-auth-surface .om-auth-recovery {
   height: auto;
   min-height: 0;
   padding: 0;
@@ -228,7 +235,7 @@
   line-height: var(--motion-leading-auth);
   font-weight: var(--motion-weight-regular);
 }
-[data-motion-studio] .om-auth-surface button.om-auth-recovery, .om-auth-terms a {
+[data-motion-studio] .om-auth-surface .om-auth-recovery, .om-auth-terms a {
   text-decoration: underline;
   text-underline-offset: var(--motion-space-4);
   color: var(--motion-muted);

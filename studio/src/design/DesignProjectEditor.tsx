@@ -35,7 +35,8 @@ import {
   readTextareaCodeSelection,
   type DesignCodeSelection,
 } from './designSuperAgentBridge';
-import { buildBridgeSrcDoc, withPreviewBase, looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
+import { useDesignPreviewDocument } from './useDesignPreviewDocument';
+import { looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import { useDesignProject } from './useDesignProject';
 import './design.css';
@@ -1026,10 +1027,11 @@ export function DesignProjectEditor({
     // Each project reload (`project`) checks the time again: a timer can fall behind the wall clock while the computer
     // sleeps, and a page that wakes with an ended token renews at once.
   }, [frameProject, frameRenewals, project]);
-  // Signed cloud documents resolve their own assets and receive the bridge from designPreviewBody.
-  const rawPreviewUrl = (embedded || previewVersion || previewProject?.previewBase) && baseRawPreviewUrl
-    ? `${baseRawPreviewUrl}&omBridge=${encodeURIComponent(bridgeToken)}`
-    : baseRawPreviewUrl;
+  const { src, srcDoc } = useDesignPreviewDocument({
+    project: previewProject, file: previewFile, frameIdentity, baseRawPreviewUrl, bridgeToken,
+    embedded, historical: Boolean(previewVersion), previewing: effectiveViewMode === 'preview',
+    fileContent, unavailable: escapeHtml(t('Preview unavailable')),
+  });
 
   const captureDesignSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     const win = iframeRef.current?.contentWindow;
@@ -1368,36 +1370,6 @@ export function DesignProjectEditor({
     const capturedScroll = legacyInIsolatedDeck ? ORIGIN : comment.anchor.scroll;
     return { comment, clip: scope?.clip, offset: previewScrollOffset(capturedScroll, previewScroll, scope?.offset) };
   });
-
-  // The remote host allows CORS reads but excludes the Vite parent from frame-ancestors.
-  // Read the complete signed HTML, including the server bridge and selected snapshot.
-  const devPreviewUrl = import.meta.env.DEV && previewProject?.previewBase && effectiveViewMode === 'preview'
-    && /\.html?$/i.test(previewFile || previewProject.entry) ? rawPreviewUrl : '';
-  const [devPreview, setDevPreview] = useState<{ identity: string; html: string | null }>();
-  useEffect(() => {
-    if (!devPreviewUrl) return;
-    const controller = new AbortController();
-    void fetch(devPreviewUrl, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal })
-      .then(async response => {
-        if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Preview unavailable');
-        const html = withPreviewBase(await response.text(), new URL('.', devPreviewUrl).href);
-        if (!controller.signal.aborted) setDevPreview({ identity: frameIdentity, html });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setDevPreview({ identity: frameIdentity, html: null });
-      });
-    return () => controller.abort();
-  }, [devPreviewUrl, frameIdentity]);
-  const localSrcDoc = !previewProject?.previewBase && !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion;
-  const srcDocValue = useMemo(() => {
-    if (devPreviewUrl) {
-      if (devPreview?.identity !== frameIdentity) return undefined;
-      return devPreview.html ?? escapeHtml(t('Preview unavailable'));
-    }
-    if (!localSrcDoc || !fileContent || !project) return undefined;
-    const baseHref = new URL('.', new URL(designPreviewHref(project, effectiveFile), window.location.origin)).href;
-    return buildBridgeSrcDoc(fileContent, baseHref, bridgeToken, false);
-  }, [devPreviewUrl, devPreview, frameIdentity, t, localSrcDoc, fileContent, project, effectiveFile, bridgeToken]);
 
   if (loading && !project) {
     return (
@@ -1741,7 +1713,7 @@ export function DesignProjectEditor({
               projectId={project.id}
               filePath={isHtmlActive ? activeFile : project.entry}
               title={project.title}
-              revisionKey={project.revision}
+              revisionKey={project.revision} triggerClassName="om-design-header-action"
               onNotify={(message, variant = 'info') => showToast(message, variant, 'feedback')}
               onCopyUrl={async url => {
                 try {
@@ -1756,7 +1728,7 @@ export function DesignProjectEditor({
             {/* Export menu */}
             <Popover.Root modal={false} open={exportOpen} onOpenChange={setExportOpen}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="secondary" loading={Boolean(exporting)} icon={<RemixIcon name="download-2-line" size={14} />}>
+                <Button type="button" size="sm" variant="secondary" className="om-design-header-action" loading={Boolean(exporting)} icon={<RemixIcon name="download-2-line" size={14} />}>
                   {t('Export')}
                 </Button>
               } />
@@ -1795,7 +1767,7 @@ export function DesignProjectEditor({
             {/* Copy to Agent (MCP) */}
             <Popover.Root modal={false} open={agentOpen} onOpenChange={setAgentOpen}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="primary" icon={<RemixIcon name="plug-line" size={14} />}>
+                <Button type="button" size="sm" variant="primary" className="om-design-header-primary" icon={<RemixIcon name="plug-line" size={14} />}>
                   {t('Copy to Agent')}
                 </Button>
               } />
@@ -2243,11 +2215,9 @@ export function DesignProjectEditor({
                     key={`${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${reloadNonce}`}
                     title={project.title}
                     className="om-design-iframe"
-                    sandbox={embedded && !project.previewBase
-                      ? 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads'
-                      : 'allow-scripts allow-forms allow-modals allow-popups allow-downloads'}
-                    src={devPreviewUrl || localSrcDoc ? undefined : rawPreviewUrl}
-                    srcDoc={srcDocValue}
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+                    src={src}
+                    srcDoc={srcDoc}
                     onLoad={() => {
                       const win = iframeRef.current?.contentWindow;
                       if (!win) return;

@@ -1206,6 +1206,16 @@
   font-size: var(--motion-text-sm);
 }
 
+.om-design-tpl-meta-row > .om-design-muted {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.om-design-tpl-meta-row > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* --- @ Mention Autocomplete & Attached Chips --- */
 .om-design-mention-menu {
   position: absolute;

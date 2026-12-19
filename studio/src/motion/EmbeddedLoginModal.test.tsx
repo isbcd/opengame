@@ -18,7 +18,7 @@ vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: (props: UseMotionGoogleOn
 let host: HTMLElement;
 let root: Root;
 let fetcher: ReturnType<typeof vi.fn>;
-const defaultBegin = { providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
+const defaultBegin = { forgotPasswordUrl: 'https://accounts.example.test/cloud/forgot-password', providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
 
 beforeEach(() => {
   host = document.createElement('div');
@@ -145,6 +145,62 @@ it('preserves an unrelated authoring draft over a hosted game interaction withou
   } finally {
     assign.mockRestore();
   }
+});
+
+it('adds only a forgot-password link after the first rejected password and keeps the existing hosted fallback', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const beforeRedirect = vi.fn();
+  try {
+    await render({ returnTo: '/explore', onBeforeAuthRedirect: beforeRedirect,
+      pendingRedirectDraft: { action: 'create_game', instruction: 'Keep my draft' } });
+    await fill('email', 'fixture@example.test');
+    await submit();
+    const forgot = () => host.querySelector<HTMLAnchorElement>('form a');
+    const hosted = () => [...host.querySelectorAll('button')].filter(button => button.textContent === 'Continue on OpenDesign');
+    expect(forgot()).toBeNull();
+    expect(hosted()).toHaveLength(1);
+    await fill('password', 'fixture-password');
+    fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+    await submit();
+    // The error copy and the hosted fallback are unchanged; the only addition is the reset link.
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Incorrect password.');
+    expect(host.textContent).not.toContain('Try another way');
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')?.value).toBe('');
+    expect(forgot()?.textContent).toBe('Forgot password?');
+    expect(forgot()?.href).toBe(defaultBegin.forgotPasswordUrl);
+    expect(forgot()?.target).toBe('_blank');
+    expect(forgot()?.rel).toContain('noreferrer');
+    expect(hosted()).toHaveLength(1);
+    expect(host.querySelector('[data-auth-provider]')).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/auth/embedded/begin', '/auth/embedded/start', '/auth/embedded/password']);
+    await act(async () => { hosted()[0]!.click(); hosted()[0]!.click(); });
+    expect(beforeRedirect).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/auth/login?returnTo=%2Fexplore');
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'Keep my draft', returnTo: '/explore' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(confirmed).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('clears the forgot-password link on edit and keeps rate limits distinct from credential errors', async () => {
+  await render();
+  await fill('email', 'fixture@example.test');
+  await submit();
+  await fill('password', 'fixture-password');
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+  await submit();
+  expect(host.querySelector('form a')?.textContent).toBe('Forgot password?');
+  await fill('password', 'fixture-retry');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('form a')).toBeNull();
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'RATE_LIMITED', retryAfterSeconds: 60 }, { status: 429 }));
+  await submit();
+  expect(host.textContent).toContain('Too many attempts. Try again later.');
+  expect(host.querySelector('form a')).toBeNull();
 });
 
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {

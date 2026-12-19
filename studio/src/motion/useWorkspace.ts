@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 import { availableSession, type CreativeSession, type CreationMode } from '../../../shared/session';
@@ -79,6 +80,8 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isMutating = method !== 'GET' && method !== 'HEAD';
 
+  // The public catalog can finish while the initial account identity is binding.
+  const publicCatalog = method === 'GET' && !projectId && /^\/template-catalog(?:\?|$)/.test(path);
   let response = await diagnosticFetch(url, fetchInit);
   let body = await readJsonObject(response);
   if (
@@ -87,7 +90,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     && method === 'GET'
     && fetchInit.cache !== 'no-store'
     && !fetchInit.signal?.aborted
-    && accountEpoch === getPrivateCacheEpoch()
+    && (publicCatalog || accountEpoch === getPrivateCacheEpoch())
   ) {
     // Bypass a potentially desynced browser HTTP cache entry (for example a 304 revalidation
     // hydrated with an empty or truncated body) before failing the request.
@@ -100,7 +103,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   // the guest's cache. They still need to report their typed auth error to the
   // route's sign-in gate; they must not retire the current account again.
   const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
-  if (!currentAccount && !(response.status === 401 && alreadyGuest)) {
+  if (!publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
     throw new DOMException('The active workspace changed.', 'AbortError');
   }
   if (!response.ok) {
@@ -471,6 +474,10 @@ export function useWorkspace(
     try {
       await waitForSaves();
       if (!path) { navigate('/'); return true; }
+      if (path === '/projects' && !options?.instruction) {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
@@ -548,6 +555,10 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
+      if (!options.instruction && !templateId && mode === 'motion') {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;

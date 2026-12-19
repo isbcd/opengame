@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { destinationTarget, reportCreativePageView, reportHubClick } from './exploreTracking';
+import { communityDraftSource } from './seedanceTracking';
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
@@ -22,6 +23,7 @@ import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
@@ -1128,17 +1130,17 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const nextModality = targetScene.modality;
     const isCloudNb3Hub = cloudWeb && sourceHubId === 'nano-banana-3';
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
-    const defaultPrompt = t(item.prompt).trim();
     const trimmedPrompt = promptText.trim();
-    const promptEdited = meta?.promptEdited ?? (trimmedPrompt !== defaultPrompt);
+    const source = communityDraftSource(sourceHubId, item.id, trimmedPrompt, t(item.prompt).trim(), meta);
     if (sourceHubId) {
       const area = meta?.area === 'detail' ? 'hub_video_detail' : 'hub_videos';
       reportHubClick(sourceHubId, area, 'start_use', {
         signedIn: account?.state === 'signed-in',
         template: item.id,
+        remixSource: source.remixSource,
         ...(meta && meta.position > 0 ? { position: meta.position } : {}),
         model: matchedModelId ?? sourceHubId,
-        promptEdited,
+        promptEdited: source.promptEdited,
       });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
@@ -1166,12 +1168,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       model: nextModelId,
       shotPreferences: { aspect: aspectLabel, duration },
       references: [],
-      source: {
-        hubId: sourceHubId ?? undefined,
-        templateId: item.id,
-        initialPrompt: trimmedPrompt,
-        promptEdited,
-      },
+      source,
     };
     if (!sameScene && studio.reuseInScene) {
       studio.reuseInScene(targetScene.id, nextDraft, nextModelId ?? null);
@@ -1217,6 +1214,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   }, [selected, versionId, jobs, taskIds.direct, sessionJobIds]);
   const detailActivity = detailActivityJob ? (
     <div className="om-asset-current-job">
+      <ConcurrencyQueueUpgradeBar
+        jobs={jobs}
+        pageName={studio ? 'creative_studio' : 'assets'}
+        studioId={studio?.destination.studio.id}
+      />
       <AssetGenerationCard
         job={detailActivityJob}
         pageName={studio ? 'creative_studio' : 'assets'}
@@ -1356,7 +1358,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           onDismissJob={dismissJob}
           onDownload={() => { tracking.reportAssetsClick('assets_library', 'download_asset', { modality: studio.destination.scene.modality }); toast.showToast(t('Download started'), 'info'); }}
         />
-      ) : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <AssetBrowserContent browser={browser} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}{gameStudioEnabled && kind === 'all' && !browser.query && browser.source === 'all' && <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} />}
+      ) : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}{gameStudioEnabled && kind === 'all' && !browser.query && browser.source === 'all' && <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
       </>;
       })()}
     </main>

@@ -64,6 +64,8 @@ export type StepIteration = {
     jobId: string;
     state: ScenarioJobState;
     phase?: string;
+    queueReason?: 'concurrency_limit' | 'server_busy';
+    concurrencyLimit?: number;
     modality: 'image' | 'video' | 'audio';
     model: string;
     error?: string;
@@ -116,18 +118,26 @@ export type ScenarioRunSummary = Pick<
   ScenarioRun,
   'id' | 'scenarioId' | 'title' | 'createdAt' | 'updatedAt' | 'archivedAt' | 'revision' | 'activeStepId'
 > & {
+  productName?: string;
   poolCount: number;
   doneSteps: number;
   pendingJobs: number;
 };
 
 export type ScenarioBundleReceipt = {
+  partial?: boolean;
+  issues?: import('./scenario-delivery.ts').ScenarioDeliveryIssue[];
+  runId?: string;
   bundleId: string;
   filename: string;
   bytes: number;
   sha256: string;
   archivePath: string;
   downloadUrl: string;
+  signedDownloadUrl?: string;
+  downloadExpiresAt?: number;
+  includedCount?: number;
+  missingCount?: number;
   entries: number;
 };
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
-import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
+import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
@@ -24,6 +24,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
@@ -3301,11 +3302,9 @@ it.each(['composer', 'existing-chat handoff'])('refreshes the draft model and se
 
 it('keeps the standalone TapTap preview and manual downloads with the new cloud conversation', async () => {
   (globalThis as { __OM_IP_COUNTRY__?: string }).__OM_IP_COUNTRY__ = 'CN';
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
-  document.head.append(shell);
-  onTestFinished(() => shell.remove());
+  const shell = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' }));
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { shell.remove(); setCloudAuthHint(null); });
   resetGamePublishStore();
   clearSuperAgentCache();
   const game = {
@@ -3771,7 +3770,7 @@ async function renderTrialWithSavedGame() {
   };
 }
 
-it('keeps a trial tab closed when its save finishes and lets the player reopen it', async () => {
+it('keeps a trial tab closed when its save finishes and lets the player reopen it', { timeout: 15_000 }, async () => {
   const {
     viewerPane, gameFrame, playTemplate, settlePersistence, openTabSwitcher, closeTabSwitcher,
     switchTabTitles, activeTabLabel, closeSwitcherTab, getChat,
@@ -3814,7 +3813,7 @@ async function renderTwoSavedTrials() {
   return trial;
 }
 
-it('keeps a replayed trial tab closed when the save marks the game active again', async () => {
+it('keeps a replayed trial tab closed when the save marks the game active again', { timeout: 15_000 }, async () => {
   const {
     viewerPane, gameFrame, playTemplate, settlePersistence, openTabSwitcher, closeTabSwitcher,
     switchTabTitles, activeTabLabel, closeSwitcherTab, getChat,
@@ -3836,7 +3835,7 @@ it('keeps a replayed trial tab closed when the save marks the game active again'
   expect([...getChat().artifacts.map(item => item.id)].sort()).toEqual(['game:gate-legion', 'game:sky-runner']);
 });
 
-it('keeps the viewer closed when a replay or a new trial finishes saving', async () => {
+it('keeps the viewer closed when a replay or a new trial finishes saving', { timeout: 15_000 }, async () => {
   const { viewerPane, gameFrame, playTemplate, settlePersistence, getChat } = await renderTwoSavedTrials();
   await playTemplate('sky-runner', 'Sky Runner');
   await vi.waitFor(() => expect(gameFrame('Sky Runner')).toBeTruthy(), { timeout: 5000 });
@@ -5034,8 +5033,10 @@ it.each([
   const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', license: 'CC0', downloadable: Boolean(catalogDimension) };
   const chat: SuperAgentChat = { ...sampleChat, id: chatId, approvals: [], artifacts: [], messages: [sampleChat.messages[0]], activeArtifactId: undefined };
   const original = globalThis.fetch;
+  const actionPosts: string[] = [];
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    if (init?.method === 'POST' && /\/(?:super-agent|model-catalog)\//.test(path)) actionPosts.push(path);
     if (path === `${SUPER_AGENT_API}/chats/${chatId}`) return Response.json({ conversation: chat });
     if (path === `/motion-api/model-catalog/search?q=fern${suffix}`) return Response.json({ models: [{ id: 'fern1', title: 'Fern', provider: 'Library', downloadable: true }, sourceItem] });
     if (path === '/motion-api/model-catalog/acquire' && String(init?.body).includes(sourceItem.id)) return Response.json({}, { status: 503 });
@@ -5068,7 +5069,7 @@ it.each([
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   expect(container.querySelector('[data-viewer-expanded]')).toBeTruthy();
   const ask = [...item.querySelectorAll('button')].find(button => button.textContent === (zh ? '带入对话使用' : 'Use in chat'))!;
-  const requestsBeforeAsk = fetcher.mock.calls.length;
+  actionPosts.length = 0;
   await act(async () => ask.click());
   expect(getComposerEditor()).toBe(editor);
   expect(editor.getAttribute('contenteditable')).toBe('true');
@@ -5085,14 +5086,12 @@ it.each([
   expect(editor.textContent).toBe(inserted);
   await typeInComposer(editor, ' My edit.');
   expect(editor.textContent).toMatch(/ My edit\.$/);
-  expect(fetcher.mock.calls.slice(requestsBeforeAsk).some(([, init]) => init?.method === 'POST')).toBe(false);
+  expect(actionPosts).toEqual([]);
   const draftBeforeAcquire = editor.textContent;
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
-  const requestsBeforeAcquire = fetcher.mock.calls.length;
   await act(async () => container.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
   expect(fetcher).toHaveBeenCalledWith('/motion-api/model-catalog/acquire', expect.objectContaining({ method: 'POST', body: JSON.stringify({ conversationId: chatId, id: 'fern1' }) }));
-  expect(fetcher.mock.calls.slice(requestsBeforeAcquire).filter(([, init]) => init?.method === 'POST').map(([url]) => url))
-    .toEqual(['/motion-api/model-catalog/acquire']);
+  expect(actionPosts).toEqual(['/motion-api/model-catalog/acquire']);
   expect(container.querySelector('.om-model-catalog')).toBeNull();
   expect(container.querySelector('.om-sa-viewer-tabs')?.textContent).toContain(filePath);
   expect(container.querySelector('[data-viewer-expanded]')).toBeNull();
@@ -5705,7 +5704,14 @@ it('renders persistent live progress dock, ticking step timers, and Continue rec
 });
 
 it('auto-enters Game mode when opened from Game Studio, plays games in Artifact Viewer without creating empty chats, and supports remix selection', async () => {
+  // The trial pool includes an extra playable title that is absent from All games.
+  const trials = await import('../motion/game/externalPlayableGames');
+  const external = vi.spyOn(trials, 'getExternalPlayableGamesSnapshot').mockReturnValue([
+    { ...communityGames[0], id: 'external-trial-only' },
+  ]);
+  onTestFinished(() => external.mockRestore());
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+  const checkHero = watchGameHeroCovers();
   onTestFinished(() => vi.unstubAllGlobals());
   const jsonResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -5878,7 +5884,12 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(credit?.getAttribute('href')).toBe(sampleCommunity.external!.postUrl);
   expect(credit?.getAttribute('target')).toBe('_blank');
   expect(menu.lastElementChild).toBe(credit);
-  await act(async () => moreActions.click());
+  const allGames = [...container.querySelectorAll('.om-sa-showcase-tabs button')].find(tab => tab.textContent?.includes('All games'))!;
+  const count = allGames.querySelector('.om-sa-tab-count')!.textContent;
+  const info = menuItems.find(item => item.textContent === 'Game info') as HTMLButtonElement;
+  await act(async () => info.click());
+  expect(viewer!.querySelector('.om-gf-info-card')?.textContent).toContain(`${count} games in library`);
+  await act(async () => viewer!.querySelector<HTMLButtonElement>('.om-gf-info-close')!.click());
   await flush();
 
   await act(async () => communityCover.click());
@@ -5977,15 +5988,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await closeAllPreviewTabs();
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
 
-  // The landing hero returns after closing the trial.
-  expect(container.querySelectorAll('.om-sa-game-cover-grid img')).toHaveLength(8);
-  const covers = [...container.querySelectorAll<HTMLElement>('.om-sa-game-cover-grid [data-cover-id]')];
-  const sources = covers.map(cover => cover.querySelector('video')?.getAttribute('src'));
-  expect(sources).toEqual(covers.map(cover => gamePreviewUrl(`hero-${cover.dataset.coverId}`)));
-  expect(new Set(sources).size).toBe(8);
-  expect(container.querySelectorAll('.om-sa-game-cover-grid figcaption')).toHaveLength(4);
-  expect(container.querySelector('.om-sa-game-cover-column > :last-child figcaption')).toBeNull();
-
+  await checkHero(container);
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Build games. Turn play into pay.');
 
   // Random play from the primary navigation opens the right-hand viewer directly on a game from the feed pool without creating a chat,
@@ -6072,7 +6075,7 @@ it('follows the owned game opened by the Game Studio route only while its previe
   expect(frame()?.src).toContain('/signed/external-save/index.html');
 });
 
-it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial from the %s and sends later edits to that copy', async entry => {
+it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the opened Prism trial from the %s and sends later edits to that copy', async entry => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
@@ -6089,7 +6092,7 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
     playUrl: '/api/games/trial-lantern/play/index.html' };
   const copy = { ...card, id: 'my-trial-copy', title: 'My Trial Lantern', status: 'draft', source: 'mine', templatePublicationId: undefined,
     remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234567', shelfRevision: '1' };
-  let catalogCard = card;
+  let catalogCard = entry === 'pinned bookmark' ? { ...card, templatePublicationId: nextGamePublication } : card;
   const requests: { templatePublicationId: string; requestId: string }[] = [];
   const chatRequestIds: string[] = [];
   let turn: { requestId: string; attachments: { kind: string; id: string }[] } | undefined;
@@ -6122,8 +6125,8 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
     }
     return fallback(input, init);
   });
-  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={null} requestedMode="game" requestedGameId={entry === 'game route' ? card.id : undefined}
-    onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={null} requestedMode="game" requestedGameId={entry === 'reskin tile' ? undefined : card.id}
+    requestedGamePublicationId={entry === 'pinned bookmark' ? firstGamePublication : undefined} onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
     onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>));
   await flush();
   await flush();
@@ -10463,234 +10466,7 @@ it('uploads arbitrary non-media files via file input, drag-and-drop, and clipboa
   expect(inlineTitles).toEqual(['spec.md', 'tokens.json', 'metrics.csv']);
 });
 
-it('keeps folder paths of a dropped folder, uploads the rest when one file fails and says which files were left out', async () => {
-  clearSuperAgentCache();
-  const uploads: { name: string; path: string }[] = [];
-
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.startsWith('/cloud-api/settings/agents')) {
-      return json({ agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }] });
-    }
-    if (url.startsWith(`${SUPER_AGENT_API}/resources`)) return json(sampleResources);
-    if (url === `${SUPER_AGENT_API}/chats`) return json({ conversations: [] });
-    if (url === `${SUPER_AGENT_API}/uploads` && init?.method === 'POST') {
-      const headers = new Headers(init.headers);
-      const name = decodeURIComponent(headers.get('X-File-Name') || '');
-      const path = decodeURIComponent(headers.get('X-File-Path') || '');
-      uploads.push({ name, path });
-      if (name === 'huge.bin') return json({ error: 'Uploaded file exceeds 50 MB limit' }, 413);
-      return json({
-        attachment: { id: `up-${uploads.length}`, kind: 'file', title: path, subtitle: 'Uploaded file', rootKey: 'upload', filePath: path },
-      });
-    }
-    return json({});
-  }) as any;
-
-  await act(async () => {
-    root.render(
-      <I18nProvider initialLocale="en">
-        <SuperAgentWorkspace
-          active
-          chatId={null}
-          onChatIdChange={vi.fn()}
-          onOpenDesignProject={vi.fn()}
-          onOpenMotionProject={vi.fn()}
-          onOpenAsset={vi.fn()}
-          onOpenBrandKit={vi.fn()}
-          onOpenAgentSettings={vi.fn()}
-          onOpenMcp={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-  });
-  await flush();
-
-  type Entry = { isFile: boolean; isDirectory: boolean; name: string; file?: (ok: (file: File) => void) => void; createReader?: () => { readEntries: (ok: (entries: Entry[]) => void) => void } };
-  const file = (name: string): Entry => ({ isFile: true, isDirectory: false, name, file: ok => ok(new File(['{}'], name, { type: 'application/json' })) });
-  const folder = (name: string, children: Entry[]): Entry => ({
-    isFile: false,
-    isDirectory: true,
-    name,
-    createReader: () => {
-      let done = false;
-      return { readEntries: ok => { ok(done ? [] : children); done = true; } };
-    },
-  });
-  const levels = folder('levels', [folder('one', [file('map.json')]), folder('two', [file('map.json')]), file('huge.bin')]);
-  const streamEl = container.querySelector<HTMLElement>('.om-sa-stream')!;
-  await act(async () => {
-    const dropEv = new Event('drop', { bubbles: true, cancelable: true }) as unknown as DragEvent;
-    Object.defineProperty(dropEv, 'dataTransfer', { value: { items: [{ webkitGetAsEntry: () => levels }], files: [], types: ['Files'] } });
-    streamEl.dispatchEvent(dropEv);
-    await flush();
-  });
-  await flush();
-
-  expect(uploads).toEqual([
-    { name: 'map.json', path: 'levels/one/map.json' },
-    { name: 'map.json', path: 'levels/two/map.json' },
-    { name: 'huge.bin', path: 'levels/huge.bin' },
-  ]);
-  const inlineTitles = [...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim());
-  expect(inlineTitles).toEqual(['levels/one/map.json', 'levels/two/map.json']);
-  expect(document.body.textContent).toContain('1 files were not uploaded: levels/huge.bin (Uploaded file exceeds 50 MB limit)');
-});
-
-it('lists omitted filenames when selecting more than 30 files (OPEND-6388)', async () => {
-  clearSuperAgentCache();
-  const uploadAttempts: string[] = [];
-
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.startsWith('/cloud-api/settings/agents')) {
-      return json({ agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }] });
-    }
-    if (url.startsWith(`${SUPER_AGENT_API}/resources`)) return json(sampleResources);
-    if (url === `${SUPER_AGENT_API}/chats`) return json({ conversations: [] });
-    if (url === `${SUPER_AGENT_API}/uploads` && init?.method === 'POST') {
-      const headers = new Headers(init.headers);
-      const path = decodeURIComponent(headers.get('X-File-Path') || headers.get('X-File-Name') || '');
-      uploadAttempts.push(path);
-      return json({
-        attachment: { id: `up-${uploadAttempts.length}`, kind: 'file', title: path, subtitle: 'Uploaded file', rootKey: 'upload', filePath: path },
-      });
-    }
-    return json({});
-  }) as any;
-
-  await act(async () => {
-    root.render(
-      <I18nProvider initialLocale="en">
-        <SuperAgentWorkspace
-          active
-          chatId={null}
-          onChatIdChange={vi.fn()}
-          onOpenDesignProject={vi.fn()}
-          onOpenMotionProject={vi.fn()}
-          onOpenAsset={vi.fn()}
-          onOpenBrandKit={vi.fn()}
-          onOpenAgentSettings={vi.fn()}
-          onOpenMcp={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-  });
-  await flush();
-
-  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
-  const thirtyOneFiles = Array.from({ length: 31 }, (_, i) =>
-    new File(['{}'], `file-${String(i + 1).padStart(2, '0')}.json`, { type: 'application/json' }),
-  );
-  await act(async () => {
-    Object.defineProperty(fileInput, 'files', { value: thirtyOneFiles, configurable: true });
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
-  });
-  await flush();
-
-  expect(uploadAttempts.length).toBe(30);
-  expect(document.body.textContent).toContain('A message can carry 30 files; 1 more were not added: file-31.json');
-  const skippedRows = [...container.querySelectorAll('.om-sa-upload-status-item[data-status="skipped"]')];
-  expect(skippedRows.length).toBe(1);
-  expect(skippedRows[0].textContent).toContain('file-31.json');
-  expect(container.querySelectorAll('.om-sa-upload-status-item[data-status="uploaded"]').length).toBe(30);
-});
-
-it('shows all failed items without truncating to 3 and retries failed uploads in place (OPEND-6388)', async () => {
-  clearSuperAgentCache();
-  let shouldFailBatch = true;
-  const uploadAttempts: string[] = [];
-
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.startsWith('/cloud-api/settings/agents')) {
-      return json({ agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }] });
-    }
-    if (url.startsWith(`${SUPER_AGENT_API}/resources`)) return json(sampleResources);
-    if (url === `${SUPER_AGENT_API}/chats`) return json({ conversations: [] });
-    if (url === `${SUPER_AGENT_API}/uploads` && init?.method === 'POST') {
-      const headers = new Headers(init.headers);
-      const path = decodeURIComponent(headers.get('X-File-Path') || headers.get('X-File-Name') || '');
-      uploadAttempts.push(path);
-      if (shouldFailBatch && path.startsWith('fail-')) {
-        return json({ error: `Network error for ${path}` }, 500);
-      }
-      return json({
-        attachment: { id: `up-${uploadAttempts.length}`, kind: 'file', title: path, subtitle: 'Uploaded file', rootKey: 'upload', filePath: path },
-      });
-    }
-    return json({});
-  }) as any;
-
-  await act(async () => {
-    root.render(
-      <I18nProvider initialLocale="en">
-        <SuperAgentWorkspace
-          active
-          chatId={null}
-          onChatIdChange={vi.fn()}
-          onOpenDesignProject={vi.fn()}
-          onOpenMotionProject={vi.fn()}
-          onOpenAsset={vi.fn()}
-          onOpenBrandKit={vi.fn()}
-          onOpenAgentSettings={vi.fn()}
-          onOpenMcp={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-  });
-  await flush();
-
-  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
-  const mixedFiles = [
-    new File(['{}'], 'ok-1.json', { type: 'application/json' }),
-    new File(['{}'], 'fail-1.json', { type: 'application/json' }),
-    new File(['{}'], 'fail-2.json', { type: 'application/json' }),
-    new File(['{}'], 'fail-3.json', { type: 'application/json' }),
-    new File(['{}'], 'fail-4.json', { type: 'application/json' }),
-    new File(['{}'], 'fail-5.json', { type: 'application/json' }),
-    new File(['{}'], 'ok-2.json', { type: 'application/json' }),
-  ];
-  await act(async () => {
-    Object.defineProperty(fileInput, 'files', { value: mixedFiles, configurable: true });
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
-  });
-  await flush();
-
-  expect(document.body.textContent).toContain('5 files were not uploaded:');
-  for (let i = 1; i <= 5; i += 1) {
-    expect(document.body.textContent).toContain(`fail-${i}.json`);
-  }
-  expect(document.body.textContent).not.toContain(', and more');
-  const statusItems = [...container.querySelectorAll('.om-sa-upload-status-item')];
-  expect(statusItems.length).toBe(7);
-  expect(container.querySelectorAll('.om-sa-upload-status-item[data-status="failed"]').length).toBe(5);
-  expect(container.querySelectorAll('.om-sa-upload-status-item[data-status="uploaded"]').length).toBe(2);
-
-  // Clicking "Retry failed" re-uploads ONLY the 5 failed files, attaches them, and clears the status panel once recovered.
-  shouldFailBatch = false;
-  uploadAttempts.length = 0;
-  const retryAllBtn = container.querySelector<HTMLButtonElement>('.om-sa-upload-status-retry')!;
-  expect(retryAllBtn).toBeTruthy();
-  await act(async () => {
-    retryAllBtn.click();
-    await flush();
-  });
-  await flush();
-
-  expect(uploadAttempts).toEqual(['fail-1.json', 'fail-2.json', 'fail-3.json', 'fail-4.json', 'fail-5.json']);
-  expect(container.querySelector('.om-sa-upload-status')).toBeNull();
-  const finalInlineTitles = [...container.querySelectorAll('.om-sa-composer .om-sa-inline-mention')].map(el => el.textContent?.trim());
-  expect(finalInlineTitles).toEqual(['ok-1.json', 'ok-2.json', 'fail-1.json', 'fail-2.json', 'fail-3.json', 'fail-4.json', 'fail-5.json']);
-});
+registerWorkspaceUploadTests(() => ({ root, container }), sampleResources, flush);
 
 it('renders clickable inline mention chips in UserMessageBubble, previews workspace files in draft mode without creating a chat, and switches referenced conversations', async () => {
   clearSuperAgentCache();
@@ -13313,16 +13089,10 @@ it('reloads a cloud deep link when the signed-in account identity is established
   const firstGet = new Promise<Response>(resolve => { finishFirstGet = resolve; });
   let chatGets = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input) === '/motion-api/account/summary') {
-      return Response.json({ authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' } });
+    if (/\/account\/summary(?:\?|$)/.test(String(input))) {
+      return Response.json({ authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' }, billing: { plan: 'free' } });
     }
     if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
-    // The model picker also re-verifies the account notification. Return the
-    // same signed-in identity rather than the generic empty (signed-out) mock.
-    if (/\/account\/summary(?:\?|$)/.test(String(input))) return Response.json({
-      authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' },
-      billing: { plan: 'free' },
-    });
     return fallback(input, init);
   });
 

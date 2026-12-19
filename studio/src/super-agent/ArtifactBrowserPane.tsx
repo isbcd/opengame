@@ -1,5 +1,8 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
+import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -51,7 +54,7 @@ import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, SlidersHorizontal } from '../icons/RemixIcons';
 import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
@@ -77,9 +80,7 @@ import {
 } from '../motion/game/gameCatalog';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import {
-  clampVolume,
-  readGameAudioPref,
-  writeGameAudioPref,
+  clampVolume, readGameAudioPref, writeGameAudioPref,
   type GameAudioPref,
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
@@ -120,7 +121,6 @@ import { buildGamePublishOpenInput, isTrialGameArtifact, resolveGameCloudTarget,
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { GameTuningDrawer } from './GameTuningDrawer';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
-import { SlidersHorizontal } from '../icons/RemixIcons';
 import { GamePreviewAudioControl } from './GamePreviewAudioControl';
 import { readyShelfRevision, useGamePreviewDelivery } from './useGamePreviewDelivery';
 import { GameStudioTopbar, type GameStudioTabId } from './GameStudioTopbar';
@@ -551,8 +551,7 @@ function ProjectPreviewCodeView({
   useEffect(() => {
     if (
       !hasFrameSource
-      || (!previewUrl.startsWith('/motion-api/games/')
-        && !previewUrl.startsWith('/cloud-api/games/')
+      || (!apiRelativePath(previewUrl)?.startsWith('/games/')
         && !isIsolatedGameFrame(previewUrl))
     ) {
       return;
@@ -1345,6 +1344,7 @@ export interface GameFeedPaneBridge {
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
   totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice: boolean;
   onNextGame: () => void;
@@ -1573,7 +1573,7 @@ function GameProjectArtifactView({
     }
     if (instantMeta) {
       const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
-        ? instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+        ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
         : null;
       onGameMeta?.({
         game: instantMeta,
@@ -1597,7 +1597,7 @@ function GameProjectArtifactView({
       .then(found => {
         if (cancelled) return;
         const trailerUrl = found?.trailer?.status === 'ready' && found.trailer.videoUrl
-          ? found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+          ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
           : null;
         onGameMeta?.({
           game: found ?? instantMeta ?? undefined,
@@ -1696,7 +1696,7 @@ function GameProjectArtifactView({
   }, [projectId, isDraftOrFailed, isMultiplayer]);
 
   const trailerUrl = gameMeta?.trailer?.status === 'ready' && gameMeta.trailer.videoUrl
-    ? gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+    ? gameResourceUrl(gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
     : null;
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
@@ -1809,7 +1809,7 @@ function GameProjectArtifactView({
     loadErrorFallback: t('Could not load game files'),
     loadFiles: async () => {
       const query = selectedRevision ? '?revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
+      const res = await gameFetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
       if (!res.ok) throw new Error(t('Could not load game files'));
       const data = (await res.json()) as { files?: Array<{ path: string; bytes?: number }> };
       const allFiles = data.files ?? [];
@@ -1823,7 +1823,7 @@ function GameProjectArtifactView({
     readFile: async filePath => {
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const pinned = selectedRevision ? '&revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
+      const res = await gameFetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
       if (!res.ok) throw new Error(t('Could not read file'));
       return res.text();
     },
@@ -2081,7 +2081,7 @@ function GameProjectArtifactView({
         nextGames={feed.nextGames}
         previousGame={feed.previousGame}
         canGoPrevious={feed.canGoPrevious ?? Boolean(feed.previousGame)}
-        totalPoolCount={Math.max(1, feed.totalPoolCount)}
+        libraryCount={feed.libraryCount}
         transitionDirection={feed.transitionDirection}
         cycledNotice={feed.cycledNotice}
         iframeRef={bridge.iframeRef}
@@ -2382,7 +2382,7 @@ function BrandKitArtifactView({
     setError(null);
     const load = async () => {
       if (isCatalog) {
-        const res = await fetch('/motion-api/brand-kits/catalog');
+        const res = await gameFetch('/motion-api/brand-kits/catalog');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { entries: BrandCatalogEntry[] };
         const found = data.entries.find(item => item.id === catalogId) ?? null;
@@ -2392,7 +2392,7 @@ function BrandKitArtifactView({
           setSavedKit(null);
         }
       } else {
-        const res = await fetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
+        const res = await gameFetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { kit: BrandKit };
         if (!cancelled) {
@@ -2463,11 +2463,11 @@ function BrandKitArtifactView({
         </div>
       ) : savedKit?.preview ? (
         <div className="om-sa-brand-showcase">
-          <ManagedMediaElement kind="video" src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`} />
+          <ManagedMediaElement kind="video" src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`)} />
         </div>
       ) : savedKit?.poster ? (
         <div className="om-sa-brand-showcase">
-          <img src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`} alt={title} />
+          <img src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`)} alt={title} />
         </div>
       ) : null}
 
@@ -2617,7 +2617,7 @@ function WorkspaceFileArtifactView({
   const previewPath = data?.previewUrl ? apiRelativePath(data.previewUrl) : null;
   const isFileContentPreview = Boolean(previewPath?.startsWith('/super-agent/file-content?'));
   const previewUrl = previewPath && (isFileContentPreview || previewPath.startsWith('/super-agent/uploads/'))
-    ? data!.previewUrl : undefined;
+    ? gameResourceUrl(data!.previewUrl!) : undefined;
   const documentRootKey = previewUrl && isFileContentPreview
     ? new URL(previewUrl, location.origin).searchParams.get('rootKey') ?? artifact.rootKey : undefined;
   const documentRootId = previewUrl?.startsWith(`${SUPER_AGENT_API}/file-content?`)
@@ -2629,7 +2629,7 @@ function WorkspaceFileArtifactView({
     params.set('path', path);
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
-  const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  const downloadHref = previewKind ? previewUrl : gameResourceUrl(artifact.downloadUrl || previewUrl || artifact.url || '');
   // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
   // `assets_name.png` (OPEND-6755).
   const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
@@ -3748,8 +3748,7 @@ export function ArtifactBrowserPane({
       setCloudAddressGameSearch(null);
       setCloudGameSearchAttempt(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, [cloud]);
 
   useEffect(() => {
@@ -3991,25 +3990,27 @@ export function ArtifactBrowserPane({
     : undefined;
 
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
-    ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
+    ? activeArtifact.url ? gameResourceUrl(activeArtifact.url)
+      : activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined
     : undefined;
   const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportPlayUrl(activeArtifact, cloud)
     : undefined;
   const downloadHref = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
-    : activeArtifact?.downloadUrl
-      ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+    : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
+      : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = studioMode === 'game';
+  const isGameStudio = !embeddedEditors || studioMode === 'game';
   const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const workspaceChrome = useOptionalWorkspaceChrome();
   const sourceUpdateAnchor = workspaceChrome?.setSourceUpdateAnchor;
   const setMotionWorkspace = workspaceChrome?.setMotionWorkspace;
   const registerMotionGuard = workspaceChrome?.registerEditor;
-  const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
+  const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
+  const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
+    (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
     || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
@@ -4469,7 +4470,7 @@ export function ArtifactBrowserPane({
     }
   };
 
-  const isMotionProject = !showNewTab && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId);
+  const isMotionProject = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId);
   const cloudMotion = cloud && isMotionProject;
   const expandLabel = cloudMotion
     ? t(expanded ? 'Exit fullscreen' : 'View in full screen')
@@ -5084,10 +5085,10 @@ export function ArtifactBrowserPane({
               onChangeVolume={volume => applyGameAudioPref({ muted: volume <= 0.001, volume })}
             />
           ) : null}
-          viewportNode={viewportPopoverNode}
-          annotateNode={annotateButtonNode}
-          screenshotNode={useGameAnnotationTools ? null : screenshotButtonNode}
-          consoleNode={consoleButtonNode}
+          viewportNode={linkOnly ? null : viewportPopoverNode}
+          annotateNode={linkOnly ? null : annotateButtonNode}
+          screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
+          consoleNode={linkOnly ? null : consoleButtonNode}
           extraToolsNode={tuningTriggerNode || motionToolsNode ? (
             <>
               {tuningTriggerNode}
@@ -5095,7 +5096,7 @@ export function ArtifactBrowserPane({
             </>
           ) : null}
           gameBuildStatusNode={gameBuildStatusNode}
-          browserMenuNode={hasTrialActionRail ? null : browserMenuPopoverNode}
+          browserMenuNode={linkOnly || hasTrialActionRail ? null : browserMenuPopoverNode}
           remixNode={remixButtonNode}
           shareNode={sharePopoverNode}
           runtimeErrorsNode={runtimeErrorsNode}
@@ -5719,29 +5720,26 @@ export function ArtifactBrowserPane({
           <div className="om-sa-media-stage" data-kind="video">
             <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
-        ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-3d' && resolvedMediaUrl ? (
           <ModelAssetPreview
-            src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)}
+            src={resolvedMediaUrl}
             title={activeArtifact.title}
             animation={activeArtifact.animation}
             active={active}
           />
-        ) : activeArtifact.kind === 'asset-image' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
-          <ImageArtifactView
-            url={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)}
-            title={activeArtifact.title}
-          />
-        ) : activeArtifact.kind === 'asset-video' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-image' && resolvedMediaUrl ? (
+          <ImageArtifactView url={resolvedMediaUrl} title={activeArtifact.title} />
+        ) : activeArtifact.kind === 'asset-video' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="video" src={resolvedMediaUrl} />
           </div>
-        ) : activeArtifact.kind === 'asset-audio' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-audio' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="audio">
             <span className="om-creation-icon" data-tone="audio">
               <RemixIcon name="music-2-line" size={26} />
             </span>
             <strong>{activeArtifact.title}</strong>
-            <ManagedMediaElement kind="audio" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="audio" src={resolvedMediaUrl} />
           </div>
         ) : activeArtifact.kind === 'brand-kit' ? (
           <BrandKitArtifactView artifact={activeArtifact} reloadKey={reloadKey} />

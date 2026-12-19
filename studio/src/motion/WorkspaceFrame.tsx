@@ -1,3 +1,5 @@
+import { preloadWorkspaceSurface } from './workspacePreload';
+import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -18,6 +20,7 @@ import { FieldInput } from "../components/ui/FormField";
 import { DisclosureRow } from "../../../packages/design-system/react/DisclosureRow";
 import { useProjectArchives, ProjectArchiveMenu, type ProjectArchiveActions } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
+import type { EntitlementHookId } from '../../../shared/entitlement-hooks';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { McpClient } from './mcpClients';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
@@ -61,7 +64,7 @@ import {
   trackV2PageViewed,
 } from './trackingV2';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
-import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, preloadSidebarFlyoutMenus, type AppNavigationProps } from './AppSidebar';
+import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
@@ -71,7 +74,7 @@ import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTa
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
-import type { McpEntry } from './pageTracking';
+import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
@@ -93,10 +96,10 @@ import { SourceUpdateNotice } from './SourceUpdateNotice';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { StudioRouterProvider } from '../router/createAppRouter';
 import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
-import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide, preloadAllWorkspacePages, preloadStudioRoute } from '../router/lazyPages';
+import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget, type WorkspaceSurfaceKey } from './WorkspaceChromeContext';
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget } from './WorkspaceChromeContext';
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 // The home top bar pulls in the studio scene catalog, so it loads on demand instead of with the entry shell.
@@ -119,14 +122,7 @@ class OptionalModalErrorBoundary extends Component<
   }
 }
 
-export function preloadWorkspaceSurface(surface: WorkspaceSurfaceKey): void {
-  preloadStudioRoute(surface === 'scenarios' ? 'workflows' : surface);
-}
-
-export async function preloadAllWorkspaceSurfaces(): Promise<void> {
-  await Promise.all([preloadAllWorkspacePages(), preloadSidebarFlyoutMenus()]);
-}
-
+export { preloadWorkspaceSurface, preloadAllWorkspaceSurfaces } from './workspacePreload';
 export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from './WorkspaceChromeContext';
 
 // Right after sign-in the API can briefly answer 503 (for example while a new pod loads the
@@ -536,6 +532,9 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
+    // Opening existing work is not generation; only creation actions report `studio_generate`.
+    const hookId: EntitlementHookId = intent.hookId
+      ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
     const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
@@ -550,14 +549,14 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
       if (!draftOnly) persistDraft();
       openEntitlementModal({
         mode: 'guest',
-        hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
+        hookId,
         returnTo,
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo);
+    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {
@@ -722,9 +721,13 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     motionEditorBusy
     || (!guestMode && (!workspace.status || (!workspace.catalogLoaded && workspace.projects.length === 0)));
   const openMotionEditor = async (targetId?: string) => {
+    if (!targetId && motionLaneEnabled()) {
+      navigatePage({ motion: true, templates: false });
+      return;
+    }
     if (motionEditorDisabled) return;
     if (guestMode) {
-      startGuestSignIn({ action: 'open_editor' });
+      startGuestSignIn({ action: 'open_editor', hookId: 'other_hook' });
       return;
     }
     if (canReturnToBlockedEditor) {
@@ -1164,10 +1167,8 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
       });
     } else if (action === 'report-issue') {
       void openExternalUrl(`${GITHUB_REPOSITORY}/issues/new/choose`);
-    } else if (action === 'join-community-feishu') {
-      void openExternalUrl(feishu.href);
-    } else if (action === 'join-community-discord') {
-      void openExternalUrl(discord.href);
+    } else if (action === 'join-community-feishu' || action === 'join-community-discord') {
+      void openExternalUrl(action === 'join-community-feishu' ? feishu.href : discord.href);
     } else if (action === 'reload-app') {
       window.location.reload();
     }
@@ -1236,7 +1237,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     if (navCurrentPage === 'mcp') return 'MCP';
     if (navCurrentPage === 'plugins') return t('Plugins');
     if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Workflows');
+    if (navPage.scenario || navPage.scenarioHub) return t('Ads Studio');
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');
@@ -1659,7 +1660,7 @@ export function WorkspaceGoogleOneTap({
           key: 'onetap-go-login',
           label: t('Go to sign in'),
           onClick: () => {
-            const loginUrl = buildLoginUrl();
+            const loginUrl = buildLoginUrl(undefined, reportSignInClick('onetap_prompt', 'onetap_prompt'));
             if (navigateToLogin) {
               navigateToLogin(loginUrl);
             } else {
@@ -1717,7 +1718,7 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
         <Tooltip label={t('New project')}>
           <IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('New project')} disabled={switchingDisabled} onClick={event => {
             void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-            if (guestMode && startGuestSignIn) {
+            if (guestMode && startGuestSignIn && !motionLaneEnabled()) {
               startGuestSignIn({ action: 'create_project' });
             } else {
               void workspace.create();
@@ -1734,7 +1735,7 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
       </div>)}
       {guestMode && !filtered.length && <div className="motion-session-empty" data-testid="project-list-guest">
         <p>{t('Sign in with OpenDesign to view your projects.')}</p>
-        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
+        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor', hookId: 'other_hook' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
       </div>}
       {workspace.status && !filtered.length && <p className="motion-session-empty">{t(query ? 'No matching projects' : 'Create a project with your Agent to start editing.')}</p>}
       {filtered.map(project => <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}

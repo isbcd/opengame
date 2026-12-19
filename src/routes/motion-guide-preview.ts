@@ -1,3 +1,4 @@
+import guideMessages from '../../shared/template-guide-messages.json' with { type: 'json' };
 import { prepareMotionGuide, prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
 import { jsonForHtml } from '../../shared/template-guide.ts';
 
@@ -7,15 +8,16 @@ export function motionGuidePreview(appOrigin: string, file: string | undefined, 
   const html = `<!doctype html><meta charset="utf-8"><script>{
     const prepare = ${prepareMotionGuide.toString()};
     const url = ${jsonForHtml(prismGuideFiles + file)};
+    const messages = ${jsonForHtml(guideMessages)};
     window.addEventListener('message', async function receive(event) {
       if (parent === window || event.source !== parent || event.origin !== ${jsonForHtml(appOrigin)} ||
-          event.data?.type !== 'openmotion:guide-appearance') return;
+          event.data?.type !== messages.appearance) return;
       window.removeEventListener('message', receive);
       const { appearance, locale, expanded } = event.data;
       try {
         const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
         if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Guide unavailable');
-        const guide = prepare(await response.text(), response.url, appearance, locale, expanded);
+        const guide = prepare(await response.text(), response.url, appearance, locale, expanded, messages);
         document.open();
         document.write(guide);
         document.close();
