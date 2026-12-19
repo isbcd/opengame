@@ -1,7 +1,7 @@
 import { Tooltip } from '@base-ui/react/tooltip';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SuperAgentResourceAttachment as Attachment } from '../../../shared/super-agent';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { POPUP_LAYER } from '../components/ui/floatingSurface';
@@ -18,7 +18,9 @@ import './motionMediaPicker.css';
 const AssetPicker = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('../motion/AssetBrowser'),
-    ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
+    ensureActiveLocaleNamespaces(['assets']).catch(error => {
+      console.warn('Motion asset picker is using fallback labels', error);
+    }),
   ]).then(([module]) => ({ default: module.AssetPicker })),
 );
 
@@ -75,6 +77,8 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
 }) {
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
+  const tray = useRef<HTMLDivElement>(null);
+  const [settled, setSettled] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [expandedAtMenuOpen, setExpandedAtMenuOpen] = useState<boolean | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<ReturnType<typeof pointerAnchor>>();
@@ -91,6 +95,25 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
   }, [localFiles]);
   const all: MediaItem[] = [...items, ...localItems];
   const open = (expandedAtMenuOpen ?? expanded) && all.length > 0;
+  useLayoutEffect(() => {
+    if (!open) {
+      setSettled(false);
+      return;
+    }
+    // Wait for the actual spread, including interrupted transitions. With
+    // reduced motion there is nothing to wait for. Ignore looping media icons.
+    const transitions = tray.current?.getAnimations?.({ subtree: true })
+      .filter(animation => animation instanceof CSSTransition) ?? [];
+    if (!transitions.length) {
+      setSettled(true);
+      return;
+    }
+    let active = true;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (active) setSettled(true);
+    });
+    return () => { active = false; };
+  }, [open]);
   const visible = open ? all : all.slice(-3);
   const upload = scene === 'explain' || scene === 'launch'
     ? { label: t('Upload product'), icon: 'box-3-line' }
@@ -100,7 +123,7 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
   const remaining = Math.max(0, MAX_TURN_ATTACHMENTS - attachments.length - localFiles.length);
 
   return (
-    <div className="om-sa-motion-media" data-open={open || undefined} data-has-items={all.length > 0 || undefined}
+    <div ref={tray} className="om-sa-motion-media" data-open={open || undefined} data-has-items={all.length > 0 || undefined}
       onPointerLeave={event => {
         if (event.pointerType === 'mouse' && !event.currentTarget.querySelector(':focus-visible')) setExpanded(false);
       }}
@@ -116,7 +139,7 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
           {visible.map(item => (
             <div className="om-sa-motion-media-item" key={resourceKey(item)}>
               <Tooltip.Root disableHoverablePopup disabled={expandedAtMenuOpen !== null || libraryOpen}
-                open={open && previewId === item.id}
+                open={open && settled && previewId === item.id}
                 onOpenChange={next => {
                   if (next) setExpanded(true);
                   setPreviewId(current => next ? item.id : current === item.id ? null : current);
@@ -131,7 +154,7 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
                       else onPreview(item);
                     }} />
                 } />
-                {open && (
+                {open && settled && (
                   <Tooltip.Portal>
                     <Tooltip.Positioner side="top" sideOffset={20} collisionPadding={8} className={`${POPUP_LAYER} pointer-events-none`}>
                       <Tooltip.Popup className="om-sa-motion-media-preview">
