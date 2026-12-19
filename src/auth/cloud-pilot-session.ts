@@ -72,6 +72,7 @@ export async function resolveCloudPilotWriteAccess(
   options?: {
     authMode?: AuthContext['authMode'];
     amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
+    fresh?: boolean;
   },
 ): Promise<boolean> {
   const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
@@ -81,8 +82,13 @@ export async function resolveCloudPilotWriteAccess(
     try {
       const lookup = await options.amrIdentity.lookupIdentity(membership.user.oidcSub, {
         externalWorkspaceId: membership.workspace.externalWorkspaceId ?? undefined,
+        ...(options.fresh && { bypassCache: true }),
       });
       if (lookup.kind !== 'ok' || !lookup.data.workspace) return false;
+      if (options.fresh && (lookup.data.authUserId !== membership.user.oidcSub ||
+          lookup.data.appUserId !== membership.user.appUserId ||
+          lookup.data.workspace.workspaceId !== membership.workspace.externalWorkspaceId ||
+          lookup.data.workspace.lifecycleState !== 'active')) return false;
       if (lookup.data.workspace.effectiveWriteAccess !== 'writable') return false;
       if (!hasMinRole({ role: lookup.data.workspace.role === 'member' ? 'editor' : lookup.data.workspace.role }, 'editor')) {
         return false;

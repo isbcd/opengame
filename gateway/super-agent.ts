@@ -500,6 +500,7 @@ interface ActiveSuperAgentChat {
   touchedDesignIds?: Set<string>;
   deliveredDesignIds?: Set<string>;
   mutatedDesignIds?: Set<string>;
+  savedDesignVersions?: Map<string, string>;
   touchedMotionIds?: Set<string>;
   writtenGameCodeIds?: Set<string>;
   /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
@@ -5657,6 +5658,23 @@ export class SuperAgentConversations {
         : failureCode ?? errorCode;
       countTurnEnd(active.chat, result, active);
     }
+    if (saved === 'saved' && active.chat.state === 'idle' && !active.stopped && !active.deleted &&
+        active.savedDesignVersions?.size) {
+      const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
+      for (const [projectId, versionId] of active.savedDesignVersions) {
+        const ids = user?.attachments?.flatMap(item => {
+          const note = item.annotation;
+          return item.kind === 'browser-annotation' && note?.mode === 'design-comment' &&
+            note.projectId === projectId && note.commentId ? [note.commentId] : [];
+        });
+        if (!ids?.length) continue;
+        try {
+          await designProjectsFor(this.store.directory).reviewSavedComments(projectId, versionId, ids);
+        } catch {
+          console.warn('[super-agent] Could not update comment review state after Design delivery');
+        }
+      }
+    }
     this.scheduleNotify(active, true);
     if (saved === 'saved' && active.pilotDelivery?.savedArtifacts) {
       const projectWork = active.touchedGameIds?.size || active.touchedDesignIds?.size || active.touchedMotionIds?.size;
@@ -9058,6 +9076,7 @@ export class SuperAgentConversations {
         (active.touchedDesignIds ??= new Set()).add(project.projectId);
         if (version) {
           (active.mutatedDesignIds ??= new Set()).add(project.projectId);
+          (active.savedDesignVersions ??= new Map()).set(project.projectId, version.id);
         }
 
         // Emit `work_usable_reached(verification="preview_verified")` only after all 3 server-verified gates pass:
@@ -13237,6 +13256,13 @@ export class SuperAgentConversations {
       }
     }
     active.chat.state = error ? 'failed' : state;
+    // A prompt, attachment or unchanged presentation is not a write receipt.
+    if (active.chat.state === 'idle' && !active.deleted && !active.stopped && active.mutatedDesignIds?.size) {
+      const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
+      if (user?.attachments?.some(item => item.annotation?.mode === 'design-comment')) {
+        user.savedDesignProjectIds = [...active.mutatedDesignIds];
+      }
+    }
     active.chat.error = error?.slice(0, 1000);
     // The new Agent session has received the carried conversation once a turn finishes cleanly.
     if (!error && state === 'idle') active.chat.engineSwitchHistory = undefined;
