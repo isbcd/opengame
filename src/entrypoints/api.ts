@@ -4531,10 +4531,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     logger, limiter: requestRateLimiter, trustProxyHops: config.TRUST_PROXY_HOPS, appOrigin: appOriginUrl.origin,
   }));
 
-  // Signal keep-alive clients and upstream proxies to release TCP sockets once shutdown starts.
+  // Setting a header on a finalized Hono response clones the bridge sentinel and triggers a second writeHead.
   app.use('*', async (c, next) => {
     await next();
-    if (deps.isShuttingDown?.()) {
+    if (deps.isShuttingDown?.() && c.res !== RESPONSE_ALREADY_SENT) {
       c.header('Connection', 'close');
     }
   });
