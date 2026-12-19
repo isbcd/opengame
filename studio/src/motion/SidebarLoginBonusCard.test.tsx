@@ -128,3 +128,15 @@ it('uses shared campaign materials for both guest sign-in surfaces', () => {
     }
   }
 });
+
+it('uses shared campaign materials for the subscription bonus strip and its interaction states', () => {
+  const css = readFileSync(resolve(import.meta.dirname, 'signupGrant.css'), 'utf8');
+  const materials = readFileSync(resolve(import.meta.dirname, '../../../packages/design-system/material.css'), 'utf8');
+  const strip = css.match(/[^{}]*\.om-account-bonus-[^{}]+\{[^}]*\}/g)?.join('\n') ?? '';
+  expect(strip).not.toMatch(/gradient\(|color-mix\(|data-theme/);
+  for (const role of ['background', 'hover-background', 'focus-shadow', 'accent']) {
+    const token = `--motion-campaign-strip-${role}`;
+    expect(materials).toContain(`${token}:`);
+    expect(strip).toContain(`var(${token})`);
+  }
+});

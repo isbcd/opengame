@@ -52,7 +52,7 @@
   background: var(--motion-skeleton-base);
 }
 
-/* Promotional cards and compact notices share theme-relative materials. */
+/* Promotional cards, strips and compact notices share theme-relative materials. */
 :where([data-motion-ui]) {
   --motion-campaign-card-background:
     radial-gradient(
@@ -124,11 +124,24 @@
   --motion-campaign-notice-hover-box-shadow:
     inset 0 -1px 22px color-mix(in srgb, var(--motion-brand) 28%, transparent),
     inset 0 0 8px color-mix(in srgb, var(--motion-brand) 20%, transparent);
+  --motion-campaign-strip-background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--motion-brand) 7%, var(--motion-panel)) 0%,
+    var(--motion-panel) 52%
+  );
+  --motion-campaign-strip-hover-background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--motion-brand) 12%, var(--motion-hover)) 0%,
+    var(--motion-nav-hover) 56%
+  );
+  --motion-campaign-strip-focus-shadow: inset 0 0 0 1.5px var(--motion-focus);
+  --motion-campaign-strip-accent: var(--motion-campaign-accent);
   --motion-campaign-accent: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
 }
 
 /* Keep small action labels and keyboard focus legible on light surfaces. */
 :where([data-motion-ui]:is([data-theme="paper"], [data-theme="light"])) {
   --motion-campaign-accent: color-mix(in srgb, var(--motion-brand) 35%, var(--motion-strong));
+  --motion-campaign-strip-accent: var(--motion-accent);
   --motion-campaign-focus-ring: 1.5px solid var(--motion-campaign-accent);
 }

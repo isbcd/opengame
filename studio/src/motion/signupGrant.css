@@ -288,7 +288,7 @@
   border: 0;
   border-top: 1px solid var(--motion-border-subtle);
   border-radius: 0;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--motion-brand) 7%, var(--motion-panel)) 0%, var(--motion-panel) 52%);
+  background: var(--motion-campaign-strip-background);
   color: var(--motion-text);
   font-size: var(--motion-text-sm);
   line-height: 1.45;
@@ -297,19 +297,16 @@
   transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
 }
 :root[data-motion-ui][data-motion-studio] .om-account-bonus-strip:hover {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--motion-brand) 12%, var(--motion-hover)) 0%, var(--motion-nav-hover) 56%);
+  background: var(--motion-campaign-strip-hover-background);
   color: var(--motion-strong);
 }
 :root[data-motion-ui][data-motion-studio] .om-account-bonus-strip:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--motion-focus);
+  box-shadow: var(--motion-campaign-strip-focus-shadow);
 }
 .om-account-bonus-icon {
   flex: none;
-  color: var(--motion-accent);
-}
-:root[data-motion-studio]:not([data-theme='paper']) .om-account-bonus-icon {
-  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
+  color: var(--motion-campaign-strip-accent);
 }
 .om-account-bonus-copy {
   color: var(--motion-strong);
@@ -319,11 +316,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--motion-space-4);
-  color: var(--motion-accent);
+  color: var(--motion-campaign-strip-accent);
   font-weight: var(--motion-weight-medium);
-}
-:root[data-motion-studio]:not([data-theme='paper']) .om-account-bonus-link {
-  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
 }
 .om-account-bonus-arrow {
   flex: none;
