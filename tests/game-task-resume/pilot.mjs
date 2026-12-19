@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 
@@ -19,6 +20,11 @@ export function pilotFixture() {
       for await (const chunk of req) bytes += chunk;
       body = JSON.parse(bytes || '{}');
     }
+    if (url.pathname === '/api/internal/pilot/authorizations') {
+      return reply({ ...body, id: randomUUID(), expires: '2099-01-01T00:00:00Z',
+        token: 'amr-grant-' + randomBytes(32).toString('base64url') }, 201);
+    }
+    if (req.method === 'DELETE') return reply({}, 204);
     if (url.pathname === '/v1/models') {
       return reply({ models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Fixture', default: true }] });
     }

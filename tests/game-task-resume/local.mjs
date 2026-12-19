@@ -18,13 +18,13 @@ export async function listen(server) {
 }
 
 // A rootless Docker daemon cannot see host listeners, and another process may claim the probe port.
-async function startPostgres(name) {
+export async function startContainer(name, inner, options) {
   for (let attempt = 1; ; attempt++) {
     const probe = createServer();
     const port = new URL(await listen(probe)).port;
     await new Promise(resolve => probe.close(resolve));
     const result = spawnSync('docker', ['run', '--pull=never', '--rm', '-d', '--name', name, '-p',
-      '127.0.0.1:' + port + ':5432', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16'], { encoding: 'utf8' });
+      '127.0.0.1:' + port + ':' + inner, ...options], { encoding: 'utf8' });
     if (result.error) throw result.error;
     if (result.status === 0) return port;
     if (attempt >= 4 || !result.stderr.includes('address already in use')) throw new Error(result.stderr);
@@ -62,7 +62,7 @@ export async function local(t, client = globalThis.fetch) {
     docker('rm', '-f', name);
     await rm(dir, { recursive: true, force: true });
   });
-  const port = await startPostgres(name);
+  const port = await startContainer(name, 5432, ['-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16']);
   execFileSync('waitfor', ['--timeout', '2m', '--', 'docker', 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']);
   const connectionString = 'postgres://postgres@127.0.0.1:' + port + '/postgres';
   await runMigrations({ connectionString });
@@ -77,7 +77,7 @@ export async function local(t, client = globalThis.fetch) {
     if (first) await query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [workspaceId, workspaceId, userId]);
     await query("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES($1,$2,'editor')", [workspaceId, userId]);
     const session = await createBrowserSession(store, { workspaceId, userId });
-    return { userId, cookie: 'om_session=' + session.token, logout: () => store.revokeSessionById(session.sessionId) };
+    return { userId, tokenHash: session.tokenHash, cookie: 'om_session=' + session.token, logout: () => store.revokeSessionById(session.sessionId) };
   }
   const owner = await member(true);
   async function replica(enabled = true) {
@@ -104,5 +104,6 @@ export async function local(t, client = globalThis.fetch) {
     method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: AbortSignal.timeout(60000),
     headers: { origin: 'http://game.invalid', cookie: owner.cookie, 'Content-Type': 'application/json', ...headers },
   });
-  return { replica, send, pilot, query, owner, member, origin, db, workspaceId };
+  return { replica, send, pilot, query, owner, member, origin, db, workspaceId, dir, port, pilotUrl,
+    select(address) { target = 'http://127.0.0.1:' + address; } };
 }
