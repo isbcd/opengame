@@ -52,6 +52,15 @@ export function applyStudioUrlPrefill(
   };
 }
 
+/** A delayed catalog must not replace text entered while its template was loading. */
+export function cancelPendingRemix(): void {
+  if (!window.location.search.includes('remix')) return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('remix')) return;
+  url.searchParams.delete('remix');
+  window.history.replaceState(window.history.state, '', url);
+}
+
 /** Remove consumed composer prefill params from the current URL without altering history state. */
 export function clearStudioUrlPrefillParams(): boolean {
   if (typeof window === 'undefined') return false;
