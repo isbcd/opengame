@@ -722,7 +722,19 @@
     "Character reference": "人物参考",
     "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "このリクエストを実行するための OpenDesign 残高が不足しています。https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 でチャージまたはアップグレードしてから再試行してください。",
     "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "OpenDesign プランの利用枠を使い切りました。https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 でチャージまたはアップグレードしてから再試行してください。",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Go Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Go Plus 以上が必要です）。別のモデルを選ぶか、https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate でアップグレードしてください。"
+    "Your OpenDesign plan does not include this model. Multimodal generation requires Go Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Go Plus 以上が必要です）。別のモデルを選ぶか、https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate でアップグレードしてください。",
+    "One library for every creation.": "すべての制作素材をひとつのライブラリで管理。",
+    "Workspace assets": "ライブラリ",
+    "Asset library": "ライブラリ",
+    "Trash": "ゴミ箱",
+    "AI Create": "AI で作成",
+    "Upload": "アップロード",
+    "Uploading…": "アップロード中…",
+    "Tasks": "タスク",
+    "All tasks": "すべてのタスク",
+    "Asset removed": "素材を削除しました",
+    "Asset restored": "素材を復元しました",
+    "Undo": "元に戻す"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
