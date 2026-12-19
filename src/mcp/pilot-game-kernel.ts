@@ -461,31 +461,22 @@ export function pilotGameOperation(name: string, raw: Args) {
   }
   const bridge = gameOperations.get('openmotion_game_' + operation)!;
   // Bridge fields are flattened from params. Report failures at the caller's original path.
+  const recoverable = recoverableTools.has(name);
   let args: Args;
   try {
     const bridgeInput = { ...options, id: gameId };
-    const normalized = recoverableTools.has(name)
+    const normalized = recoverable
       ? normalizeArgument(bridge.inputSchema, bridgeInput) as Args
       : bridgeInput;
     args = normalizeToolInput(bridge.inputSchema, normalized);
-    validateInput(bridge.inputSchema, args);
+    validateInput(bridge.inputSchema, args, 'arguments', 'arguments', undefined, recoverable ? 'input' : 'schema');
   } catch (error) {
-    if (!(error instanceof ToolInputError) || !recoverableTools.has(name)) throw error;
+    if (!(error instanceof ToolInputError) || !recoverable) throw error;
     const rawMessage = error.message.replace(/^INVALID_ARGUMENT: /, '');
-    if (error.invalid_field === 'unknown_field') {
-      const match = /\barguments\.([A-Za-z0-9_$-]+)((?:[.[\]][^\s;:]*)?)/.exec(rawMessage);
-      if (!match) throw error;
-      const topKey = match[1];
-      if (Object.hasOwn(fields, topKey)) throw error;
-      const mappedTop = topKey === 'id' ? 'projectId' : topKey === 'action' ? 'params.subAction' : 'params.' + topKey;
-      const mappedPath = mappedTop + (match[2] ?? '');
-      const message = rawMessage.replace('arguments.' + topKey + (match[2] ?? ''), 'arguments.' + mappedPath);
-      throw new ToolInputError(message, mappedPath, error.validation_rule);
-    }
     const key = error.invalid_field.split(/[.[]/)[0];
     if (Object.hasOwn(fields, key)) throw error;
     const path = key === 'id' ? 'projectId' : key === 'action' ? 'params.subAction' : 'params.' + key;
-    const message = rawMessage.replace('arguments.' + key, 'arguments.' + path);
+    const message = rawMessage.replace('arguments.' + key, () => 'arguments.' + path);
     throw new ToolInputError(message, path + error.invalid_field.slice(key.length), error.validation_rule);
   }
   return { bridge, args, result, gameId };

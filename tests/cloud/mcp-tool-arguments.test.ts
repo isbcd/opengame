@@ -61,13 +61,16 @@ describe('MCP argument recovery and failure attribution', () => {
       ['studio_action', { ...project, action: 'trailer', params: '{"sub_action":" status "}' }],
       ['project_write', { ...project, action: 'update_meta', params: {
         gameplay_screenshots: '["assets/shot-1.png"]',
-        ads: '{"placements":[]}',
+        ads: '{"placements":[{"id":"pause","kind":"banner","label":"Pause","min_interval_sec":"10"}]}',
+      } }],
+      ['project_write', { ...project, action: 'update_meta', params: {
+        gameplayScreenshots: null, ads: null,
       } }],
       ['studio_action', { ...project, action: 'tune', params: {
         sub_action: 'commit', patch: '{"gravity":"900","damping":"0.0000001","doubleJump":"true"}',
       } }],
       ['studio_action', { ...project, action: 'tune', params: {
-        sub_action: 'mechanic_verify', params: '{"speed":"1.5"}',
+        sub_action: 'mechanic_verify', params: '{"speed":"1.5","jump_height":"-0.00000010"}',
       } }],
     ] as const;
     for (const [name, args] of cases) {
@@ -80,16 +83,46 @@ describe('MCP argument recovery and failure attribution', () => {
       { id: GAME_ID, selfTestReport: { outcome: 'verified', checks: [{ name: 'true', pass: true }] } },
       { id: GAME_ID, delayMs: 100, actions: [{ type: 'wait', ms: 50 }] },
       { id: GAME_ID, action: 'status' },
-      { id: GAME_ID, gameplayScreenshots: ['assets/shot-1.png'], ads: { placements: [] } },
+      { id: GAME_ID, gameplayScreenshots: ['assets/shot-1.png'], ads: {
+        placements: [{ id: 'pause', kind: 'banner', label: 'Pause', minIntervalSec: 10 }],
+      } },
+      { id: GAME_ID, gameplayScreenshots: null, ads: null },
       { id: GAME_ID, action: 'commit', patch: { gravity: 900, damping: 1e-7, doubleJump: true } },
-      { id: GAME_ID, action: 'mechanic_verify', params: { speed: 1.5 } },
+      { id: GAME_ID, action: 'mechanic_verify', params: { speed: 1.5, jump_height: -1e-7 } },
     ]);
     assert.equal(bridgeCalls[3].call.write, false);
+  });
+
+  it('accepts equivalent decimal and exponent spellings without rounding or underflow', () => {
+    assert.equal(normalizeArgument({ type: ['string', 'number'] }, '0.0000001'), '0.0000001');
     assert.equal(normalizeArgument({ type: 'number' }, '0.0000001'), 1e-7);
+    assert.equal(normalizeArgument({ type: 'number' }, '-10.00E-8'), -1e-7);
     assert.deepEqual(
       normalizeArgument({ type: 'object', additionalProperties: { type: 'number' } }, '{"a":0.0000001}'),
       { a: 1e-7 },
     );
+    for (const literal of ['0.000000100000000000000001', '1e-400']) {
+      assert.equal(normalizeArgument({ type: 'number' }, literal), literal);
+      assert.throws(() => normalizeArgument({ type: 'object' }, `{"a":${literal}}`), /safe numbers/);
+    }
+  });
+
+  it('reports the complete caller path and validation rule for unknown fields and map values', async () => {
+    const { app, token, bridgeCalls } = setup();
+    const cases = [
+      ['trailer', { subAction: 'start', extra: 'x' }, 'params.extra', 'unknown_field'],
+      ['trailer', { subAction: 'start', '额外': 'x' }, 'params.额外', 'unknown_field'],
+      ['capture_cover', { actions: [{ type: 'wait', ms: 1, extra: true }] }, 'params.actions[0].extra', 'unknown_field'],
+      ['tune', { subAction: 'mechanic_verify', params: { 'jump speed': 'bad' } }, 'params.params.jump speed', 'invalid_type'],
+    ] as const;
+    for (const [action, params, path, rule] of cases) {
+      const { result } = await callTool(app, token, 'opendesign_studio_action', { ...project, action, params });
+      const error = result.structuredContent.error;
+      assert.ok(error);
+      assert.partialDeepStrictEqual(error, { invalid_field: path, validation_rule: rule });
+      assert.ok(error.message.includes('arguments.' + path), error.message);
+    }
+    assert.equal(bridgeCalls.length, 0);
   });
 
   it('rejects ambiguous, lossy or missing arguments with actionable field paths before any operation', async () => {

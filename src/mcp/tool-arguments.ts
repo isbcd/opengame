@@ -20,9 +20,10 @@ function decimalSignature(text: string): { sign: string; digits: string; exp: nu
   const combined = intPart + fracPart;
   const firstNonZero = combined.search(/[1-9]/);
   if (firstNonZero === -1) return { sign: '', digits: '0', exp: 0 };
-  const trimmed = combined.slice(firstNonZero).replace(/0+$/, '');
+  let end = combined.length;
+  while (combined[end - 1] === '0') end--;
   const exp = intPart.length - firstNonZero - 1 + rawExp;
-  return { sign, digits: trimmed, exp };
+  return { sign, digits: combined.slice(firstNonZero, end), exp };
 }
 
 function safeNumber(value: number, source: string): boolean {
@@ -75,6 +76,8 @@ export function normalizeArgument(schema: unknown, raw: unknown, field = 'argume
   if (typeof raw === 'string') {
     const text = raw.trim();
     if (Array.isArray(schema.enum)) return text;
+    // A string accepted by the union already has a valid type. Its contents may be authored text.
+    if (hasType('string') && types.length > 1) return raw;
     if (hasType('boolean') && /^(true|false)$/i.test(text)) return text.toLowerCase() === 'true';
     if (hasType('integer') || hasType('number')) {
       const n = Number(text);
