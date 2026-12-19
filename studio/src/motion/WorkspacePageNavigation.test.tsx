@@ -1462,37 +1462,36 @@ it('plays Explore model previews only for visible cards in an active tab with mo
   history.replaceState(null, '', '/explore');
   await mount();
 
-  const featuredCards = () => ['nano-banana-3', 'happywan', 'seedance-2-5']
-    .map(id => container.querySelector(`.om-home-row-studios [data-hub="${id}"]`))
-    .filter((card): card is Element => card !== null);
+  const featuredCards = () => [...container.querySelectorAll<HTMLElement>('.om-home-row-studios [data-hub]')].slice(0, 4);
   await waitForMount(() => {
     const cards = featuredCards();
-    return cards.length === 3 && cards.every(card => observed.has(card.querySelector('img')!));
+    return cards.length === 4 && cards.every(card => observed.has(card.querySelector('img')!));
   }, 'featured model previews');
   const cards = featuredCards();
+  expect(cards.map(card => card.dataset.hub)).toEqual(['seedance-2-6', 'nano-banana-3', 'happywan', 'seedance-2-5']);
   const posters = cards.map(card => card.querySelector('img')!);
   const playing = () => cards.map(card => Boolean(card.querySelector('video[src]')));
-  expect(playing()).toEqual([false, false, false]);
+  expect(playing()).toEqual([false, false, false, false]);
   await act(async () => observed.get(posters[0])!(true));
-  expect(playing()).toEqual([true, false, false]);
+  expect(playing()).toEqual([true, false, false, false]);
   const firstPlayer = cards[0].querySelector('video')!;
   await act(async () => {
     observed.get(posters[0])!(false);
     observed.get(posters[1])!(true);
   });
   expect(firstPlayer.hasAttribute('src')).toBe(false);
-  expect(playing()).toEqual([false, true, false]);
+  expect(playing()).toEqual([false, true, false, false]);
 
   hidden.mockReturnValue(true);
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  expect(playing()).toEqual([false, false, false]);
+  expect(playing()).toEqual([false, false, false, false]);
   hidden.mockReturnValue(false);
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  expect(playing()).toEqual([false, true, false]);
+  expect(playing()).toEqual([false, true, false, false]);
 
   motion.matches = true;
   await act(async () => motion.dispatchEvent(new Event('change')));
-  expect(playing()).toEqual([false, false, false]);
+  expect(playing()).toEqual([false, false, false, false]);
 });
 
 it('rotates the home Agent hint while keeping home content cards still', async () => {
@@ -1798,12 +1797,8 @@ it('keeps the workspace sidebar docked across asset generation, scene changes an
   await mount();
   const rail = container.querySelector('.om-app-sidebar')!;
   const group = rail.querySelector('[role="group"][aria-label="Asset generation"]')!;
-  expect([...group.querySelectorAll('button')].map(node => [
-    node.querySelector('.om-app-sidebar-item-label')?.textContent,
-    node.querySelector('.om-app-sidebar-model-slot[aria-hidden="true"]')?.textContent,
-  ])).toEqual([['Image', 'Nano Banana 3'], ['Video', 'HappyWan']]);
-  expect(group.querySelectorAll('.om-app-sidebar-model svg')).toHaveLength(2);
-  expect(group.querySelector('.om-app-sidebar-model rect')).toBeNull();
+  expect([...group.querySelectorAll('button')].map(node => node.textContent)).toEqual(['Image', 'Video']);
+  expect(group.querySelector('.om-badge')).toBeNull();
   const expectGenerator = (label: string, scene: string) => {
     expect(location.pathname).toBe(`/create/${scene}`);
     expect(page().studio).toMatchObject({ scene: { id: scene }, landing: true, workspaceRail: true });
@@ -3458,6 +3453,7 @@ it.each([
   ['gpt-image-2-6', '/create/text-to-image'],
   ['happywan', '/create/text-to-video'],
   ['seedance-2-5', '/create/text-to-video'],
+  ['seedance-2-6', '/create/text-to-video'],
   ['gemini-4', '/create/text-to-video'],
 ] as const)('opens %s directly inside %s Community with Back to Explore', async (hubId, expectedPath) => {
   await mount();

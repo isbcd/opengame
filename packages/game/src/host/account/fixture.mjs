@@ -11,7 +11,7 @@ export const signedIn = (workspace = 'first') => ({
   workspace: { id: workspace, name: workspace, role: 'editor' },
 });
 
-export async function mount(t, initial = { state: 'signed-out' }) {
+export async function mount(t, initial = { state: 'signed-out' }, options = {}) {
   const controller = new AbortController();
   const listeners = new Map();
   function on(event, listener) {
@@ -45,7 +45,7 @@ export async function mount(t, initial = { state: 'signed-out' }) {
     onUnavailable: kind => state.problems.push(kind),
     session: {
       on,
-      getAccount: async () => ok(state.account),
+      getAccount: t.mock.fn(async () => ok(state.account)),
       savePendingIntent: async ({ intent }) => { state.intent = intent; return ok(null); },
       readPendingIntent: async () => ok({ intent: state.intent }),
       clearPendingIntent: async () => { state.intent = null; return ok(null); },
@@ -54,13 +54,14 @@ export async function mount(t, initial = { state: 'signed-out' }) {
     chrome: { requestSignIn: record('login', { started: true }) },
     billing: {
       on,
-      getSummary: async () => ok(state.summary),
+      getSummary: t.mock.fn(async () => ok(state.summary)),
       getResolutionCap: record('cap', { cap: '2K' }),
       openUpgrade: record('upgrade', { opened: true }),
       openCheckout: record('checkout', { opened: true }),
     },
   };
   t.after(() => controller.abort());
+  Object.assign(host, options);
   host.account = await createGameAccount(host);
   bindGameHost(host);
   return { host, state, account: host.account, abort: () => controller.abort() };

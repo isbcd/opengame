@@ -543,7 +543,7 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
     assert.equal(summary.mediaEntitlement, 'included');
     assert.equal(summary.balanceUsd, '12.50');
     assert.equal(summary.hasBalance, true);
-    assert.equal(seen[0].url, 'https://amr-api.example.test/api/internal/billing/summary/app-user-9');
+    assert.equal(seen[0].url, 'https://amr-api.example.test/api/internal/billing/summary/app-user-9?workspaceId=amr-ws-9');
     assert.equal(seen[0].headers['x-internal-token'], 'ephemeral-internal-token');
     assert.equal(seen[0].headers['x-vela-workspace-id'], 'amr-ws-9');
     assert.equal(seen[0].headers.authorization, undefined);

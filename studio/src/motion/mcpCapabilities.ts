@@ -1,3 +1,4 @@
+import { externalMediaTools, signupCreditInstruction } from '../../../shared/external-media-mcp.ts';
 import { creativeStudios } from '../../../shared/studio-catalog.ts';
 import { reviewCommentsPrompt } from '../../../shared/review-comments.ts';
 import { templateSearchBrief } from '../../../shared/template-search-brief.ts';
@@ -48,6 +49,11 @@ export const animeOpeningScenario = {
 };
 
 export const mcpScenarios = [animeOpeningScenario, {
+  id: 'signup-credit', icon: 'sparkling-line', title: 'Use signup credit for one image',
+  description: 'Eligible Free accounts can use signup credit for a text prompt without references. Use the default size and quality.',
+  tools: externalMediaTools.map(tool => tool.name),
+  prompt: signupCreditInstruction,
+}, {
   id: 'game-community-ideas', icon: 'fire-line', title: 'Find a game idea in community posts',
   description: 'Search the Community tab from your Agent: who earned what, platform rules, publishing how-tos and what is trending, with tags for platform, monetization and stage. It reads the same list as the Community tab and never posts or opens pages. Every result links the original post. Earnings may be the author\'s own claim and are not a promise.',
   tools: ['openmotion_game_community', 'openmotion_game_create'],

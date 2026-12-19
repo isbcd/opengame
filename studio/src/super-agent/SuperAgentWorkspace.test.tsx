@@ -3346,11 +3346,9 @@ it.each(['composer', 'existing-chat handoff'])('refreshes the draft model and se
 
 it('keeps the standalone TapTap preview and manual downloads with the new cloud conversation', async () => {
   (globalThis as { __OM_IP_COUNTRY__?: string }).__OM_IP_COUNTRY__ = 'CN';
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
-  document.head.append(shell);
-  onTestFinished(() => shell.remove());
+  const shell = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' }));
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { shell.remove(); setCloudAuthHint(null); });
   resetGamePublishStore();
   clearSuperAgentCache();
   const game = {
