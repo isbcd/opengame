@@ -294,12 +294,13 @@ import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
+import { createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, indexChatOutputs, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -1595,6 +1596,7 @@ function validateTurnInput(
   if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.length > 30)) {
     throw new Error('Too many resource attachments (max 30)');
   }
+  validateWorkflowAttachments(input.attachments);
   if (input.followUpBehavior !== undefined && input.followUpBehavior !== 'steer' && input.followUpBehavior !== 'queue') {
     throw new Error('Invalid follow-up behavior');
   }
@@ -8332,6 +8334,7 @@ export class SuperAgentConversations {
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
+    await snapshotWorkflowOutputsBeforeTurn(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
     const prefs = await this.getPreferences();
     const failFast = input.failFastOnApproval === true || this.resolveFailFastOnApproval(active, prefs);
     const approvalTimeoutMs = this.resolveApprovalTimeoutMs(active, prefs);
@@ -8418,6 +8421,7 @@ export class SuperAgentConversations {
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
       ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
+      ...(createCloudWorkflowRunLookup(this.store.directory) ? { workflowRun: createCloudWorkflowRunLookup(this.store.directory)! } : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -8544,7 +8548,7 @@ export class SuperAgentConversations {
         ? { watchApprovals: (record: SuperAgentPilotInput, client: PilotInputClient) => this.watchPilotApprovals(active, record, client) }
         : {}),
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
-      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }),
+      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }, true),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
@@ -8571,6 +8575,7 @@ export class SuperAgentConversations {
     // Cancellation can already have queued the project before clearing the input. The worker
     // waits for the save independently of Stop, including when the local deadline wins.
     if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
+    let outputsIndexed = false;
     if (outcome.state === 'idle') {
       if (active.pilotDelivery) active.pilotDelivery.committed = outcome.revisions;
       const selection = publishTurnAttachment(active);
@@ -8584,6 +8589,10 @@ export class SuperAgentConversations {
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     await this.refreshPilotMediaArtifacts(active, outcome);
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    if (outcome.state === 'idle') {
+      outputsIndexed = true;
+      await this.indexPilotOutputs(active, outcome);
+    }
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
@@ -8594,7 +8603,7 @@ export class SuperAgentConversations {
     await this.stop(active.chat.id, failure, outcome.state, {
       ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
     });
-    await this.indexPilotOutputs(active, outcome);
+    if (!outputsIndexed) await this.indexPilotOutputs(active, outcome);
   }
 
   private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
@@ -8675,37 +8684,25 @@ export class SuperAgentConversations {
 
   /**
    * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
-   * however the turn ended: a turn stopped or failed after generating media still made it. A completed turn reports
-   * the revision Pilot committed, and lists nothing when it did not commit the project; otherwise the latest revision
-   * is listed. The library points at the files where they are; files whose content was already listed are skipped.
-   * A failure only leaves them out of the library.
+   * however the turn ended: a completed turn indexes its committed revision; stopped/failed turns list the latest revision.
    */
-  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
-    const projectId = chatOutputsShelfProject(active.chat);
-    const library = libraryAccessFor(this.store.directory);
-    const shelf = gameShelf();
-    if (!projectId || !library || !shelf) return;
-    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
-    if (outcome.state === 'idle' && !committed) return;
-    // A turn that did not complete lists the project only when the Agent could write it.
-    const writable = active.chat.remote?.session?.mounts?.some(mount =>
-      mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
-    if (outcome.state !== 'idle' && !writable) return;
-    // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
-    // yields "stopped", but has no pending cancel and must not start watching the project.
-    const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
-    try {
-      if (cancelled) {
-        if (active.deleted) return;
-        active.cancelledOutputs ??= library.queueCancelledOutputs(projectId);
-        await active.cancelledOutputs;
-      } else {
-        await indexChatOutputs(shelf, projectId, library.index, committed);
-      }
-    } catch (error) {
-      if (cancelled) active.cancelledOutputs = undefined;
-      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
-    }
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome, skipWriteback = false): Promise<void> {
+    await indexAndWriteBackPilotTurnOutputs({
+      directory: this.store.directory,
+      chat: active.chat,
+      deleted: active.deleted,
+      hasPilotStop: Boolean(active.pilotStop),
+      cancelledOutputs: active.cancelledOutputs,
+      setCancelledOutputs: next => { active.cancelledOutputs = next; },
+      turnStartedAt: active.turnStartedAt,
+      turnUserMessageId: active.turnUserMessageId,
+      turnArtifactIds: active.turnArtifactIds,
+      pilotRequestId: active.pilotRequestId,
+      pilotDelivery: active.pilotDelivery,
+      outcome,
+      designProjects: designProjectsFor(this.store.directory),
+      skipWriteback,
+    });
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */

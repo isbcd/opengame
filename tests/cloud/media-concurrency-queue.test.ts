@@ -232,6 +232,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         },
         async submitTask(ctx, input) {
           submittedKeys.push(ctx.idempotencyKey ?? '');
+          assert.equal(input.requireSignupGrant, true, 'both attempts must use signup grant funding only');
           assert.equal(input.inputs[0]?.remoteAssetId, 'amr_uploaded_ref_1');
           if (shouldThrottleSubmit) {
             throw new GatewayError('tier_limit_exceeded', 'Concurrent plan slots full', {
@@ -260,6 +261,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
           mode: 'text-to-image',
           modelId: 'nano-banana-3-lite',
           prompt: 'Hero frame edit',
+          requireSignupGrant: true,
           parameters: {},
           assetName: 'Hero Frame',
           references: [
@@ -417,9 +419,10 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         providerId: 'opendesign',
         async listMediaModels() { return []; },
         async uploadReference() { throw new Error('no references'); },
-        async submitTask(ctx) {
+        async submitTask(ctx, input) {
           attempt += 1;
           submittedKeys.push(ctx.idempotencyKey ?? '');
+          assert.equal(input.requireSignupGrant, true, 'both attempts must use signup grant funding only');
           return { remoteTaskId: `amr_async_task_${attempt}` };
         },
         async pollTask(_ctx, { remoteTaskId }) {
@@ -445,6 +448,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       };
 
       const row = makeJobRow();
+      row.inputPayload.requireSignupGrant = true;
       const db = createStatefulJobDb({ row });
       const delayCalls: number[] = [];
       const tracked: Array<Record<string, unknown>> = [];

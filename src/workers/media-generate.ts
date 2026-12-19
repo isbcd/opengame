@@ -1,3 +1,4 @@
+import { parseLocation } from './media-location.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -85,6 +86,7 @@ export interface GatewayUploadedInput {
 }
 
 export interface GatewaySubmitInput {
+  readonly requireSignupGrant?: boolean;
   readonly jobId: string;
   readonly modality: AssetModality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -500,6 +502,7 @@ function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileSt
 }
 
 interface ParsedGenerationInput {
+  requireSignupGrant?: boolean;
   modality: AssetModality;
   mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
   modelId: string;
@@ -759,7 +762,7 @@ function classifyBalanceCircuitTrigger(error: unknown): {
     || (BALANCE_GATE_ERROR_CODES.has(normalizedCode) && normalizedCode)
     || (BALANCE_GATE_ERROR_CODES.has(normalizedUpstream) && normalizedUpstream)
     || '';
-  if (!matched) return null;
+  if (!matched || matched.startsWith('signup_grant_')) return null;
   const accountWide =
     BILLING_ATTENTION_ERROR_CODES.has(rawCode.toLowerCase())
     || BILLING_ATTENTION_ERROR_CODES.has(rawUpstream.toLowerCase())
@@ -830,20 +833,6 @@ export function resolveCloudMediaPollTimeoutMs(modality: AssetModality): number 
 }
 const MAX_TRANSIENT_POLL_ERRORS = 5;
 
-function parseLocation(raw: unknown): LibraryFileLocation | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const value = raw as Record<string, unknown>;
-  if (typeof value.projectId !== 'string' || typeof value.path !== 'string' || typeof value.revision !== 'string') return undefined;
-  if (typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0) return undefined;
-  return {
-    projectId: value.projectId,
-    path: value.path,
-    revision: value.revision,
-    ...(typeof value.etag === 'string' ? { etag: value.etag } : {}),
-    size: value.size,
-  };
-}
-
 function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInput {
   const modalityRaw = raw.modality;
   if (modalityRaw !== 'image' && modalityRaw !== 'video' && modalityRaw !== 'audio') {
@@ -899,6 +888,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     }));
 
   return {
+    ...(raw.requireSignupGrant === true ? { requireSignupGrant: true } : {}),
     modality: modalityRaw,
     mode,
     modelId,
@@ -1419,7 +1409,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
 
     const recordBalanceCircuitIfApplicable = async (err: unknown) => {
-      if (spec.billingRoute !== 'platform' || !deps.coordination) return;
+      if (spec.billingRoute !== 'platform' || spec.requireSignupGrant || !deps.coordination) return;
       const trigger = classifyBalanceCircuitTrigger(err);
       if (!trigger) return;
       await deps.coordination.setBalanceBlock({
@@ -1639,6 +1629,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         name === 'generate_media'
         && !savePending
         && spec.billingRoute === 'platform'
+        && !spec.requireSignupGrant
         && deps.coordination
       ) {
         const balanceBlock = await deps.coordination.getBalanceBlock({
@@ -1735,6 +1726,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               modelId: spec.modelId,
               prompt: spec.prompt,
               parameters: spec.parameters,
+              ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
               inputs: uploadedInputs,
             })
             .catch((error: unknown) => {
