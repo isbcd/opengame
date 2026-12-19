@@ -2,6 +2,7 @@ import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
+import { modelCatalogAvailable } from '../gameHostBoundary/availability';
 import { downloadGameFile } from './gameDownload';
 import { currentGameUrl, gameArtifactPath, replaceGameUrl } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
@@ -19,7 +20,7 @@ import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
-import { assetKindForModality, collapseSupersededProjectArtifacts, isMediaArtifact, mediaArtifactAttachment, presentedAssetIds } from './assetPresentation';
+import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -353,35 +354,19 @@ function isPendingCloudGame(chat: SuperAgentChat, artifact: SuperAgentArtifact |
   return artifact?.kind === 'game-project' && artifact.buildPhase === 'building' && isCloudGameChat(chat);
 }
 
+function availableArtifacts(artifacts: SuperAgentArtifact[]) {
+  return modelCatalogAvailable ? artifacts : artifacts.filter(item => item.kind !== 'model-catalog');
+}
+
 function hasAutoPreviewContent(chat: SuperAgentChat) {
-  const selected = chat.artifacts.find(item => item.id === chat.activeArtifactId) ?? chat.artifacts.at(-1);
+  const artifacts = availableArtifacts(chat.artifacts);
+  const selected = artifacts.find(item => item.id === chat.activeArtifactId) ?? artifacts.at(-1);
   return !isPendingCloudGame(chat, selected)
-    && chat.artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
+    && artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
 }
 
 function viewerChoiceKey(owner: string, chatId: string) {
   return `motion.super-agent.viewer-choice.${owner}.${chatId}`;
-}
-
-function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
-  const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
-  const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
-    item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
-  const latestByProject = new Map<string, SuperAgentArtifact>();
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (!latest || (item.exportRequestedAt ?? item.createdAt) >= (latest.exportRequestedAt ?? latest.createdAt)) {
-      latestByProject.set(item.projectId, item);
-    }
-  }
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
-  }
-  return {
-    artifacts: replaced.size ? artifacts.filter(item => !replaced.has(item.id)) : artifacts,
-    replaced,
-  };
 }
 
 const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
@@ -985,7 +970,7 @@ export function SuperAgentWorkspace({
     lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {}, buildPhaseById: {} };
   }, [releasePreviewWebTabs]);
   const chatArtifacts = useMemo(() => {
-    const result = presentChatArtifacts(activeChat?.artifacts ?? []);
+    const result = presentChatArtifacts(availableArtifacts(activeChat?.artifacts ?? []));
     if (result.artifacts.some(item => item.kind === 'model-catalog')) {
       result.artifacts = result.artifacts.map(item => item.kind === 'model-catalog' && ['3D model catalog', 'Game asset catalog', 'Free 3D models'].includes(item.title)
         ? { ...item, title: t('Game asset catalog') } : item);
@@ -1009,7 +994,7 @@ export function SuperAgentWorkspace({
   const viewerArtifacts = useMemo(() => {
     if (!previewArtifacts.length) return chatArtifacts.artifacts;
     const existingIds = new Set(chatArtifacts.artifacts.map(item => item.id));
-    const extras = previewArtifacts.filter(item => !existingIds.has(item.id));
+    const extras = availableArtifacts(previewArtifacts).filter(item => !existingIds.has(item.id));
     return extras.length ? [...chatArtifacts.artifacts, ...extras] : chatArtifacts.artifacts;
   }, [chatArtifacts.artifacts, previewArtifacts]);
   const viewerArtifactsRef = useRef<SuperAgentArtifact[]>(viewerArtifacts);
@@ -1437,7 +1422,7 @@ export function SuperAgentWorkspace({
       }
     }
 
-    const { artifacts, replaced } = presentChatArtifacts(next.artifacts);
+    const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(next.artifacts));
     const activeId = next.activeArtifactId
       ? replaced.get(next.activeArtifactId) ?? next.activeArtifactId
       : undefined;
@@ -1691,7 +1676,7 @@ export function SuperAgentWorkspace({
       const restore = pendingViewerRestore.current;
       if (restore?.owner === chatOwner && restore.chatId === targetId) {
         pendingViewerRestore.current = null;
-        const { artifacts, replaced } = presentChatArtifacts(snapshot.artifacts);
+        const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(snapshot.artifacts));
         const tabId = replaced.get(restore.tabId) ?? restore.tabId;
         if (tabId === NEW_VIEWER_TAB_ID || artifacts.some(artifact => artifact.id === tabId)) {
           setActiveTabId(tabId);
@@ -4416,7 +4401,7 @@ export function SuperAgentWorkspace({
               onOpenWebUrl={url => void handleOpenWebUrl(url)}
               onOpenFilePath={handleOpenFilePath}
               onOpenArtifact={id => void handleOpenArtifactId(id)}
-              onModelCatalogAction={openModelCatalogItem}
+              onModelCatalogAction={modelCatalogAvailable ? openModelCatalogItem : undefined}
               onAskAgent={loadingChat || activeChat?.approvals?.length || activeChat?.id !== chatId ? undefined : (id, prompt) => {
                 if (id !== routedChatIdRef.current) return;
                 flushSync(() => setViewerExpanded(false));
