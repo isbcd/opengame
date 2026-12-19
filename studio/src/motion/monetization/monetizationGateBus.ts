@@ -15,6 +15,7 @@ import {
 } from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import type { Fields } from '../reporting';
+import * as trackingV2 from '../trackingV2';
 import { notifyProvidersChanged } from '../useProviderDirectory';
 
 export type { MonetizationGateClassification, MonetizationGateKind, MonetizationGateReason };
@@ -102,23 +103,35 @@ export function openMonetizationGate(request: MonetizationGateRequest) {
   emit();
 }
 
+function resolveDefaultGateStudioId(): string {
+  try {
+    const studio = typeof trackingV2.getV2ActivePageContext === 'function'
+      ? trackingV2.getV2ActivePageContext()?.studio
+      : undefined;
+    if (studio && studio !== 'none') return studio;
+  } catch {
+    // fail-open: fall back to 'game' when trackingV2 is partially mocked in unit tests.
+  }
+  return 'game';
+}
+
 export function openPlanGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
   openMonetizationGate({
     kind: 'plan',
     reason: 'plan_not_included',
     hookId: defaultGateHookId('plan'),
     pageName: 'creative_studio',
-    studioId: 'game',
+    studioId: resolveDefaultGateStudioId(),
     ...options,
   });
 }
 
 export function openBalanceGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
-  openMonetizationGate({ kind: 'balance', pageName: 'creative_studio', studioId: 'game', ...options });
+  openMonetizationGate({ kind: 'balance', pageName: 'creative_studio', studioId: resolveDefaultGateStudioId(), ...options });
 }
 
 export function openConcurrencyGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
-  openMonetizationGate({ kind: 'concurrency', pageName: 'creative_studio', studioId: 'game', ...options });
+  openMonetizationGate({ kind: 'concurrency', pageName: 'creative_studio', studioId: resolveDefaultGateStudioId(), ...options });
 }
 
 export function openResolutionGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
@@ -145,8 +158,8 @@ export function detectMonetizationGateFromError(
     kind: classified.kind,
     reason: classified.reason,
     pageName: context.pageName ?? 'creative_studio',
+    studioId: context.studioId ?? resolveDefaultGateStudioId(),
     ...(classified.kind === 'plan' ? { hookId: defaultGateHookId('plan') } : {}),
-    ...(context.studioId !== undefined ? { studioId: context.studioId } : {}),
     ...(context.modality !== undefined ? { modality: context.modality } : {}),
     ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
     ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),

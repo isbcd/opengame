@@ -389,18 +389,27 @@ const V2_GATE_CLICK_ELEMENTS = {
 export function reportAgentGateViewV2(
   hookId: EntitlementHookId,
   entryId: string | undefined,
-  context?: { work_id?: string; template_id?: string },
+  options: {
+    work_id?: string;
+    template_id?: string;
+    studio?: NonNullable<Parameters<typeof trackV2ElementViewed>[1]>['studio'];
+  } = {},
 ) {
   trackV2ElementViewed({
     page: 'chat', area: 'entitlement_gate', element: 'gate',
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-    ...(context?.work_id ? { work_id: sanitizeV2EntityId(context.work_id) } : {}),
-    ...(context?.template_id ? { template_id: sanitizeV2EntityId(context.template_id) } : {}),
-  }, { studio: 'game', viewKey: entryId });
+    ...(options.work_id ? { work_id: sanitizeV2EntityId(options.work_id) } : {}),
+    ...(options.template_id ? { template_id: sanitizeV2EntityId(options.template_id) } : {}),
+  }, { studio: options.studio ?? 'game', viewKey: entryId });
 }
 /** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
 export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
-  entryId: string | undefined, options: { recharge?: boolean; work_id?: string; template_id?: string } = {}) {
+  entryId: string | undefined, options: {
+    recharge?: boolean;
+    work_id?: string;
+    template_id?: string;
+    studio?: NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'];
+  } = {}) {
   const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
     page: 'chat', area: 'entitlement_gate', ...v2Element,
@@ -409,7 +418,7 @@ export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEME
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
     ...(options.work_id ? { work_id: sanitizeV2EntityId(options.work_id) } : {}),
     ...(options.template_id ? { template_id: sanitizeV2EntityId(options.template_id) } : {}),
-  }, { studio: 'game' });
+  }, { studio: options.studio ?? 'game' });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,
