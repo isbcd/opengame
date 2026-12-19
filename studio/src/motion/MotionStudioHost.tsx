@@ -25,6 +25,8 @@ import {
   setObservabilityContext,
 } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { installEditorTracking, openTemplateFields, projectFields, projectScaleFields, setProjectTemplate } from './editorTracking';
 import { OpenMotionAgentTools } from './OpenMotionAgentTools';
 import { bindThumbnailPageLifecycle } from '../player/lib/thumbnailPageLifecycle';
@@ -82,6 +84,20 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     void trackMotion('studio_load_result', { load_id: load.current.id, outcome: 'success',
       embedded, duration_ms: loadDurationMs, ...project,
       ...projectScaleFields(player.timelineReady ? player.elements.length : undefined), ...openTemplateFields() });
+    const v2WorkId = sanitizeV2EntityId(projectId);
+    if (v2WorkId) {
+      trackV2WorkLoadFinished(
+        {
+          load_id: load.current.id,
+          work_id: v2WorkId,
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'success',
+          duration_ms: loadDurationMs,
+        },
+        { studio: 'motion', workType: 'motion', traceId: load.current.id },
+      );
+    }
   }, []);
   // Cloud server-side exports run asynchronously on worker-render against an immutable frozen
   // snapshot, so keep autosave and project switching available unless an in-tab browser-local

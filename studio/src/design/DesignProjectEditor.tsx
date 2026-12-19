@@ -21,7 +21,7 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
-import { trackV2ElementClicked } from '../motion/trackingV2';
+import { trackV2ElementClicked, trackV2WorkLoadFinished } from '../motion/trackingV2';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
@@ -1033,6 +1033,123 @@ export function DesignProjectEditor({
     embedded, historical: Boolean(previewVersion), previewing: effectiveViewMode === 'preview',
     fileContent, unavailable: escapeHtml(t('Preview unavailable')),
   });
+
+  const v2PreviewWorkId = sanitizeV2EntityId(project?.id ?? projectId);
+  const v2PreviewWorkType = designScenarioToV2WorkType(project?.scenario);
+  const v2PreviewFrameKey = project
+    ? `${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${reloadNonce}`
+    : '';
+  const shouldTrackDesignPreviewLoad =
+    effectiveViewMode === 'preview' && Boolean(v2PreviewWorkId) && Boolean(project && (src || srcDoc));
+  const v2PreviewLoadMetaRef = useRef({ workId: v2PreviewWorkId, workType: v2PreviewWorkType });
+  v2PreviewLoadMetaRef.current = { workId: v2PreviewWorkId, workType: v2PreviewWorkType };
+  const v2PreviewLoadStateRef = useRef<{
+    frameKey: string;
+    loadId: string;
+    startedAt: number;
+    settled: boolean;
+    workId: string;
+    workType: ReturnType<typeof designScenarioToV2WorkType>;
+  } | null>(null);
+  const v2ProjectLoadStartedAtRef = useRef(Date.now());
+  const v2ProjectErrorReportedRef = useRef<string | null>(null);
+  useEffect(() => {
+    v2ProjectLoadStartedAtRef.current = Date.now();
+    v2ProjectErrorReportedRef.current = null;
+  }, [projectId]);
+  if (v2PreviewLoadStateRef.current && !v2PreviewLoadStateRef.current.settled && v2PreviewWorkId) {
+    v2PreviewLoadStateRef.current.workId = v2PreviewWorkId;
+    v2PreviewLoadStateRef.current.workType = v2PreviewWorkType;
+  }
+  const settleDesignPreviewLoad = useCallback(
+    (
+      expectedFrameKey: string,
+      outcome: 'success' | 'failure' | 'cancelled',
+      failure?: { code: 'network_error' | 'not_found' | 'runtime_error'; category: 'user' | 'upstream' | 'product' },
+    ) => {
+      const state = v2PreviewLoadStateRef.current;
+      if (!state || state.settled || state.frameKey !== expectedFrameKey || !state.workId) return;
+      state.settled = true;
+      trackV2WorkLoadFinished(
+        {
+          load_id: state.loadId,
+          work_id: state.workId,
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome,
+          ...(outcome === 'failure' && failure
+            ? { failure_code: failure.code, failure_category: failure.category }
+            : {}),
+          duration_ms: Math.max(0, Date.now() - state.startedAt),
+        },
+        { studio: 'design', workType: state.workType, traceId: state.loadId },
+      );
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!shouldTrackDesignPreviewLoad || !v2PreviewFrameKey) {
+      v2PreviewLoadStateRef.current = null;
+      return;
+    }
+    const meta = v2PreviewLoadMetaRef.current;
+    if (!meta.workId) return;
+    const state = {
+      frameKey: v2PreviewFrameKey,
+      loadId: makeRequestId('load'),
+      startedAt: Date.now(),
+      settled: false,
+      workId: meta.workId,
+      workType: meta.workType,
+    };
+    v2PreviewLoadStateRef.current = state;
+    return () => {
+      if (!state.settled) {
+        state.settled = true;
+        trackV2WorkLoadFinished(
+          {
+            load_id: state.loadId,
+            work_id: state.workId,
+            load_scene: 'studio_preview',
+            is_owner_view: true,
+            outcome: 'cancelled',
+            duration_ms: Math.max(0, Date.now() - state.startedAt),
+          },
+          { studio: 'design', workType: state.workType, traceId: state.loadId },
+        );
+      }
+      if (v2PreviewLoadStateRef.current === state) {
+        v2PreviewLoadStateRef.current = null;
+      }
+    };
+  }, [shouldTrackDesignPreviewLoad, v2PreviewFrameKey]);
+  useEffect(() => {
+    if (!error || !v2PreviewWorkId) return;
+    if (v2PreviewLoadStateRef.current && !v2PreviewLoadStateRef.current.settled) {
+      settleDesignPreviewLoad(v2PreviewFrameKey, 'failure', {
+        code: 'network_error',
+        category: 'upstream',
+      });
+      return;
+    }
+    const errorKey = `${v2PreviewWorkId}:${error}`;
+    if (v2ProjectErrorReportedRef.current === errorKey) return;
+    v2ProjectErrorReportedRef.current = errorKey;
+    const loadId = makeRequestId('load');
+    trackV2WorkLoadFinished(
+      {
+        load_id: loadId,
+        work_id: v2PreviewWorkId,
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'failure',
+        failure_code: 'network_error',
+        failure_category: 'upstream',
+        duration_ms: Math.max(0, Date.now() - v2ProjectLoadStartedAtRef.current),
+      },
+      { studio: 'design', workType: v2PreviewWorkType, traceId: loadId },
+    );
+  }, [error, v2PreviewWorkId, v2PreviewWorkType, v2PreviewFrameKey, settleDesignPreviewLoad]);
 
   const captureDesignSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     const win = iframeRef.current?.contentWindow;
@@ -2220,6 +2337,7 @@ export function DesignProjectEditor({
                     src={src}
                     srcDoc={srcDoc}
                     onLoad={() => {
+                      settleDesignPreviewLoad(v2PreviewFrameKey, 'success');
                       const win = iframeRef.current?.contentWindow;
                       if (!win) return;
                       clearDrawingRequest();

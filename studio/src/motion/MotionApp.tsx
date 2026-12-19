@@ -20,6 +20,8 @@ import { EditorOpeningGateHost, SuspenseOpeningGateMarker } from './editorOpenin
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { RemixIcon } from '../icons/RemixIcons';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { editorProjectIdFromPath, isNotFoundSpaPath, isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { StudioRouterProvider } from '../router/createAppRouter';
@@ -123,12 +125,33 @@ function MotionAppContent() {
     const embedded = new URLSearchParams(location.search).get('embed') === '1';
     if (ready || libraryOnly) void trackMotion('page_view', { page_name: 'studio', view_id: view.current.id, embedded, has_project: Boolean(ready?.artifact) });
     if (routeError && routeError.kind !== 'auth_required') {
+      const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - view.current.started)));
       void trackMotion('studio_load_result', {
         load_id: view.current.id,
         outcome: 'failure',
         embedded,
-        duration_ms: Math.min(86_400_000, Math.round(performance.now() - view.current.started)),
+        duration_ms: durationMs,
       });
+      const v2WorkId = sanitizeV2EntityId(projectId);
+      if (v2WorkId) {
+        const failureCode =
+          routeError.kind === 'workspace_not_found' ? 'not_found' : 'network_error';
+        const failureCategory =
+          routeError.kind === 'workspace_not_found' ? 'user' : 'upstream';
+        trackV2WorkLoadFinished(
+          {
+            load_id: view.current.id,
+            work_id: v2WorkId,
+            load_scene: 'studio_preview',
+            is_owner_view: true,
+            outcome: 'failure',
+            failure_code: failureCode,
+            failure_category: failureCategory,
+            duration_ms: durationMs,
+          },
+          { studio: 'motion', workType: 'motion', traceId: view.current.id },
+        );
+      }
     }
   }, [projectId, sessionId, ready, routeError, libraryOnly]);
   const settingsPageRef = useRef(settingsPage);
