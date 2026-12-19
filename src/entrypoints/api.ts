@@ -292,6 +292,7 @@ import {
 import type { SuperAgentCluster } from '../contracts/super-agent-cluster.ts';
 import { createPgGameStores } from '../services/game-stores.ts';
 import { createPgDesignRecords } from '../services/design-stores.ts';
+import { createOpenDesignCloudMount } from '../services/opendesign-cloud-mount.ts';
 import type { DesignRecordsByOwner } from '../contracts/design-store.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
 import type { ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
@@ -4202,6 +4203,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   const previewOriginUrl = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   const previewHostIsolationEnabled = Boolean(isolatedPreviewOrigin(config));
+  const openDesignCloud = createOpenDesignCloudMount({
+    db,
+    config,
+    authMiddleware,
+    previewTokenSecret,
+  });
   /** Who a design preview request on the preview origin reads for, from its verified token. */
   const designPreviewOwners = new WeakMap<Request, CloudDataOwner>();
   const parsedExtraFrameOrigins = parseStudioCspExtraFrameOrigins(config.STUDIO_CSP_EXTRA_FRAME_ORIGINS);
@@ -4438,6 +4445,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         motionGuidePreview(appOriginUrl.origin, c.req.query('file'), method === 'HEAD'),
         appOriginUrl.origin, corsAllowedOriginSet, requestOrigin,
       );
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      (pathname.startsWith('/s/') || pathname.startsWith('/p/') || pathname.startsWith('/private/'))
+    ) {
+      const openDesignPreviewResponse = await openDesignCloud.handlePreview(c.req.raw);
+      if (openDesignPreviewResponse) return openDesignPreviewResponse;
     }
 
     const isPublicPreviewAsset =
@@ -6143,6 +6158,20 @@ export function createApiApp(deps: CreateApiAppDeps): {
     );
   });
 
+  // Latest OpenDesign Cloud Studio API (OPEND-7301 Domains 1-5: workspaces, multi-role projects,
+  // collaborative comments, versions, Fork, Move, Trash, Export, Public Share, and 154+ templates).
+  app.route('/api/design', openDesignCloud.apiRouter);
+  if (!previewHostIsolationEnabled) {
+    const devPreviewHandler = async (c: Context<AuthEnv>, next: () => Promise<void>) => {
+      const response = await openDesignCloud.handlePreview(c.req.raw);
+      if (response) return response;
+      await next();
+    };
+    app.on(['GET', 'HEAD'], '/s/*', devPreviewHandler);
+    app.on(['GET', 'HEAD'], '/p/*', devPreviewHandler);
+    app.on(['GET', 'HEAD'], '/private/*', devPreviewHandler);
+  }
+
   // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments, exports and
   // export downloads. Comment preview images, verification and desktop-only actions stay deferred, and so does all of
   // Design Studio without its storage (OPEND-6489).
@@ -6461,7 +6490,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ].join('');
       // Features this server turns on beyond the compiled cloud defaults (shared/cloud-features.ts).
       const cloudFeaturesMeta = cloudBridgeEnabled
-        ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio' : 'gameStudio'}">` : '';
+        ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio,opendesignCloud' : 'gameStudio'}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
         ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
         : '';

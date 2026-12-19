@@ -97,6 +97,7 @@ COPY skills/ ./skills/
 COPY skills-v2/game/ ./skills-v2/game/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
+COPY packages/opendesign-cloud/ ./packages/opendesign-cloud/
 COPY library/brand-kits/ ./library/brand-kits/
 COPY library/skills/ ./library/skills/
 COPY docs/transcripts.md docs/cloud-install.md ./docs/

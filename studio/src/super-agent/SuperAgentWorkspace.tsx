@@ -600,6 +600,8 @@ export function SuperAgentWorkspace({
   requestedMode = null,
   requestedModeExplicit = false,
   requestedDesignModule = null,
+  requestedDesignProjectId = null,
+  onCloseDesignProject,
   requestedGameId = null,
   requestedGamePublicationId,
   onRequestedGameIdChange,
@@ -633,6 +635,8 @@ export function SuperAgentWorkspace({
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
+  requestedDesignProjectId?: string | null;
+  onCloseDesignProject?: () => void;
   requestedGameId?: string | null;
   requestedGamePublicationId?: string;
   onActiveGameChange?: (id: string | null) => void;
@@ -2427,6 +2431,29 @@ export function SuperAgentWorkspace({
     setActiveTabId(artifact.id);
     setViewerOpen(true);
   }, [registerLocalPreviewArtifact]);
+
+  const openedDesignProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !requestedDesignProjectId) {
+      openedDesignProjectRef.current = null;
+      return;
+    }
+    if (openedDesignProjectRef.current === requestedDesignProjectId) return;
+    openedDesignProjectRef.current = requestedDesignProjectId;
+    void ArtifactBrowserPane.preload().catch(() => {});
+    const now = Date.now();
+    setViewerWidth(prev => prev ?? 720);
+    openLocalPreviewArtifact({
+      id: `design:${requestedDesignProjectId}`,
+      kind: 'design-project',
+      projectId: requestedDesignProjectId,
+      title: t('Design Studio'),
+      entry: 'index.html',
+      createdAt: now,
+      updatedAt: now,
+      presentedAt: now,
+    });
+  }, [active, requestedDesignProjectId, openLocalPreviewArtifact, t]);
 
   const openLibraryAssetByRef = useCallback(async (assetId: string, versionId: string, canonicalUrl: string) => {
     const seq = ++previewNavigationSeqRef.current;
@@ -4392,6 +4419,9 @@ export function SuperAgentWorkspace({
               onClosePane={() => {
                 rememberViewerChoice(false);
                 closeViewer();
+                if (requestedDesignProjectId) {
+                  onCloseDesignProject?.();
+                }
               }}
               onAttachArtifact={handleAttachArtifact}
               onUseGameInAgent={handleUseGameInAgent}

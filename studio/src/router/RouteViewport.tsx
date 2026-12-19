@@ -1,7 +1,7 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
-import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -34,6 +34,7 @@ import {
   LazyCreativeWorkspace,
   LazyDesignProjectEditor,
   LazyDesignScenePage,
+  LazyOpenDesignStudioSurface,
   LazyExploreStudios,
   LazySuperAgentWorkspace,
   LazyMcpConnectionPage,
@@ -224,6 +225,8 @@ export function RouteViewport({
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const cloudDiskless = useCloudDisklessMode();
+  const opendesignCloudEnabled = cloudDiskless && useCloudFeatureEnabled('opendesignCloud');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
@@ -290,7 +293,10 @@ export function RouteViewport({
   const adsDraft = useMemo<AdsStudioDraft>(() => ({
     brief: { current: null }, template: { current: null },
   }), [accountEpoch]);
-  const unifiedSuperAgentActive = superAgentActive || gameStudioActive;
+  const designProjectCompanionActive = Boolean(
+    designStudioEnabled && opendesignCloudEnabled && page.designScene && page.designProject && !settings && !templatesPage,
+  );
+  const unifiedSuperAgentActive = superAgentActive || gameStudioActive || designProjectCompanionActive;
   const designWorkflowEntry = page.scenarioEntry === 'design';
   const mcpPage = settings === 'mcp' && (
     <LazyMcpConnectionPage
@@ -637,10 +643,28 @@ export function RouteViewport({
         </div>
       )}
 
-      {designStudioEnabled && page.designScene && !templatesPage && (
+      {designStudioEnabled && page.designScene && !templatesPage && !designProjectCompanionActive && (
         <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
           <RouteSurface>
-            {page.designProject ? (
+            {opendesignCloudEnabled ? (
+              <LazyOpenDesignStudioSurface
+                scene={page.designScene}
+                projectId={page.designProject ?? null}
+                onNavigateDesign={({ scene, projectId: nextProjectId }, replace) =>
+                  navigatePage({ designScene: scene, designProject: nextProjectId, templates: false }, replace)
+                }
+                onOpenSuperAgentDesign={moduleId =>
+                  navigatePage({
+                    superAgent: true,
+                    superAgentChat: null,
+                    superAgentMode: 'design',
+                    selectedAgentMode: 'design',
+                    superAgentDesignModule: moduleId,
+                    templates: false,
+                  })
+                }
+              />
+            ) : page.designProject ? (
               <LazyDesignProjectEditor
                 projectId={page.designProject}
                 onBack={() => navigatePage({ designScene: page.designScene, designProject: null, templates: false })}
@@ -694,11 +718,23 @@ export function RouteViewport({
         <RouteSurface>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
-            chatId={gameStudioActive ? null : page.superAgentChat}
+            chatId={gameStudioActive || designProjectCompanionActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
-            requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
-            requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
+            requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : designProjectCompanionActive ? 'design' : page.superAgentMode))}
+            requestedMode={gameStudioActive ? 'game' : designProjectCompanionActive ? 'design' : (page.superAgentMode ?? null)}
+            requestedDesignModule={
+              gameStudioActive
+                ? null
+                : designProjectCompanionActive
+                  ? 'prototype'
+                  : (page.superAgentDesignModule ?? null)
+            }
+            requestedDesignProjectId={designProjectCompanionActive ? (page.designProject ?? null) : null}
+            onCloseDesignProject={
+              designProjectCompanionActive
+                ? () => navigatePage({ designScene: page.designScene ?? 'projects', designProject: null, templates: false })
+                : undefined
+            }
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
             onRequestedGameIdChange={nextGameId => {

@@ -158,6 +158,12 @@ const EmbeddedDesignProjectEditor = preloadableLazyWithChunkReload(() =>
     ensureActiveLocaleNamespaces(['design']).catch(() => {}),
   ]).then(([m]) => ({ default: m.DesignProjectEditor })),
 );
+const EmbeddedOpenDesignStudioSurface = preloadableLazyWithChunkReload(() =>
+  Promise.all([
+    import('../opendesign/OpenDesignStudioSurface'),
+    ensureActiveLocaleNamespaces(['design', 'super-agent']).catch(() => {}),
+  ]).then(([m]) => m),
+);
 const WebBrowser = lazyWithChunkReload(() =>
   import('../motion/WebBrowser').then(m => ({ default: m.WebBrowser })),
 );
@@ -3009,6 +3015,8 @@ export function ArtifactBrowserPane({
 }) {
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
+  const opendesignCloudFeature = useCloudFeatureEnabled('opendesignCloud');
+  const opendesignCloudEnabled = cloud && opendesignCloudFeature;
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const fallbackPreviewSessionIdRef = useRef(
     `preview-${Math.random().toString(36).slice(2, 8)}`,
@@ -3979,10 +3987,11 @@ export function ArtifactBrowserPane({
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
   const isGameStudio = !embeddedEditors || studioMode === 'game';
-  const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
+  const isOpenDesignCloudArtifact = opendesignCloudEnabled && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
+  const mergeDesignTools = !isGameStudio && !isOpenDesignCloudArtifact && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
-  const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
-  const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
+  const linkOnly = !embeddedEditors && !isOpenDesignCloudArtifact && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
+  const hasModeSwitch = (embeddedEditors && !isOpenDesignCloudArtifact && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
     (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
@@ -5162,7 +5171,7 @@ export function ArtifactBrowserPane({
             </div>
           </div>
 
-          {motionToolsNode && motionToolbarHost ? createPortal(
+          {isOpenDesignCloudArtifact ? null : motionToolsNode && motionToolbarHost ? createPortal(
             <>
               <div className="motion-viewer-navigation">{viewerNavigation}{motionToolsNode}</div>
               <div className="motion-viewer-actions">{sharePopoverNode}{browserMenuPopoverNode}</div>
@@ -5591,45 +5600,72 @@ export function ArtifactBrowserPane({
               </div>
             }
           >
-            <EmbeddedDesignProjectEditor
-              key={activeArtifact.projectId}
-              projectId={activeArtifact.projectId}
-              onBack={onClosePane}
-              embedded
-              toolbar={mergeDesignTools ? { panel: designPanelHost, actions: designToolsHost, compact: compactDesignTools } : undefined}
-              chatId={chatId}
-              artifactId={activeArtifact.id}
-              externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? ''}`}
-              externalReloadKey={reloadKey}
-              requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
-              controlledViewMode={viewMode === 'code' ? 'code' : 'preview'}
-              onViewModeChange={next => setViewMode(next)}
-              controlledViewport={viewport}
-              onViewportChange={setViewport}
-              externalAnnotateActive={annotateActive}
-              externalAnnotTool={annotTool === 'erase' ? 'select' : annotTool}
-              onAnnotateStateChange={(nextActive, nextTool) => {
-                setAnnotateActive(nextActive);
-                setAnnotTool(nextTool);
-              }}
-              captureRef={previewCaptureRef}
-              onConsoleEntry={pushActivePreviewConsoleEntry}
-              onAttachToChat={onAttachBrowserAnnotation
-                ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
-                : undefined}
-              onAttachFile={filePath => {
-                const base = filePath.split('/').pop() || filePath;
-                onAttachBrowserAnnotation?.({
-                  id: `design-file:${activeArtifact.projectId}:${filePath}`,
-                  kind: 'file',
-                  title: base,
-                  subtitle: `${activeArtifact.title} · ${filePath}`,
-                  filePath,
-                  artifactId: activeArtifact.id,
-                }, false, chatId);
-              }}
-              onNotify={onNotify}
-            />
+            {opendesignCloudEnabled ? (
+              <EmbeddedOpenDesignStudioSurface
+                key={activeArtifact.projectId}
+                embedded
+                scene="projects"
+                projectId={activeArtifact.projectId}
+                onNavigateDesign={({ projectId: nextProjectId }) => {
+                  if (nextProjectId) {
+                    onOpenInDesignStudio(nextProjectId);
+                  } else {
+                    onClosePane();
+                  }
+                }}
+                onAttachAnnotations={
+                  onAttachBrowserAnnotation
+                    ? items => {
+                        for (const item of items) {
+                          onAttachBrowserAnnotation(item, false, chatId);
+                        }
+                        return true;
+                      }
+                    : undefined
+                }
+                onToggleFullscreen={() => onToggleExpand()}
+              />
+            ) : (
+              <EmbeddedDesignProjectEditor
+                key={activeArtifact.projectId}
+                projectId={activeArtifact.projectId}
+                onBack={onClosePane}
+                embedded
+                toolbar={mergeDesignTools ? { panel: designPanelHost, actions: designToolsHost, compact: compactDesignTools } : undefined}
+                chatId={chatId}
+                artifactId={activeArtifact.id}
+                externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? ''}`}
+                externalReloadKey={reloadKey}
+                requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
+                controlledViewMode={viewMode === 'code' ? 'code' : 'preview'}
+                onViewModeChange={next => setViewMode(next)}
+                controlledViewport={viewport}
+                onViewportChange={setViewport}
+                externalAnnotateActive={annotateActive}
+                externalAnnotTool={annotTool === 'erase' ? 'select' : annotTool}
+                onAnnotateStateChange={(nextActive, nextTool) => {
+                  setAnnotateActive(nextActive);
+                  setAnnotTool(nextTool);
+                }}
+                captureRef={previewCaptureRef}
+                onConsoleEntry={pushActivePreviewConsoleEntry}
+                onAttachToChat={onAttachBrowserAnnotation
+                  ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
+                  : undefined}
+                onAttachFile={filePath => {
+                  const base = filePath.split('/').pop() || filePath;
+                  onAttachBrowserAnnotation?.({
+                    id: `design-file:${activeArtifact.projectId}:${filePath}`,
+                    kind: 'file',
+                    title: base,
+                    subtitle: `${activeArtifact.title} · ${filePath}`,
+                    filePath,
+                    artifactId: activeArtifact.id,
+                  }, false, chatId);
+                }}
+                onNotify={onNotify}
+              />
+            )}
           </Suspense>
         ) : activeArtifact.kind === 'design-project' ? (
           <div className="om-empty om-sa-viewer-empty">

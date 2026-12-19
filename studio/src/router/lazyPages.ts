@@ -18,6 +18,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/CreativeWorkspace.tsx',
   'design/scenes/DesignScenePage.tsx',
   'design/DesignProjectEditor.tsx',
+  'opendesign/OpenDesignStudioSurface.tsx',
   'scenario/ScenarioHub.tsx',
   'scenario/ScenarioWorkspace.tsx',
   'motion/game/GameStudio.tsx',
@@ -43,6 +44,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'motion/CreativeWorkspace.tsx': ['assets', 'game', 'super-agent'],
   'design/scenes/DesignScenePage.tsx': ['design'],
   'design/DesignProjectEditor.tsx': ['design', 'super-agent'],
+  'opendesign/OpenDesignStudioSurface.tsx': ['design', 'super-agent'],
   'scenario/ScenarioHub.tsx': ['scenario'],
   'scenario/ScenarioWorkspace.tsx': ['scenario', 'assets'],
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
@@ -68,6 +70,7 @@ export type LazyPageKey =
   | 'creative'
   | 'design'
   | 'designEditor'
+  | 'opendesignCloud'
   | 'scenarioHub'
   | 'scenario'
   | 'game'
@@ -242,6 +245,10 @@ LAZY_PAGE_I18N_MANIFEST['design/scenes/DesignScenePage.tsx']);
 export const LazyDesignProjectEditor = lazyPage('designEditor', () =>
   import('../design/DesignProjectEditor').then(module => ({ default: module.DesignProjectEditor })),
 LAZY_PAGE_I18N_MANIFEST['design/DesignProjectEditor.tsx']);
+
+export const LazyOpenDesignStudioSurface = lazyPage('opendesignCloud', () =>
+  import('../opendesign/OpenDesignStudioSurface'),
+LAZY_PAGE_I18N_MANIFEST['opendesign/OpenDesignStudioSurface.tsx']);
 
 export const LazyScenarioHub = lazyPage('scenarioHub', () =>
   import('../scenario/ScenarioHub').then(module => ({ default: module.ScenarioHub })),
