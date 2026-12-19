@@ -2,18 +2,18 @@ import type { MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
 import { isEntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AccountSummary } from '../../../shared/provider-directory';
+import { classifyBalanceGateAudience, nextHigherPlanForSubscriber } from '../../../shared/plan-audience';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
-import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { classifyBalanceGateAudience, nextHigherPlanForSubscriber } from '../../../shared/plan-audience';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { yearEndFields } from '../motion/yearEndTracking';
 import './balanceGateActionCard.css';
 
@@ -30,13 +30,10 @@ export interface BalanceGateActionCardProps {
 }
 
 /**
- * Unified SuperAgent balance/quota gate card (E07).
- *
- * Keeps copy clean and direct (no redundant "progress saved / auto-resume" row) and
- * adapts primary/secondary CTAs by subscription tier:
- * - Free / Go: Primary = Plus Monthly (low monthly threshold + all image/video multimodal models),
- *   Secondary = $10 one-time credit top-up (no auto-renew).
- * - Plus / Pro / Max / Ultra / Team: Primary = Top up $10 to continue, Secondary = View higher plans.
+ * Unified SuperAgent balance/quota gate card (E07), matched 1:1 to Atlas Section 12:
+ * bank-card-line icon, "Credits required to continue", standard single-sentence copy,
+ * Current balance KV row, Year-End promo strip, and [More plans] + [Top up credits] CTAs
+ * with real studio attribution and button-level `od_placement_id`s.
  */
 export function BalanceGateActionCard({
   descriptionId,
@@ -56,7 +53,8 @@ export function BalanceGateActionCard({
     : undefined;
   const audience = classifyBalanceGateAudience(signedInPlan);
   const isPaid = audience === 'paid';
-  const nextHigherPlan = nextHigherPlanForSubscriber(signedInPlan);
+  const recommendedPlan: 'plus' | 'pro' | 'max' | undefined = isPaid ? nextHigherPlanForSubscriber(signedInPlan) : 'plus';
+  const billingCycle = isPaid ? undefined : 'monthly' as const;
   const showCampaignPromo = campaign && !isUltraPlanTier(signedInPlan);
 
   const balanceText = account?.state === 'signed-in' && account.balance != null
@@ -74,42 +72,27 @@ export function BalanceGateActionCard({
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';
 
-  const plusMonthlyPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_plus_monthly`;
-  const oneTimePackPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_topup_10`;
-  const paidTopUpPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_paid_topup_10`;
-  const higherPlansPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_higher_plans`;
+  const morePlansPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_more_plans`;
+  const topUpPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_topup`;
 
-  const plusMonthlyHref = campaignPricingUrl(locale, 'balance_gate', entryId, {
+  const morePlansHref = campaignPricingUrl(locale, 'balance_gate', entryId, {
     hookId,
     studioId: resolvedStudio,
     modality: 'all',
-    recommendedPlan: 'plus',
-    billingCycle: 'monthly',
-    placementId: plusMonthlyPlacementId,
+    placementId: morePlansPlacementId,
+    ...(recommendedPlan ? { recommendedPlan } : {}),
+    ...(billingCycle ? { billingCycle } : {}),
   });
-  const higherPlansHref = campaignPricingUrl(locale, 'balance_gate', entryId, {
+  const topUpHref = campaignRechargeUrl('balance_gate', entryId, {
     hookId,
     studioId: resolvedStudio,
     modality: 'all',
-    placementId: higherPlansPlacementId,
-    ...(nextHigherPlan ? { recommendedPlan: nextHigherPlan } : {}),
-  });
-  const freeRechargeHref = campaignRechargeUrl('balance_gate', entryId, {
-    hookId,
-    studioId: resolvedStudio,
-    modality: 'all',
-    placementId: oneTimePackPlacementId,
-  });
-  const paidRechargeHref = campaignRechargeUrl('balance_gate', entryId, {
-    hookId,
-    studioId: resolvedStudio,
-    modality: 'all',
-    placementId: paidTopUpPlacementId,
+    placementId: topUpPlacementId,
   });
 
   function reportClick(
     element: 'upgrade' | 'recharge',
-    optionValue: 'plus_monthly' | 'one_time_pack' | 'topup_continue' | 'higher_plans',
+    optionValue: 'more_plans' | 'topup',
     clickedId: string,
     target?: { tier?: 'plus' | 'pro' | 'max' | 'ultra'; interval?: 'month' | 'year' },
   ) {
@@ -137,29 +120,33 @@ export function BalanceGateActionCard({
     );
   }
 
-  function handlePlusMonthlyAnchor(event: MouseEvent<HTMLAnchorElement>) {
+  const plansTarget = recommendedPlan
+    ? { tier: recommendedPlan, ...(billingCycle ? { interval: 'month' as const } : {}) }
+    : undefined;
+
+  function handleMorePlansAnchor(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = entryId;
     event.currentTarget.href = campaignPricingUrl(locale, 'balance_gate', clickedId, {
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
-      recommendedPlan: 'plus',
-      billingCycle: 'monthly',
-      placementId: plusMonthlyPlacementId,
+      placementId: morePlansPlacementId,
+      ...(recommendedPlan ? { recommendedPlan } : {}),
+      ...(billingCycle ? { billingCycle } : {}),
       persistAuthContext: true,
     });
-    reportClick('upgrade', 'plus_monthly', clickedId, { tier: 'plus', interval: 'month' });
+    reportClick('upgrade', 'more_plans', clickedId, plansTarget);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
     onRotateEntryId();
   }
 
-  function handlePlusMonthlyButton() {
+  function handleMorePlansButton() {
     const clickedId = entryId;
-    reportClick('upgrade', 'plus_monthly', clickedId, { tier: 'plus', interval: 'month' });
+    reportClick('upgrade', 'more_plans', clickedId, plansTarget);
     openBalanceGate({
       reason: 'plan_not_included',
-      recommendedPlan: 'plus',
-      billingCycle: 'monthly',
+      ...(recommendedPlan ? { recommendedPlan } : {}),
+      ...(billingCycle ? { billingCycle } : {}),
       pageName: 'creative_studio',
       studioId: resolvedStudio,
       entryId: clickedId,
@@ -169,59 +156,26 @@ export function BalanceGateActionCard({
     onRotateEntryId();
   }
 
-  function handleRechargeAnchor(
-    event: MouseEvent<HTMLAnchorElement>,
-    optionValue: 'one_time_pack' | 'topup_continue',
-  ) {
+  function handleTopUpAnchor(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = entryId;
     event.currentTarget.href = campaignRechargeUrl('balance_gate', clickedId, {
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
-      placementId: optionValue === 'topup_continue' ? paidTopUpPlacementId : oneTimePackPlacementId,
+      placementId: topUpPlacementId,
       persistAuthContext: true,
     });
-    reportClick('recharge', optionValue, clickedId);
+    reportClick('recharge', 'topup', clickedId);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
     onRotateEntryId();
   }
 
-  function handleRechargeButton(optionValue: 'one_time_pack' | 'topup_continue') {
+  function handleTopUpButton() {
     const clickedId = entryId;
-    reportClick('recharge', optionValue, clickedId);
+    reportClick('recharge', 'topup', clickedId);
     openBalanceGate({
       reason: 'insufficient_balance',
       mediaFailure: true,
-      pageName: 'creative_studio',
-      studioId: resolvedStudio,
-      entryId: clickedId,
-      hookId,
-      ...(onRecovered ? { onRecovered } : {}),
-    });
-    onRotateEntryId();
-  }
-
-  function handleHigherPlansAnchor(event: MouseEvent<HTMLAnchorElement>) {
-    const clickedId = entryId;
-    event.currentTarget.href = campaignPricingUrl(locale, 'balance_gate', clickedId, {
-      hookId,
-      studioId: resolvedStudio,
-      modality: 'all',
-      placementId: higherPlansPlacementId,
-      ...(nextHigherPlan ? { recommendedPlan: nextHigherPlan } : {}),
-      persistAuthContext: true,
-    });
-    reportClick('upgrade', 'higher_plans', clickedId, nextHigherPlan ? { tier: nextHigherPlan } : undefined);
-    markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
-    onRotateEntryId();
-  }
-
-  function handleHigherPlansButton() {
-    const clickedId = entryId;
-    reportClick('upgrade', 'higher_plans', clickedId, nextHigherPlan ? { tier: nextHigherPlan } : undefined);
-    openBalanceGate({
-      reason: 'plan_not_included',
-      ...(nextHigherPlan ? { recommendedPlan: nextHigherPlan } : {}),
       pageName: 'creative_studio',
       studioId: resolvedStudio,
       entryId: clickedId,
@@ -286,112 +240,55 @@ export function BalanceGateActionCard({
 
       <div className="om-sa-action-card-foot">
         <div className="om-sa-action-card-actions">
-          {isPaid ? (
-            <>
-              {cloud ? (
-                <a
-                  className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  href={higherPlansHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-cta="view_higher_plans"
-                  onClick={handleHigherPlansAnchor}
-                  onAuxClick={event => { if (event.button === 1) handleHigherPlansAnchor(event); }}
-                >
-                  {t('View higher plans')}
-                </a>
-              ) : (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  data-cta="view_higher_plans"
-                  onClick={handleHigherPlansButton}
-                >
-                  {t('View higher plans')}
-                </Button>
-              )}
-              {cloud ? (
-                <a
-                  className="om-sa-deliverable-btn om-sa-action-card-btn"
-                  data-primary
-                  data-cta="topup_continue"
-                  aria-describedby={descriptionId}
-                  href={paidRechargeHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={event => handleRechargeAnchor(event, 'topup_continue')}
-                  onAuxClick={event => { if (event.button === 1) handleRechargeAnchor(event, 'topup_continue'); }}
-                >
-                  <span>{t('Top up $10 to continue')}</span>
-                </a>
-              ) : (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-deliverable-btn om-sa-action-card-btn"
-                  data-primary
-                  data-cta="topup_continue"
-                  aria-describedby={descriptionId}
-                  onClick={() => handleRechargeButton('topup_continue')}
-                >
-                  <span>{t('Top up $10 to continue')}</span>
-                </Button>
-              )}
-            </>
+          {cloud ? (
+            <a
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              href={morePlansHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-cta="more_plans"
+              onClick={handleMorePlansAnchor}
+              onAuxClick={event => { if (event.button === 1) handleMorePlansAnchor(event); }}
+            >
+              {t('More plans')}
+            </a>
           ) : (
-            <>
-              {cloud ? (
-                <a
-                  className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  href={freeRechargeHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-cta="one_time_topup"
-                  onClick={event => handleRechargeAnchor(event, 'one_time_pack')}
-                  onAuxClick={event => { if (event.button === 1) handleRechargeAnchor(event, 'one_time_pack'); }}
-                >
-                  {t('Top up $10 once (no auto-renew)')}
-                </a>
-              ) : (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  data-cta="one_time_topup"
-                  onClick={() => handleRechargeButton('one_time_pack')}
-                >
-                  {t('Top up $10 once (no auto-renew)')}
-                </Button>
-              )}
-              {cloud ? (
-                <a
-                  className="om-sa-deliverable-btn om-sa-action-card-btn"
-                  data-primary
-                  data-cta="upgrade_plus_monthly"
-                  aria-describedby={descriptionId}
-                  href={plusMonthlyHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={handlePlusMonthlyAnchor}
-                  onAuxClick={event => { if (event.button === 1) handlePlusMonthlyAnchor(event); }}
-                >
-                  <span>{t('Upgrade to Plus Monthly')}</span>
-                </a>
-              ) : (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-deliverable-btn om-sa-action-card-btn"
-                  data-primary
-                  data-cta="upgrade_plus_monthly"
-                  aria-describedby={descriptionId}
-                  onClick={handlePlusMonthlyButton}
-                >
-                  <span>{t('Upgrade to Plus Monthly')}</span>
-                </Button>
-              )}
-            </>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              data-cta="more_plans"
+              onClick={handleMorePlansButton}
+            >
+              {t('More plans')}
+            </Button>
+          )}
+          {cloud ? (
+            <a
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              data-cta="top_up_credits"
+              aria-describedby={descriptionId}
+              href={topUpHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleTopUpAnchor}
+              onAuxClick={event => { if (event.button === 1) handleTopUpAnchor(event); }}
+            >
+              <span>{t('Top up credits')}</span>
+            </a>
+          ) : (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              data-cta="top_up_credits"
+              aria-describedby={descriptionId}
+              onClick={handleTopUpButton}
+            >
+              <span>{t('Top up credits')}</span>
+            </Button>
           )}
         </div>
       </div>

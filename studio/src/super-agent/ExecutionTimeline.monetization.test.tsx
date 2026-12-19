@@ -120,11 +120,11 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       { studio: 'design' },
     );
 
-    // Clicking secondary one-time top-up CTA tracks recharge with real studio and opens recharge gate with same entry_id.
-    const oneTimeBtn = container!.querySelector<HTMLButtonElement>('[data-cta="one_time_topup"]');
-    expect(oneTimeBtn).not.toBeNull();
+    // Clicking primary Top up credits CTA tracks recharge with real studio and opens recharge gate with same entry_id.
+    const topUpBtn = container!.querySelector<HTMLButtonElement>('[data-cta="top_up_credits"]');
+    expect(topUpBtn).not.toBeNull();
     await act(async () => {
-      oneTimeBtn!.click();
+      topUpBtn!.click();
     });
     const gate = getMonetizationGateSnapshot();
     expect(gate).not.toBeNull();
@@ -138,7 +138,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
         page: 'chat',
         area: 'entitlement_gate',
         element: 'recharge',
-        option_value: 'one_time_pack',
+        option_value: 'topup',
         hook_id: 'insufficient_balance_gate',
         entry_id: gate?.entryId,
       }),
@@ -214,7 +214,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     );
   });
 
-  it('shows Plus Monthly primary CTA + $10 one-time secondary CTA with monthly/Plus attribution for Free/Go in Cloud Web', async () => {
+  it('renders Atlas Section 12 CTAs (More plans + Top up credits) with monthly/Plus routing for Free/Go in Cloud Web', async () => {
     setCachedCloudDisklessMode(true);
     vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'go', balance: '0.04' });
 
@@ -234,30 +234,31 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
 
     const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]')!;
     expect(card.dataset.audience).toBe('free_or_go');
+    expect(card.textContent).not.toContain('Current plan');
     expect(card.textContent).not.toContain('Saved — continues automatically');
 
-    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="upgrade_plus_monthly"]')!;
-    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="one_time_topup"]')!;
-    expect(primary).not.toBeNull();
-    expect(primary.hasAttribute('data-primary')).toBe(true);
-    expect(primary.textContent).toContain('Upgrade to Plus Monthly');
-    const primaryUrl = new URL(primary.href);
-    expect(primaryUrl.searchParams.get('plan')).toBe('plus');
-    expect(primaryUrl.searchParams.get('plan_id')).toBe('plus');
-    expect(primaryUrl.searchParams.get('interval')).toBe('monthly');
-    expect(primaryUrl.searchParams.get('billing_interval')).toBe('monthly');
-    expect(primaryUrl.searchParams.get('billing_cycle')).toBe('monthly');
-    expect(primaryUrl.searchParams.get('od_placement_id')).toContain('motion');
-
+    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="more_plans"]')!;
+    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
     expect(secondary).not.toBeNull();
     expect(secondary.hasAttribute('data-primary')).toBe(false);
-    expect(secondary.textContent).toContain('Top up $10 once (no auto-renew)');
-    const secondaryUrl = new URL(secondary.href);
-    expect(secondaryUrl.searchParams.get('billing')).toBe('recharge');
-    expect(secondaryUrl.searchParams.get('od_placement_id')).toContain('motion');
+    expect(secondary.textContent?.trim()).toBe('More plans');
+    const plansUrl = new URL(secondary.href);
+    expect(plansUrl.searchParams.get('plan')).toBe('plus');
+    expect(plansUrl.searchParams.get('plan_id')).toBe('plus');
+    expect(plansUrl.searchParams.get('interval')).toBe('monthly');
+    expect(plansUrl.searchParams.get('billing_interval')).toBe('monthly');
+    expect(plansUrl.searchParams.get('billing_cycle')).toBe('monthly');
+    expect(plansUrl.searchParams.get('od_placement_id')).toBe('cloud_web__balance_gate__motion__all__e07_more_plans');
+
+    expect(primary).not.toBeNull();
+    expect(primary.hasAttribute('data-primary')).toBe(true);
+    expect(primary.textContent?.trim()).toBe('Top up credits');
+    const topUpUrl = new URL(primary.href);
+    expect(topUpUrl.searchParams.get('billing')).toBe('recharge');
+    expect(topUpUrl.searchParams.get('od_placement_id')).toBe('cloud_web__balance_gate__motion__all__e07_topup');
   });
 
-  it('swaps primary/secondary CTAs for paid Plus/Pro/Max/Ultra/Team subscribers: $10 top-up primary + View higher plans secondary', async () => {
+  it('keeps exact Atlas Section 12 CTAs for paid subscribers while recommending the next higher plan on More plans', async () => {
     setCachedCloudDisklessMode(true);
     vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '0.02' });
 
@@ -280,17 +281,18 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     expect(card.textContent).not.toContain('Current progress');
     expect(card.textContent).not.toContain('Saved — continues automatically');
 
-    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="topup_continue"]')!;
-    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="view_higher_plans"]')!;
+    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="more_plans"]')!;
     expect(primary).not.toBeNull();
     expect(primary.hasAttribute('data-primary')).toBe(true);
-    expect(primary.textContent).toContain('Top up $10 to continue');
+    expect(primary.textContent?.trim()).toBe('Top up credits');
     expect(new URL(primary.href).searchParams.get('billing')).toBe('recharge');
 
     expect(secondary).not.toBeNull();
     expect(secondary.hasAttribute('data-primary')).toBe(false);
-    expect(secondary.textContent).toContain('View higher plans');
+    expect(secondary.textContent?.trim()).toBe('More plans');
     expect(new URL(secondary.href).searchParams.get('plan')).toBe('pro');
+    expect(new URL(secondary.href).searchParams.get('plan_id')).toBe('pro');
   });
 
   it('passes active V2RouteContext studio through GateActionCard instead of hardcoding game', async () => {
@@ -319,7 +321,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       { studio: 'motion' },
     );
 
-    const btn = container!.querySelector<HTMLButtonElement>('[data-cta="upgrade_plus_monthly"]');
+    const btn = container!.querySelector<HTMLButtonElement>('[data-cta="more_plans"]');
     expect(btn).not.toBeNull();
     await act(async () => {
       btn!.click();
@@ -397,18 +399,18 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       </V2RouteContext.Provider>,
     );
 
-    const plusLink = container!.querySelector<HTMLAnchorElement>('[data-cta="upgrade_plus_monthly"]');
-    const oneTimeLink = container!.querySelector<HTMLAnchorElement>('[data-cta="one_time_topup"]');
-    expect(plusLink).not.toBeNull();
-    expect(oneTimeLink).not.toBeNull();
-    expect(new URL(plusLink!.href).searchParams.get('od_placement_id')).toBe(
-      'cloud_web__balance_gate__super_agent__all__e07_plus_monthly',
+    const plansLink = container!.querySelector<HTMLAnchorElement>('[data-cta="more_plans"]');
+    const topUpLink = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]');
+    expect(plansLink).not.toBeNull();
+    expect(topUpLink).not.toBeNull();
+    expect(new URL(plansLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_more_plans',
     );
-    expect(new URL(oneTimeLink!.href).searchParams.get('od_placement_id')).toBe(
-      'cloud_web__balance_gate__super_agent__all__e07_topup_10',
+    expect(new URL(topUpLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_topup',
     );
 
-    // Paid subscriber CTAs also carry distinct button-level placement IDs.
+    // Paid subscriber CTAs also carry the same Atlas Section 12 button labels and distinct placement IDs.
     setHostedSubscriptionAccount({ state: 'signed-in', plan: 'plus', balance: '0.00', consoleUrl: 'https://open-design.ai/console' });
     vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '0.00' });
     resetAccountSummaryCacheForTest();
@@ -428,15 +430,15 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       </V2RouteContext.Provider>,
     );
 
-    const paidTopUpLink = container!.querySelector<HTMLAnchorElement>('[data-cta="topup_continue"]');
-    const higherPlansLink = container!.querySelector<HTMLAnchorElement>('[data-cta="view_higher_plans"]');
+    const paidTopUpLink = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]');
+    const paidPlansLink = container!.querySelector<HTMLAnchorElement>('[data-cta="more_plans"]');
     expect(paidTopUpLink).not.toBeNull();
-    expect(higherPlansLink).not.toBeNull();
+    expect(paidPlansLink).not.toBeNull();
     expect(new URL(paidTopUpLink!.href).searchParams.get('od_placement_id')).toBe(
-      'cloud_web__balance_gate__super_agent__all__e07_paid_topup_10',
+      'cloud_web__balance_gate__super_agent__all__e07_topup',
     );
-    expect(new URL(higherPlansLink!.href).searchParams.get('od_placement_id')).toBe(
-      'cloud_web__balance_gate__super_agent__all__e07_higher_plans',
+    expect(new URL(paidPlansLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_more_plans',
     );
     setHostedSubscriptionAccount(null);
   });
