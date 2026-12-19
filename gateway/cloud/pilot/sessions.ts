@@ -37,7 +37,7 @@ import { MCP_HTTP_PATH } from '../../../shared/mcp-http.ts';
 import { runtimeEnv, type RuntimeEnv } from '../../../shared/runtime-env.ts';
 import type { SuperAgentChat, SuperAgentPilotMount, SuperAgentPilotSession } from '../../../shared/super-agent.ts';
 import { conversationDigest } from '../../conversation-digest.ts';
-import { observePilotRequest } from '../../../src/observability/metrics.ts';
+import { observePilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { projectMountPath, type ProjectAccess } from '../../../shared/agent-projects.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';

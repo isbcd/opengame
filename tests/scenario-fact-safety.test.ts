@@ -45,23 +45,37 @@ test('starter and social copy never infer prices, promotions, brands or localhos
   assert.match(landingWithFacts, /My brand/); assert.match(landingWithFacts, /https:\/\/shop\.example\.com\/launch/);
 });
 
-test('all commerce media and page instructions carry the selected style and current benefit', () => {
+test('commerce step prompts carry step-appropriate creative context without injecting structured params or noise', () => {
   const scenario = findScenario('black-friday')!;
   const brief = { productName: 'Item', idea: 'A unique manual benefit', tone: 'premium', aspect: '9:16', commerceGoal: 'review-shorts', brandTone: 'Warm terracotta', buyerReviews: 'Battery lasts 2 days', reviewSourceUrl: 'https://shop.example.com/reviews' };
-  for (const id of ['product-images', 'sales-film']) {
-    const prompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'en');
-    assert.match(prompt, /A unique manual benefit/); assert.match(prompt, /Premium/); assert.match(prompt, /9:16/);
-    assert.doesNotMatch(prompt, /30.second|30s|\$79|BF2026/);
-    assert.equal(appendScenarioCreativeContext(prompt, scenario, brief, 'en'), prompt);
+  const imageStep = scenario.steps.find(step => step.id === 'product-images')!;
+  const videoStep = scenario.steps.find(step => step.id === 'sales-film')!;
 
-    const frPrompt = scenarioStepPrompt(scenario, scenario.steps.find(step => step.id === id)!, brief, 'fr');
-    const frIdeaLines = frPrompt.split('\n').filter(line => line.startsWith('Idée principale'));
-    assert.equal(frIdeaLines.length, 1, `French ${id} prompt must not duplicate Idée principale`);
-    assert.match(frPrompt, /Idée principale\u00a0: A unique manual benefit/);
-    assert.match(frPrompt, /Livrable e-commerce\u00a0: Shorts d’avis acheteurs/);
-    assert.match(frPrompt, /Orientation de la palette créative\u00a0: Warm terracotta/);
-    assert.equal(appendScenarioCreativeContext(frPrompt, scenario, brief, 'fr'), frPrompt);
-  }
+  // Pure image steps keep visual/creative context and exclude aspect params, copy tone, deliverable tags, review walls, and raw URLs.
+  const imgEn = scenarioStepPrompt(scenario, imageStep, brief, 'en');
+  assert.match(imgEn, /A unique manual benefit/);
+  assert.match(imgEn, /Warm terracotta/);
+  assert.doesNotMatch(imgEn, /9:16|review-shorts|Buyer review Shorts|Battery lasts 2 days|https:\/\/shop\.example\.com\/reviews|30.second|30s|\$79|BF2026/);
+  assert.equal(appendScenarioCreativeContext(imgEn, scenario, brief, 'en', imageStep.type), imgEn);
+
+  // Video steps keep creative context, tone, and review evidence for review-shorts, while omitting structured aspect params and raw URLs.
+  const vidEn = scenarioStepPrompt(scenario, videoStep, brief, 'en');
+  assert.match(vidEn, /A unique manual benefit/);
+  assert.match(vidEn, /Premium/);
+  assert.match(vidEn, /Warm terracotta/);
+  assert.match(vidEn, /Battery lasts 2 days/);
+  assert.doesNotMatch(vidEn, /9:16|https:\/\/shop\.example\.com\/reviews|30.second|30s|\$79|BF2026/);
+  assert.equal(appendScenarioCreativeContext(vidEn, scenario, brief, 'en', videoStep.type), vidEn);
+
+  // Non-English prompts keep consistent localized separators without duplicating fields or leaking raw English labels.
+  const frVid = scenarioStepPrompt(scenario, videoStep, brief, 'fr');
+  const frIdeaLines = frVid.split('\n').filter(line => line.startsWith('Idée principale'));
+  assert.equal(frIdeaLines.length, 1, 'French sales-film prompt must not duplicate Idée principale');
+  assert.match(frVid, /Idée principale\u00a0: A unique manual benefit/);
+  assert.match(frVid, /Orientation de la palette créative\u00a0: Warm terracotta/);
+  assert.match(frVid, /Éléments justifiant les avis acheteurs\u00a0: Battery lasts 2 days/);
+  assert.doesNotMatch(frVid, /9:16|https:\/\/shop\.example\.com\/reviews/);
+  assert.equal(appendScenarioCreativeContext(frVid, scenario, brief, 'fr', videoStep.type), frVid);
 });
 
 test('first-frame model parameters omit conflicting fixed ratios while text-to-video keeps supported choices', () => {

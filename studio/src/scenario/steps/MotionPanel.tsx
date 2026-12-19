@@ -158,7 +158,8 @@ export function MotionPanel({
     const copyableTemplate = selectedTemplate && isEditableTemplate(selectedTemplate) ? selectedTemplate : null;
     const projectType = copyableTemplate ? 'template' : 'natural_language';
 
-    const requirementParts: string[] = [appendScenarioCreativeContext('', scenario, run?.brief ?? {}, locale)];
+    const creativeContext = appendScenarioCreativeContext('', scenario, run?.brief ?? {}, locale, 'video');
+    const requirementParts: string[] = creativeContext ? [creativeContext] : [];
     if (requirements.trim()) requirementParts.push(requirements.trim());
     if (selectedTemplate && !copyableTemplate) {
       requirementParts.push(`Reference style: ${selectedTemplate.title} (${selectedTemplate.id}). ${selectedTemplate.description}`);

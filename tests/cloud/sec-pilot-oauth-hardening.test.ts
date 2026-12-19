@@ -448,7 +448,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       state: 'state-123',
     });
 
-    // 1. GET /oauth/authorize must emit anti-clickjacking, no-store, and no-referrer headers
+    // 1. GET /oauth/authorize must emit anti-clickjacking, no-store, and preserve the same-origin POST Origin
     const getRes = await app.request(`/oauth/authorize?${authorizeQuery.toString()}`, {
       method: 'GET',
       headers: { cookie: `om_session=${rawSession}` },
@@ -457,7 +457,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
     assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
     assert.match(getRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
     assert.equal(getRes.headers.get('cache-control'), 'no-store');
-    assert.equal(getRes.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(getRes.headers.get('referrer-policy'), 'same-origin');
 
     const html = await getRes.text();
     const tokenMatch = html.match(/name="consent_token"\s+value="([^"]+)"/);
@@ -471,6 +471,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
         'content-type': 'application/x-www-form-urlencoded',
         cookie: `om_session=${rawSession}`,
         origin: 'https://motion.example.com',
+        'sec-fetch-site': 'same-origin',
       },
       body: new URLSearchParams({
         consent_token: consentToken1,
@@ -494,6 +495,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
         'content-type': 'application/x-www-form-urlencoded',
         cookie: `om_session=${rawSession}`,
         origin: 'https://motion.example.com',
+        'sec-fetch-site': 'same-origin',
       },
       body: new URLSearchParams({
         consent_token: consentToken1,
@@ -524,6 +526,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
         'content-type': 'application/x-www-form-urlencoded',
         cookie: `om_session=${rawSession}`,
         origin: 'https://motion.example.com',
+        'sec-fetch-site': 'same-origin',
       },
       body: new URLSearchParams({
         consent_token: consentToken2,
@@ -542,4 +545,71 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
     assert.equal(okRes.headers.get('referrer-policy'), 'no-referrer');
     assert.match(okRes.headers.get('location') ?? '', /^http:\/\/127\.0\.0\.1:51234\/cb1\?code=/);
   });
+
+  for (const [redirectUri, source] of [
+    ['https://CLIENT.example.org:8443/cb?next=1', 'https://client.example.org:8443'],
+    ['http://127.0.0.1:49317/callback', 'http://127.0.0.1:49317'],
+    ['com.example.app:/oauth/callback', 'com.example.app:'],
+    ['https://*.example.org/cb', ''],
+    ['https://bad;host.example.org/cb', ''],
+  ] as const) {
+    it(`restricts consent form redirects for ${redirectUri}`, async () => {
+      const config = oidcConfig();
+      const store = new InMemoryAuthStore();
+      const cache = new InMemoryAuthCache();
+      const { user, workspace } = store.seedWorkspace({
+        email: 'owner@example.com', displayName: 'Owner', role: 'owner', oidcSub: 'oidc-owner',
+      });
+      const session = 'owner-test-session-1234567890';
+      await store.createSession({
+        workspaceId: workspace.id,
+        userId: user.id,
+        tokenHash: createHash('sha256').update(session).digest('hex'),
+        csrfTokenHash: createHash('sha256').update('csrf-owner').digest('hex'),
+        expiresAt: new Date(Date.now() + 3600_000),
+      });
+      const app = createAuthRoutes({ config, store, cache });
+      const registration = await app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          client_name: 'Consent Test',
+          redirect_uris: [redirectUri, 'https://other.example.org/cb'],
+        }),
+      });
+      assert.equal(registration.status, 201);
+      const { client_id } = await registration.json() as { client_id: string };
+      const query = new URLSearchParams({
+        client_id, redirect_uri: redirectUri, response_type: 'code',
+        code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        code_challenge_method: 'S256', scope: 'projects:read', state: 'bound',
+      });
+      const cookie = `om_session=${session}`;
+      for (const decision of ['approve', 'deny']) {
+        const page = await app.request(`/oauth/authorize?${query}`, { headers: { cookie } });
+        assert.equal(page.status, 200);
+        const policy = page.headers.get('content-security-policy') ?? '';
+        assert.equal(policy.split('; ').find(d => d.startsWith('form-action ')),
+          source ? `form-action 'self' ${source}` : "form-action 'self'");
+        assert.ok(!policy.includes('other.example.org'));
+        if (!source) return;
+        const token = (await page.text()).match(/name="consent_token"\s+value="([^"]+)"/)?.[1];
+        assert.ok(token);
+        const submit = (origin: string) => app.request('/oauth/authorize', {
+          method: 'POST',
+          headers: { cookie, origin, 'sec-fetch-site': 'same-origin' },
+          body: new URLSearchParams({ ...Object.fromEntries(query), consent_token: token, decision }),
+        });
+        assert.equal((await submit('null')).status, 403);
+        const response = await submit('https://motion.example.com');
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+        const location = new URL(response.headers.get('location')!);
+        assert.ok(location.href.startsWith(new URL(redirectUri).href));
+        assert.equal(location.searchParams.get('state'), 'bound');
+        assert.equal(location.searchParams.has('code'), decision === 'approve');
+        assert.equal(location.searchParams.get('error'), decision === 'deny' ? 'access_denied' : null);
+      }
+    });
+  }
 });

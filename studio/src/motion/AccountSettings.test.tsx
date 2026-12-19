@@ -222,7 +222,7 @@ it('explains that account models still work when the plan and balance cannot be 
 
 it('asks the local service to open the subscription page in the system browser, and opens it itself only as a fallback', async () => {
   const page = await open({ state: 'signed-in', user: { email: 'ada@example.test' }, plan: 'plus', balance: '12.00' }, 'en', 'subscription');
-  const manage = page.querySelector<HTMLButtonElement>('.om-settings-section > button.om-button')!;
+  const manage = page.querySelector<HTMLButtonElement>('.om-settings-section button.om-button')!;
   expect(manage.textContent).toBe('Manage subscription');
   expect(page.querySelector('.om-settings-section a')).toBeNull();
   const popup = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -373,7 +373,7 @@ it('offers Free and Go accounts an upgrade through the registered entry source, 
     expect([...guide.querySelectorAll('li')].map(item => item.textContent)).toEqual([
       'Go from $7/mo', 'Pro / Max / Ultra up to 60% off',
     ]);
-    const manage = page.querySelector('.om-settings-section > .om-button');
+    const manage = page.querySelector('.om-settings-section .om-button');
     if (plan === 'go') expect(manage?.textContent).toBe('Manage subscription');
     else expect(manage).toBeNull();
     expect(page.querySelector('.om-account-summary')).toBeNull();
@@ -1397,52 +1397,52 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
   }
 });
 
-it('shows the trial-credit image CTA only for active trial grants on free plans and hides it for paid balances', async () => {
-  const paid = await open({ state: 'signed-in', plan: 'plus', balance: '75.00', signupGrant: null }, 'en', 'subscription');
-  expect(paid.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
-
-  const paidWithGrant = await open({
-    state: 'signed-in',
-    plan: 'plus',
-    balance: '75.00',
-    signupGrant: { status: 'active', remainingUsd: '0.02', expiresAt: '2099-01-01T00:00:00Z', allowedModels: ['gpt-image-2.6-flare'] },
-  }, 'en', 'subscription');
-  expect(paidWithGrant.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
-
-  const exhausted = await open({
-    state: 'signed-in',
-    plan: 'free',
-    balance: '0.00',
-    signupGrant: { status: 'exhausted', remainingUsd: '0', expiresAt: '2099-01-01T00:00:00Z', allowedModels: ['gpt-image-2.6-flare'] },
-  }, 'en', 'subscription');
-  expect(exhausted.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
-
-  const active = await open({
-    state: 'signed-in',
-    plan: 'free',
-    balance: '0.10',
-    signupGrant: { status: 'active', remainingUsd: '0.10', expiresAt: '2099-01-01T00:00:00Z', allowedModels: ['gpt-image-2.6-flare'] },
-  }, 'en', 'subscription');
-  expect(active.querySelector('[data-testid="subscription-login-bonus-cta"]')).not.toBeNull();
-});
-
-it('routes Go to top up to recharge billing and Go to upgrade to plan billing', async () => {
-  const page = await open({ state: 'signed-in', plan: 'free', balance: '0.10' }, 'en', 'subscription');
-  hooks.request.mockImplementation(async (route: string) => route === 'settings/account/subscription' ? { opened: true } : hooks.account);
-  hooks.request.mockClear();
-
-  await act(async () => page.querySelector<HTMLButtonElement>('[data-testid="subscription-topup-btn"]')!.click());
-  expect(hooks.request).toHaveBeenCalledWith(
-    'settings/account/subscription',
-    'POST',
-    expect.objectContaining({ hookId: 'settings_subscription', billing: 'recharge' }),
-  );
-
-  hooks.request.mockClear();
-  await act(async () => page.querySelector<HTMLButtonElement>('[data-testid="subscription-upgrade-btn"]')!.click());
-  expect(hooks.request).toHaveBeenCalledWith(
-    'settings/account/subscription',
-    'POST',
-    expect.objectContaining({ hookId: 'settings_subscription', billing: 'plan' }),
-  );
+it.each([
+  ['0.2000', '$0.20'],
+  ['0.0674', '$0.07'],
+  ['0.005', '$0.01'],
+  ['0.0049', '<$0.01'],
+])('formats signup credit %s like the wallet and keeps billing actions available', async (amount, formatted) => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const openFreeImages = vi.fn();
+  const openExternal = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    hooks.request.mockResolvedValue({
+      authenticated: true, authMode: 'oidc', user: { id: 'test-new-user' },
+      billing: {
+        plan: 'free', balanceUsd: amount, signupGrantUsage: {
+          enabled: true, status: 'active', balanceUsd: amount, expiresAt: null, defaultImageModelId: 'image-rule',
+          models: [{ publicModelId: 'image-rule', modelId: 'configured-image', requestKind: 'image_generations' }],
+        },
+      },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} openFreeImages={openFreeImages} /></I18nProvider>));
+    expect(container.querySelector('.om-account-balance-value')?.textContent).toBe(formatted);
+    expect(container.querySelector('.om-account-bonus-copy')?.textContent).toBe(`Sign-in trial credit granted, ${formatted}`);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="subscription-login-bonus-cta"]')?.click());
+    expect(openFreeImages).toHaveBeenCalledExactlyOnceWith('configured-image');
+    const subscription = container.querySelector('[data-testid="subscription-current-plan"]')!;
+    const balance = container.querySelector('[data-testid="subscription-available-balance"]')!;
+    expect(subscription.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const upgrade = [...subscription.querySelectorAll('button')].find(item => item.textContent === 'Go to upgrade')!;
+    await act(async () => upgrade.click());
+    expect(new URL(String(openExternal.mock.calls[0]?.[0])).searchParams.get('billing')).toBe('plan');
+    openExternal.mockClear();
+    const recharge = [...balance.querySelectorAll('button')].find(item => item.textContent === 'Go to top up')!;
+    await act(async () => recharge.click());
+    const url = new URL(String(openExternal.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('billing')).toBe('recharge');
+    expect(url.searchParams.get('targetPath')).toBe('/dashboard');
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    openExternal.mockRestore();
+  }
 });

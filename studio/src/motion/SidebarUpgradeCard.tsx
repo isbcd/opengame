@@ -3,6 +3,8 @@ import { Fragment, useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { useAccountSummary } from './AccountSettings';
 import {
   campaignPricingHref,
@@ -107,8 +109,8 @@ export function SidebarUpgradeCard({
   const isGoOrPlusPlan = isGoOrPlusPlanTier(rawPlan);
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
-  // Hide before sign-in (guests see the Login Bonus card instead) and for annual Ultra.
-  const hidden = !signedIn || (isUltraPlan && billingInterval !== 'month');
+  const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
+  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   useEffect(() => {

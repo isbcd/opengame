@@ -1,8 +1,19 @@
+import { isAllowedNativeAppScheme } from './oauth21.ts';
 import type { Context } from 'hono';
 import { sha256Hex, timingSafeStringEqual, type AuthKeyValueCache } from './store.ts';
 
-export const OAUTH_CONSENT_CSP =
-  "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+// Browsers can enforce form-action on the redirect after a same-origin POST.
+function consentFormAction(redirectUri: string): string {
+  const url = new URL(redirectUri);
+  // Native callbacks have opaque origins. Only emit a recognized scheme source.
+  if (isAllowedNativeAppScheme(url.protocol)) return url.protocol;
+  // URL permits CSP delimiters and wildcards in hosts. Fail closed for those.
+  if ((url.protocol === 'https:' || url.protocol === 'http:') &&
+      (/^[a-z0-9.-]+$/.test(url.hostname) || url.hostname === '[::1]')) {
+    return url.origin;
+  }
+  return '';
+}
 
 export interface ValidatedAuthorizeConsentInput {
   readonly client: { readonly clientId: string };
@@ -28,11 +39,21 @@ export function computeOAuthConsentRequestDigest(input: ValidatedAuthorizeConsen
   );
 }
 
-export function applyOAuthConsentSecurityHeaders(c: Context): void {
+export function applyOAuthConsentSecurityHeaders(c: Context, validated: ValidatedAuthorizeConsentInput): void {
   c.header('X-Frame-Options', 'DENY');
-  c.header('Content-Security-Policy', OAUTH_CONSENT_CSP);
+  const action = consentFormAction(validated.redirectUri);
+  c.header('Content-Security-Policy', [
+    "default-src 'none'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' https: data:",
+    "font-src 'self'",
+    action ? `form-action 'self' ${action}` : "form-action 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+  ].join('; '));
   c.header('Cache-Control', 'no-store');
-  c.header('Referrer-Policy', 'no-referrer');
+  // no-referrer can turn the native form POST Origin into null.
+  c.header('Referrer-Policy', 'same-origin');
 }
 
 export function applyOAuthRedirectSecurityHeaders(c: Context): void {

@@ -830,16 +830,16 @@ export function RouteViewport({
       ) : (
         visibleSettings && visibleSettings !== 'brand-kit' && (
           <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter
-              hasProject={Boolean(projectId)}
+            <LazySettingsCenter hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}
               onHome={openHome}
+              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
               onSection={openSettings}
               openConnections={entry => openSettings('mcp', entry)}
               mcp={mcpPage}
               providerId={page.provider}
-              onProviderChange={provider => navigatePage({ provider })} onOpenImageStudio={() => openStudio(mediaEditorDestination('text-to-image'))}
+              onProviderChange={provider => navigatePage({ provider })}
             />
           </SettingsSurfaceBoundary>
         )

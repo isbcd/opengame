@@ -42,7 +42,8 @@ import {
   primaryStudioBadge,
   sceneDestination,
   scenesForStudio,
-  studioIconTone, type StudioDestination,
+  studioIconTone,
+  type StudioDestination,
 } from './studioDestinations';
 import { destinationTarget, reportCreativeClick, type CreativePage } from './exploreTracking';
 import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
@@ -56,7 +57,6 @@ import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
-import { SidebarLoginBonusSlot } from './SidebarLoginBonusCard';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -1111,7 +1111,7 @@ export function AppSidebar({
         <FlyoutErrorBoundary key={id}>
           <Suspense fallback={null}>
             {id === 'image'
-              ? <LazyImageMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} trackingPage={trackingPage} openAccount={() => navigateAndClose(() => openSettings('account'))} />
+              ? <LazyImageMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} />
               : <LazyVideoMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} />}
             <FlyoutReadyFocus hostRef={flyoutRef} keyboardRef={openedByKeyboardRef} />
           </Suspense>
@@ -1906,8 +1906,11 @@ export function AppSidebar({
         />
       </div>
 
-      <SidebarLoginBonusSlot visible={!inDrawer} trackingPage={trackingPage} openAccount={() => navigateAndClose(() => openSettings('account'))} onPointerEnter={() => scheduleCloseFlyout(70)} />
-      <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
+      <div
+        className="om-app-sidebar-upgrade"
+        data-monetization-safe-zone="sidebar"
+        onPointerEnter={() => scheduleCloseFlyout(70)}
+      >
         <SidebarUpgradeCard
           trackingPage={trackingPage}
           onCheckout={onPricingCheckout}
