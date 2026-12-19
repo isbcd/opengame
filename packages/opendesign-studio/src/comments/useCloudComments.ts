@@ -19,6 +19,13 @@ export interface CloudCommentScope {
   projectId: string;
   canComment: boolean;
   authorityKey?: string;
+  /** Remote poll revision signal; changes trigger a silent comment list refresh. */
+  syncRevision?: string | null;
+  /** Remote poll open-comment count; changes trigger a silent comment list refresh. */
+  openCommentCount?: number;
+  /** When true (e.g. active team review panel), periodically sync comments while visible. */
+  liveSync?: boolean;
+  liveSyncIntervalMs?: number;
 }
 
 export interface CloudCommentSaveOptions {
@@ -72,6 +79,10 @@ export function useCloudComments(scope: CloudCommentScope | undefined, conversat
   const projectId = scope?.projectId;
   const canComment = scope?.canComment === true;
   const authorityKey = scope?.authorityKey;
+  const syncRevision = scope?.syncRevision ?? null;
+  const openCommentCount = scope?.openCommentCount;
+  const liveSync = scope?.liveSync === true;
+  const liveSyncIntervalMs = scope?.liveSyncIntervalMs ?? 5000;
   const identity = useMemo(() => ({ client, projectId, authorityKey }), [client, projectId, authorityKey]);
   const [state, setState] = useState<{
     identity: typeof identity;
@@ -117,6 +128,37 @@ export function useCloudComments(scope: CloudCommentScope | undefined, conversat
       window.removeEventListener('focus', refresh);
     };
   }, [refresh, client, projectId]);
+
+  // Refresh comment stream automatically when remote project poll reports a new revision
+  // or a different openCommentCount, without resetting local composer drafts.
+  const lastSyncRef = useRef<{ identity: typeof identity; revision: string | null; count: number | undefined } | null>(null);
+  useEffect(() => {
+    const prev = lastSyncRef.current;
+    lastSyncRef.current = { identity, revision: syncRevision, count: openCommentCount };
+    if (!client || !projectId) return;
+    if (!prev || prev.identity !== identity) return;
+    if (prev.revision !== syncRevision || prev.count !== openCommentCount) {
+      void refresh();
+    }
+  }, [client, projectId, identity, syncRevision, openCommentCount, refresh]);
+
+  // Keep open team review panels synced even when edits/status changes leave openCommentCount equal.
+  const prevLiveSyncRef = useRef<{ identity: typeof identity; active: boolean } | null>(null);
+  useEffect(() => {
+    const prev = prevLiveSyncRef.current;
+    prevLiveSyncRef.current = { identity, active: liveSync };
+    if (!client || !projectId || !liveSync) return;
+    if (prev && prev.identity === identity && !prev.active) {
+      void refresh();
+    }
+    const tick = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void refresh();
+      }
+    };
+    const timer = setInterval(tick, liveSyncIntervalMs);
+    return () => clearInterval(timer);
+  }, [client, projectId, identity, liveSync, liveSyncIntervalMs, refresh]);
 
   const previews = useMemo(() => comments?.flatMap(row => {
     const pin = signedPreview(row, conversationId);

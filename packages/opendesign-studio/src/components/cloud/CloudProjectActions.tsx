@@ -51,7 +51,8 @@ export function CloudProjectActions({
       const eligible = rows.filter(row =>
         row.workspaceId !== workspaceId
         && row.workspaceType !== workspaceType
-        && row.lifecycleState === 'active',
+        && row.lifecycleState === 'active'
+        && row.effectiveWriteAccess !== 'read_only',
       );
       setTargets(eligible);
       setTargetId(eligible[0]?.workspaceId ?? '');

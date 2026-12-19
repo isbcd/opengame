@@ -96,6 +96,8 @@ export interface DesignVersionRecord {
 
 export type DesignCommentStatus = 'open' | 'pending_review' | 'resolved';
 
+export type DesignCommentSource = 'editor' | 'public_share' | 'legacy_import';
+
 export interface DesignCommentRecord {
   comment_id: string;
   project_id: string;
@@ -109,9 +111,20 @@ export interface DesignCommentRecord {
   shelf_revision: string | null;
   preview_png?: Uint8Array | Buffer | null;
   has_preview?: boolean | number;
+  seq?: string | number;
+  anchored_generation?: number | null;
+  source?: DesignCommentSource;
+  author_avatar_url?: string | null;
   created_at: Date;
   updated_at: Date;
 }
+
+export type ShareStopReason =
+  | 'stopped_by_owner'
+  | 'removed_from_share'
+  | 'workspace_deleted'
+  | 'moved_workspace'
+  | 'unspecified';
 
 export interface DesignPublicationRecord {
   publication_id: string;
@@ -120,6 +133,9 @@ export interface DesignPublicationRecord {
   owner_member_id: string;
   public_token: string;
   status: 'active' | 'stopped';
+  stop_reason?: ShareStopReason | null;
+  legacy_project_id?: string | null;
+  legacy_slug?: string | null;
   generation: number;
   title: string;
   entry_path: string;

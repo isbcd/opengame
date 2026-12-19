@@ -10,5 +10,6 @@
 | 0012 | Design 接入（#9994） | `0012_design_platform_sessions.sql` | 挂载会话、工作区成员绑定与撤销 |
 | 0013 | Design 接入（#9994） | `0013_design_platform_member_removals.sql` | 已确认移除的成员身份，防止滞后的成员信息建立新绑定 |
 | 0014 | 单仓双服务（SuperAgent 契约 ②） | `0014_superagent_internal_support.sql` | Design 项目扩展字段（scenario/design_system_id/origin_source/exports_shelf_project_id）、版本 prompt、SuperAgent 幂等回执与导出索引 |
+| 0015 | 公开分享协作壳（路线 A-1） | `0015_public_share_shell_and_legacy_redirects.sql` | `design_publications` 停用原因与旧分享链接映射、`design_project_comments` 增量序列/来源、`share_auth_transactions`/`share_auth_sessions` 独立分享域会话表 |
 
 迁移以完整文件名登记，序号必须唯一。保留主干 0001–0007 的原始文件和历史。若目标库已运行旧草稿中的 MCP SQL，停止升级并单独核对历史和表结构，不能靠改名或占位 SQL 跳过 DDL。见[接口说明](../../../docs/external-mcp/interfaces.md)。

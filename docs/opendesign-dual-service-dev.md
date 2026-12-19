@@ -4,10 +4,13 @@ OpenDesign Cloud runs inside this monorepo as an **isolated dual-service archite
 
 | Host | Path Prefix | Target Service |
 | --- | --- | --- |
-| App origin (`APP_PUBLIC_ORIGIN`) | `/api/design/*` | `opendesign-api` (`services/opendesign-api/`) |
+| App origin (`APP_PUBLIC_ORIGIN`) | `/api/design/*` (including `/api/design/workspaces/:id/archives/*`) | `opendesign-api` (`services/opendesign-api/`) |
 | App origin (`APP_PUBLIC_ORIGIN`) | All other paths (`/`, `/auth/*`, `/api/*`, `/motion-api/*`) | `opengame-api` (`src/` + `gateway/`) |
-| Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | `/s/*`, `/p/*`, `/private/*` | `opendesign-api` (returns `403 PREVIEW_ORIGIN_ISOLATED` with zero `Set-Cookie` on non-allowlisted paths) |
+| Share shell origin (`SHARE_PUBLIC_ORIGIN`, optional — e.g. `https://open-design.app`) | `/s/*`, `/artifact/*`, `/cloud/artifact/*`, `/api/design/shares/*`, `/api/share-auth/*`, `/assets/*`, `/favicon.svg`, `/api/health/live` | `opendesign-api` (serves standalone 1:1 Share Web SPA + isolated `share-auth` + public comments; returns `403 SHARE_ORIGIN_ISOLATED` on main-site APIs) |
+| Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | `/s/*`, `/p/*`, `/private/*` | `opendesign-api` (zero `Set-Cookie`; opaque iframe sandbox; when `SHARE_PUBLIC_ORIGIN` is set, `/s/*` `302`-redirects to `SHARE_PUBLIC_ORIGIN/s/*`; returns `403 PREVIEW_ORIGIN_ISOLATED` on non-allowlisted paths) |
 | Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | All other preview paths | `opengame-api` |
+
+> Legacy `/api/workspaces/:id/archives/*` paths are also accepted by `opendesign-api` and forwarded by the local Studio Vite dev proxy (`APP_DEV_OPENDESIGN_API_ORIGIN`) for backwards compatibility.
 
 > Never commit internal hostnames, session cookies, or tokens. `.env.local` is already ignored by `.gitignore`.
 
@@ -195,8 +198,9 @@ All contributors must preserve the physical directory boundaries enforced by `.o
 - `src/**` and `gateway/**` **must not** import `services/opendesign-api/**`.
 - `services/opendesign-api/**` **must not** import `src/**`, `gateway/**`, or `studio/**`.
 - `packages/opendesign-studio/**` **must not** import `studio/**`, `src/**`, `gateway/**`, or `services/**` (inject host capabilities via `studio/src/opendesign/OpenDesignStudioSurface.tsx`).
+- `packages/opendesign-share-web/**` **must not** import `studio/**`, `src/**`, `gateway/**`, or `services/**`; keep its dependencies isolated in `packages/opendesign-share-web/package.json`.
 - `packages/opendesign-contracts/**` **must contain pure TypeScript types only** (zero runtime code, zero DB schema/ORM imports).
-- Never modify root `package.json` / `package-lock.json` for `opendesign-api` dependencies; keep them isolated inside `services/opendesign-api/package.json`.
+- Never modify root `package.json` / `package-lock.json` for `opendesign-api` or `opendesign-share-web` dependencies; keep them isolated inside their own `package.json` files.
 
 ### Pre-PR Verification Suite
 
@@ -212,7 +216,9 @@ npm run build:studio
 # 3. opengame-side Contract 1 / Contract 2 / boundary tests
 node --experimental-strip-types --test tests/cloud/dual-service-opengame-contracts.test.ts
 
-# 4. opendesign-api build, typecheck & full test suite
+# 4. opendesign-share-web & opendesign-api build, typecheck & full test suite
+npm --prefix packages/opendesign-share-web run typecheck
+npm --prefix packages/opendesign-share-web run build
 npm --prefix services/opendesign-api run build
 npm --prefix services/opendesign-api run typecheck
 npm --prefix services/opendesign-api test
@@ -228,6 +234,29 @@ npm run test:studio -- studio/src/motion/WorkspacePageNavigation.test.tsx
 # 6. Independent opendesign-api Docker image build (read-only rootfs, non-root 1000:1000)
 docker build --target api -f deploy/Dockerfile.opendesign -t opendesign-api:local .
 ```
+
+### Public Share Shell (Three-Origin Online Commenting)
+
+When `SHARE_PUBLIC_ORIGIN` is configured (must be a distinct hostname from both `APP_PUBLIC_ORIGIN` and `PREVIEW_PUBLIC_ORIGIN`), `opendesign-api` serves the standalone 1:1 Share Web SPA (`packages/opendesign-share-web/dist/`) on `SHARE_PUBLIC_ORIGIN`, embeds the untrusted artifact on `PREVIEW_PUBLIC_ORIGIN` in an opaque sandbox (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`, zero `allow-same-origin`, zero `Set-Cookie`), and reads/writes public share comments directly to `design_project_comments` (`source = 'public_share'`). When `SHARE_PUBLIC_ORIGIN` is unset, `opendesign-api` stays backwards-compatible and serves the minimal share shell on `PREVIEW_PUBLIC_ORIGIN/s/:token`.
+
+#### Environment Variables (`opendesign-api`)
+
+| Variable | Required When `SHARE_PUBLIC_ORIGIN` Is Set | Purpose |
+| --- | --- | --- |
+| `SHARE_PUBLIC_ORIGIN` | Yes (to enable 3-origin Share Shell) | Public share shell origin, e.g. `https://open-design.app` (or `https://test-share.open-design.app`) |
+| `SHARE_OIDC_ISSUER` | Production | OIDC issuer URL for isolated share-domain sign-in |
+| `SHARE_OIDC_CLIENT_ID` | Production | OIDC client ID registered for the share shell callback |
+| `SHARE_OIDC_CLIENT_SECRET` | Optional (confidential client) | OIDC client secret if the client requires token-endpoint authentication |
+| `SHARE_OIDC_CALLBACK_URL` | Optional (defaults to `<SHARE_PUBLIC_ORIGIN>/api/share-auth/callback`) | Explicit OIDC redirect URI |
+| `SHARE_OIDC_SCOPE` | Optional (defaults to `openid profile email`) | OIDC scopes |
+| `SHARE_AUTHOR_KEY_SECRET` | Recommended in production | HMAC-SHA256 secret (min 16 chars) for pseudonymous `authorKey` derivation (falls back to `DESIGN_PRIVATE_PREVIEW_SECRET` if omitted) |
+| `SHARE_AUTH_DEV_LOGIN` | Local / non-prod only (`true`) | Enables `/api/share-auth/dev-callback` without live OIDC; unconditionally blocked when `NODE_ENV=production` |
+
+#### Ingress / ALB Routing & Legacy Redirects
+
+- Route all traffic for `SHARE_PUBLIC_ORIGIN` (e.g. `open-design.app`) directly to `opendesign-api` (no main-site auth cookie forwarding needed; `opendesign-api` sets `__Host-od_share_session` strictly on `SHARE_PUBLIC_ORIGIN` over HTTPS and returns `403 SHARE_ORIGIN_ISOLATED` for `/api/design/projects/*`, `/api/workspaces/*`, `/api/internal/*`, `/metrics`, and `/mcp`).
+- Keep `PREVIEW_PUBLIC_ORIGIN` routed to `opendesign-api` for `/p/*`, `/s/*`, and `/private/*`; requests to `PREVIEW_PUBLIC_ORIGIN/s/:token` automatically `302`-redirect to `SHARE_PUBLIC_ORIGIN/s/:token`.
+- Legacy `open-design.app` URLs (`/artifact/:projectId/:slug` and `/cloud/artifact/:projectId/:slug`) automatically `302`-redirect to `/s/:publicToken` once `design_publications.legacy_project_id` and `legacy_slug` are populated during data migration (migration `0015_public_share_shell_and_legacy_redirects.sql`).
 
 ### Offline Two-Phase Legacy Data Migration CLI
 

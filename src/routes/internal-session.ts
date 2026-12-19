@@ -65,24 +65,42 @@ function canonicalWorkspaceIdOf(ws: Pick<UserWorkspaceSummary, 'id' | 'externalW
 // Only the unscoped Design bootstrap may repair a stale browser selection.
 // Recheck AMR before persisting anything. Never change the account default.
 async function resolveDesignSession(
-  deps: InternalSessionRoutesDeps, amr: AmrIdentityClient,
-  session: ResolvedBrowserSession, allowRecovery: boolean, missingTeam?: string,
+  deps: InternalSessionRoutesDeps,
+  amr: AmrIdentityClient,
+  session: ResolvedBrowserSession,
+  allowRecovery: boolean,
+  missingTeam?: string,
 ): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse }> {
   const local = session.auth;
   const denied = () => new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
+  let workspaceMismatch = false;
   const verify = async (workspaceId: string | null | undefined, recovering: boolean) => {
     let directory: AmrIdentityLookupResponse | undefined;
+    workspaceMismatch = false;
     const auth = await amr.verifyAndEnrichAuthContext(deps.store, local, {
       requestedExternalWorkspaceId: workspaceId,
       bypassCache: true,
       validateIdentity(identity) {
         const ws = identity.workspace;
-        if (!ws || identity.status !== 'active' || identity.authUserId !== local.authUserId ||
-            (local.appUserId && identity.appUserId !== local.appUserId) ||
-            (workspaceId && ws.workspaceId !== workspaceId)) throw denied();
-        if (recovering && (!local.appUserId ||
-            ws.workspaceType !== 'personal' || ws.lifecycleState !== 'active' ||
-            (!missingTeam && identity.workspaces?.some(row => row.workspaceId === local.externalWorkspaceId)))) {
+        if (
+          !ws ||
+          identity.status !== 'active' ||
+          identity.authUserId !== local.authUserId ||
+          (local.appUserId && identity.appUserId !== local.appUserId)
+        ) {
+          throw denied();
+        }
+        if (workspaceId && ws.workspaceId !== workspaceId) {
+          workspaceMismatch = true;
+          throw denied();
+        }
+        if (
+          recovering &&
+          (!local.appUserId ||
+            ws.workspaceType !== 'personal' ||
+            ws.lifecycleState !== 'active' ||
+            (!missingTeam && identity.workspaces?.some(row => row.workspaceId === local.externalWorkspaceId)))
+        ) {
           throw denied();
         }
         directory = identity;
@@ -96,24 +114,43 @@ async function resolveDesignSession(
     try {
       return await verify(local.externalWorkspaceId, false);
     } catch (error) {
-      if (!allowRecovery || !isCloudError(error) || error.code !== 'PROJECT_NOT_FOUND' ||
-          local.workspaceType !== 'team' || !local.externalWorkspaceId) throw error;
-      personal = (await deps.store.listUserWorkspaces(local.userId))
-        .find(row => row.workspaceType === 'personal' && row.externalWorkspaceId)?.externalWorkspaceId;
+      const revokedTeam =
+        isCloudError(error) &&
+        (error.code === 'PROJECT_NOT_FOUND' || (error.code === 'WORKSPACE_FORBIDDEN' && workspaceMismatch));
+      if (!allowRecovery || !revokedTeam || local.workspaceType !== 'team' || !local.externalWorkspaceId) {
+        throw error;
+      }
+      personal = (await deps.store.listUserWorkspaces(local.userId)).find(
+        row => row.workspaceType === 'personal' && row.externalWorkspaceId,
+      )?.externalWorkspaceId;
+      if (!personal && local.authUserId) {
+        const fallback = await amr.lookupIdentity(local.authUserId, { bypassCache: true });
+        if (fallback.kind === 'ok' && fallback.data.workspace?.workspaceType === 'personal') {
+          personal = fallback.data.workspace.workspaceId;
+        }
+      }
       if (!personal) throw error;
     }
   }
   if (!personal || !local.sessionId) throw denied();
   const verified = await verify(personal, true);
   const changed = await deps.store.updateSessionWorkspace(
-    local.sessionId, verified.auth.workspaceId, missingTeam ?? local.workspaceId,
+    local.sessionId,
+    verified.auth.workspaceId,
+    missingTeam ?? local.workspaceId,
   );
   await deps.cache?.del(sessionCacheKey(session.tokenHash));
   if (!changed) {
     // Another tab may already have repaired this exact session. Do not accept a switch or sign-out.
     const latest = await deps.store.findActiveSessionByTokenHash(session.tokenHash);
-    if (!latest || latest.id !== local.sessionId || latest.userId !== local.userId ||
-        latest.workspaceId !== verified.auth.workspaceId) throw denied();
+    if (
+      !latest ||
+      latest.id !== local.sessionId ||
+      latest.userId !== local.userId ||
+      latest.workspaceId !== verified.auth.workspaceId
+    ) {
+      throw denied();
+    }
   }
   return verified;
 }
@@ -141,37 +178,47 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
     return timingSafeStringEqual(supplied, expectedToken);
   };
 
-  async function resolveRequestAuth(body: {
-    cookie?: string;
-    authorization?: string;
-    workspaceId?: string;
-  }, bootstrap = false): Promise<{
+  async function resolveRequestAuth(
+    body: {
+      cookie?: string;
+      authorization?: string;
+      workspaceId?: string;
+    },
+    options: { bootstrap?: boolean; skipActiveAmrCheck?: boolean } = {},
+  ): Promise<{
     identity?: AmrIdentityLookupResponse;
     auth: AuthContext;
     sessionId: string;
+    sessionWorkspaceId?: string;
     tokenHash?: string;
     mode: 'oidc' | 'dev';
   } | null> {
     const cookies = parseCookies(body.cookie);
     const sessionToken = readBrowserSessionToken(cookies);
     if (sessionToken) {
-      const allowRecovery = bootstrap && !body.workspaceId && !body.authorization && deps.config.AUTH_MODE === 'oidc';
+      const allowRecovery =
+        options.bootstrap === true && !body.workspaceId && !body.authorization && deps.config.AUTH_MODE === 'oidc';
+      const allowMissingFallback = allowRecovery || options.skipActiveAmrCheck === true;
       let missingTeam: string | undefined;
       const resolved = await resolveBrowserSession(deps.store, sessionToken, {
-        onMissingSelection: allowRecovery ? async (userId, workspaceId) => {
-          const old = await deps.store.findWorkspaceById(workspaceId);
-          if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
-          missingTeam = workspaceId;
-          return (await deps.store.listUserWorkspaces(userId))
-            .find(row => row.workspaceType === 'personal' && row.externalWorkspaceId)?.id;
-        } : undefined,
+        onMissingSelection: allowMissingFallback
+          ? async (userId, workspaceId) => {
+              const old = await deps.store.findWorkspaceById(workspaceId);
+              if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
+              missingTeam = workspaceId;
+              return (await deps.store.listUserWorkspaces(userId)).find(
+                row => row.workspaceType === 'personal' && row.externalWorkspaceId,
+              )?.id;
+            }
+          : undefined,
         authMode: deps.config.AUTH_MODE,
         cache: deps.cache,
       });
       if (!resolved) return null;
       let auth = resolved.auth;
+      const sessionWorkspaceId = missingTeam ?? auth.workspaceId;
       let identity: AmrIdentityLookupResponse | undefined;
-      if (deps.config.AUTH_MODE === 'oidc') {
+      if (deps.config.AUTH_MODE === 'oidc' && !options.skipActiveAmrCheck) {
         if (!deps.amrIdentity) throw new CloudError('AUTH_UNAVAILABLE', 'Identity unavailable', { status: 503 });
         ({ auth, identity } = await resolveDesignSession(deps, deps.amrIdentity, resolved, allowRecovery, missingTeam));
       }
@@ -179,6 +226,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
         auth,
         identity,
         sessionId: auth.sessionId ?? resolved.tokenHash.slice(0, 24),
+        sessionWorkspaceId,
         tokenHash: resolved.tokenHash,
         mode: deps.config.AUTH_MODE,
       };
@@ -189,6 +237,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       return {
         auth,
         sessionId: 'dev-session',
+        sessionWorkspaceId: auth.workspaceId,
         mode: 'dev',
       };
     }
@@ -234,7 +283,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
     // Mode B: Full session + canonical workspace resolution for `/api/design/*`.
     const body = rawBody as OpenGameSessionResolveRequest;
     try {
-      const resolved = await resolveRequestAuth(body, body.allowPersonalRecovery === true);
+      const resolved = await resolveRequestAuth(body, { bootstrap: body.allowPersonalRecovery === true });
       if (!resolved) {
         return c.json({ authenticated: false }, 200);
       }
@@ -249,9 +298,9 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       const activeLocal = localWorkspaces.find(w => w.id === auth.workspaceId) ?? localWorkspaces[0];
       const activeCanonicalId = auth.externalWorkspaceId?.trim() || (activeLocal ? canonicalWorkspaceIdOf(activeLocal) : auth.workspaceId);
 
-      // Enrich live AMR workspace metadata in OIDC mode so member IDs, lifecycle state, and freeze flags stay canonical.
+      // Enrich live AMR workspace metadata in OIDC mode so member IDs, lifecycle state, and effectiveWriteAccess stay canonical.
       const amrWorkspacesById = new Map<string, {
-        workspaceMemberId?: string;
+        workspaceMemberId: string;
         role: OpenGameWorkspaceRole;
         workspaceType: 'personal' | 'team';
         workspaceName: string;
@@ -260,37 +309,72 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       }>();
 
       if (mode === 'oidc' && deps.amrIdentity && resolved.identity) {
+        const amrClient = deps.amrIdentity;
         let data = resolved.identity;
         if (requestedWorkspaceId && requestedWorkspaceId !== activeCanonicalId) {
-          const target = await deps.amrIdentity.lookupIdentity(authUserId, {
-            externalWorkspaceId: requestedWorkspaceId, bypassCache: true,
+          const target = await amrClient.lookupIdentity(authUserId, {
+            externalWorkspaceId: requestedWorkspaceId,
+            bypassCache: true,
           });
-          if (target.kind !== 'ok' || target.data.status !== 'active' || target.data.authUserId !== authUserId ||
-              target.data.appUserId !== canonicalAppUserId || target.data.workspace?.workspaceId !== requestedWorkspaceId) {
+          if (target.kind === 'inactive' || target.kind === 'user_not_found') {
+            return c.json({ authenticated: false }, 200);
+          }
+          if (
+            target.kind !== 'ok' ||
+            target.data.status !== 'active' ||
+            target.data.authUserId !== authUserId ||
+            target.data.appUserId !== canonicalAppUserId ||
+            target.data.workspace?.workspaceId !== requestedWorkspaceId
+          ) {
             return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'Workspace unavailable' }, 403);
           }
           data = target.data;
         }
-        if (data.workspace) {
-          amrWorkspacesById.set(data.workspace.workspaceId, {
-            workspaceMemberId: data.workspace.workspaceMemberId,
-            role: mapRoleToOpenDesign(data.workspace.role),
-            workspaceType: data.workspace.workspaceType === 'team' ? 'team' : 'personal',
-            workspaceName: data.workspace.workspaceName,
-            lifecycleState: mapLifecycleState(data.workspace.lifecycleState),
-            effectiveWriteAccess: data.workspace.effectiveWriteAccess === 'writable' ? 'writable' : 'read_only',
+        const addSnapshot = (ws: NonNullable<AmrIdentityLookupResponse['workspace']>) => {
+          amrWorkspacesById.set(ws.workspaceId, {
+            workspaceMemberId: ws.workspaceMemberId,
+            role: mapRoleToOpenDesign(ws.role),
+            workspaceType: ws.workspaceType === 'team' ? 'team' : 'personal',
+            workspaceName: ws.workspaceName,
+            lifecycleState: mapLifecycleState(ws.lifecycleState),
+            effectiveWriteAccess: ws.effectiveWriteAccess === 'writable' ? 'writable' : 'read_only',
           });
+        };
+        if (data.workspace) {
+          addSnapshot(data.workspace);
         }
-        for (const entry of data.workspaces ?? []) {
-          if (!amrWorkspacesById.has(entry.workspaceId)) {
-            const locked = entry.lifecycleState !== 'active' && entry.lifecycleState !== 'billing_past_due';
-            amrWorkspacesById.set(entry.workspaceId, {
-              role: mapRoleToOpenDesign(entry.role),
-              workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
-              workspaceName: entry.workspaceName,
-              lifecycleState: mapLifecycleState(entry.lifecycleState),
-              effectiveWriteAccess: locked ? 'read_only' : 'writable',
-            });
+        // AMR's directory summary (`data.workspaces`) omits per-workspace `workspaceMemberId` and
+        // `effectiveWriteAccess`. Resolve each remaining membership directly against AMR (bounded
+        // concurrency) so read-only team memberships never appear writable when another space is active.
+        const remainingEntries = (data.workspaces ?? []).filter(entry => !amrWorkspacesById.has(entry.workspaceId));
+        if (remainingEntries.length > 0) {
+          let cursor = 0;
+          let accountInactive = false;
+          const worker = async () => {
+            while (cursor < remainingEntries.length && !accountInactive) {
+              const entry = remainingEntries[cursor++]!;
+              const exact = await amrClient.lookupIdentity(authUserId, {
+                externalWorkspaceId: entry.workspaceId,
+                bypassCache: true,
+              });
+              if (exact.kind === 'inactive' || exact.kind === 'user_not_found') {
+                accountInactive = true;
+                return;
+              }
+              if (
+                exact.kind === 'ok' &&
+                exact.data.status === 'active' &&
+                exact.data.authUserId === authUserId &&
+                exact.data.appUserId === canonicalAppUserId &&
+                exact.data.workspace?.workspaceId === entry.workspaceId
+              ) {
+                addSnapshot(exact.data.workspace);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(4, remainingEntries.length) }, worker));
+          if (accountInactive) {
+            return c.json({ authenticated: false }, 200);
           }
         }
       }
@@ -299,6 +383,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       for (const localWs of localWorkspaces) {
         const canonicalId = canonicalWorkspaceIdOf(localWs);
         const amrInfo = amrWorkspacesById.get(canonicalId);
+        // Never leak revoked/stale local workspace projections in OIDC mode.
         if (mode === 'oidc' && !amrInfo) continue;
         const isActive = localWs.id === auth.workspaceId || canonicalId === activeCanonicalId;
         const effectiveWriteAccess: 'writable' | 'read_only' = amrInfo
@@ -392,25 +477,34 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
     }
 
     try {
-      const resolved = await resolveRequestAuth(body);
+      // Allow switching away from a revoked workspace directly into a live AMR-verified target
+      // workspace (e.g. personal recovery) without failing on the stale old selection first.
+      const resolved = await resolveRequestAuth(body, { skipActiveAmrCheck: true });
       if (!resolved) {
         return c.json({ code: 'UNAUTHORIZED', error: 'Authentication required' }, 401);
       }
-      const { auth, tokenHash, mode } = resolved;
+      const { auth, sessionWorkspaceId, tokenHash, mode } = resolved;
       const localWorkspaces = await deps.store.listUserWorkspaces(auth.userId);
       let matched = localWorkspaces.find(
         w => w.id === targetId || (w.externalWorkspaceId && w.externalWorkspaceId === targetId),
       );
 
-      // Local projections may outlive team membership. Verify even an existing selection.
-      if (mode === 'oidc' && deps.amrIdentity) {
+      // Local projections may outlive team membership. Always verify target live against AMR.
+      if (mode === 'oidc') {
+        if (!deps.amrIdentity) {
+          return c.json({ code: 'AUTH_UNAVAILABLE', error: 'Identity unavailable' }, 503);
+        }
         const target = matched ? canonicalWorkspaceIdOf(matched) : targetId;
         const verified = await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, auth, {
           requestedExternalWorkspaceId: target,
           bypassCache: true,
           validateIdentity(data) {
-            if (data.status !== 'active' || data.authUserId !== auth.authUserId ||
-                data.appUserId !== auth.appUserId || data.workspace?.workspaceId !== target) {
+            if (
+              data.status !== 'active' ||
+              data.authUserId !== auth.authUserId ||
+              (auth.appUserId && data.appUserId !== auth.appUserId) ||
+              data.workspace?.workspaceId !== target
+            ) {
               throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace unavailable', { status: 403 });
             }
           },
@@ -423,7 +517,8 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       }
 
       if (auth.sessionId && tokenHash) {
-        if (!await deps.store.updateSessionWorkspace(auth.sessionId, matched.id, auth.workspaceId)) {
+        const expectedWorkspaceId = sessionWorkspaceId ?? auth.workspaceId;
+        if (!(await deps.store.updateSessionWorkspace(auth.sessionId, matched.id, expectedWorkspaceId))) {
           return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'Session changed' }, 403);
         }
         await deps.cache?.del(sessionCacheKey(tokenHash)).catch(() => {});

@@ -172,7 +172,7 @@ test('0009 follows prior migrations and only applies its request ledger once', a
   assert.equal(count, 1);
 });
 
-test('0008–0014 preserve 0007 comments, projects, versions and migration receipts on upgrade and rerun',
+test('0008–0015 preserve 0007 comments, projects, versions and migration receipts on upgrade and rerun',
   { skip: !process.env.TEST_DATABASE_URL }, async t => {
     const previous = await mkdtemp(join(tmpdir(), 'cloud-after-0007-'));
     t.after(() => rm(previous, { recursive: true }));
@@ -211,12 +211,12 @@ test('0008–0014 preserve 0007 comments, projects, versions and migration recei
       const original = await history();
       assert.equal(original.at(-1)?.version, '0007_design_comments_preview_and_review.sql');
       await migrate(client);
-      // 0014 adds SuperAgent fields. Compare all legacy data plus the exact new defaults.
+      // Check legacy fields, the 0014 SuperAgent defaults and the 0015 share comment backfill.
       const upgraded = before.map(row => ({
         project: { ...row.project, scenario: 'prototype', origin_source: 'blank',
           design_system_id: null, exports_shelf_project_id: null },
         version: { ...row.version, prompt: null },
-        comment: row.comment,
+        comment: { ...row.comment, seq: 1, anchored_generation: null, source: 'editor', author_avatar_url: null },
       }));
       assert.deepEqual(await snapshot(), upgraded);
       assert.equal((await client.query('SELECT * FROM design_mcp_requests')).rowCount, 0);

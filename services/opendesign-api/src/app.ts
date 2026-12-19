@@ -6,8 +6,10 @@ import type { McpEndpoint } from './mcp/registry.js';
 import { dispatchPilot, type PilotHttpService } from './pilot/http.js';
 import { changeProjectTrash, listTrashedProjects } from './collab/trash.js';
 import { DesignAccessError, validId } from './auth/design-authorize.js';
-import { resolvePublicShareOrigin } from './share/origin.js';
+import { resolvePublicShareOrigin, resolveShareShellOrigin } from './share/origin.js';
 import { serveSnapshotFile } from './share/visitor.js';
+import { handleShareShellHostRequest } from './share/shell-host.js';
+import type { ShareAuthService } from './share-auth/service.js';
 import type { createDesignIntegration } from './auth/integration.js';
 import { bindSelection, selectedWorkspace } from './auth/selection.js';
 import { moveProject } from './collab/move.js';
@@ -53,6 +55,9 @@ export interface DesignRuntime extends CatalogDeps {
   archiveStorage?: ArchiveDependencies['storage'];
   archiveQuotas?: Partial<ArchiveQuotas>;
   appPublicOrigin?: string;
+  sharePublicOrigin?: string;
+  shareAuth?: ShareAuthService;
+  shareWebDistDir?: string;
 }
 
 export interface CreateAppOptions {
@@ -312,6 +317,14 @@ export function createApp(
     delete design.mcp;
   }
   const isPreview = previewGuard(origin);
+  const shareShellOrigin = design?.sharePublicOrigin
+    ? resolveShareShellOrigin({
+        sharePublicOrigin: design.sharePublicOrigin,
+        previewPublicOrigin: origin,
+        appPublicOrigin: design.appPublicOrigin,
+      })
+    : null;
+  const isShareShell = shareShellOrigin ? previewGuard(shareShellOrigin) : null;
   if (mounted && isPreview(new URL(mounted.origin).host)) {
     throw new Error('PREVIEW_PUBLIC_ORIGIN must use a separate host from the mounted application');
   }
@@ -399,11 +412,28 @@ export function createApp(
             db: design.db,
             shelf: design.shelf,
             previewPublicOrigin: origin,
+            sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
           });
           return;
         }
         return send(403, { error: 'PREVIEW_ORIGIN_ISOLATED' });
+      }
+      // Dedicated interactive Share Shell origin terminates here before any main-site API handler.
+      if (isShareShell && design && shareShellOrigin && isShareShell(req.headers.host ?? '')) {
+        if (!design.shareAuth || !origin) return send(503, { error: 'SHARE_AUTH_UNAVAILABLE' });
+        const previewOrigin = resolvePublicShareOrigin({
+          previewPublicOrigin: origin,
+          appPublicOrigin: design.appPublicOrigin,
+        });
+        await handleShareShellHostRequest(req, res, {
+          db: design.db,
+          shareAuth: design.shareAuth,
+          shareShellOrigin,
+          previewPublicOrigin: previewOrigin,
+          ...(design.shareWebDistDir && { distDir: design.shareWebDistDir }),
+        });
+        return;
       }
       // Handle /metrics unconditionally so unauthorized probes never fall through to SPA index.html.
       if (path === '/metrics') {
@@ -598,6 +628,7 @@ export function createApp(
             shelf: design.shelf,
             authorizeDesign: authorize,
             previewPublicOrigin: origin,
+            sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
           })) return;
 

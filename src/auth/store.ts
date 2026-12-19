@@ -726,8 +726,14 @@ export class InMemoryAuthStore implements AuthStore {
 
   async updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean> {
     const s = this.sessions.get(sessionId);
-    if (!s || s.revokedAt || s.expiresAt <= new Date() ||
-        (expectedWorkspaceId !== undefined && s.workspaceId !== expectedWorkspaceId)) return false;
+    if (
+      !s ||
+      s.revokedAt ||
+      s.expiresAt <= new Date() ||
+      (expectedWorkspaceId !== undefined && s.workspaceId !== expectedWorkspaceId)
+    ) {
+      return false;
+    }
     s.workspaceId = workspaceId;
     s.lastSeenAt = new Date();
     return true;
@@ -1531,12 +1537,14 @@ export function createPgAuthStore(db: Database): AuthStore {
       const rows = await db
         .update(authSessions)
         .set(asUpdate(authSessions, { workspaceId, lastSeenAt: sql`now()` }))
-        .where(and(
-          eq(authSessions.id, sessionId),
-          isNull(authSessions.revokedAt),
-          gt(authSessions.expiresAt, sql`now()`),
-          expectedWorkspaceId === undefined ? undefined : eq(authSessions.workspaceId, expectedWorkspaceId),
-        ))
+        .where(
+          and(
+            eq(authSessions.id, sessionId),
+            isNull(authSessions.revokedAt),
+            gt(authSessions.expiresAt, sql`now()`),
+            expectedWorkspaceId === undefined ? undefined : eq(authSessions.workspaceId, expectedWorkspaceId),
+          ),
+        )
         .returning({ id: authSessions.id });
       return rows.length > 0;
     },

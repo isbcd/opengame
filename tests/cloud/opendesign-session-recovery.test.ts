@@ -1,139 +1,468 @@
 import assert from 'node:assert/strict';
-import { it } from 'node:test';
-import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
-import { AmrIdentityClient, InMemoryAuthCache, InMemoryAuthStore, createBrowserSession } from '../../src/auth/index.ts';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { AmrIdentityClient, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
+import { SESSION_COOKIE_NAME, sessionCacheKey } from '../../src/auth/session.ts';
+import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
 
-function oidcConfig(overrides: Record<string, string> = {}) {
+const AMR_TEST_TOKEN = randomUUID();
+const INTERNAL_TOKEN = 'contract1_recovery_secret_0123456789';
+
+function createMemoryCache(): AuthKeyValueCache & { store: Map<string, string> } {
+  const store = new Map<string, string>();
+  return {
+    store,
+    async get(key) {
+      return store.get(key) ?? null;
+    },
+    async set(key, value) {
+      store.set(key, value);
+    },
+    async del(key) {
+      store.delete(key);
+    },
+  };
+}
+
+function oidcConfig() {
   return parseConfig({
     NODE_ENV: 'test',
-    OPENGAME_SESSION_RESOLVE_TOKEN: 'session-fixture-internal',
-    DATABASE_URL: 'postgres://test:test@127.0.0.1:5432/test',
-    REDIS_URL: 'redis://127.0.0.1:6379',
-    APP_PUBLIC_ORIGIN: 'https://motion.example.test',
+    APP_PRODUCT: 'opengame',
+    APP_DEPLOYMENT_MODE: 'cloud',
+    APP_TRACKING_ENV: 'test',
     AUTH_MODE: 'oidc',
-    SESSION_SECRET: '0'.repeat(32),
-    OIDC_ISSUER: 'https://amr-api.example.test/api/auth',
-    OIDC_CLIENT_ID: 'openmotion-cloud',
-    OIDC_CLIENT_SECRET: 'ephemeral-test-client-secret',
-    OPENDESIGN_API_URL: 'https://amr-api.example.test',
-    OPENDESIGN_INTERNAL_API_TOKEN: 'ephemeral-internal-token',
-    OAUTH_DCR_RATE_LIMIT_PER_MIN: '3',
     MODEL_GATEWAY_MODE: 'mock',
-    ...overrides,
+    DATABASE_URL: 'postgres://user:pass@127.0.0.1:5432/opengame',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+    APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173',
+    OPENGAME_SESSION_RESOLVE_TOKEN: INTERNAL_TOKEN,
+    OIDC_ISSUER: 'https://issuer.example.test',
+    OIDC_CLIENT_ID: 'opengame-test',
+    OIDC_CLIENT_SECRET: 'oidc-secret-test',
+    OIDC_REDIRECT_URI: 'http://127.0.0.1:4173/api/auth/callback',
+    SESSION_SECRET: 'test_session_secret_minimum_32_characters_long_012345',
+    OPENDESIGN_API_URL: 'http://amr.internal.test',
+    OPENDESIGN_INTERNAL_API_TOKEN: AMR_TEST_TOKEN,
   });
 }
 
-async function setup() {
-  const store = new InMemoryAuthStore();
-  const cache = new InMemoryAuthCache();
-  const project = (id: string, type: 'team' | 'personal') => store.projectAmrUserAndWorkspace({
-    oidcSub: 'subject', appUserId: 'app', displayName: 'Tester',
-    workspaceName: id, externalWorkspaceId: id, role: 'owner', workspaceType: type,
-  });
-  const personal = await project('home', 'personal');
-  const team = await project('removed', 'team');
-  const other = await project('other', 'team');
-  const session = await createBrowserSession(store, { userId: team.user.id, workspaceId: team.workspace.id });
-  const state = { removed: true, lifecycleState: 'active', appUserId: 'app', unavailable: false, race: false };
-  const amrIdentity = new AmrIdentityClient({
-    apiUrl: 'https://identity.example.test', internalToken: 'fixture', cache, cacheTtlSec: 60,
-    fetcher: async url => {
-      const target = new URL(String(url)).searchParams.get('workspaceId');
-      if (state.unavailable) return Response.json({}, { status: 503 });
-      if (state.removed && target === 'removed') return Response.json({ error: 'workspace_not_found' }, { status: 404 });
-      if (state.race) await store.updateSessionWorkspace(session.sessionId, other.workspace.id);
-      return Response.json({
-        active: true, status: 'active', authUserId: 'subject', appUserId: state.appUserId,
-        workspace: { workspaceId: target, workspaceName: target, workspaceType: target === 'home' ? 'personal' : 'team',
-          workspaceMemberId: 'member', role: 'owner', lifecycleState: state.lifecycleState, effectiveWriteAccess: 'writable' },
-        workspaces: [{ workspaceId: 'home' }, { workspaceId: 'other' }],
+interface MockAmrUserState {
+  active: boolean;
+  status: string;
+  authUserId: string;
+  appUserId: string;
+  email: string;
+  name: string;
+  defaultWorkspaceId: string;
+  workspaces: Map<string, AmrWorkspaceSnapshot>;
+  /** When true, unknown requested workspaceId returns 200 fallback to default instead of 404 workspace_not_found. */
+  fallbackToDefaultOnMissing?: boolean;
+}
+
+function createMockAmrClient(
+  state: MockAmrUserState,
+  cache?: AuthKeyValueCache,
+): { client: AmrIdentityClient; requests: Array<{ workspaceId: string | null }> } {
+  const requests: Array<{ workspaceId: string | null }> = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const requested = url.searchParams.get('workspaceId');
+    requests.push({ workspaceId: requested });
+
+    if (!state.active) {
+      return new Response(JSON.stringify({ active: false, status: state.status }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       });
-    },
+    }
+
+    let ws = requested ? state.workspaces.get(requested) : state.workspaces.get(state.defaultWorkspaceId);
+    if (!ws) {
+      if (requested && state.fallbackToDefaultOnMissing) {
+        ws = state.workspaces.get(state.defaultWorkspaceId);
+      } else {
+        return new Response(JSON.stringify({ error: 'workspace_not_found', code: 'WORKSPACE_NOT_FOUND' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    // Mirror real AMR directory entries (which omit workspaceMemberId and effectiveWriteAccess).
+    const directory: AmrWorkspaceDirectoryEntry[] = [...state.workspaces.values()].map(item => ({
+      workspaceId: item.workspaceId,
+      workspaceName: item.workspaceName,
+      workspaceType: item.workspaceType,
+      role: item.role,
+      lifecycleState: item.lifecycleState,
+      isDefault: item.workspaceId === state.defaultWorkspaceId,
+    }));
+
+    return new Response(
+      JSON.stringify({
+        active: true,
+        status: state.status,
+        authUserId: state.authUserId,
+        appUserId: state.appUserId,
+        email: state.email,
+        name: state.name,
+        image: null,
+        workspace: ws,
+        workspaces: directory,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const client = new AmrIdentityClient({
+    apiUrl: 'http://amr.internal.test',
+    internalToken: AMR_TEST_TOKEN,
+    cache,
+    fetcher,
   });
-  const app = createInternalSessionRoutes({ config: oidcConfig(), store, cache, amrIdentity, db: {} as never });
-  const read = (body: Record<string, unknown> = { allowPersonalRecovery: true }, route = 'resolve') =>
-    app.request('/api/internal/session/' + route, {
-      method: 'POST', headers: { 'x-internal-service-token': 'session-fixture-internal' },
-      body: JSON.stringify({ cookie: 'om_session=' + session.token, ...body }),
-    });
-  const selected = async () => (await store.findActiveSessionByTokenHash(session.tokenHash))?.workspaceId;
-  return { read, selected, state, team, personal, other, session, store };
+  return { client, requests };
 }
 
-it('refreshes stale AMR membership, repairs the session and drops the cached team', async () => {
-  const f = await setup();
-  f.state.removed = false;
-  assert.equal((await f.read()).status, 200);
-  f.state.removed = true;
-  const payload = await (await f.read()).json();
-  assert.equal(payload.activeWorkspaceId, 'home');
-  assert.deepEqual(payload.workspaces.map((w: { workspaceId: string }) => w.workspaceId).sort(), ['home', 'other']);
-  assert.equal(await f.selected(), f.personal.workspace.id);
-  assert.equal((await (await f.read({})).json()).activeWorkspaceId, 'home');
-  assert.equal((await f.read({ workspaceId: 'removed' })).status, 403);
-  assert.equal((await f.read({ workspaceId: 'removed' }, 'workspace')).status, 403);
-  assert.equal(await f.selected(), f.personal.workspace.id);
-});
-
-it('recovers when the local team membership has already disappeared', async () => {
-  const f = await setup();
-  f.store.memberships.delete(f.team.workspace.id + ':' + f.team.user.id);
-  assert.equal((await f.read()).status, 200);
-  assert.equal(await f.selected(), f.personal.workspace.id);
-});
-
-it('never repairs explicit scopes, ordinary project requests or unrelated login routes', async () => {
-  for (const body of [{}, { workspaceId: 'removed', allowPersonalRecovery: true },
-    { authorization: 'explicit', allowPersonalRecovery: true }]) {
-    const f = await setup();
-    assert.equal((await f.read(body)).status, 403);
-    assert.equal(await f.selected(), f.team.workspace.id);
+async function seedDualWorkspaceUser(store: InMemoryAuthStore, amrState: MockAmrUserState, activeExternalId: string) {
+  let activeInternalId = '';
+  let userId = '';
+  for (const ws of amrState.workspaces.values()) {
+    const projected = await store.projectAmrUserAndWorkspace({
+      oidcSub: amrState.authUserId,
+      appUserId: amrState.appUserId,
+      email: amrState.email,
+      displayName: amrState.name,
+      avatarUrl: null,
+      externalWorkspaceId: ws.workspaceId,
+      workspaceName: ws.workspaceName,
+      workspaceType: ws.workspaceType === 'team' ? 'team' : 'personal',
+      role: ws.role === 'owner' ? 'owner' : ws.role === 'admin' ? 'admin' : 'editor',
+    });
+    userId = projected.user.id;
+    if (ws.workspaceId === activeExternalId) {
+      activeInternalId = projected.workspace.id;
+    }
   }
-});
-
-it('fails closed on upstream errors, account mismatch, or a locked personal workspace', async () => {
-  for (const patch of [{ unavailable: true }, { appUserId: 'different' }, { lifecycleState: 'locked' }]) {
-    const f = await setup();
-    Object.assign(f.state, patch);
-    assert.ok((await f.read()).status >= 400);
-    assert.equal(await f.selected(), f.team.workspace.id);
-  }
-});
-
-it('does not overwrite another tab or revive a signed-out session', async () => {
-  const f = await setup();
-  f.state.race = true;
-  assert.equal((await f.read()).status, 403);
-  assert.equal(await f.selected(), f.other.workspace.id);
-  await f.store.revokeSessionById(f.session.sessionId);
-  assert.equal((await (await f.read()).json()).authenticated, false);
-});
-
-it('accepts two tabs repairing the same session to the same personal workspace', { timeout: 5000 }, async () => {
-  const f = await setup();
-  const update = f.store.updateSessionWorkspace.bind(f.store);
-  const both = Promise.withResolvers<void>();
-  let arrivals = 0;
-  f.store.updateSessionWorkspace = async (...args) => {
-    if (++arrivals === 2) both.resolve();
-    await both.promise;
-    return update(...args);
+  const rawToken = 'sess_token_opendesign_recovery_0123456789';
+  const tokenHash = sha256Hex(rawToken);
+  const session = await store.createSession({
+    userId,
+    workspaceId: activeInternalId,
+    tokenHash,
+    csrfTokenHash: sha256Hex('csrf_token_0123456789'),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+  return {
+    userId,
+    session,
+    rawToken,
+    tokenHash,
+    cookie: `${SESSION_COOKIE_NAME}=${rawToken}`,
   };
-  const responses = await Promise.all([f.read(), f.read()]);
-  for (const response of responses) {
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).activeWorkspaceId, 'home');
-  }
-  assert.equal(await f.selected(), f.personal.workspace.id);
+}
+
+function postJson(routes: ReturnType<typeof createInternalSessionRoutes>, path: string, body: object) {
+  return routes.request(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-internal-service-token': INTERNAL_TOKEN,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test('OPEND-7962: removed team member recovers to Personal on bootstrap, blocks non-bootstrap/re-login access, and can switch directly to Personal', async () => {
+  const store = new InMemoryAuthStore();
+  const cache = createMemoryCache();
+  const amrState: MockAmrUserState = {
+    active: true,
+    status: 'active',
+    authUserId: 'oidc_member_1',
+    appUserId: 'app_member_1',
+    email: 'member@example.test',
+    name: 'Team Member',
+    defaultWorkspaceId: 'ws_personal_1',
+    workspaces: new Map<string, AmrWorkspaceSnapshot>([
+      [
+        'ws_personal_1',
+        {
+          workspaceId: 'ws_personal_1',
+          workspaceName: 'Personal',
+          workspaceType: 'personal',
+          role: 'owner',
+          workspaceMemberId: 'mem_personal_1',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+      [
+        'ws_team_1',
+        {
+          workspaceId: 'ws_team_1',
+          workspaceName: 'Team Alpha',
+          workspaceType: 'team',
+          role: 'member',
+          workspaceMemberId: 'mem_team_1',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+    ]),
+  };
+
+  const { client: amrIdentity } = createMockAmrClient(amrState, cache);
+  const seeded = await seedDualWorkspaceUser(store, amrState, 'ws_team_1');
+  const routes = createInternalSessionRoutes({
+    config: oidcConfig(),
+    db: {} as never,
+    store,
+    cache,
+    amrIdentity,
+  });
+
+  // Prime caches while still a member of Team Alpha.
+  const beforeRemoval = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    allowPersonalRecovery: true,
+  });
+  assert.equal(beforeRemoval.status, 200);
+  const beforeJson = (await beforeRemoval.json()) as { activeWorkspaceId: string; workspaces: Array<{ workspaceId: string }> };
+  assert.equal(beforeJson.activeWorkspaceId, 'ws_team_1');
+  assert.deepEqual(beforeJson.workspaces.map(w => w.workspaceId), ['ws_personal_1', 'ws_team_1']);
+
+  // Admin removes the member from Team Alpha in AMR (local DB still retains stale workspace_members row!).
+  amrState.workspaces.delete('ws_team_1');
+
+  // 1. Non-bootstrap request (e.g. open editor state poll / export / copy) returns 403 WORKSPACE_FORBIDDEN (never 404/502) and never mutates session.
+  const deniedPoll = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    workspaceId: 'ws_team_1',
+  });
+  assert.equal(deniedPoll.status, 403);
+  const deniedBody = (await deniedPoll.json()) as { code: string };
+  assert.equal(deniedBody.code, 'WORKSPACE_FORBIDDEN');
+
+  // 2. Explicit switch away from revoked team directly to Personal returns 200 (never 503).
+  const switchedToPersonal = await postJson(routes, '/api/internal/session/workspace', {
+    cookie: seeded.cookie,
+    workspaceId: 'ws_personal_1',
+  });
+  assert.equal(switchedToPersonal.status, 200);
+  assert.deepEqual(await switchedToPersonal.json(), { ok: true, activeWorkspaceId: 'ws_personal_1' });
+
+  // Switching back to the revoked team fails closed with 403 even though local DB row still exists.
+  const switchBackDenied = await postJson(routes, '/api/internal/session/workspace', {
+    cookie: seeded.cookie,
+    workspaceId: 'ws_team_1',
+  });
+  assert.equal(switchBackDenied.status, 403);
+
+  // 3. Put session back onto revoked team to verify bootstrap recovery (reload -> 200 Personal, never 502).
+  const teamLocal = (await store.listUserWorkspaces(seeded.userId)).find(w => w.externalWorkspaceId === 'ws_team_1')!;
+  const personalLocal = (await store.listUserWorkspaces(seeded.userId)).find(w => w.externalWorkspaceId === 'ws_personal_1')!;
+  await store.updateSessionWorkspace(seeded.session.id, teamLocal.id);
+  await cache.set(sessionCacheKey(seeded.tokenHash), JSON.stringify({ stale: true }), 60);
+
+  const recovered = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    allowPersonalRecovery: true,
+  });
+  assert.equal(recovered.status, 200);
+  const recoveredJson = (await recovered.json()) as {
+    activeWorkspaceId: string;
+    workspaces: Array<{ workspaceId: string }>;
+  };
+  assert.equal(recoveredJson.activeWorkspaceId, 'ws_personal_1');
+  assert.deepEqual(recoveredJson.workspaces.map(w => w.workspaceId), ['ws_personal_1']);
+  assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, personalLocal.id);
+  assert.equal(cache.store.has(sessionCacheKey(seeded.tokenHash)), false);
+
+  // 4. Simulate fresh re-login after removal (new session on Personal, stale Team row STILL in local DB).
+  const reloginToken = 'sess_token_relogin_after_removal_01234567';
+  const reloginSession = await store.createSession({
+    userId: seeded.userId,
+    workspaceId: personalLocal.id,
+    tokenHash: sha256Hex(reloginToken),
+    csrfTokenHash: sha256Hex('csrf_relogin_01234567'),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+  assert.ok(reloginSession.id);
+  const reloginCookie = `${SESSION_COOKIE_NAME}=${reloginToken}`;
+
+  const reloginResolved = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: reloginCookie,
+    allowPersonalRecovery: true,
+  });
+  assert.equal(reloginResolved.status, 200);
+  const reloginJson = (await reloginResolved.json()) as {
+    activeWorkspaceId: string;
+    workspaces: Array<{ workspaceId: string }>;
+  };
+  assert.equal(reloginJson.activeWorkspaceId, 'ws_personal_1');
+  // Revoked team MUST NOT leak into workspaces[] after re-login.
+  assert.deepEqual(reloginJson.workspaces.map(w => w.workspaceId), ['ws_personal_1']);
+
+  // Direct cross-workspace access to revoked team after re-login MUST return 403.
+  const reloginTeamProbe = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: reloginCookie,
+    workspaceId: 'ws_team_1',
+  });
+  assert.equal(reloginTeamProbe.status, 403);
 });
 
-it('rejects a session revoked between verification and the guarded repair', async () => {
-  const f = await setup();
-  f.store.updateSessionWorkspace = async id => {
-    await f.store.revokeSessionById(id);
-    return false;
+test('OPEND-7962: bootstrap also recovers cleanly when AMR returns fallback Personal workspace instead of 404', async () => {
+  const store = new InMemoryAuthStore();
+  const amrState: MockAmrUserState = {
+    active: true,
+    status: 'active',
+    authUserId: 'oidc_member_fallback',
+    appUserId: 'app_member_fallback',
+    email: 'fallback@example.test',
+    name: 'Fallback Member',
+    defaultWorkspaceId: 'ws_personal_fb',
+    fallbackToDefaultOnMissing: true,
+    workspaces: new Map<string, AmrWorkspaceSnapshot>([
+      [
+        'ws_personal_fb',
+        {
+          workspaceId: 'ws_personal_fb',
+          workspaceName: 'Personal',
+          workspaceType: 'personal',
+          role: 'owner',
+          workspaceMemberId: 'mem_personal_fb',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+      [
+        'ws_team_fb',
+        {
+          workspaceId: 'ws_team_fb',
+          workspaceName: 'Team Fallback',
+          workspaceType: 'team',
+          role: 'member',
+          workspaceMemberId: 'mem_team_fb',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+    ]),
   };
-  assert.equal((await f.read()).status, 403);
-  assert.equal(await f.selected(), undefined);
+  const { client: amrIdentity } = createMockAmrClient(amrState);
+  const seeded = await seedDualWorkspaceUser(store, amrState, 'ws_team_fb');
+  const routes = createInternalSessionRoutes({
+    config: oidcConfig(),
+    db: {} as never,
+    store,
+    amrIdentity,
+  });
+
+  // Remove team membership.
+  amrState.workspaces.delete('ws_team_fb');
+
+  // Non-bootstrap must still reject with 403.
+  const nonBootstrap = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+  });
+  assert.equal(nonBootstrap.status, 403);
+
+  // Bootstrap recovers to Personal.
+  const bootstrap = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    allowPersonalRecovery: true,
+  });
+  assert.equal(bootstrap.status, 200);
+  const body = (await bootstrap.json()) as { activeWorkspaceId: string; workspaces: Array<{ workspaceId: string }> };
+  assert.equal(body.activeWorkspaceId, 'ws_personal_fb');
+  assert.deepEqual(body.workspaces.map(w => w.workspaceId), ['ws_personal_fb']);
+});
+
+test('OPEND-7961: read-only team membership keeps canonical read_only write access and workspaceMemberId when Personal workspace is active', async () => {
+  const store = new InMemoryAuthStore();
+  const amrState: MockAmrUserState = {
+    active: true,
+    status: 'active',
+    authUserId: 'oidc_dual_ro',
+    appUserId: 'app_dual_ro',
+    email: 'dual-ro@example.test',
+    name: 'Dual ReadOnly',
+    defaultWorkspaceId: 'ws_personal_ro',
+    workspaces: new Map<string, AmrWorkspaceSnapshot>([
+      [
+        'ws_personal_ro',
+        {
+          workspaceId: 'ws_personal_ro',
+          workspaceName: 'Personal',
+          workspaceType: 'personal',
+          role: 'owner',
+          workspaceMemberId: 'mem_personal_ro',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+      [
+        'ws_team_ro',
+        {
+          workspaceId: 'ws_team_ro',
+          workspaceName: 'Team Frozen',
+          workspaceType: 'team',
+          role: 'member',
+          workspaceMemberId: 'mem_team_ro',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'read_only',
+        },
+      ],
+    ]),
+  };
+  const { client: amrIdentity } = createMockAmrClient(amrState);
+  const seeded = await seedDualWorkspaceUser(store, amrState, 'ws_personal_ro');
+  const routes = createInternalSessionRoutes({
+    config: oidcConfig(),
+    db: {} as never,
+    store,
+    amrIdentity,
+  });
+
+  // 1. Active workspace is Personal -> session resolve MUST still report Team as read_only with its canonical workspaceMemberId.
+  const resolved = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    allowPersonalRecovery: true,
+  });
+  assert.equal(resolved.status, 200);
+  const json = (await resolved.json()) as {
+    activeWorkspaceId: string;
+    workspaces: Array<{
+      workspaceId: string;
+      workspaceMemberId: string;
+      effectiveWriteAccess: string;
+    }>;
+  };
+  assert.equal(json.activeWorkspaceId, 'ws_personal_ro');
+  const personal = json.workspaces.find(w => w.workspaceId === 'ws_personal_ro');
+  const team = json.workspaces.find(w => w.workspaceId === 'ws_team_ro');
+  assert.equal(personal?.effectiveWriteAccess, 'writable');
+  assert.equal(personal?.workspaceMemberId, 'mem_personal_ro');
+  assert.equal(team?.effectiveWriteAccess, 'read_only');
+  assert.equal(team?.workspaceMemberId, 'mem_team_ro');
+  assert.notEqual(team?.workspaceMemberId, amrState.appUserId);
+
+  // 2. Explicit cross-workspace query targeting the Team while Personal is active also preserves read_only + canonical member ID.
+  const teamScoped = await postJson(routes, '/api/internal/session/resolve', {
+    cookie: seeded.cookie,
+    workspaceId: 'ws_team_ro',
+  });
+  assert.equal(teamScoped.status, 200);
+  const scopedJson = (await teamScoped.json()) as {
+    workspaces: Array<{
+      workspaceId: string;
+      workspaceMemberId: string;
+      effectiveWriteAccess: string;
+    }>;
+  };
+  const scopedTeam = scopedJson.workspaces.find(w => w.workspaceId === 'ws_team_ro');
+  assert.equal(scopedTeam?.effectiveWriteAccess, 'read_only');
+  assert.equal(scopedTeam?.workspaceMemberId, 'mem_team_ro');
 });

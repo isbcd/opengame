@@ -37,7 +37,22 @@ WORKDIR /app/services/opendesign-api
 RUN npm run build
 
 # -----------------------------------------------------------------------------
-# Stage 2: api — lean production runtime (HTTP :4173 + Prometheus metrics :9090)
+# Stage 2: share-web-build — compile 1:1 standalone Share Shell SPA bundle
+# -----------------------------------------------------------------------------
+FROM node:${NODE_VERSION}-bookworm-slim AS share-web-build
+WORKDIR /app/packages/opendesign-share-web
+
+COPY packages/opendesign-share-web/package.json packages/opendesign-share-web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --omit-lockfile-registry-resolved --no-audit --no-fund
+
+COPY packages/opendesign-share-web/index.html packages/opendesign-share-web/tsconfig.json packages/opendesign-share-web/vite.config.ts ./
+COPY packages/opendesign-share-web/public/ ./public/
+COPY packages/opendesign-share-web/src/ ./src/
+RUN npm run typecheck && npm run build
+
+# -----------------------------------------------------------------------------
+# Stage 3: api — lean production runtime (HTTP :4173 + Prometheus metrics :9090)
 # -----------------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS api
 RUN apt-get update \
@@ -63,6 +78,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false
 
 WORKDIR /app
 COPY --from=build --chown=node:node /app/services/opendesign-api/dist ./services/opendesign-api/dist
+COPY --from=share-web-build --chown=node:node /app/packages/opendesign-share-web/dist ./packages/opendesign-share-web/dist
 COPY --chown=node:node services/opendesign-api/migrations/ ./services/opendesign-api/migrations/
 COPY --chown=node:node services/opendesign-api/data/ ./services/opendesign-api/data/
 COPY --chown=node:node library/design/templates/ ./library/design/templates/
@@ -78,8 +94,12 @@ ENV NODE_ENV=production \
 
 USER 1000:1000
 
-# Smoke-verify compiled modules and SQL migration files before publishing image.
+# Smoke-verify compiled modules, SQL migration files, and Share Web bundle before publishing image.
 RUN node -e " \
+  import('node:fs').then(({ existsSync }) => { \
+    if (!existsSync('./packages/opendesign-share-web/dist/index.html')) throw new Error('opendesign-share-web dist missing'); \
+    if (!existsSync('./packages/opendesign-share-web/dist/favicon.svg')) throw new Error('opendesign-share-web favicon missing'); \
+  }); \
   import('./services/opendesign-api/dist/app.js'); \
   import('./services/opendesign-api/dist/db/migrate.js').then(async ({ listMigrationFiles }) => { \
     const files = await listMigrationFiles(); \

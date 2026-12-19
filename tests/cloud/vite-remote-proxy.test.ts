@@ -4,12 +4,14 @@ import test from 'node:test';
 import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } from '../../studio/devStudioLogin.ts';
 import {
   applyRemoteAuthState,
+  buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
   isLocalStudioRequest,
   hasCloudSessionCookie,
   mergeCookieHeader,
   normalizeExtraCookie,
+  OPENDESIGN_API_PROXY_PATTERNS,
   parseEnvFile,
   parseRemoteOrigin,
   rewriteSetCookieForLocalhost,
@@ -193,4 +195,39 @@ test('Studio proxy checks request provenance against the actual loopback listene
   assert.equal(isLocalStudioRequest({ host, origin, 'sec-fetch-site': 'cross-site' }, 5173), false);
   assert.equal(isLocalStudioRequest({ host, origin: 'null' }, 5173), false);
   assert.equal(isLocalStudioRequest({ host, origin, referer: 'http://example.invalid/' }, 5173), false);
+});
+
+test('OPEND-7958 OpenDesign API proxy entries route both /api/design/* and workspace archive endpoints to opendesign-api', () => {
+  const proxyTarget = { target: 'http://127.0.0.1:4174', changeOrigin: false };
+  assert.deepEqual(buildOpenDesignApiProxyEntries(undefined), {});
+
+  const entries = buildOpenDesignApiProxyEntries(proxyTarget);
+  const regexes = Object.keys(entries).map(pattern => new RegExp(pattern));
+  assert.equal(Object.keys(entries).length, OPENDESIGN_API_PROXY_PATTERNS.length);
+  for (const key of Object.keys(entries)) {
+    assert.equal(entries[key], proxyTarget);
+  }
+
+  const shouldForward = [
+    '/api/design/session',
+    '/api/design/workspaces/ws_1/projects',
+    '/api/design/workspaces/ws_1/archives/negotiate',
+    '/api/workspaces/ws_1/archives/negotiate',
+    '/api/workspaces/ws_1/archives/blobs/' + 'a'.repeat(64),
+    '/api/workspaces/ws_1/archives/finalize',
+    '/api/workspaces/ws_1/archives/tokens',
+    '/api/workspaces/ws_1/archives/projects/proj_1',
+  ];
+  for (const path of shouldForward) {
+    assert.equal(regexes.some(re => re.test(path)), true, `expected proxy match for ${path}`);
+  }
+
+  const shouldNotHijack = [
+    '/api/health/ready',
+    '/api/workspaces/ws_1/members',
+    '/motion-api/games',
+  ];
+  for (const path of shouldNotHijack) {
+    assert.equal(regexes.some(re => re.test(path)), false, `unexpected proxy match for ${path}`);
+  }
 });
