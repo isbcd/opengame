@@ -1,4 +1,3 @@
-import { currentProductId } from '../../../shared/product-identity';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
@@ -180,7 +179,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const libraryCatalog = useMediaCatalog(active && !studio);
   const { catalog, failed, retry } = studio?.catalog ?? libraryCatalog;
-  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup } = useCreationModels(
+  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup, previewCatalog } = useCreationModels(
     catalog, draft, studio?.destination, account, cloudWeb, hostedGuest,
   );
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
@@ -214,9 +213,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
   // The catalog can arrive before the account summary. Keep preview rows tied to
   // the same executable set as submission, including live signup grants.
-  const catalogPlan = nb3Provider?.plan ?? account?.plan?.toLowerCase();
-  const previewCatalog = cloudWeb && !hostedGuest && unifiedCloudOnly && (imageWorkspace || videoWorkspace)
-    && currentProductId() === 'opengame' && (catalogPlan === 'free' || catalogPlan === 'go') && compatible.length > 0;
   const lockedPreview = previewCatalog && !selected ? preferred : undefined;
   const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
@@ -842,7 +838,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </div>;
 
   // Keep the fallback notice when there is no compatible catalog to browse.
-  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !previewCatalog);
+  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !(previewCatalog && compatible.length));
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(
     !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,

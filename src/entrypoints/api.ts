@@ -5603,7 +5603,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',
-    createModelRoutes({ product: runtimeProductId, gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
+    createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
   );
   app.route(
     '/motion-api/account',

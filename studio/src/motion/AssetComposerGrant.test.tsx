@@ -297,7 +297,7 @@ it.each([
   try {
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
       catalog: { catalog: { mode: 'opendesign', models: [preview], status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
-      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene),
+      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene, preview.id),
     }} />));
     expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
     const trigger = container.querySelector<HTMLButtonElement>(image ? '.om-image-settings-trigger' : 'button[aria-label="Generation model"]')!;
@@ -306,6 +306,9 @@ it.each([
     await act(async () => trigger.click());
     const row = document.querySelector<HTMLButtonElement>('[role="option"][data-locked="true"]')!;
     expect(row).toBeTruthy();
+    const options = document.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(1);
+    expect([...options].every(option => option.getAttribute('data-locked') === 'true')).toBe(true);
     await act(async () => row.click());
     expect(balance).toHaveBeenCalledWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality }));
     expect(clicks).toHaveBeenCalledWith(expect.objectContaining({
@@ -328,6 +331,41 @@ it.each([
   } finally {
     clicks.mockRestore();
     balance.mockRestore();
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each([
+  ['opengame', 'go', true],
+  ['opengame', 'plus', false],
+  ['openmotion', 'go', false],
+] as const)('preserves the live route in a partial %s %s catalog', async (product, plan, supplement) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'go' ? 'not-included' : 'included', entitledModelIds: [live.id],
+  };
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', product);
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: { plan } });
+  try {
+    const models = [live];
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Sunset', references: [] }} studio={{
+      catalog: { catalog: { mode: 'opendesign', models, status: { routes: { image: live.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', live.id),
+    }} />));
+    await openImageSettings();
+    expect(Boolean(document.querySelector('[role="option"][data-locked="true"]'))).toBe(supplement);
+    expect(document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-locked')).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
+    expect(models).toEqual([live]);
+  } finally {
     vi.unstubAllGlobals();
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();

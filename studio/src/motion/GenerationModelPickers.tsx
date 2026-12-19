@@ -540,7 +540,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
           <div className="om-hero-model-scrim" />
           <div className="om-hero-model-caption">
             <div className="om-hero-model-headline">
-              <span className="om-hero-model-dot" />
+              {runnableModels && selectedTierState.locked ? <RemixIcon name="lock-line" size={13} /> : <span className="om-hero-model-dot" />}
               <span className="om-hero-model-title">{selected ? label(selected) : t('Choose model')}</span>
             </div>
           </div>
