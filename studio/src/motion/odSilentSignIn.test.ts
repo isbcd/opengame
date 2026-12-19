@@ -207,6 +207,32 @@ describe('merged host page fallback', () => {
     return await startOdSilentSignInIfEligible();
   }
 
+  it('keeps passthrough offline, serializes tabs and never retries the returning tab', async () => {
+    useMergedSite();
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="od-public-base"]')!;
+    meta.dataset.api = meta.dataset.auth = meta.dataset.assets = '/studio';
+    resetPublicBaseCache();
+    const online = vi.spyOn(navigator, 'onLine', 'get');
+    try {
+      online.mockReturnValue(false);
+      await signedOutVisit();
+      expect(navigations).toHaveLength(0);
+      online.mockReturnValue(true);
+      await signedOutVisit();
+      const marker = safeSessionStorage()?.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY);
+      expect(marker).toBeTruthy();
+      safeSessionStorage()?.clear();
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+      safeLocalStorage()?.clear();
+      safeSessionStorage()?.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now() - 3600000));
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it('hands off from the application host once per tab after the hidden frame misses', async () => {
     useMergedSite();
     expect(await signedOutVisit()).toBe(false);

@@ -120,7 +120,8 @@ export const odSilentSignInFrame = {
  * from the application host. It carries the visitor's application-host session (and local drafts) over to the merged
  * host without asking for credentials; only when the application host has no session either does it end in the
  * normal sign-in. A per-tab record limits this to one navigation per {@link OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS},
- * so a miss leaves the visitor on the page.
+ * so a miss leaves the visitor on the page. Single-prefix passthrough uses one attempt per tab and
+ * coordinates tabs during the round trip because the host-only state cookie is shared.
  */
 export const OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY = 'od.silentSignInPageFallback.v1' as const;
 export const OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS = 10 * 60 * 1000;
@@ -134,13 +135,31 @@ export const odSilentSignInPage = {
 };
 
 /** Starts the page fallback when allowed; true when the page is navigating away. */
-function startSilentSignInPageFallback(): boolean {
+async function startSilentSignInPageFallback(): Promise<void> {
+  const base = readPublicBase();
+  if (!base || base.pagePrefix !== base.authPrefix) {
+    navigateToHandoff(false);
+    return;
+  }
+  if (navigator.onLine === false) return;
+  const key = OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY + '.inFlight';
+  const start = () => {
+    if (isOdSilentSignInOptedOut() || Number(readStorage(key)) > Date.now()) return;
+    // Match the server's state lifetime. A closed tab cannot permanently block another tab.
+    if (navigateToHandoff(true)) writeStorage(key, String(Date.now() + 120_000));
+  };
+  if (!navigator.locks) return start();
+  // fail-open: If browser policy blocks locking, stay on the guest page instead of racing another tab.
+  await navigator.locks.request(key, start).catch(() => {});
+}
+
+function navigateToHandoff(passthrough: boolean): boolean {
   const base = readPublicBase();
   const storage = safeSessionStorage();
   if (!base || !storage) return false;
   try {
     const last = Number(storage.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY));
-    if (last > 0 && Date.now() - last < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS) return false;
+    if (last > 0 && (passthrough || Date.now() - last < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS)) return false;
     storage.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now()));
   } catch {
     // fail-open: without a per-tab record the fallback could repeat, so it does not run at all.
@@ -164,9 +183,9 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(authenticated => {
+  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
-    if (!authenticated && !isOdSilentSignInOptedOut()) startSilentSignInPageFallback();
+    if (!authenticated && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;
   }).finally(() => {
     inflight = null;

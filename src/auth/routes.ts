@@ -1,3 +1,7 @@
+import {
+  HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
+  silentSignInCookieName, silentSignInCookie,
+} from './silent-signin.ts';
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
@@ -571,8 +575,7 @@ const AUTH_ATTR_COOKIE_NAME = 'om_auth_attr';
  *   shared `om_oidc_tx` / `om_auth_attr` cookies, and the callback clears only that cookie.
  */
 const SILENT_SIGNIN_STATE_PREFIX = 's.';
-const SILENT_SIGNIN_COOKIE_PREFIX = 'om_oidc_silent_';
-const SILENT_SIGNIN_COOKIE_MAX_AGE_SEC = 120;
+
 /** Lightweight same-origin landing page for Studio's hidden sync frame. */
 const SILENT_SIGNIN_COMPLETE_PATH = '/auth/silent-complete';
 /** Query flag Studio reads after a silent sign-in found no usable OpenDesign session. */
@@ -580,10 +583,6 @@ export const SILENT_SIGNIN_MISS_QUERY_PARAM = 'od_sso';
 
 function isSilentSignInState(state: string): boolean {
   return state.startsWith(SILENT_SIGNIN_STATE_PREFIX);
-}
-
-function silentSignInCookieName(state: string): string {
-  return `${SILENT_SIGNIN_COOKIE_PREFIX}${sha256Hex(state).slice(0, 16)}`;
 }
 
 interface SilentSignInAttempt {
@@ -941,20 +940,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const headers = new Headers();
     if (silent) {
       // Never write (or clear) the shared interactive cookies: another tab may be mid sign-in.
-      headers.append(
-        'Set-Cookie',
-        serializeCookie(
-          silentSignInCookieName(state),
-          encodeURIComponent(JSON.stringify({ tx: txCookieValue })),
-          {
-            httpOnly: true,
-            secure: secureCookie,
-            sameSite: 'Lax',
-            path: '/auth',
-            maxAgeSec: SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
-          },
-        ),
-      );
+      headers.append('Set-Cookie', silentSignInCookie(state, txCookieValue, secureCookie));
       headers.set('Location', authorizationUrl);
       return new Response(null, { status: 302, headers });
     }
@@ -1037,6 +1023,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     // A silent attempt reads and clears only its own state-named cookie; interactive cookies stay untouched.
     const silentSignIn = isSilentSignInState(state) ? parseSilentSignInAttempt(cookies[silentSignInCookieName(state)]) : null;
     const txCookieValue = silentSignIn ? silentSignIn.txCookieValue : (cookies[OIDC_TX_COOKIE_NAME] ?? null);
+    // Only the top-level attempt returns to a business page. Frame misses still use the frame sentinel.
+    const handoff = state.startsWith(HANDOFF_SILENT_PREFIX);
+    const miss = (target?: string) => handoff ? target ?? '/' : silentSignInMissLocation(target ?? SILENT_SIGNIN_COMPLETE_PATH);
     const attempt = new OidcAttempt(Boolean(silentSignIn));
     const restartSecret = cookies[OIDC_RESTART_COOKIE];
     const restartDestination = !silentSignIn && state && restartSecret && (code || oauthError)
@@ -1058,7 +1047,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
     const callback = {
       state, txCookieValue, iss, attempt,
-      expectedCallbackUrl: mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
+      expectedCallbackUrl: handoff || mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
         ? mergedSiteCallbackUrl(deps.config, c.req.raw) ?? null : undefined,
       onTransactionVerified: (meta: VerifiedOidcTransaction) => { verifiedPopupMeta = meta; },
     };
@@ -1074,7 +1063,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           // signed-out state. AMR owns `signin_finished` reporting.
           const headers = new Headers();
           clearAttemptCookies(headers);
-          headers.set('Location', silentSignInMissLocation(verified ? returnTo : SILENT_SIGNIN_COMPLETE_PATH));
+          headers.set('Location', miss(verified ? returnTo : undefined));
           return new Response(null, { status: 302, headers });
         }
         const headers = new Headers();
@@ -1112,13 +1101,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
         if (active) {
           if (active.auth.userId !== membership.user.id) attempt.failed('binding_failed');
-          headers.set('Location', active.auth.userId === membership.user.id ? returnTo : silentSignInMissLocation(returnTo));
+          headers.set('Location', active.auth.userId === membership.user.id ? returnTo : miss(returnTo));
           return new Response(null, { status: 302, headers });
         }
         const grant = await deps.oidc.readSilentSession(txCookieValue!);
         if (!grant || grant.binding !== silentSessionBinding(cookies) || cookies[OIDC_TX_COOKIE_NAME]) {
           attempt.failed('binding_failed');
-          headers.set('Location', silentSignInMissLocation(returnTo));
+          headers.set('Location', miss(returnTo));
           return new Response(null, { status: 302, headers });
         }
         silentToken = grant.token;
@@ -1150,7 +1139,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (silentSignIn && !await deps.oidc.readSilentSession(txCookieValue!)) {
         attempt.failed('binding_failed');
         await discardSilentSession(session.token);
-        headers.set('Location', silentSignInMissLocation(returnTo));
+        headers.set('Location', miss(returnTo));
         return new Response(null, { status: 302, headers });
       }
       if (!silentSignIn) {
@@ -1227,7 +1216,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         // A silent attempt must never strand the user on an error page; interactive sign-in still reports errors.
         const headers = new Headers();
         clearAttemptCookies(headers);
-        headers.set('Location', silentSignInMissLocation(verifiedPopup?.returnTo ?? SILENT_SIGNIN_COMPLETE_PATH));
+        headers.set('Location', miss(verifiedPopup?.returnTo));
         return new Response(null, { status: 302, headers });
       }
       if (prefersHtmlResponse(c.req.header('accept'))) {

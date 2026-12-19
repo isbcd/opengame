@@ -5,6 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
+import { generateKeyPair, SignJWT } from 'jose';
+import { oidcConfigFromAppConfig } from '../../src/auth/oidc.ts';
 import { Hono } from 'hono';
 import {
   AmrIdentityClient,
@@ -14,7 +16,7 @@ import {
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
   type AuthEnv,
-  type OidcService,
+  OidcService,
 } from '../../src/auth/index.ts';
 import {
   createLegacyHostHandoffRoutes,
@@ -104,6 +106,7 @@ interface Fixture {
   readonly ticketProofs: string[];
   readonly endSessionHints: string[];
   readonly stoppedPilotSessions: string[];
+  nonce?: string;
   amrStatus: 'active' | 'banned';
   user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
 }
@@ -162,7 +165,7 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; moun
       return new Response('Not Found', { status: 404 });
     }) as typeof fetch,
   });
-  const oidc = {
+  const oidc = config.APP_MERGED_SITE_PASSTHROUGH ? await offlineOidc(config, state) : {
     async endSession(idToken: string) {
       state.endSessionHints.push(idToken);
       return { ended: true };
@@ -171,7 +174,7 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; moun
   installMergedSite(state.app, config);
   if (options.mountLikeApi) {
     // As the API entrypoint mounts it, with the application's page hooks.
-    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity });
+    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity, oidc });
   } else {
     const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
     if (handoff) state.app.route('/', handoff);
@@ -869,4 +872,160 @@ it('binds the application-host hop, code, session cookie and logout to each init
     assert.deepEqual(await response.json(), { ok: true });
     assert.equal(await signedIn(f, session.value), null);
   }
+});
+
+
+async function offlineOidc(config: AppConfig, f: Fixture) {
+  const cfg = oidcConfigFromAppConfig(config);
+  const keys = await generateKeyPair('RS256');
+  return new OidcService({
+    ...cfg,
+    discovery: {
+      issuer: cfg.issuer,
+      authorization_endpoint: cfg.issuer + '/authorize',
+      token_endpoint: cfg.issuer + '/token',
+    },
+    jwks: async () => keys.publicKey,
+    fetcher: async () => {
+      const token = await new SignJWT({ sub: 'ba_usr_1', nonce: f.nonce, email: 'ba_usr_1@example.test' })
+        .setProtectedHeader({ alg: 'RS256' }).setIssuer(cfg.issuer).setAudience(cfg.clientId)
+        .setIssuedAt().setExpirationTime('1h').sign(keys.privateKey);
+      return Response.json({ id_token: token });
+    },
+  }, f.cache);
+}
+
+describe('L17 passthrough top-level silent sign-in', () => {
+  const fresh = () => fixture({ mountLikeApi: true, config: makeConfig({
+    APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+  }) });
+  const returnTo = '/studio/motion?templates=1';
+  async function begin(f: Fixture, target = returnTo) {
+    const result = await handOff(f, null, { passthrough: true, returnTo: target });
+    assert.equal(result.completeUrl.searchParams.get('error'), 'no_session');
+    const authorize = new URL(result.complete.headers.get('location')!, SITE);
+    assert.equal(authorize.pathname, '/oauth/authorize');
+    assert.equal(authorize.searchParams.get('prompt'), 'none');
+    assert.equal(authorize.searchParams.get('redirect_uri'), SITE + '/studio/auth/callback');
+    f.nonce = authorize.searchParams.get('nonce')!;
+    const tx = result.complete.headers.getSetCookie().find(h => h.startsWith('om_oidc_silent_'))!;
+    assert.match(tx, /Path=\/studio\/auth;/);
+    const callback = (query: string, extra = '', origin = SITE) => {
+      const path = origin === APP ? '/auth/callback' : '/studio/auth/callback';
+      return f.app.request(path + '?state=' + authorize.searchParams.get('state') + '&' + query, {
+        headers: { ...(origin === APP ? {} : { ...GATEWAY, [MERGED_SITE_ORIGIN_HEADER]: origin }), ...NAV, cookie: tx.split(';')[0] + extra },
+      });
+    };
+    return { result, callback, cookie: tx.split(';')[0]! };
+  }
+
+  it('returns to the original query and creates only one session for concurrent callbacks', async () => {
+    const f = await fresh();
+    const { callback } = await begin(f);
+    const responses = await Promise.all([callback('code=test'), callback('code=test')]);
+    const issued = responses.filter(r => cookieValue(r, 'om_sso_session'));
+    assert.equal(issued.length, 1);
+    assert.equal(issued[0]!.headers.get('location'), returnTo);
+    assert.equal(await signedIn(f, cookieValue(issued[0]!, 'om_sso_session')!.value), (await f.user()).userId);
+  });
+
+  it('returns login_required to the guest page and consumes the guest proof once', async () => {
+    const f = await fresh();
+    const { result, callback, cookie } = await begin(f);
+    const replay = await f.app.request(result.completeUrl.pathname + result.completeUrl.search, {
+      headers: { ...GATEWAY, ...NAV, cookie: LEGACY_HANDOFF_STATE_COOKIE + '=' + result.state.value },
+    });
+    assert.equal(replay.headers.get('location'), returnTo + '#');
+    const otherTab = await handOff(f, null, { passthrough: true, returnTo, mergedCookies: [cookie] });
+    assert.equal(otherTab.complete.headers.get('location'), returnTo + '#');
+    const guest = await callback('error=login_required');
+    assert.equal(guest.status, 302);
+    assert.equal(guest.headers.get('location'), returnTo);
+    assert.equal(cookieValue(guest, 'om_sso_session'), null);
+    assert.equal(cookieValue(await callback('code=test'), 'om_sso_session'), null);
+  });
+
+  it('does not start after a state, intent or account change', async () => {
+    const f = await fresh();
+    const user = await f.user('other');
+    const active = await createBrowserSession(f.store, user);
+    for (const changes of [
+      { alterStateCookie: (value: string) => (value.startsWith('A') ? 'B' : 'A') + value.slice(1) },
+      { mergedCookies: ['om_oidc_intent=changed'] },
+      { mergedCookies: [SESSION_COOKIE_NAME + '=' + active.token] },
+      { mergedCookies: ['om_oidc_tx=interactive'] },
+    ]) {
+      const { complete } = await handOff(f, null, { passthrough: true, returnTo, ...changes });
+      assert.equal(complete.headers.get('location'), returnTo + '#');
+    }
+    assert.equal(await signedIn(f, active.token), user.userId);
+  });
+
+  it('preserves another account and rejects a callback after logout or on the original host', async () => {
+    const f = await fresh();
+    const other = await f.user('other');
+    const session = await createBrowserSession(f.store, other);
+    const first = await begin(f);
+    const kept = await first.callback('code=test', '; ' + SESSION_COOKIE_NAME + '=' + session.token);
+    assert.equal(cookieValue(kept, 'om_sso_session'), null);
+    assert.equal(await signedIn(f, session.token), other.userId);
+    const second = await begin(f);
+    const logout = await f.app.request('/studio/auth/logout', {
+      method: 'POST', headers: { ...GATEWAY, origin: SITE, cookie: second.cookie },
+    });
+    assert.equal(logout.status, 200);
+    assert.equal(cookieValue(await second.callback('code=test'), 'om_sso_session'), null);
+    const third = await begin(f);
+    const wrong = await third.callback('code=test', '', APP);
+    assert.equal(cookieValue(wrong, 'om_sso_session'), null);
+  });
+
+  it('accepts only the initiating origin even with two configured gateways', async () => {
+    const other = 'https://second.example.test';
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({
+      APP_MERGED_SITE_ORIGIN: other + ', ' + SITE,
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }) });
+    const { callback } = await begin(f);
+    const wrong = await callback('code=test', '', other);
+    assert.equal(wrong.status, 302);
+    assert.equal(cookieValue(wrong, 'om_sso_session'), null);
+    assert.notEqual(wrong.headers.get('location'), returnTo);
+  });
+
+  it('keeps revoked or suspended legacy accounts and unverified guest errors out of silent authorization', async () => {
+    const f = await fresh();
+    const session = await createBrowserSession(f.store, await f.user());
+    f.amrStatus = 'banned';
+    for (const revoked of [false, true]) {
+      if (revoked) await revokeBrowserSession(f.store, { sessionId: session.sessionId });
+      const result = await handOff(f, session.token, { passthrough: true, returnTo });
+      assert.equal(result.completeUrl.searchParams.has('miss'), false);
+      assert.equal(result.complete.headers.get('location'), returnTo + '#');
+    }
+    const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=' + encodeURIComponent(returnTo), {
+      headers: { ...GATEWAY, ...NAV },
+    });
+    const cookie = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!.header.split(';')[0]!;
+    const guest = await f.app.request('/studio/auth/legacy-handoff/complete?error=no_session', {
+      headers: { ...GATEWAY, ...NAV, cookie },
+    });
+    assert.equal(guest.headers.get('location'), returnTo + '#');
+  });
+
+  it('preserves encoded query data on both outcomes without accepting traversal or foreign targets', async () => {
+    const f = await fresh();
+    for (const query of ['file=a%2Fb', 'name=a%2Eb', 'od_entry_id=q%2Fr', 'next=%2Fstudio%2Fgame', 'utm_source=a%2Fb&tag=a&tag=b']) {
+      const target = '/studio/editor/p1?' + query;
+      const { result, callback } = await begin(f, target);
+      assert.equal(result.pageUrl.searchParams.get('returnTo'), target);
+      const response = await callback(query.startsWith('file') ? 'code=test' : 'error=login_required');
+      assert.equal(response.headers.get('location'), target);
+    }
+    for (const bad of ['/studio/a%2Fb', '/studio/a%2Eb', '/studio/a/../b', '/studio/%2e%2e/x',
+      '/studio/auth/logout', '/studio/api/x', '//elsewhere.test/studio', 'https://elsewhere.test/studio']) {
+      const { pageUrl } = await handOff(f, null, { passthrough: true, returnTo: bad });
+      assert.equal(pageUrl.searchParams.get('returnTo'), '/studio');
+    }
+  });
 });
