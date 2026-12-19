@@ -17,6 +17,13 @@ import {
 } from '../providers/design-cloud-client';
 import type { DesignCloudProjectController, DesignCloudSessionState } from '../providers/design-cloud-controller';
 import { navigate as navigateCloud } from '../router';
+import {
+  exportProjectAsBrowserPdf,
+  exportProjectAsBrowserPptx,
+  exportProjectAsPrintPdf,
+  type CloudBrowserExportProgress,
+} from '../runtime/cloud-export';
+import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
 import { ShareTab } from './share/CloudSharePanel';
 import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
 import { CloudSpeakerNotes } from './cloud/CloudSpeakerNotes';
@@ -25,7 +32,6 @@ import { CloudVersionList } from './cloud/CloudVersionList';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
 import { editorCopy } from './cloud/editor-copy';
 import { migrationCopy } from './cloud/migration-copy';
-import { projectMoveCopy } from './cloud/project-move-copy';
 import { workspaceReadOnlyCopy, workspaceReadOnlyMessage } from './cloud/workspace-readonly-copy';
 import editorStyles from './cloud/CloudEditor.module.css';
 
@@ -46,20 +52,45 @@ export interface CloudEditorProps {
   onSendBatchToAi?: CloudCommentBatchSendHandler;
 }
 
-interface CloudExportItem {
-  format: 'html' | 'zip' | 'pdf' | 'pptx';
+export type CloudExportFormat = 'html' | 'zip' | 'pdf' | 'print-pdf' | 'pptx';
+
+export interface CloudExportItem {
+  format: CloudExportFormat;
   visible: boolean;
   enabled: boolean;
-  disabledReason?: 'unsupported-in-cloud' | 'forbidden';
+  disabledReason?: 'deck-only' | 'html-only' | 'forbidden';
 }
 
-function cloudExportMenuItems(capabilities: DesignProjectCapabilities): CloudExportItem[] {
+export function cloudExportMenuItems(
+  capabilities: DesignProjectCapabilities,
+  opts: { isHtml?: boolean; isMarkdown?: boolean; isDeck?: boolean } = {},
+): CloudExportItem[] {
   const canExport = capabilities.canExport;
+  const isHtml = opts.isHtml ?? true;
+  const isMarkdown = opts.isMarkdown ?? false;
+  const isDeck = opts.isDeck ?? false;
+  const canRenderPdf = isHtml || isMarkdown;
   return [
     { format: 'html', visible: true, enabled: canExport, disabledReason: canExport ? undefined : 'forbidden' },
     { format: 'zip', visible: true, enabled: canExport, disabledReason: canExport ? undefined : 'forbidden' },
-    { format: 'pdf', visible: true, enabled: false, disabledReason: 'unsupported-in-cloud' },
-    { format: 'pptx', visible: true, enabled: false, disabledReason: 'unsupported-in-cloud' },
+    {
+      format: 'pdf',
+      visible: true,
+      enabled: canExport && canRenderPdf,
+      disabledReason: !canExport ? 'forbidden' : !canRenderPdf ? 'html-only' : undefined,
+    },
+    {
+      format: 'print-pdf',
+      visible: canRenderPdf,
+      enabled: canExport && canRenderPdf,
+      disabledReason: !canExport ? 'forbidden' : !canRenderPdf ? 'html-only' : undefined,
+    },
+    {
+      format: 'pptx',
+      visible: true,
+      enabled: canExport && isHtml && isDeck,
+      disabledReason: !canExport ? 'forbidden' : !(isHtml && isDeck) ? 'deck-only' : undefined,
+    },
   ];
 }
 
@@ -131,12 +162,20 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [version, setVersion] = useState<DesignVersionRecord>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [exportProgress, setExportProgress] = useState<CloudBrowserExportProgress | null>(null);
+  const [detectedDeck, setDetectedDeck] = useState<boolean | null>(null);
   const { source, onSourceChange: setSource, onSelectFile } = props;
   const manifest: DesignManifestFile[] = version?.files_manifest ?? filesManifest;
   const path =
     manifest.find((file: DesignManifestFile) => file.path === fileName)?.path ??
     manifest.find((file: DesignManifestFile) => file.path === project.entryPath)?.path ??
     manifest[0]?.path;
+  const activeExportPath = path && /\.(?:html?|md|markdown)$/i.test(path) ? path : project.entryPath;
+  const exportIsHtml = /\.html?$/i.test(activeExportPath);
+  const exportIsMarkdown = /\.(?:md|markdown)$/i.test(activeExportPath);
+  const templateHintIsDeck = Boolean(project.templateId && /^(?:deck-|html-ppt-|fs-|hps-|ve-|frontend-slides|kami-deck|open-design-landing-deck)/i.test(project.templateId));
+  const exportIsDeck = detectedDeck ?? templateHintIsDeck;
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
 
   useEffect(() => {
     controller.setViewingFile(!revoked && project.visibility === 'team' ? path : undefined);
@@ -169,6 +208,22 @@ export function CloudFileViewer(props: CloudEditorProps) {
   useEffect(() => {
     setSlideRequest(null);
   }, [path]);
+
+  useEffect(() => {
+    if (panel !== 'export' || !exportIsHtml || !activeExportPath) return;
+    const abort = new AbortController();
+    void client.readProjectFileText(projectId, activeExportPath, { versionId, signal: abort.signal }).then(
+      html => {
+        if (!abort.signal.aborted) {
+          setDetectedDeck(sourceLooksLikeExportableDeck(html));
+        }
+      },
+      () => {
+        if (!abort.signal.aborted) setDetectedDeck(null);
+      },
+    );
+    return () => abort.abort();
+  }, [panel, exportIsHtml, activeExportPath, client, projectId, versionId, headRevision]);
 
   useEffect(() => {
     if (panel !== 'versions') return;
@@ -236,16 +291,65 @@ export function CloudFileViewer(props: CloudEditorProps) {
     }
   }
 
-  function download(format: 'html' | 'zip') {
-    void run(
-      () =>
-        triggerCloudDownload(client, projectId, format, {
+  function download(format: CloudExportFormat) {
+    const filePath = activeExportPath;
+    if (format === 'html' || format === 'zip') {
+      void run(
+        () =>
+          triggerCloudDownload(client, projectId, format, {
+            versionId,
+            fallbackTitle: project.title,
+            filePath,
+          }),
+        t('fileViewer.exportFailedTitle'),
+      );
+      return;
+    }
+    if (format === 'print-pdf') {
+      void run(async () => {
+        const result = await exportProjectAsPrintPdf({
+          client,
+          projectId,
+          filePath,
           versionId,
           fallbackTitle: project.title,
-          filePath: path && /\.html?$/i.test(path) ? path : project.entryPath,
-        }),
-      t('fileViewer.exportFailedTitle'),
-    );
+        });
+        if (!result.ok) {
+          setError(
+            isZh
+              ? '浏览器拦截了打印弹窗，请允许此站点弹窗后重试。'
+              : 'Popup blocked by browser. Allow pop-ups for this site and try again.',
+          );
+        }
+      }, t('fileViewer.exportFailedTitle'));
+      return;
+    }
+    void run(async () => {
+      setExportProgress({ done: 0, total: 1, phase: 'loading' });
+      try {
+        if (format === 'pdf') {
+          await exportProjectAsBrowserPdf({
+            client,
+            projectId,
+            filePath,
+            versionId,
+            fallbackTitle: project.title,
+            onProgress: setExportProgress,
+          });
+        } else {
+          await exportProjectAsBrowserPptx({
+            client,
+            projectId,
+            filePath,
+            versionId,
+            fallbackTitle: project.title,
+            onProgress: setExportProgress,
+          });
+        }
+      } finally {
+        setExportProgress(null);
+      }
+    }, t('fileViewer.exportFailedTitle'));
   }
 
   useEffect(() => {
@@ -554,28 +658,52 @@ export function CloudFileViewer(props: CloudEditorProps) {
           )}
           {panel === 'export' && (
             <div className={editorStyles.exportList} data-testid="cloud-export-panel">
-              {cloudExportMenuItems(capabilities).map(({ format, visible, enabled, disabledReason }) => {
+              {exportProgress && (
+                <div role="status" className={editorStyles.exportHint} data-testid="cloud-export-progress">
+                  {exportProgress.phase === 'loading'
+                    ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
+                    : exportProgress.phase === 'packaging'
+                      ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
+                      : exportProgress.total > 1
+                        ? (isZh
+                          ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
+                          : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
+                        : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+                </div>
+              )}
+              {cloudExportMenuItems(capabilities, {
+                isHtml: exportIsHtml,
+                isMarkdown: exportIsMarkdown,
+                isDeck: exportIsDeck,
+              }).map(({ format, visible, enabled, disabledReason }) => {
                 if (
                   !visible ||
                   (archived && !((format === 'html' && /\.html?$/i.test(project.entryPath)) || format === 'zip'))
                 ) {
                   return null;
                 }
-                const comingSoon = disabledReason === 'unsupported-in-cloud';
-                const hint = comingSoon ? projectMoveCopy(locale).exportComingSoon : undefined;
+                const label = format === 'print-pdf'
+                  ? (isZh ? '打印 / 矢量 PDF' : 'Print / Vector PDF')
+                  : format.toUpperCase();
+                const hint = disabledReason === 'deck-only'
+                  ? (isZh ? '仅演示文稿 (PPT) 支持导出 PPTX' : 'Available for slide decks only')
+                  : disabledReason === 'html-only'
+                    ? (isZh ? '仅 HTML / Markdown 页面支持导出 PDF' : 'Available for HTML and Markdown files only')
+                    : format === 'print-pdf'
+                      ? (isZh ? '文字可选中，支持外链字体与复杂样式' : 'Selectable text, external fonts & full CSS')
+                      : undefined;
                 return (
                   <div key={format} className={editorStyles.exportItem}>
                     <StudioButton
                       size="sm"
                       variant="ghost"
                       icon={<RiDownloadLine />}
+                      data-testid={`cloud-export-${format}`}
                       disabled={!enabled || pending}
                       title={hint}
-                      onClick={() => {
-                        if (format === 'html' || format === 'zip') download(format);
-                      }}
+                      onClick={() => download(format)}
                     >
-                      {format.toUpperCase()}
+                      {label}
                     </StudioButton>
                     {hint && <span className={editorStyles.exportHint}>{hint}</span>}
                   </div>

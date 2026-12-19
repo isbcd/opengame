@@ -36,6 +36,19 @@ const STATIC_PREVIEW_FALLBACK_CSS = [
   '  pointer-events: auto;',
   '  z-index: 2;',
   '}',
+  'deck-stage {',
+  '  display: block;',
+  '  position: relative;',
+  '  width: 100%;',
+  '}',
+  'deck-stage > section,',
+  'deck-stage > [data-screen-label] {',
+  '  display: block;',
+  '  position: relative;',
+  '  width: 100%;',
+  '  aspect-ratio: 16 / 9;',
+  '  overflow: hidden;',
+  '}',
 ].join('\n');
 
 export function buildStaticPreviewSrcDoc(body: string, policy: string): string {
