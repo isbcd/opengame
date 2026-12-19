@@ -88,7 +88,7 @@ export async function resolveCloudPilotWriteAccess(
       if (options.fresh && (lookup.data.authUserId !== membership.user.oidcSub ||
           lookup.data.appUserId !== membership.user.appUserId ||
           lookup.data.workspace.workspaceId !== membership.workspace.externalWorkspaceId ||
-          lookup.data.workspace.lifecycleState !== 'active')) return false;
+          !['active', 'billing_past_due'].includes(lookup.data.workspace.lifecycleState))) return false;
       if (lookup.data.workspace.effectiveWriteAccess !== 'writable') return false;
       if (!hasMinRole({ role: lookup.data.workspace.role === 'member' ? 'editor' : lookup.data.workspace.role }, 'editor')) {
         return false;
