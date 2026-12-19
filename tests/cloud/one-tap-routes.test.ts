@@ -589,6 +589,17 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhDest.pathname, '/zh/pricing');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const guestLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-loc-1`,
+      );
+      assert.equal(guestLocalePricing.status, 302);
+      const guestLocaleDest = new URL(guestLocalePricing.headers.get('location')!);
+      assert.equal(guestLocaleDest.origin, 'https://open-design.ai');
+      assert.equal(guestLocaleDest.pathname, localePath);
+      assert.equal(guestLocaleDest.searchParams.get('od_entry_id'), 'guest-loc-1');
+    }
+
     // 2. Non-session PAT Bearer -> 403
     const pat = await createPat(store, {
       userId: projected.user.id,
@@ -632,6 +643,16 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(okZhPricing.status, 302);
     assert.equal(okZhPricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
     assert.match(String(capturedTicketBodies.at(-1)?.targetPath), /^\/zh\/pricing\?.*utm_medium=header/);
+
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const okLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&utm_medium=header`,
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+      );
+      assert.equal(okLocalePricing.status, 302);
+      assert.equal(okLocalePricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
+      assert.ok(String(capturedTicketBodies.at(-1)?.targetPath).startsWith(`${localePath}?`));
+    }
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
     ticketMode = 'unavailable';
