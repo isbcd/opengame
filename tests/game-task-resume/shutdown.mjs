@@ -25,7 +25,6 @@ async function fullApi(t, fixture, redis, label) {
     child.kill('SIGKILL');
     await exit;
     t.diagnostic(JSON.stringify({ label, pid: child.pid, trace, duplicateHeaders: errors.includes('ERR_HTTP_HEADERS_SENT') }));
-
   });
   const ready = await Promise.race([once(child, 'message'), exit]);
   if (!ready[0]?.port) throw new Error('API startup failed');
@@ -41,7 +40,7 @@ for (const drain of [false, true]) test(drain ? 'full API SIGTERM' : 'full API c
   await cache.set(amrPilotSessionCacheKey(f.owner.tokenHash), JSON.stringify({ actor: 'synthetic', workspace: 'test' }));
   await cache.quit();
   await f.query("UPDATE workspaces SET external_workspace_id='test' WHERE id=$1", [f.workspaceId]);
-  const [a, b] = await Promise.all(['A','B'].map(label => fullApi(t, f, redis, label)));
+  const [a, b] = await Promise.all(['A', 'B'].map(label => fullApi(t, f, redis, label)));
   t.after(() => {
     for (const api of [a, b]) {
       assert.equal(api.duplicateHeaders(), false);
@@ -63,7 +62,7 @@ for (const drain of [false, true]) test(drain ? 'full API SIGTERM' : 'full API c
   } });
   const response = once(post, 'response');
   const started = new Promise(resolve => a.child.on('message', m => { if (m.request === 'duplicate') resolve(); }));
-  post.write(body.slice(0,-1));
+  post.write(body.slice(0, -1));
   await started;
   const outfile = join(f.dir, 'transport.mjs');
   await build({ entryPoints: ['studio/src/super-agent/gameTaskStream.ts'], bundle: true, format: 'esm', platform: 'node', outfile });
@@ -111,7 +110,10 @@ for (const drain of [false, true]) test(drain ? 'full API SIGTERM' : 'full API c
   assert.equal(seen.at(-1).terminal, true);
   assert.equal(applied.at(-1).messages.at(-1).text, 'Synthetic final ✓');
   assert.equal(applied.filter(chat => chat.state === 'idle').length, 1);
-  assert.equal(calls.length, drain ? 2 : 1);
+  assert.deepEqual(calls, drain ? [['0', 200], [String(frames[0].at(-1).seq), 200]] : [['0', 200]]);
+  for (const api of [a, b]) {
+    assert.ok(api.trace.some(item => item.event === 'RESPONSE_ALREADY_SENT' && item.sent) || (!drain && api === b));
+  }
   b.select();
   const snapshot = await f.send('/' + id + '?taskId=' + task, null, { 'x-synthetic-id': 'snapshot' });
   assert.deepEqual(await snapshot.json(), seen.at(-1));

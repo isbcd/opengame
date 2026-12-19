@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import product from '../../packages/game/product.json' with { type: 'json' };
 import { Context } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { startApiServer } from '../../src/entrypoints/api.ts';
@@ -9,7 +10,7 @@ const config = parseConfig({
   APP_DATA_DIR: dir, NODE_ENV: 'test', MODEL_GATEWAY_MODE: 'mock', APP_PUBLIC_ORIGIN: 'http://game.invalid',
   SESSION_SECRET: randomUUID(), AUTH_MODE: 'dev', BIND_HOST: '127.0.0.1', APP_GAME_TASK_RESUME_ENABLED: true,
   DATABASE_URL: 'postgres://postgres@127.0.0.1:' + port + '/postgres', REDIS_URL: 'redis://127.0.0.1:' + redis,
-  OPENGAME_INTERNAL_API_TOKEN: randomUUID(), AMR_API_INTERNAL_URL: pilot, OPENDESIGN_API_URL: pilot,
+  [product.aliases.sourceProduct.toUpperCase() + '_INTERNAL_API_TOKEN']: randomUUID(), AMR_API_INTERNAL_URL: pilot, OPENDESIGN_API_URL: pilot,
 });
 const log = (request, event, more = {}) => process.send({ request, event, ...more });
 const descriptor = Object.getOwnPropertyDescriptor(Context.prototype, 'res');
