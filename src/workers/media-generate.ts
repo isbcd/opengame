@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
 import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
@@ -51,10 +51,10 @@ import {
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
+  claimMediaJobWithRunningCap,
   classifyPreSubmitBusyError,
   classifyRemoteTerminalBusyError,
   computeBusyRequeueDelayMs,
-  countWorkspaceRunningMediaJobs,
   defaultMaxBusyQueueWindowMs,
   defaultMaxBusyRequeues,
   resolveCloudMediaPollTimeoutMs,
@@ -172,6 +172,7 @@ export interface MediaGenerateDeps {
   readonly delayJob?: (delayMs: number) => Promise<void>;
   readonly maxBusyRequeues?: number;
   readonly maxBusyQueueWindowMs?: number;
+  readonly videoBusyQueueWindowMs?: number;
   readonly maxRunningPerWorkspace?: number;
   readonly busyBaseDelayMs?: number;
   readonly jitterUnit?: () => number;
@@ -476,6 +477,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
   let unsubscribeCancel: (() => Promise<void>) | null = null;
   let claimedJob: typeof jobs.$inferSelect | null = null;
+  let claimedFromRunning = false;
   let terminalHandled = false;
   let savePending = retrySave;
   let currentStage: V2GenerationFailureStage = 'upstream';
@@ -589,35 +591,23 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   };
 
   try {
-    // 1. Atomic claim with fencing token (ensures single worker ownership).
-    const now = new Date();
-    const claimedRows = await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'running',
-          stage: 'claiming',
-          progress: 5,
-          workerId: deps.workerId,
-          claimToken,
-          ...(retrySave ? { failureStage: null, errorCode: null, errorMessage: null, terminalAt: null } : {}),
-          startedAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(and(
-        eq(jobs.id, jobId),
-        eq(jobs.workspaceId, workspaceId),
-        eq(jobs.state, 'queued'),
-        retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : undefined,
-      ))
-      .returning();
-
-    if (claimedRows.length === 0) {
+    // 1. Atomically reserve workspace Running Cap slot and claim job with fencing token.
+    const runningCap = deps.maxRunningPerWorkspace ?? resolveRunningCapPerWorkspace();
+    const claimOutcome = await claimMediaJobWithRunningCap({
+      db: deps.db,
+      jobId,
+      workspaceId,
+      name,
+      workerId: deps.workerId,
+      claimToken,
+      runningCap,
+    });
+    if (claimOutcome.kind === 'skipped') {
       deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name });
       return { skipped: true, jobId };
     }
-    claimedJob = claimedRows[0];
+    claimedJob = claimOutcome.job;
+    claimedFromRunning = claimOutcome.kind === 'claimed';
     const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
 
     // Subscribe to Redis cancellation notifications (`om:cancel:{jobId}`).
@@ -692,7 +682,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         baseDelayMs: deps.busyBaseDelayMs,
         jitterUnit: deps.jitterUnit,
       });
-      const maxWindowMs = deps.maxBusyQueueWindowMs ?? defaultMaxBusyQueueWindowMs(spec.modality);
+      const maxWindowMs =
+        deps.maxBusyQueueWindowMs ?? defaultMaxBusyQueueWindowMs(spec.modality, undefined, deps.videoBusyQueueWindowMs);
       const busyWindowStartedAt = spec.busyWindowStartedAt ?? startedRunMs;
       const elapsedInBusyWindowMs = Math.max(0, Date.now() - busyWindowStartedAt);
       if (maxWindowMs <= 0 || elapsedInBusyWindowMs + delayMs > maxWindowMs) return null;
@@ -736,8 +727,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           and(
             eq(jobs.id, jobId),
             eq(jobs.workspaceId, workspaceId),
-            eq(jobs.claimToken, claimToken),
-            eq(jobs.state, 'running'),
+            claimedFromRunning ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running')) : eq(jobs.state, 'queued'),
           ),
         )
         .returning({ id: jobs.id });
@@ -758,8 +748,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             and(
               eq(jobs.id, jobId),
               eq(jobs.workspaceId, workspaceId),
-              eq(jobs.claimToken, claimToken),
-              eq(jobs.state, 'cancelling'),
+              claimedFromRunning ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'cancelling')) : eq(jobs.state, 'cancelling'),
             ),
           )
           .returning({ id: jobs.id });
@@ -769,28 +758,34 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           terminalHandled = true;
           return { jobId, state: 'cancelled' };
         }
+        if (!claimedFromRunning) {
+          terminalHandled = true;
+          return { skipped: true, jobId };
+        }
         return null;
       }
 
       try {
         await deps.delayJob(delayMs);
       } catch (delayErr) {
-        // Reclaim ownership back to running so the outer catch marks the job failed instead of leaving an orphaned queued row.
-        try {
-          await deps.db
-            .update(jobs)
-            .set(
-              asUpdate(jobs, {
-                state: 'running',
-                stage: 'submitting',
-                workerId: deps.workerId,
-                claimToken,
-                updatedAt: new Date(),
-              }),
-            )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
-        } catch (rollbackErr) {
-          deps.logger.warn('Failed to reclaim running state after delayed requeue failure', { jobId, error: rollbackErr });
+        if (claimedFromRunning) {
+          // Reclaim ownership back to running so the outer catch marks the job failed instead of leaving an orphaned queued row.
+          try {
+            await deps.db
+              .update(jobs)
+              .set(
+                asUpdate(jobs, {
+                  state: 'running',
+                  stage: 'submitting',
+                  workerId: deps.workerId,
+                  claimToken,
+                  updatedAt: new Date(),
+                }),
+              )
+              .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
+          } catch (rollbackErr) {
+            deps.logger.warn('Failed to reclaim running state after delayed requeue failure', { jobId, error: rollbackErr });
+          }
         }
         deps.logger.warn('Failed to schedule delayed media requeue; falling back to terminal failure', {
           jobId,
@@ -815,6 +810,18 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       };
     };
 
+    if (claimOutcome.kind === 'cap_exceeded') {
+      const requeued = await tryCooperativeBusyRequeue(
+        { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'concurrency_limit' },
+        { countAsUpstreamBusyRequeue: false },
+      );
+      if (requeued) return requeued;
+      throw new GatewayError('concurrency_limit', `Workspace running media cap (${runningCap}) wait window exceeded`, {
+        status: 429,
+        retryable: false,
+      });
+    }
+
     // 2. Submit once. Save retries read the original result through the persisted remote ID.
     let remoteId: string | null =
       claimedJob.remoteId ??
@@ -823,20 +830,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         : null);
 
     if (!remoteId) {
-      if (name === 'generate_media') {
-        const runningCap = deps.maxRunningPerWorkspace ?? resolveRunningCapPerWorkspace();
-        if (runningCap > 0 && (await countWorkspaceRunningMediaJobs(deps.db, workspaceId, jobId)) >= runningCap) {
-          const requeued = await tryCooperativeBusyRequeue(
-            { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'concurrency_limit' },
-            { countAsUpstreamBusyRequeue: false },
-          );
-          if (requeued) return requeued;
-          throw new GatewayError('concurrency_limit', `Workspace running media cap (${runningCap}) wait window exceeded`, {
-            status: 429,
-            retryable: false,
-          });
-        }
-      }
       try {
         const uploadedInputs: GatewayUploadedInput[] = [];
         if (
@@ -1407,8 +1400,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               and(
                 eq(jobs.id, jobId),
                 eq(jobs.workspaceId, workspaceId),
-                eq(jobs.claimToken, claimToken),
-                eq(jobs.state, 'running'),
+                claimedFromRunning ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running')) : eq(jobs.state, 'queued'),
               ),
             )
             .returning();
@@ -1430,8 +1422,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 and(
                   eq(jobs.id, jobId),
                   eq(jobs.workspaceId, workspaceId),
-                  eq(jobs.claimToken, claimToken),
-                  eq(jobs.state, 'cancelling'),
+                  claimedFromRunning ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'cancelling')) : eq(jobs.state, 'cancelling'),
                 ),
               )
               .returning();

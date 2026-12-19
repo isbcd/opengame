@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import sharp from 'sharp';
 import type { Database } from '../../src/db/client.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { jobChannel } from '../../src/infra/redis.ts';
 import {
@@ -833,13 +834,14 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
             {
               from: (): unknown => chain,
               where: (): unknown => chain,
-              limit: async () => [{ state: row.state, claimToken: row.claimToken }],
+              limit: async () => [{ ...row }],
               for: (): unknown => chain,
             },
           );
           return chain;
         };
         const exec: Record<string, unknown> = {
+          execute: async () => [],
           select,
           update: (table: unknown) => ({
             set: (patch: Record<string, unknown>) => ({
@@ -1106,5 +1108,307 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         return true;
       },
     );
+  });
+
+  it('atomically reserves Running Cap (12) slots across a 20-job burst without livelock and aligns config names (OPEND-7848)', async () => {
+    const defaultCfg = parseConfig({
+      NODE_ENV: 'test',
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/opengame',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_BUCKET: 'test-bucket',
+    });
+    assert.equal(defaultCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 80);
+    assert.equal(defaultCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 12);
+    assert.equal(defaultCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 30 * 60_000);
+
+    const customCfg = parseConfig({
+      NODE_ENV: 'test',
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/opengame',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_BUCKET: 'test-bucket',
+      APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96',
+      APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16',
+      APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '2400000',
+    });
+    assert.equal(customCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 96);
+    assert.equal(customCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 16);
+    assert.equal(customCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 2_400_000);
+    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '5000' }), 80);
+    assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '200' }), 12);
+
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-burst-cap-7848-'));
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 20, g: 40, b: 200, alpha: 1 } },
+      }).png().toBuffer();
+
+      const burstRows = new Map<string, MutableJobRow>();
+      const stateHistory = new Map<string, string[]>();
+      const jobIds: string[] = [];
+      for (let i = 0; i < 20; i += 1) {
+        const id = `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+        jobIds.push(id);
+        stateHistory.set(id, ['queued']);
+        burstRows.set(id, {
+          ...makeJobRow({
+            id,
+            inputPayload: {
+              modality: 'image',
+              mode: 'text-to-image',
+              modelId: 'seedream-5.5',
+              prompt: `Burst scene ${i}`,
+              parameters: {},
+              assetName: `Burst ${i}`,
+              caller: 'own_agent',
+            },
+          }),
+        });
+      }
+
+      let advisoryLockCalls = 0;
+      let peakRunning = 0;
+      let lockQueue: Promise<void> = Promise.resolve();
+      const withWorkspaceTxLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+        const prev = lockQueue;
+        let release!: () => void;
+        lockQueue = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        try {
+          return await fn();
+        } finally {
+          release();
+        }
+      };
+
+      const makeBurstDbForJob = (targetJobId: string): Database => {
+        const countRunningExcludingSelf = (): number => {
+          let n = 0;
+          for (const entry of burstRows.values()) {
+            if (entry.workspaceId === WID && entry.state === 'running' && entry.id !== targetJobId) {
+              n += 1;
+            }
+          }
+          return n;
+        };
+        const recordState = (row: MutableJobRow, nextState: unknown) => {
+          if (typeof nextState === 'string') {
+            stateHistory.get(row.id)?.push(nextState);
+          }
+        };
+        const exec: Record<string, unknown> = {
+          execute: async () => {
+            advisoryLockCalls += 1;
+            return [];
+          },
+          select: () => {
+            const target = burstRows.get(targetJobId)!;
+            const chain = Object.assign(
+              Promise.resolve([{ count: countRunningExcludingSelf() }]),
+              {
+                from: (): unknown => chain,
+                where: (): unknown => chain,
+                limit: async () => [{ ...target }],
+                for: (): unknown => chain,
+              },
+            );
+            return chain;
+          },
+          insert: () => ({
+            values: (values: unknown) => {
+              const res = Promise.resolve([values]);
+              const chain = Object.assign(res, { onConflictDoUpdate: () => chain, returning: () => res });
+              return chain;
+            },
+          }),
+          update: (table: unknown) => ({
+            set: (values: unknown) => ({
+              where: () => {
+                const apply = () => {
+                  if (table !== jobs) return [{ id: targetJobId }];
+                  const row = burstRows.get(targetJobId)!;
+                  const patch = values as Record<string, unknown>;
+                  if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
+                    if (row.state !== 'queued' || countRunningExcludingSelf() >= 12) return [];
+                    Object.assign(row, patch);
+                    recordState(row, patch.state);
+                    const liveRunning = [...burstRows.values()].filter((r) => r.state === 'running').length;
+                    peakRunning = Math.max(peakRunning, liveRunning);
+                    return [{ ...row }];
+                  }
+                  if (patch.state === 'queued' && patch.stage === 'queued_busy') {
+                    if (row.state !== 'queued') return [];
+                    Object.assign(row, patch);
+                    recordState(row, 'queued_busy');
+                    return [{ id: row.id }];
+                  }
+                  Object.assign(row, patch);
+                  recordState(row, patch.state);
+                  return [{ id: row.id }];
+                };
+                const res = Promise.resolve().then(apply);
+                return Object.assign(res, { returning: () => res });
+              },
+            }),
+          }),
+          transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> =>
+            withWorkspaceTxLock(() => fn(exec as unknown as Database)),
+        };
+        return exec as unknown as Database;
+      };
+
+      let submitCount = 0;
+      const delayedJobs: string[] = [];
+      const burstResults = await Promise.all(
+        jobIds.map((jobId, idx) =>
+          processMediaGenerateJob(
+            {
+              db: makeBurstDbForJob(jobId),
+              storage: {
+                async putObject() {},
+                async getObjectStream() { throw new Error('unused'); },
+                async deleteObject() {},
+                async headObject() { return null; },
+              } as never,
+              library: new FakeLibraryFileStore(),
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: SILENT_LOGGER,
+              workerId: `w-burst-${idx}`,
+              gateway: {
+                providerId: 'opendesign',
+                async listMediaModels() { return []; },
+                async uploadReference() { return { remoteAssetId: 'r' }; },
+                async submitTask(_ctx, input) {
+                  submitCount += 1;
+                  await new Promise((resolve) => setTimeout(resolve, 25));
+                  return { remoteTaskId: `remote-${input.jobId}` };
+                },
+                async pollTask(_ctx, input) {
+                  return {
+                    remoteTaskId: input.remoteTaskId,
+                    status: 'succeeded',
+                    outputs: [{ url: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+                  };
+                },
+                async downloadOutput() {
+                  return new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(new Uint8Array(pngBytes));
+                      controller.close();
+                    },
+                  });
+                },
+              },
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              maxRunningPerWorkspace: 12,
+              probeMedia: async () => ({
+                modality: 'image',
+                mimeType: 'image/png',
+                extension: 'png',
+                sizeBytes: pngBytes.byteLength,
+                width: 8,
+                height: 8,
+              }),
+              generateThumbnailBuffer: async () => pngBytes,
+              delayJob: async () => {
+                delayedJobs.push(jobId);
+              },
+              busyBaseDelayMs: 50,
+              jitterUnit: () => 0.5,
+            },
+            'generate_media',
+            { jobId, workspaceId: WID },
+          ),
+        ),
+      );
+
+      const completed = burstResults.filter((r) => r.state === 'completed');
+      const requeued = burstResults.filter((r) => r.state === 'requeued');
+      assert.equal(advisoryLockCalls, 20);
+      assert.equal(completed.length, 12, 'Exactly 12 burst jobs must acquire Running Cap slots and run');
+      assert.equal(requeued.length, 8, 'Remaining 8 burst jobs must yield via delayed requeue');
+      assert.equal(submitCount, 12);
+      assert.equal(delayedJobs.length, 8);
+      assert.equal(peakRunning, 12, 'Live running count must never exceed 12');
+
+      for (const reqResult of requeued) {
+        const delayedId = String(reqResult.jobId);
+        const transitions = stateHistory.get(delayedId) ?? [];
+        assert.equal(
+          transitions.includes('running'),
+          false,
+          `Delayed burst job ${delayedId} must never flip to running before yielding`,
+        );
+        assert.equal(burstRows.get(delayedId)?.state, 'queued');
+        assert.equal(burstRows.get(delayedId)?.stage, 'queued_busy');
+      }
+
+      // Verify a delayed job claims and completes cleanly once the 12 running slots drain.
+      const wakeUpId = String(requeued[0].jobId);
+      const wakeRes = await processMediaGenerateJob(
+        {
+          db: makeBurstDbForJob(wakeUpId),
+          storage: {
+            async putObject() {},
+            async getObjectStream() { throw new Error('unused'); },
+            async deleteObject() {},
+            async headObject() { return null; },
+          } as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-wakeup',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask(_ctx, input) { return { remoteTaskId: `remote-wake-${input.jobId}` }; },
+            async pollTask(_ctx, input) {
+              return {
+                remoteTaskId: input.remoteTaskId,
+                status: 'succeeded',
+                outputs: [{ url: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+              };
+            },
+            async downloadOutput() {
+              return new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new Uint8Array(pngBytes));
+                  controller.close();
+                },
+              });
+            },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxRunningPerWorkspace: 12,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 8,
+            height: 8,
+          }),
+          generateThumbnailBuffer: async () => pngBytes,
+          delayJob: async () => { throw new Error('Should not delay when slots are open'); },
+        },
+        'generate_media',
+        { jobId: wakeUpId, workspaceId: WID },
+      );
+      assert.equal(wakeRes.state, 'completed');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

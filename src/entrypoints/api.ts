@@ -1132,6 +1132,7 @@ function createCloudMediaJobsPort(deps: {
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
+  queuedCapPerWorkspace?: number;
 }): MediaJobPort & {
   handleMediaAction(
     auth: AuthContext,
@@ -1519,7 +1520,7 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
 
-    const queuedCap = resolveQueuedCapPerWorkspace();
+    const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
     const queuedRows = await deps.db
       .select({ id: jobs.id })
       .from(jobs)
@@ -3863,7 +3864,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');

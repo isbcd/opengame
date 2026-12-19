@@ -4,7 +4,7 @@
  * Splits the workspace admission cap (Queued Cap = 80) from active execution concurrency
  * (Running Cap = 12) so burst workloads queue cleanly while worker slots stay bounded per workspace.
  */
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import { ProviderError } from '../../gateway/network.ts';
 import {
   BALANCE_GATE_ERROR_CODES,
@@ -12,7 +12,9 @@ import {
   PLAN_GATE_ERROR_CODES,
 } from '../../shared/monetization-gate.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
-import type { Database } from '../db/client.ts';
+import type { MediaGenerateJobName } from '../contracts/jobs.ts';
+import type { Database, DbExecutor } from '../db/client.ts';
+import { asUpdate } from '../db/helpers.ts';
 import type { AssetModality } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import {
@@ -48,32 +50,52 @@ export function resolveCloudMediaPollTimeoutMs(modality: AssetModality): number 
   return CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS[modality];
 }
 
-function resolvePositiveInt(configured: number | undefined, fallback: number): number {
-  return configured !== undefined && Number.isInteger(configured) && configured > 0 ? configured : fallback;
+function resolveBoundedInt(
+  configured: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  return configured !== undefined && Number.isInteger(configured) && configured >= min && configured <= max
+    ? configured
+    : fallback;
 }
 
-export function resolveQueuedCapPerWorkspace(env?: NodeJS.ProcessEnv): number {
-  return resolvePositiveInt(
-    (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaQueuedCap'),
+export function resolveQueuedCapPerWorkspace(
+  env?: NodeJS.ProcessEnv,
+  configuredOverride?: number,
+): number {
+  return resolveBoundedInt(
+    configuredOverride ?? (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaQueuedCap'),
     DEFAULT_QUEUED_CAP_PER_WORKSPACE,
+    1,
+    1000,
   );
 }
 
-export function resolveRunningCapPerWorkspace(env?: NodeJS.ProcessEnv): number {
-  return resolvePositiveInt(
-    (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaRunningCap'),
+export function resolveRunningCapPerWorkspace(
+  env?: NodeJS.ProcessEnv,
+  configuredOverride?: number,
+): number {
+  return resolveBoundedInt(
+    configuredOverride ?? (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaRunningCap'),
     DEFAULT_RUNNING_CAP_PER_WORKSPACE,
+    1,
+    100,
   );
 }
 
 export function defaultMaxBusyQueueWindowMs(
   modality: AssetModality,
   env?: NodeJS.ProcessEnv,
+  configuredVideoOverride?: number,
 ): number {
   if (modality === 'video') {
-    return resolvePositiveInt(
-      (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaBusyQueueWindowMs'),
+    return resolveBoundedInt(
+      configuredVideoOverride ?? (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaBusyQueueWindowMs'),
       DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS,
+      1000,
+      24 * 60 * 60_000,
     );
   }
   return DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS;
@@ -237,7 +259,7 @@ export function computeBusyRequeueDelayMs(params: {
  * Counts currently `running` `media_generate` jobs in the workspace excluding the caller's job ID.
  */
 export async function countWorkspaceRunningMediaJobs(
-  db: Database,
+  db: DbExecutor,
   workspaceId: string,
   excludeJobId: string,
 ): Promise<number> {
@@ -261,4 +283,103 @@ export async function countWorkspaceRunningMediaJobs(
     const id = (entry as { id?: unknown } | undefined)?.id;
     return typeof id === 'string' && id !== excludeJobId;
   }).length;
+}
+
+export type MediaClaimResult =
+  | { kind: 'claimed'; job: typeof jobs.$inferSelect }
+  | { kind: 'skipped' }
+  | { kind: 'cap_exceeded'; job: typeof jobs.$inferSelect };
+
+/**
+ * Atomically reserves a per-workspace running slot together with claiming the job.
+ * Serializes claims per workspace with `pg_advisory_xact_lock` plus an atomic running-count predicate so
+ * burst jobs never flip to `running` only to mutually yield under `Running Cap`.
+ */
+export async function claimMediaJobWithRunningCap(params: {
+  db: Database;
+  jobId: string;
+  workspaceId: string;
+  name: MediaGenerateJobName;
+  workerId: string;
+  claimToken: string;
+  runningCap: number;
+  now?: Date;
+}): Promise<MediaClaimResult> {
+  const now = params.now ?? new Date();
+  const retrySave = params.name === 'retry_save_generation';
+  const enforceRunningCap = params.name === 'generate_media' && params.runningCap > 0;
+
+  const isEligibleQueuedRow = (row: typeof jobs.$inferSelect | undefined): row is typeof jobs.$inferSelect =>
+    Boolean(row && (row.state === undefined || row.state === 'queued') && row.remoteId == null);
+
+  const findQueuedFallback = async (tx: DbExecutor): Promise<MediaClaimResult> => {
+    const rows = await tx
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId), eq(jobs.state, 'queued')))
+      .limit(1);
+    return isEligibleQueuedRow(rows[0]) ? { kind: 'cap_exceeded', job: rows[0] } : { kind: 'skipped' };
+  };
+
+  const executeClaim = async (tx: DbExecutor): Promise<MediaClaimResult> => {
+    if (enforceRunningCap) {
+      if (typeof (tx as { execute?: unknown }).execute === 'function') {
+        await (tx as { execute: (q: unknown) => Promise<unknown> }).execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${params.workspaceId}, 7848))`,
+        );
+      }
+      const runningCount = await countWorkspaceRunningMediaJobs(tx, params.workspaceId, params.jobId);
+      if (runningCount >= params.runningCap) {
+        const queuedRows = await tx
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId), eq(jobs.state, 'queued')))
+          .limit(1);
+        const queuedRow = queuedRows[0];
+        if (!queuedRow || (queuedRow.state !== undefined && queuedRow.state !== 'queued')) {
+          return { kind: 'skipped' };
+        }
+        if (queuedRow.remoteId == null) {
+          return { kind: 'cap_exceeded', job: queuedRow };
+        }
+      }
+    }
+
+    const claimedRows = await tx
+      .update(jobs)
+      .set(
+        asUpdate(jobs, {
+          state: 'running',
+          stage: 'claiming',
+          progress: 5,
+          workerId: params.workerId,
+          claimToken: params.claimToken,
+          ...(retrySave ? { failureStage: null, errorCode: null, errorMessage: null, terminalAt: null } : {}),
+          startedAt: now,
+          updatedAt: now,
+        }),
+      )
+      .where(
+        and(
+          eq(jobs.id, params.jobId),
+          eq(jobs.workspaceId, params.workspaceId),
+          eq(jobs.state, 'queued'),
+          retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : undefined,
+          enforceRunningCap
+            ? sql`(${jobs.remoteId} IS NOT NULL OR (SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${params.workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.id <> ${params.jobId}) < ${params.runningCap})`
+            : undefined,
+        ),
+      )
+      .returning();
+
+    if (claimedRows.length === 0) {
+      return enforceRunningCap ? findQueuedFallback(tx) : { kind: 'skipped' };
+    }
+    return { kind: 'claimed', job: claimedRows[0] };
+  };
+
+  if (typeof (params.db as { transaction?: unknown }).transaction === 'function') {
+    return params.db.transaction(executeClaim);
+  }
+  return executeClaim(params.db);
 }

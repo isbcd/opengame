@@ -360,9 +360,9 @@ describe('library writes Shelf refuses (OPEND-6960)', () => {
         attempt += 1;
         if (input.projectId === 'p-library') {
           const err = new ShelfError('too_large', 'Project bytes exceeded', { status: 413 }) as ShelfError & {
-            quota?: { reason?: string };
+            quota?: { actual: number; limit: number; reason?: string };
           };
-          err.quota = { reason: 'project_bytes' };
+          err.quota = { actual: 1024, limit: 1000, reason: 'project_bytes' };
           throw err;
         }
         return { revision: 'rev-shard-1', files: [{ path: `${putInput.assetId}/${putInput.versionId}/${putInput.filename}`, size: 3 }] };
