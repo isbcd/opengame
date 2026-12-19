@@ -519,6 +519,7 @@ interface ActiveSuperAgentChat {
   unsubscribeMediaProgress?: () => void;
   baseTurnLimitMs?: number;
   turnDeadlineAt?: number;
+  lastMediaCompletionAt?: number;
   presentedArtifactIds?: Set<string>;
   turnArtifactIds?: Set<string>;
   turnUserMessageId?: string;
@@ -2481,7 +2482,7 @@ function removeChatArtifacts(chat: SuperAgentChat, ids: Set<string>) {
 }
 
 const MAX_CHAT_ARTIFACTS = 80;
-const MAX_LIVE_MEDIA_JOBS = 48;
+const MAX_LIVE_MEDIA_JOBS = 100;
 
 function artifactEvictionPriority(kind: SuperAgentArtifact['kind']): number {
   if (kind === 'workspace-file' || kind === 'web' || kind === 'model-catalog') return 0;
@@ -7182,6 +7183,10 @@ export class SuperAgentConversations {
           ? { errorSummary: existing.errorSummary }
           : {}),
     };
+    const nowMs = Date.now();
+    if (nextState === 'completed' && existing?.state !== 'completed') {
+      active.lastMediaCompletionAt = nowMs;
+    }
     active.liveMediaJobs.set(key, nextJob);
     // When a follow-up media generation starts or completes in the same turn, mark earlier failed attempts as superseded so they de-emphasize gracefully.
     if (nextState === 'running' || nextState === 'queued' || nextState === 'completed') {
@@ -7193,7 +7198,7 @@ export class SuperAgentConversations {
     }
     const allJobs = [...active.liveMediaJobs.values()];
     const activeJobs = allJobs.filter(item => item.state === 'running' || item.state === 'queued');
-    this.extendTurnDeadlineForMediaQueue(active, allJobs, Date.now());
+    this.extendTurnDeadlineForMediaQueue(active, allJobs, nowMs);
     const settledBudget = Math.max(0, MAX_LIVE_MEDIA_JOBS - activeJobs.length);
     const settledJobs = settledBudget > 0
       ? allJobs.filter(item => item.state !== 'running' && item.state !== 'queued').slice(-settledBudget)
@@ -7206,8 +7211,9 @@ export class SuperAgentConversations {
 
   /**
    * Extends the active turn deadline in bounded 10m leases while queued multimodal batch jobs
-   * (e.g. 9 videos executing 3 slots at a time) are waiting for in-flight slots to finish,
-   * capped at +20m above the base turn limit so a wedged session still terminates deterministically.
+   * are waiting for in-flight slots to finish. A wedged queue with zero completions caps at +20m
+   * above the base turn limit, whereas queues making active completion progress within the last
+   * 10m renew up to a 90m total turn ceiling.
    */
   private extendTurnDeadlineForMediaQueue(
     active: ActiveSuperAgentChat,
@@ -7218,8 +7224,14 @@ export class SuperAgentConversations {
     const hasQueuedMedia = allJobs.some(job => job.state === 'queued');
     if (!hasQueuedMedia) return;
     const leaseMs = 10 * 60_000;
-    const maxExtraMs = 20 * 60_000;
-    const ceilingAt = active.turnStartedAt + active.baseTurnLimitMs + maxExtraMs;
+    const stalledCeilingAt = active.turnStartedAt + active.baseTurnLimitMs + 20 * 60_000;
+    const hasRecentCompletion =
+      typeof active.lastMediaCompletionAt === 'number'
+      && Number.isFinite(active.lastMediaCompletionAt)
+      && now - active.lastMediaCompletionAt <= leaseMs;
+    const ceilingAt = hasRecentCompletion
+      ? Math.max(stalledCeilingAt, active.turnStartedAt + 90 * 60_000)
+      : stalledCeilingAt;
     const currentDeadline = active.turnDeadlineAt ?? (active.turnStartedAt + active.baseTurnLimitMs);
     const candidateDeadline = Math.min(ceilingAt, now + leaseMs);
     if (candidateDeadline <= currentDeadline + 5_000) return;

@@ -1148,7 +1148,6 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         'concurrency_limit',
         'concurrency_limit_exceeded',
         'video_concurrency_limit_exceeded',
-        'provider_concurrency_exceeded',
         'too_many_concurrent_tasks',
         'tier_limit_exceeded',
       ]) {
@@ -1196,6 +1195,32 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         assert.equal(nestedCauseConcurrency.canRequeue, true, `cause.upstreamCode=${concurrencyCode} must queue`);
         assert.equal(nestedCauseConcurrency.queueReason, 'concurrency_limit');
       }
+
+      // `provider_concurrency_exceeded` is an upstream supplier capacity bottleneck: it MUST still requeue,
+      // but under `server_busy` (bounded fault backoff, never user plan upgrade prompt).
+      for (const status of [429, 503, undefined] as const) {
+        const preSubmitSupplierBusy = classifyBusy(
+          Object.assign(new Error('Upstream supplier concurrency full'), {
+            ...(status !== undefined ? { status } : {}),
+            upstreamCode: 'provider_concurrency_exceeded',
+          }),
+          {},
+        );
+        assert.equal(preSubmitSupplierBusy.canRequeue, true, `pre-submit provider_concurrency_exceeded (status=${String(status)}) must queue`);
+        assert.equal(preSubmitSupplierBusy.kind, 'pre_submit_busy');
+        assert.equal(preSubmitSupplierBusy.queueReason, 'server_busy');
+      }
+      const remoteSupplierBusy = classifyBusy(
+        Object.assign(new Error('Async upstream supplier concurrency full'), {
+          status: 429,
+          upstreamCode: 'provider_concurrency_exceeded',
+          remoteTerminal: true,
+        }),
+        { remoteId: 'amr_task_supplier_1', remoteTerminal: true },
+      );
+      assert.equal(remoteSupplierBusy.canRequeue, true);
+      assert.equal(remoteSupplierBusy.kind, 'remote_terminal_busy');
+      assert.equal(remoteSupplierBusy.queueReason, 'server_busy');
 
       for (const nonQueueableCode of [
         'model_limit_exceeded',
@@ -1260,7 +1285,16 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
       assert.equal(activeStub.turnDeadlineAt, t0 + 25 * 60_000);
 
       renew(t0 + 35 * 60_000);
-      assert.equal(activeStub.turnDeadlineAt, t0 + 40 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 40 * 60_000, 'wedged queue with 0 completions caps at +20m');
+
+      // When media completions are actively landing within the last 10m, renew up to the 90m ceiling.
+      activeStub.lastMediaCompletionAt = t0 + 38 * 60_000;
+      renew(t0 + 39 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 49 * 60_000);
+
+      activeStub.lastMediaCompletionAt = t0 + 83 * 60_000;
+      renew(t0 + 85 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 90 * 60_000, 'active batch turn renewal caps at 90m total');
     } finally {
       clearTimeout(activeStub.timer as NodeJS.Timeout);
     }

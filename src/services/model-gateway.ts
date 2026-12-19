@@ -254,7 +254,17 @@ export function classifyGatewayError(
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
   if (status === 408 || status === 504) code = 'upstream_timeout';
-  if (status === 429 && !(code && (CONCURRENCY_GATE_ERROR_CODES.has(code) || code === 'model_limit_exceeded'))) {
+  if (
+    status === 429
+    && !(
+      code
+      && (
+        CONCURRENCY_GATE_ERROR_CODES.has(code)
+        || code === 'provider_concurrency_exceeded'
+        || code === 'model_limit_exceeded'
+      )
+    )
+  ) {
     code = 'rate_limited';
   }
   code ??= defaultGatewayErrorCode(status);

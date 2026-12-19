@@ -66,7 +66,7 @@ const pgStatementTimeoutEnv = z.preprocess((value) => {
 }).default(30_000));
 
 /** Default hard limit of one Pilot turn in minutes (OPEND-6261). */
-export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 60;
+export const DEFAULT_PILOT_TURN_TIMEOUT_MINUTES = 90;
 
 const NON_PROD_CLOUD_TRACKING_ENVS = new Set(['test', 'staging', 'development', 'preview']);
 
@@ -201,6 +201,8 @@ const rawConfigSchema = z.object({
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
+  MEDIA_INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(100).optional(),
+  MEDIA_GENERATE_CONCURRENCY: z.coerce.number().int().min(1).max(200).optional(),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,

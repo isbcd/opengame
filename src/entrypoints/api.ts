@@ -378,6 +378,7 @@ import {
   RateLimiter,
   RedisEventBus,
   cancelChannel,
+  jobChannel,
   createRedisClient,
 } from '../infra/redis.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
@@ -441,7 +442,7 @@ import {
 } from '../studio/index.ts';
 
 const DEFAULT_RUNTIME_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const MAX_ACTIVE_MEDIA_GENERATIONS = 20;
+const MAX_ACTIVE_MEDIA_GENERATIONS = 100;
 const WELCOME_CACHE_LIMIT = 10_000;
 const PREVIEW_PROJECT_PATH_RE = /^\/api\/projects\/([^/]+)\/preview(?:\/.*)?$/;
 const PREVIEW_GAME_PLAY_PATH_RE = /^\/(?:motion-api|cloud-api)\/games\/([^/]+)\/play(?:\/.*)?$/;
@@ -1128,7 +1129,11 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
 function createCloudMediaJobsPort(deps: {
   db: Database;
   gateway: PlatformModelGateway;
-  queues: Pick<QueueService, 'enqueueMediaGenerate'>;
+  queues: Pick<QueueService, 'enqueueMediaGenerate'> & {
+    mediaGenerate?: {
+      getJob?: (jobId: string) => Promise<{ remove?: () => Promise<unknown> } | undefined>;
+    };
+  };
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
@@ -1525,17 +1530,132 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
 
-    const activeRows = await deps.db
-      .select({ id: jobs.id })
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          inArray(jobs.state, [...ACTIVE_JOB_STATES]),
-        ),
-      );
-    if (activeRows.length >= MAX_ACTIVE_MEDIA_GENERATIONS) {
+    const jobId = randomUUID();
+    const inputPayload: Record<string, unknown> = {
+      modality,
+      mode,
+      modelId,
+      modelProvider: modelProvider || 'opendesign_gateway',
+      ...(capabilityId ? { capabilityId } : {}),
+      billingRoute: 'platform',
+      attemptNo: 1,
+      caller,
+      ...(clientApp ? { clientApp } : {}),
+      studio: v2Studio,
+      workType: v2WorkType,
+      ...(trackingWorkId ? { workId: trackingWorkId } : {}),
+      ...(chatId ? { chatId } : {}),
+      ...(turnId ? { turnId } : {}),
+      traceId: requestId,
+      accountId: actorUserId,
+      workspaceType: auth.workspaceType ?? 'personal',
+      prompt,
+      parameters,
+      assetName,
+      ...(typeof input.assetId === 'string' && isUuid(input.assetId) ? { assetId: input.assetId } : {}),
+      ...(typeof input.parentVersionId === 'string' && isUuid(input.parentVersionId)
+        ? { parentVersionId: input.parentVersionId }
+        : {}),
+      references: resolvedRefs,
+      ...(auth.externalWorkspaceId ? { externalWorkspaceId: auth.externalWorkspaceId } : {}),
+      externalUserId: auth.authUserId ?? auth.userId,
+      ...(auth.appUserId ? { appUserId: auth.appUserId } : {}),
+      ...(auth.amrWorkspaceMemberId ? { amrWorkspaceMemberId: auth.amrWorkspaceMemberId } : {}),
+      ...(auth.amrWorkspaceRole ? { amrWorkspaceRole: auth.amrWorkspaceRole } : {}),
+      ...(auth.amrWorkspaceLifecycleState
+        ? { amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState }
+        : {}),
+    };
+
+    const hasRealTx = typeof deps.db.transaction === 'function';
+    const runAdmissionTx = hasRealTx
+      ? deps.db.transaction.bind(deps.db)
+      : async <T>(fn: (tx: typeof deps.db) => Promise<T>): Promise<T> => fn(deps.db);
+
+    const admission = await runAdmissionTx(async (tx) => {
+      if (hasRealTx && typeof tx.execute === 'function') {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`media-generate:${auth.workspaceId}`}, 0))`,
+        );
+      }
+
+      if (hasRealTx) {
+        const racedQuery = tx
+          .select()
+          .from(jobs)
+          .where(
+            and(
+              eq(jobs.workspaceId, auth.workspaceId),
+              eq(jobs.kind, 'media_generate'),
+              eq(jobs.idempotencyKey, requestId),
+            ),
+          );
+        const racedRows = typeof racedQuery?.limit === 'function' ? await racedQuery.limit(1) : await racedQuery;
+        const racedExisting = Array.isArray(racedRows) ? racedRows[0] : undefined;
+        if (racedExisting) {
+          if (racedExisting.requestHash && racedExisting.requestHash !== requestHash) {
+            throw new CloudError(
+              'REQUEST_ID_CONFLICT',
+              'requestId was already used for a different generation request',
+              { status: 409, applied: false },
+            );
+          }
+          return {
+            replayedRow: racedExisting,
+            insertedRow: null as typeof jobs.$inferSelect | null,
+            activeCount: 0,
+          };
+        }
+      }
+
+      const activeRows = await tx
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.workspaceId, auth.workspaceId),
+            eq(jobs.kind, 'media_generate'),
+            inArray(jobs.state, [...ACTIVE_JOB_STATES]),
+          ),
+        );
+      if (activeRows.length >= MAX_ACTIVE_MEDIA_GENERATIONS) {
+        return {
+          replayedRow: null as typeof jobs.$inferSelect | null,
+          insertedRow: null as typeof jobs.$inferSelect | null,
+          activeCount: activeRows.length,
+        };
+      }
+
+      const [created] = await tx
+        .insert(jobs)
+        .values(
+          asInsert(jobs, {
+            id: jobId,
+            workspaceId: auth.workspaceId,
+            projectId,
+            kind: 'media_generate',
+            state: 'queued',
+            stage: 'queued',
+            requestId,
+            idempotencyKey: requestId,
+            requestHash,
+            inputPayload,
+          }),
+        )
+        .returning();
+
+      return {
+        replayedRow: null as typeof jobs.$inferSelect | null,
+        insertedRow: created,
+        activeCount: activeRows.length,
+      };
+    });
+
+    if (admission.replayedRow) {
+      return { job: serializeJob(admission.replayedRow), replayed: true };
+    }
+
+    if (!admission.insertedRow) {
       try {
         const safeModelId =
           String(telemetryModelId || modelId || 'unknown')
@@ -1591,66 +1711,21 @@ function createCloudMediaJobsPort(deps: {
       );
     }
 
-    const jobId = randomUUID();
-    const inputPayload: Record<string, unknown> = {
-      modality,
-      mode,
-      modelId,
-      modelProvider: modelProvider || 'opendesign_gateway',
-      ...(capabilityId ? { capabilityId } : {}),
-      billingRoute: 'platform',
-      attemptNo: 1,
-      caller,
-      ...(clientApp ? { clientApp } : {}),
-      studio: v2Studio,
-      workType: v2WorkType,
-      ...(trackingWorkId ? { workId: trackingWorkId } : {}),
-      ...(chatId ? { chatId } : {}),
-      ...(turnId ? { turnId } : {}),
-      traceId: requestId,
-      accountId: actorUserId,
-      workspaceType: auth.workspaceType ?? 'personal',
-      prompt,
-      parameters,
-      assetName,
-      ...(typeof input.assetId === 'string' && isUuid(input.assetId) ? { assetId: input.assetId } : {}),
-      ...(typeof input.parentVersionId === 'string' && isUuid(input.parentVersionId)
-        ? { parentVersionId: input.parentVersionId }
-        : {}),
-      references: resolvedRefs,
-      ...(auth.externalWorkspaceId ? { externalWorkspaceId: auth.externalWorkspaceId } : {}),
-      externalUserId: auth.authUserId ?? auth.userId,
-      ...(auth.appUserId ? { appUserId: auth.appUserId } : {}),
-      ...(auth.amrWorkspaceMemberId ? { amrWorkspaceMemberId: auth.amrWorkspaceMemberId } : {}),
-      ...(auth.amrWorkspaceRole ? { amrWorkspaceRole: auth.amrWorkspaceRole } : {}),
-      ...(auth.amrWorkspaceLifecycleState
-        ? { amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState }
-        : {}),
-    };
-
-    const [inserted] = await deps.db
-      .insert(jobs)
-      .values(
-        asInsert(jobs, {
-          id: jobId,
-          workspaceId: auth.workspaceId,
-          projectId,
-          kind: 'media_generate',
-          state: 'queued',
-          stage: 'queued',
-          requestId,
-          idempotencyKey: requestId,
-          requestHash,
-          inputPayload,
-        }),
-      )
-      .returning();
+    const inserted = admission.insertedRow;
+    const enqueuePriority = Math.min(
+      MAX_ACTIVE_MEDIA_GENERATIONS,
+      Math.max(1, admission.activeCount + 1),
+    );
 
     try {
-      await deps.queues.enqueueMediaGenerate('generate_media', {
-        jobId,
-        workspaceId: auth.workspaceId,
-      });
+      await deps.queues.enqueueMediaGenerate(
+        'generate_media',
+        {
+          jobId,
+          workspaceId: auth.workspaceId,
+        },
+        { priority: enqueuePriority },
+      );
     } catch (error) {
       await deps.db
         .update(jobs)
@@ -1711,7 +1786,7 @@ function createCloudMediaJobsPort(deps: {
     auth: AuthContext,
     query: { projectId?: string; limit?: number; offset?: number },
   ): Promise<Record<string, unknown>> => {
-    const limit = Math.min(Math.max(1, query.limit ?? 50), 100);
+    const limit = Math.min(Math.max(1, query.limit ?? 100), 100);
     const offset = Math.max(0, query.offset ?? 0);
     const rawProjectId = typeof query.projectId === 'string' ? query.projectId.trim() : '';
     const projectId = isUuid(rawProjectId) ? rawProjectId : undefined;
@@ -1825,14 +1900,21 @@ function createCloudMediaJobsPort(deps: {
         });
         return { job: serializeJob(existing) };
       }
-      const nextState = existing.state === 'queued' ? 'cancelled' : 'cancelling';
+      const existingClaimToken = existing.claimToken;
+      const isUnlocked = existingClaimToken === null;
+      const nextState =
+        existing.state === 'queued' || (existing.state === 'running' && isUnlocked)
+          ? 'cancelled'
+          : 'cancelling';
       const [updated] = await deps.db
         .update(jobs)
         .set(
           asUpdate(jobs, {
             state: nextState,
             stage: nextState,
-            ...(nextState === 'cancelled' ? { savePending: false, terminalAt: sql`now()` } : {}),
+            ...(nextState === 'cancelled'
+              ? { savePending: false, claimToken: null, workerId: null, terminalAt: sql`now()` }
+              : {}),
             updatedAt: sql`now()`,
           }),
         )
@@ -1842,13 +1924,32 @@ function createCloudMediaJobsPort(deps: {
             eq(jobs.id, jobId),
             eq(jobs.kind, 'media_generate'),
             eq(jobs.state, existing.state),
+            existingClaimToken === null ? isNull(jobs.claimToken) : eq(jobs.claimToken, existingClaimToken),
           ),
         )
         .returning();
 
       if (updated) {
         if (nextState === 'cancelled') {
-          // Job was cancelled while still queued, so worker-media will never claim or emit it.
+          if (typeof deps.queues.mediaGenerate?.getJob === 'function') {
+            const queuedJob = await deps.queues.mediaGenerate.getJob(jobId).catch(() => undefined);
+            if (queuedJob && typeof queuedJob.remove === 'function') {
+              await queuedJob.remove().catch(() => {});
+            }
+          }
+          await deps.eventBus
+            .publish(jobChannel(jobId), {
+              jobId,
+              workspaceId: auth.workspaceId,
+              projectId: updated.projectId ?? null,
+              kind: 'media_generate',
+              state: 'cancelled',
+              stage: 'cancelled',
+              progress: 0,
+              ts: Date.now(),
+            })
+            .catch(() => {});
+          // Job was cancelled while unlocked/sleeping, so worker-media will never claim or emit it.
           const payload =
             updated.inputPayload && typeof updated.inputPayload === 'object' && !Array.isArray(updated.inputPayload)
               ? (updated.inputPayload as Record<string, unknown>)
@@ -1872,7 +1973,14 @@ function createCloudMediaJobsPort(deps: {
               typeof payload.attemptNo === 'number' && Number.isInteger(payload.attemptNo) && payload.attemptNo >= 1
                 ? payload.attemptNo
                 : 1;
-            const durationMs = Math.max(0, Math.round(Date.now() - updated.createdAt.getTime()));
+            const attemptQueuedAtMs =
+              typeof payload.__attemptQueuedAtMs === 'number' && Number.isFinite(payload.__attemptQueuedAtMs)
+                ? payload.__attemptQueuedAtMs
+                : updated.createdAt.getTime();
+            const durationMs = Math.max(0, Math.round(Date.now() - attemptQueuedAtMs));
+            const queueMs = updated.startedAt
+              ? Math.max(0, Math.round(updated.startedAt.getTime() - attemptQueuedAtMs))
+              : durationMs;
             const chatId = sanitizeV2EntityId(typeof payload.chatId === 'string' ? payload.chatId : undefined);
             const turnId = canonicalV2TurnId(typeof payload.turnId === 'string' ? payload.turnId : undefined);
             const capabilityId =
@@ -1939,7 +2047,7 @@ function createCloudMediaJobsPort(deps: {
                 ...(clientApp ? { client_app: clientApp } : {}),
                 outcome: 'cancelled',
                 duration_ms: durationMs,
-                queue_ms: durationMs,
+                queue_ms: queueMs,
                 ...(cancelWorkId ? { work_id: cancelWorkId } : {}),
                 ...(chatId ? { chat_id: chatId } : {}),
                 ...(turnId ? { turn_id: turnId } : {}),
@@ -2013,7 +2121,17 @@ function createCloudMediaJobsPort(deps: {
           failureStage: null,
           errorCode: null,
           errorMessage: null,
-          inputPayload: { ...existingInput, attemptNo: nextAttemptNo },
+          workerId: null,
+          claimToken: null,
+          deadlineAt: null,
+          startedAt: null,
+          inputPayload: {
+            ...existingInput,
+            attemptNo: nextAttemptNo,
+            __attemptQueuedAtMs: Date.now(),
+            __pollAttempts: 0,
+            __transientPollErrors: 0,
+          },
           terminalAt: null,
           updatedAt: sql`now()`,
         }),
@@ -2046,7 +2164,7 @@ function createCloudMediaJobsPort(deps: {
         workspaceId: auth.workspaceId,
         remoteId: existing.remoteId,
       },
-      { jobId: `${jobId}__resume__${requestId}` },
+      { jobId: `${jobId}__resume__${requestId}`, priority: 0 },
     );
 
     return { job: serializeJob(updated) };
@@ -2135,7 +2253,15 @@ function createCloudMediaJobsPort(deps: {
           failureStage: null,
           errorCode: null,
           errorMessage: null,
-          inputPayload: { ...existingInput, attemptNo: nextAttemptNo },
+          deadlineAt: null,
+          startedAt: null,
+          inputPayload: {
+            ...existingInput,
+            attemptNo: nextAttemptNo,
+            __attemptQueuedAtMs: Date.now(),
+            __pollAttempts: 0,
+            __transientPollErrors: 0,
+          },
           resultJson: { ...existingResultJson, retrySaveRequestId: requestId },
           terminalAt: null,
           updatedAt: sql`now()`,

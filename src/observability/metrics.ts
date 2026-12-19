@@ -534,11 +534,17 @@ function isBullMqDelayedControlError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'DelayedError');
 }
 
-export async function runWithBullMqJobDuration<T>(queue: QueueName | string, fn: () => Promise<T>): Promise<T> {
+export async function runWithBullMqJobDuration<T>(
+  queue: QueueName | string,
+  fn: () => Promise<T>,
+  options?: { isYieldResult?: (result: T) => boolean },
+): Promise<T> {
   const startNs = process.hrtime.bigint();
   try {
     const result = await fn();
-    recordBullMqJobDuration(queue, 'completed', elapsedSecondsSince(startNs));
+    if (!options?.isYieldResult?.(result)) {
+      recordBullMqJobDuration(queue, 'completed', elapsedSecondsSince(startNs));
+    }
     return result;
   } catch (error) {
     if (!isBullMqDelayedControlError(error)) {
