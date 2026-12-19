@@ -13,7 +13,7 @@ import {
   rememberActiveTemplateAttribution,
 } from './entitlementAttribution';
 import { trackMotion } from './tracking';
-import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { peekUpgradeIntent, resetUpgradeIntent, resumeUpgradeIntent } from './upgradeIntent';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -74,7 +74,26 @@ it('handles /account MCP 402 and plan-upgrade landing params by preserving attri
     expect(hooks.request).toHaveBeenCalledWith('settings/account/login', 'POST', {
       hookId: 'mcp_balance_low', entryId: expect.stringMatching(uuid), studioId: 'mcp', modality: 'all', placementId: 'local_app__mcp__all__media__mcp_402',
     });
-    expect(peekUpgradeIntent()).toMatchObject({ reason: 'upgrade_sign_in_retry', attribution: { hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' } });
+    expect(peekUpgradeIntent()).toMatchObject({
+      reason: 'upgrade_sign_in_retry',
+      attribution: { hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402', billing: 'recharge' },
+    });
+
+    // 1b. Resuming the saved guest MCP 402 intent after sign-in forwards billing=recharge to local subscription POST.
+    hooks.request.mockImplementation(async (route: string) => {
+      if (route === 'settings/account') return { state: 'signed-in', plan: 'plus', balance: '0.00', consoleUrl: 'https://open-design.ai/cloud' };
+      if (route === 'settings/account/subscription') return { url: 'https://open-design.ai/cloud/dashboard?billing=recharge', opened: true };
+      return hooks.account;
+    });
+    expect(await resumeUpgradeIntent()).toBe(true);
+    expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', {
+      hookId: 'mcp_balance_low',
+      entryId: expect.stringMatching(uuid),
+      studioId: 'mcp',
+      modality: 'all',
+      placementId: 'local_app__mcp__all__media__mcp_402',
+      billing: 'recharge',
+    });
 
     // 2. Signed-in visitor landing from MCP plan-gate error triggers attributed subscription upgrade (billing=plan) & view/click tracking.
     resetUpgradeIntent(); hooks.request.mockClear(); vi.mocked(trackMotion).mockClear();

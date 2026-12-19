@@ -38,6 +38,7 @@ export type UpgradeIntentAttribution = {
   subGate?: string;
   placementId?: string;
   campaignId?: string;
+  billing?: 'plan' | 'recharge';
 };
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 
@@ -163,8 +164,10 @@ export function resumeUpgradeIntent(): Promise<boolean> {
       if (!intent) return false;
       if (account.billingUnavailable) return false; // keep the note: the plan is unknown, a later sign-in event may know it
       const entitlement = planMediaEntitlement(account.plan);
-      if (entitlement === 'included') { clearUpgradeIntent(); return false; }
-      if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
+      if (intent.attribution.billing !== 'recharge') {
+        if (entitlement === 'included') { clearUpgradeIntent(); return false; }
+        if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
+      }
       await openPlansDialogWith(intent.attribution);
       if (accountGeneration !== generation) return false;
       // Consumed only once the dialog opened; a newer note saved meanwhile stays.

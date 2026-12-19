@@ -15,10 +15,6 @@ export function attributedGameIdFor(game: { id: string; source?: string; remixOf
   return safeGameAttributionId(raw);
 }
 
-export function signInGameIdFor(game: { id: string; source?: string; remixOf?: string | null }): string {
-  return game.source === 'mine' ? (game.remixOf ?? game.id) : game.id;
-}
-
 export function syncOpenedGameAttribution(
   openedId?: string,
   openedSource?: string,
@@ -39,9 +35,9 @@ export function gameStudioAttribution(gameId?: string | null) {
   return { studioId: 'game' as const, ...(safeId ? { gameId: safeId } : {}) };
 }
 
-export function gameModalTrackingExtras(gameId?: string | null) {
+export function gameModalTrackingExtras(gameId?: string | null, workGameId?: string | null) {
   const safeId = safeGameAttributionId(gameId);
-  const v2WorkId = sanitizeV2EntityId(safeId);
+  const v2WorkId = sanitizeV2EntityId(safeGameAttributionId(workGameId) ?? safeId);
   return {
     safeGameId: safeId,
     v2WorkId,

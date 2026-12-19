@@ -108,8 +108,9 @@ export function McpAccountRecoveryBanner({
 
   const handleCta = () => {
     const v2HookId = normalizeHookId(landing.hookId) ?? 'insufficient_balance_gate';
+    const isRecharge = landing.hookId === 'mcp_balance_low';
+    const billing: 'plan' | 'recharge' = isRecharge ? 'recharge' : 'plan';
     if (signedIn) {
-      const isRecharge = landing.hookId === 'mcp_balance_low';
       trackV2ElementClicked(
         {
           page: 'account',
@@ -126,7 +127,7 @@ export function McpAccountRecoveryBanner({
         studio_id: 'mcp',
         entry_id: landing.entryId,
       });
-      onOpenBilling(attribution, isRecharge ? 'recharge' : 'plan');
+      onOpenBilling(attribution, billing);
       return;
     }
     trackV2ElementClicked(
@@ -144,7 +145,7 @@ export function McpAccountRecoveryBanner({
       studio_id: 'mcp',
       entry_id: landing.entryId,
     });
-    saveUpgradeIntent(attribution, 'upgrade_sign_in_retry');
+    saveUpgradeIntent({ ...attribution, billing }, 'upgrade_sign_in_retry');
     onStartSignIn(attribution, { v2Area: 'entitlement_gate' });
   };
 

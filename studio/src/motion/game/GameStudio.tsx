@@ -34,7 +34,7 @@ import {
 } from '../campaignAttribution';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
-import { attributedGameIdFor, gameModalTrackingExtras, gameStudioAttribution, safeGameAttributionId, signInGameIdFor, syncOpenedGameAttribution } from './gameAttribution';
+import { attributedGameIdFor, gameModalTrackingExtras, gameStudioAttribution, safeGameAttributionId, syncOpenedGameAttribution } from './gameAttribution';
 import {
   detectMonetizationGateFromError,
   openMonetizationGate,
@@ -99,6 +99,7 @@ type GameAuthRequest = {
   hookId: EntitlementHookId;
   reauth: boolean;
   gameId?: string;
+  workGameId?: string;
   onSignedIn?: () => void | Promise<unknown>;
 };
 
@@ -734,12 +735,14 @@ export function GameStudio({
       action: GameAuthAction;
       modality?: 'all' | 'video';
       gameId?: string;
+      workGameId?: string;
       onRetry?: () => void | Promise<unknown>;
     },
   ): boolean => {
     const safeGameId = safeGameAttributionId(options.gameId);
+    const safeWorkGameId = safeGameAttributionId(options.workGameId);
     if (isAuthRequiredError(error)) {
-      requestSignIn({ action: options.action, hookId: 'session_expired_401', reauth: isReauthError(error, account), gameId: safeGameId, onSignedIn: options.onRetry });
+      requestSignIn({ action: options.action, hookId: 'session_expired_401', reauth: isReauthError(error, account), gameId: safeGameId, workGameId: safeWorkGameId, onSignedIn: options.onRetry });
       return true;
     }
     const gate = detectGameMonetizationGate(error, options.modality ?? 'all');
@@ -797,7 +800,7 @@ export function GameStudio({
     }
     catch (error) {
       reportGameCreate('remix', { error: createError(error) }, { source: game });
-      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game) })) {
+      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => remix(game) })) {
         notifyCreateFailure(error);
       }
     }
@@ -1160,7 +1163,7 @@ export function GameStudio({
         onOpenMcp={onOpenMcp}
         onOpenAccount={openAccount}
         onManageSubscription={openSubscription}
-        onOpenSignIn={gameId => requestSignIn({ action: 'assets', hookId: 'studio_generate', gameId })}
+        onOpenSignIn={(gameId, workGameId) => requestSignIn({ action: 'assets', hookId: 'studio_generate', gameId, workGameId })}
         onActionError={handleActionError}
         onContinueInSuperAgent={chrome?.openInSuperAgent ? (instruction => { reportGameClick('game_handoff', 'continue_in_agent', opened); continueInSuperAgent(opened, instruction); }) : undefined}
         onEditInSuperAgent={chrome?.openInSuperAgent ? (() => { reportGameClick('game_detail', 'edit_in_agent', opened); editInSuperAgent(opened); }) : undefined}
@@ -1312,13 +1315,14 @@ function GameProject({
   onOpenMcp: () => void;
   onOpenAccount?: () => void;
   onManageSubscription: () => void;
-  onOpenSignIn: (gameId: string) => void;
+  onOpenSignIn: (gameId?: string, workGameId?: string) => void;
   onActionError: (
     error: unknown,
     options: {
       action: GameAuthAction;
       modality?: 'all' | 'video';
       gameId?: string;
+      workGameId?: string;
       onRetry?: () => void | Promise<unknown>;
     },
   ) => boolean;
@@ -1521,7 +1525,7 @@ function GameProject({
     }
     catch (error) {
       reportGameAction(regenerate ? 'regenerate_trailer' : 'start_trailer', 'failure', game);
-      if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: game.id, onRetry: () => startTrailer(regenerate) })) {
+      if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => startTrailer(regenerate) })) {
         notify(t('The trailer could not be started: {reason}', { reason: (error as Error).message }), 'error');
       }
     }
@@ -1654,7 +1658,7 @@ function GameProject({
       // the inline fallback rather than letting onActionError swallow a no-op modal call.
       if (
         !(isCloudMode && status === 401) &&
-        onActionError(error, { action: 'reaction', gameId: game.id, onRetry: () => act(field, action, request, resumeIntent) })
+        onActionError(error, { action: 'reaction', gameId: attributedGameIdFor(game), workGameId: game.id, onRetry: () => act(field, action, request, resumeIntent) })
       ) {
         return;
       }
@@ -1738,7 +1742,7 @@ function GameProject({
           <StudioFreeGateCard pageName="creative_studio" studioId="game" modality="all" gameId={attributedGameIdFor(game)} testId="game-detail-free-gate" iconSize={18} onManageSubscription={onManageSubscription} />
         )}
         {playable && !game.external && guestNeedsSignIn && (
-          <GameGuestGateCard testId="game-detail-signin-gate" gameId={attributedGameIdFor(game)} onSignIn={() => onOpenSignIn(signInGameIdFor(game))} />
+          <GameGuestGateCard testId="game-detail-signin-gate" gameId={attributedGameIdFor(game)} onSignIn={() => onOpenSignIn(attributedGameIdFor(game), safeGameAttributionId(game.id))} />
         )}
         {/* While the Agent works, the panel shows only status and facts; the instruction stays out of the way. */}
       </div>
@@ -2074,7 +2078,7 @@ function GameAuthModal({
   const resumedRef = useRef(false);
   const { state: { account, refresh: refreshAccount }, busy, action: runAccountAction, refreshBilling } = accountSignIn;
   const prevStateRef = useRef<AccountSummary['state'] | undefined>(account?.state);
-  const { safeGameId, v2WorkId } = gameModalTrackingExtras(request.gameId);
+  const { safeGameId, v2WorkId } = gameModalTrackingExtras(request.gameId, request.workGameId);
   const modalTrackingExtra = {
     studio_id: 'game' as const, entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),

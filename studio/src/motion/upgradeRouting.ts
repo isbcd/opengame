@@ -29,6 +29,7 @@ type PlansAttribution = {
   subGate?: string;
   placementId?: string;
   campaignId?: string;
+  billing?: 'plan' | 'recharge';
 };
 
 const SIGN_IN_POLL_MS = 1500;
@@ -52,7 +53,11 @@ export function upgradeDestination(): UpgradeDestination {
  * back to Pricing. Never reads `settings/account` or starts `settings/account/login`.
  */
 async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<UpgradeDestination> {
-  const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
+  const url = buildCloudSubscriptionUrl(
+    attribution,
+    undefined,
+    { requireAuth: true, ...(attribution.billing ? { billing: attribution.billing } : {}) },
+  );
   if (isDesktopApp()) {
     await openExternalUrl(url);
     return 'amr_plans';
