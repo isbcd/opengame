@@ -8,7 +8,8 @@ import { parseConfig } from '../../src/infra/config.ts';
 const [port, dir, redis, pilot, resume] = process.argv.slice(2);
 const config = parseConfig({
   APP_DATA_DIR: dir, NODE_ENV: 'test', MODEL_GATEWAY_MODE: 'mock', APP_PUBLIC_ORIGIN: 'http://game.invalid',
-  SESSION_SECRET: randomUUID(), AUTH_MODE: 'dev', BIND_HOST: '127.0.0.1', APP_GAME_TASK_RESUME_ENABLED: resume,
+  SESSION_SECRET: randomUUID(), AUTH_MODE: 'dev', BIND_HOST: '127.0.0.1',
+  ...(resume === 'false' ? {} : { APP_GAME_TASK_RESUME_ENABLED: true, }),
   DATABASE_URL: 'postgres://postgres@127.0.0.1:' + port + '/postgres', REDIS_URL: 'redis://127.0.0.1:' + redis,
   [product.aliases.sourceProduct.toUpperCase() + '_INTERNAL_API_TOKEN']: randomUUID(), AMR_API_INTERNAL_URL: pilot, OPENDESIGN_API_URL: pilot,
 });
