@@ -3,6 +3,7 @@ import { appendLandingAttribution } from '../../../tracking/browser-attribution'
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, directAttributedBillingUrl, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
+import { pricingLocalePrefix } from '../../../shared/pricing-locales';
 import { isDesktopApp } from '../utils/platformHost';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount } from './accountOffer';
@@ -289,11 +290,14 @@ export type CampaignPricingContext = {
   account?: HostedSubscriptionAccount | null;
 };
 
-/** The public Pricing site for desktop and local builds. Hosted web builds never link it directly. */
-const PUBLIC_PRICING_URL = { en: 'https://open-design.ai/pricing/', zh: 'https://open-design.ai/zh/pricing/' } as const;
+const PUBLIC_PRICING_ORIGIN = 'https://open-design.ai';
+
+function publicPricingUrlForLocale(locale: string | undefined): string {
+  return `${PUBLIC_PRICING_ORIGIN}${pricingLocalePrefix(locale)}/pricing/`;
+}
 
 function pricingTargetPath(locale: string | undefined) {
-  return (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing';
+  return `${pricingLocalePrefix(locale)}/pricing`;
 }
 
 /**
@@ -373,7 +377,7 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
-  const url = new URL((locale ?? '').startsWith('zh') ? PUBLIC_PRICING_URL.zh : PUBLIC_PRICING_URL.en);
+  const url = new URL(publicPricingUrlForLocale(locale));
   const customPlacementId = context?.placementId?.trim();
   const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
     ? customPlacementId.toLowerCase()
