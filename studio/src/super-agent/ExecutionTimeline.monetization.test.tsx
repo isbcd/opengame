@@ -371,4 +371,67 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     );
     expect(req?.studioId).toBe('super_agent');
   });
+
+  it('stamps distinct button-level od_placement_id on E07 cloud CTAs for Free/Go and paid subscribers', async () => {
+    setCachedCloudDisklessMode(true);
+    const { setHostedSubscriptionAccount } = await import('../motion/accountOffer');
+    setHostedSubscriptionAccount({ state: 'signed-in', plan: 'free', balance: '0.02', consoleUrl: 'https://open-design.ai/console' });
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+
+    const saRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+      suppressed: false,
+    };
+    await render(
+      <V2RouteContext.Provider value={saRouteCtx}>
+        <GateActionCard
+          card={{ id: 'e07-cloud-free', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-free:1:e07"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const plusLink = container!.querySelector<HTMLAnchorElement>('[data-cta="upgrade_plus_monthly"]');
+    const oneTimeLink = container!.querySelector<HTMLAnchorElement>('[data-cta="one_time_topup"]');
+    expect(plusLink).not.toBeNull();
+    expect(oneTimeLink).not.toBeNull();
+    expect(new URL(plusLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_plus_monthly',
+    );
+    expect(new URL(oneTimeLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_topup_10',
+    );
+
+    // Paid subscriber CTAs also carry distinct button-level placement IDs.
+    setHostedSubscriptionAccount({ state: 'signed-in', plan: 'plus', balance: '0.00', consoleUrl: 'https://open-design.ai/console' });
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '0.00' });
+    resetAccountSummaryCacheForTest();
+    await act(async () => {
+      root!.unmount();
+    });
+    root = null;
+    container?.remove();
+    container = null;
+
+    await render(
+      <V2RouteContext.Provider value={saRouteCtx}>
+        <GateActionCard
+          card={{ id: 'e07-cloud-paid', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-paid:1:e07"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const paidTopUpLink = container!.querySelector<HTMLAnchorElement>('[data-cta="topup_continue"]');
+    const higherPlansLink = container!.querySelector<HTMLAnchorElement>('[data-cta="view_higher_plans"]');
+    expect(paidTopUpLink).not.toBeNull();
+    expect(higherPlansLink).not.toBeNull();
+    expect(new URL(paidTopUpLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_paid_topup_10',
+    );
+    expect(new URL(higherPlansLink!.href).searchParams.get('od_placement_id')).toBe(
+      'cloud_web__balance_gate__super_agent__all__e07_higher_plans',
+    );
+    setHostedSubscriptionAccount(null);
+  });
 });

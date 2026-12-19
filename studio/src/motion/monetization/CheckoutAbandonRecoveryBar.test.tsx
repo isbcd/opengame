@@ -24,7 +24,7 @@ import { MonetizationGateModal } from './MonetizationGateModal';
 vi.mock('../gatewayClient', () => ({
   gatewayRequest: vi.fn(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' })),
 }));
-vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: vi.fn(() => false) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -300,5 +300,29 @@ describe('E16 CheckoutAbandonRecoveryBar', () => {
     expect(bar!.textContent).toContain('不想办包月自动续费？');
     expect(bar!.textContent).toContain('买一次性积分包');
     expect(bar!.textContent).toContain('看月付套餐');
+  });
+
+  it('routes signed-out cloud guests clicking one-time pack through /auth/login before /auth/upgrade-handoff recharge', async () => {
+    setCachedCloudDisklessMode(true);
+    const { setHostedSubscriptionAccount } = await import('../accountOffer');
+    setHostedSubscriptionAccount({ state: 'signed-out', consoleUrl: 'https://open-design.ai/console' });
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-out' });
+
+    await render(<CheckoutAbandonRecoveryBar />);
+    notifyUpgradeModalAbandoned({ studioId: 'super_agent', baselinePlan: undefined, baselineBalance: null });
+    await flushAsync();
+    await act(async () => {
+      vi.advanceTimersByTime(CHECKOUT_ABANDON_DWELL_MS);
+    });
+
+    const primary = document.querySelector<HTMLAnchorElement>('[data-cta="one_time_pack"]');
+    expect(primary).not.toBeNull();
+    const parsed = new URL(primary!.href);
+    expect(parsed.pathname).toBe('/auth/login');
+    const returnTo = parsed.searchParams.get('returnTo') ?? '';
+    expect(returnTo).toContain('/auth/upgrade-handoff?');
+    expect(returnTo).toContain('billing=recharge');
+    expect(returnTo).toContain('od_placement_id=cloud_web__recovery__super_agent__all__abandon_30s');
+    setHostedSubscriptionAccount(null);
   });
 });

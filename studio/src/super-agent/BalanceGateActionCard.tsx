@@ -72,23 +72,37 @@ export function BalanceGateActionCard({
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';
 
+  const plusMonthlyPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_plus_monthly`;
+  const oneTimePackPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_topup_10`;
+  const paidTopUpPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_paid_topup_10`;
+  const higherPlansPlacementId = `cloud_web__balance_gate__${resolvedStudio}__all__e07_higher_plans`;
+
   const plusMonthlyHref = campaignPricingUrl(locale, 'balance_gate', entryId, {
     hookId,
     studioId: resolvedStudio,
     modality: 'all',
     recommendedPlan: 'plus',
     billingCycle: 'monthly',
+    placementId: plusMonthlyPlacementId,
   });
   const higherPlansHref = campaignPricingUrl(locale, 'balance_gate', entryId, {
     hookId,
     studioId: resolvedStudio,
     modality: 'all',
+    placementId: higherPlansPlacementId,
     ...(nextHigherPlan ? { recommendedPlan: nextHigherPlan } : {}),
   });
-  const rechargeHref = campaignRechargeUrl('balance_gate', entryId, {
+  const freeRechargeHref = campaignRechargeUrl('balance_gate', entryId, {
     hookId,
     studioId: resolvedStudio,
     modality: 'all',
+    placementId: oneTimePackPlacementId,
+  });
+  const paidRechargeHref = campaignRechargeUrl('balance_gate', entryId, {
+    hookId,
+    studioId: resolvedStudio,
+    modality: 'all',
+    placementId: paidTopUpPlacementId,
   });
 
   function reportClick(
@@ -129,6 +143,7 @@ export function BalanceGateActionCard({
       modality: 'all',
       recommendedPlan: 'plus',
       billingCycle: 'monthly',
+      placementId: plusMonthlyPlacementId,
       persistAuthContext: true,
     });
     reportClick('upgrade', 'plus_monthly', clickedId, { tier: 'plus', interval: 'month' });
@@ -161,6 +176,7 @@ export function BalanceGateActionCard({
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
+      placementId: optionValue === 'topup_continue' ? paidTopUpPlacementId : oneTimePackPlacementId,
       persistAuthContext: true,
     });
     reportClick('recharge', optionValue, clickedId);
@@ -189,6 +205,7 @@ export function BalanceGateActionCard({
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
+      placementId: higherPlansPlacementId,
       ...(nextHigherPlan ? { recommendedPlan: nextHigherPlan } : {}),
       persistAuthContext: true,
     });
@@ -288,7 +305,7 @@ export function BalanceGateActionCard({
                   data-primary
                   data-cta="topup_continue"
                   aria-describedby={descriptionId}
-                  href={rechargeHref}
+                  href={paidRechargeHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={event => handleRechargeAnchor(event, 'topup_continue')}
@@ -314,7 +331,7 @@ export function BalanceGateActionCard({
               {cloud ? (
                 <a
                   className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  href={rechargeHref}
+                  href={freeRechargeHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   data-cta="one_time_topup"

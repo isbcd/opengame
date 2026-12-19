@@ -438,6 +438,7 @@ export function campaignRechargeUrl(
       account,
       {
         requireAuth: true,
+        loginForGuest: true,
         billing: 'recharge',
         persistAuthContext: context?.persistAuthContext ?? false,
         ...(context?.placementId ? { placementId: context.placementId } : {}),

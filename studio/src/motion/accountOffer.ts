@@ -137,6 +137,7 @@ export function buildCloudSubscriptionUrl(
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
   options?: {
     requireAuth?: boolean;
+    loginForGuest?: boolean;
     persistAuthContext?: boolean;
     billing?: 'plan' | 'recharge';
     recommendedPlan?: 'plus' | 'pro' | 'max';
@@ -194,9 +195,9 @@ export function buildCloudSubscriptionUrl(
     for (const [key, value] of params.entries()) {
       handoff.searchParams.set(key, value);
     }
-    // A guest who explicitly signed out must authenticate before the subscription handoff.
-    if (freshSignIn) {
-      handoff.searchParams.set('prompt', 'login');
+    // Guests must authenticate before a workspace-bound recharge/subscription handoff instead of hitting 401.
+    if (freshSignIn || (account?.state !== 'signed-in' && options?.loginForGuest)) {
+      if (freshSignIn) handoff.searchParams.set('prompt', 'login');
       return new URL(buildLoginUrl(handoff.pathname + handoff.search, attribution), baseOrigin).href;
     }
     return handoff.href;
