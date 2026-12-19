@@ -1576,5 +1576,19 @@
   "Generate scenario media": "Создать медиа сценария",
   "Submit transcription": "Отправить транскрипцию",
   "Run content batch (may generate paid media)": "Запустить пакет контента (может создать платные медиа)",
-  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)"
+  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)",
+  "Explainer (Motion scene)": "О продукте",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "Покажи основную функцию в три шага. Приближай каждое действие и поясняй результат короткими титрами.",
+  "Product launch": "Запуск продукта",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "От крупного плана текстуры перейди к общему виду продукта. Покажи три преимущества, затем название и дату выхода.",
+  "Social promo": "Соцсети",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "Начни вертикальное видео 9:16 с вопроса. Покажи яркие моменты события в ритм музыки и в конце предложи забронировать место.",
+  "Logo animation": "Анимация лого",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "Собери логотип из геометрических линий, проведи мягким светом по контуру и оставь его в центре кадра.",
+  "Kinetic type": "Анимация текста",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "Выводи жирный чёрно-белый текст по одному слову в такт музыке. Выделяй ключевые слова масштабом и смещением.",
+  "No matching Motion templates": "Подходящих шаблонов Motion нет",
+  "Create an editable motion video about “{query}”.": "Создай редактируемый анимационный ролик на тему «{query}».",
+  "Create with AI": "Создать с ИИ",
+  "Add to prompt": "Добавить в запрос"
 }

@@ -116,14 +116,14 @@ describe('studioPromptStarters', () => {
   });
 
   it('uses local posters for the default Motion promotion and every scene', () => {
-    const promo = getMotionProductPromotion(key => key, 'en');
+    const promo = getMotionProductPromotion(key => key);
     for (const card of [promo, ...getStudioPromptStarters('motion', 'en')]) {
       expect(card.coverUrl).toMatch(/^(?:\/|data:image\/)/);
     }
   });
 
   it('binds four unique project starters per scene with matching portrait media and settings', () => {
-    for (const locale of ['zh-CN', 'en']) {
+    for (const [locale, orientation] of [['zh-CN', '竖屏'], ['en', 'vertical']]) {
       const cards = getStudioPromptStarters('motion', locale);
       expect(cards).toHaveLength(20);
       expect(new Set(cards.map(card => card.projectTemplate?.id)).size).toBe(20);
@@ -137,7 +137,7 @@ describe('studioPromptStarters', () => {
           expect(card.preview?.aspect).toBe(scene === 'social' ? 'portrait' : fourFive ? '4:5' : 'landscape');
           expect(card.preview?.video).toBeTruthy();
           if (scene === 'social') {
-            expect(card.prompt).toContain(locale === 'zh-CN' ? '竖屏' : 'vertical');
+            expect(card.prompt).toContain(orientation);
             expect(new Set(card.filmFrames).size).toBe(3);
             expect(card.filmFrames?.[2]).toBe(card.coverUrl);
             for (const frame of card.filmFrames!) {
@@ -150,7 +150,7 @@ describe('studioPromptStarters', () => {
   });
 
   it('fills detailed Motion briefs with scene direction and timing', () => {
-    const promo = getMotionProductPromotion(key => translate('zh-CN', key), 'zh-CN');
+    const promo = getMotionProductPromotion(key => translate('zh-CN', key));
     expect(promo.prompt).toContain('54 秒的 16:9 产品宣传片');
     expect(promo.prompt).toContain('选择方案和添加批注');
     for (const card of getStudioPromptStarters('motion', 'zh-CN')) {

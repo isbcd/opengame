@@ -4,9 +4,11 @@ import { nativeProjectConfig, pluginRoot } from './hyperframes.ts';
 
 import { audioStarterAssets, motionStarterProjects } from './shared/motion-starter-projects.ts';
 
+const templatePoster = (id: string) => `/api/templates/${id}/poster`;
+
 // Composer shortcuts are addressable by ID without adding duplicate cards to Explore.
 export const starterTemplates = motionStarterProjects.map(project => ({
-  ...project, poster: `/api/templates/${project.id}/poster`, source: project.sourceUrl,
+  ...project, poster: templatePoster(project.id), source: project.sourceUrl,
 }));
 
 export const welcomeTemplateId = 'openmotion-welcome';
@@ -27,9 +29,9 @@ export const templates = [
   { id: 'product-promo', title: 'Product Promo', label: '产品宣传', description: '从图标开场到多人协作，查看多场景动画与字幕编排。', duration: 20, width: 1920, height: 1080, posterTime: 7 },
   { id: 'nyt-graph', title: 'NYT Graph', label: '数据叙事', description: '报刊风格的动态图表，查看数据、标注与图形的节奏。', duration: 15, width: 1920, height: 1080, posterTime: 9 },
   { id: 'decision-tree', title: 'Decision Tree', label: '流程动画', description: '逐步展开的决策树，查看节点、连线与分支动画。', duration: 10, width: 1920, height: 1080, posterTime: 7 },
-].map(template => ({ ...template, author: 'Hyperframes', poster: `/api/templates/${template.id}/poster`, source: `https://github.com/heygen-com/hyperframes/tree/3baf81f9a92615507f76fe8de33e489034ee77ec/registry/examples/${template.id}` })).concat([
+].map(template => ({ ...template, author: 'Hyperframes', poster: templatePoster(template.id), source: `https://github.com/heygen-com/hyperframes/tree/3baf81f9a92615507f76fe8de33e489034ee77ec/registry/examples/${template.id}` })).concat([
   { id: welcomeTemplateId, title: 'OpenMotion Welcome', label: 'Official welcome', description: 'An editable brand welcome with kinetic typography, a motion gallery and a three-dimensional closing mark.', duration: 37.3, width: 1920, height: 1080, posterTime: 3.8,
-    author: 'OpenMotion', poster: `/api/templates/${welcomeTemplateId}/poster`, source: 'https://github.com/nexu-io/openmotion/tree/main/template-library/openmotion-welcome' },
+    author: 'OpenMotion', poster: templatePoster(welcomeTemplateId), source: 'https://github.com/nexu-io/openmotion/tree/main/template-library/openmotion-welcome' },
 ]);
 
 export function findTemplate(id: string) {

@@ -10,7 +10,7 @@ import { mediaKey, mediaOrigin } from '../shared/repository-media.ts';
 import { TemplateCatalog } from '../prism-templates.ts';
 import { templateRecipe } from '../template-catalog.ts';
 import { authoredTemplateGuide } from '../shared/template-guide.ts';
-import { lfsPointer, repositoryCatalogRoot, readRepositoryFile } from '../shared/repository-template-catalog.ts';
+import { lfsPointer, maxLfsAssetBytes, repositoryCatalogRoot, readRepositoryFile } from '../shared/repository-template-catalog.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { transport } from './http.ts';
 import { templatePrompt } from '../shared/integration.ts';
@@ -259,7 +259,7 @@ test('Motion shortcuts resolve to editable projects with matching canvas dimensi
       const files = [];
       for (const file of project.files ?? []) {
         if (file.path.startsWith('assets/lfs/')) {
-          const pointer = lfsPointer(await readRepositoryFile(repositoryCatalogRoot, project.id + '/source/' + file.path));
+          const pointer = lfsPointer(await readRepositoryFile(repositoryCatalogRoot, project.id + '/source/' + file.path, maxLfsAssetBytes));
           if (pointer) {
             assert.deepEqual(pointer, { bytes: file.bytes, sha256: file.sha256 }, file.path);
             continue;

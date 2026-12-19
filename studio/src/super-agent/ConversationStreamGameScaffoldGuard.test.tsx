@@ -4,6 +4,8 @@
 // - Explicit template remixes still pre-scaffold (built-in Game templates even when signed out;
 //   external Game, Design, and Motion templates gated on engineReadyForScaffold).
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
+import { isTemplateCatalogRequest } from './motionComposer.test-utils';
+import { registerMotionMediaTests } from './motionMedia.test-utils';
 import { act, useState } from 'react';
 import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,7 +17,7 @@ import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import * as gameCatalog from '../motion/game/gameCatalog';
-import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
 
@@ -1040,7 +1042,7 @@ it.each([true, false])('remixes a Motion gallery card with its detailed brief an
   const id = editable ? 'gallery-project' : 'gallery-reference';
   const card = { id, kind: 'prism', title: 'Sample launch', hasHtmlProject: editable, uses: ['Product launch'], tags: [],
     description: 'Show a specific phone.', styleDescription: 'Start on a glass close-up.' };
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/motion-api/template-catalog?')
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => isTemplateCatalogRequest(input)
     ? Response.json({ next: null, items: [card], total: 1 })
     : Response.json({ games: [], items: [], counts: {} })));
   setCachedCloudDisklessMode(true);
@@ -1408,122 +1410,14 @@ it('unlocks the new composer scope when it switches away from a pending game sca
   expect(sends[0].text).toContain('Make a second neon remix');
 });
 
-it('adds multiple library assets to the Motion media stack without duplicating an attached version or editing the prompt', async () => {
-  const assets = ['cover', 'product', 'detail'].map(id => ({
-    id, name: id + '.png', modality: 'image', currentVersionId: id + '-v1',
-    versions: [{ id: id + '-v1', source: 'upload', mimeType: 'image/png', filename: id + '.png' }],
-  }));
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-    if (String(init?.body).includes('openmotion_assets_use')) {
-      return Response.json({ assets, total: assets.length, nextOffset: null });
-    }
-    return Response.json({ games: [], items: [] });
-  }));
-  const query = 'Animate my product photos.';
-  const { sends } = renderForSubmit({
-    requestedMode: 'motion', promptText: query, engine: 'codex', onSendResult: true,
-    attachments: [{ kind: 'asset', id: 'cover', title: 'cover.png', modality: 'image', versionId: 'cover-v1' }],
-    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
-  });
-  await flush();
-  const picker = container!.querySelector('.om-sa-motion-media')!;
-  const corner = picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-add')!;
-  const list = picker.querySelector('.om-sa-motion-media-list')!;
-  // The pointer crosses the list padding before reaching the corner add action.
-  await act(async () => {
-    list.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-    corner.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: list }));
-  });
-  expect(picker.hasAttribute('data-open')).toBe(false);
-  await act(async () => corner.click());
-  expect(picker.hasAttribute('data-open')).toBe(false);
-  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(choices.map(item => item.textContent)).toEqual(['Upload files', 'Add from asset library']);
-  await act(async () => { choices[1].click(); });
-  await act(async () => { await vi.dynamicImportSettled(); });
-  await vi.waitFor(async () => {
-    await flush();
-    expect(document.querySelectorAll('.om-asset-picker .om-asset-open')).toHaveLength(3);
-  });
-  const library = document.querySelector('.om-asset-picker')!;
-  expect(library.querySelector('[data-attached] [aria-label="cover.png"]')).toBeTruthy();
-  for (const name of ['product.png', 'detail.png']) {
-    await act(async () => library.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click());
-  }
-  const add = [...library.querySelectorAll('button')].find(button => button.textContent === 'Add (2)')!;
-  await act(async () => add.click());
-  expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(3);
-  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(query);
-  await clickSend();
-  expect(sends[0].meta?.overrideAttachments).toEqual(assets.map(asset =>
-    expect.objectContaining({ id: asset.id, kind: 'asset', versionId: asset.currentVersionId }),
-  ));
-});
+export type MediaTestHarness = {
+  renderForSubmit: typeof renderForSubmit;
+  clickSend: typeof clickSend;
+  flush: typeof flush;
+  getContainer: () => HTMLDivElement;
+};
 
-it.each([false, true])('keeps Motion uploads out of the prompt and sends only retained media (guest preview: %s)', async guest => {
-  const uploaded: string[] = [];
-  const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation(file => 'blob:' + (file as File).name);
-  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-  if (guest) {
-    setCachedCloudDisklessMode(true);
-    setCloudAuthHint('guest');
-  }
-  try {
-    const files = ['first.png', 'second.png'].map(name => new File(['image'], name, { type: 'image/png' }));
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).endsWith('/super-agent/uploads')) {
-        const title = new Headers(init?.headers).get('X-File-Name')!;
-        uploaded.push(title);
-        return Response.json({ attachment: { kind: 'file', title, id: title, mimeType: 'image/png', previewUrl: '/' + title } });
-      }
-      return Response.json({ games: [], items: [] });
-    }));
-    const query = 'Animate these photos.';
-    const { sends } = renderForSubmit({
-      requestedMode: 'motion', promptText: query, engine: 'codex', onSendResult: true,
-      agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
-    });
-    await flush();
-    const picker = container!.querySelector('.om-sa-motion-media')!;
-    const input = picker.querySelector('input')!;
-    expect(input.multiple).toBe(true);
-    expect(input.accept).toBe('image/*,video/*,audio/*');
-    const chooseFiles = vi.spyOn(input, 'click');
-    await act(async () => picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-add')!.click());
-    expect(chooseFiles).not.toHaveBeenCalled();
-    const upload = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Upload files')!;
-    await act(async () => upload.click());
-    expect(chooseFiles).toHaveBeenCalledOnce();
-    Object.defineProperty(input, 'files', { value: files });
-    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
-    await flush();
-    expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(2);
-    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(query);
-    expect(container!.querySelector('.om-sa-composer-chips')).toBeNull();
-    await act(async () => picker.querySelector<HTMLButtonElement>('.om-sa-motion-media-thumb')!.click());
-    await act(async () => picker.querySelector<HTMLButtonElement>('[aria-label="Remove first.png"]')!.click());
-    expect(picker.querySelectorAll('.om-sa-motion-media-thumb')).toHaveLength(1);
-    if (guest) {
-      expect(uploaded).toEqual([]);
-      await act(async () => setCloudAuthHint('authenticated'));
-      await flush();
-      expect(uploaded).toEqual([]);
-    }
-    await clickSend();
-    expect(uploaded).toEqual(guest ? ['second.png'] : ['first.png', 'second.png']);
-    expect(sends[0].text).toBe(query);
-    expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ title: 'second.png' })]);
-  } finally {
-    if (guest) {
-      act(() => {
-        setCloudAuthHint(null);
-        setCachedCloudDisklessMode(null);
-      });
-    }
-    createUrl.mockRestore();
-    revokeUrl.mockRestore();
-  }
-});
+registerMotionMediaTests({ renderForSubmit, clickSend, flush, getContainer: () => container! });
 
 it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));

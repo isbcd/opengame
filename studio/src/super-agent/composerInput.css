@@ -8,7 +8,7 @@
   padding: var(--motion-space-14) var(--motion-space-16) var(--motion-space-10);
   border-radius: var(--motion-radius-xl);
   border: 1px solid var(--motion-border-subtle);
-  background: light-dark(var(--design-card), var(--motion-gallery-surface));
+  background: var(--design-card);
   box-shadow: var(--motion-shadow-sm);
   transition:
     border-color var(--motion-duration-fast) var(--motion-ease-out),

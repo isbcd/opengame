@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { isTemplateCatalogRequest, checkSceneFilters, checkTemplateReplacement } from './motionComposer.test-utils';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -1521,7 +1522,7 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
 it('follows the selected Motion scene without overriding manual template browsing or the draft', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    if (String(input).startsWith('/motion-api/template-catalog?')) {
+    if (isTemplateCatalogRequest(input)) {
       return Response.json({ next: null, items: [
         { id: 'film', title: 'Launch film', uses: ['Product launch'], tags: ['Text animation'], ratio: '9:16' },
         { id: 'mark', title: 'Logo reveal', uses: ['Brand promotion'], tags: [] },
@@ -1544,54 +1545,13 @@ it('follows the selected Motion scene without overriding manual template browsin
   await flush();
   const draft = getComposerEditor();
   await typeInComposer(draft, 'Keep the colors.');
-  const scenes = container.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
-  const starterRow = () => container.querySelector('.om-sa-prompt-starters');
-  expect(starterRow()).toBeNull();
-  const firstStarter = ['Feature demo', 'Launch film', 'App promo', 'Assembly', 'Typewriter'];
-  const selected = () => container.querySelector('.om-sa-showcase-tab[aria-selected="true"]')?.textContent;
-  const cards = () => [...container.querySelectorAll('.om-sa-motion-card-footer strong')].map(el => el.textContent);
-  const filters = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')];
-  expect(filters.map(tab => tab.querySelector('span')?.textContent)).toEqual([
-    'All templates', 'TOP 100 brands', ...[...scenes].map(tab => tab.textContent), 'Other',
-  ]);
-  expect(cards()).toHaveLength(5);
-  for (const [index, example] of ['Demo', 'Launch film', 'Launch film', 'Logo reveal', 'Type sequence'].entries()) {
-    await act(async () => scenes[index].click());
-    expect(starterRow()?.querySelectorAll('.om-sa-starter-film')).toHaveLength(4);
-    expect(starterRow()?.querySelector('.om-sa-prompt-starter-title')?.textContent).toBe(firstStarter[index]);
-    expect(starterRow()?.querySelector('.om-sa-inspire-btn')).toBeTruthy();
-    expect(filters[index + 2].getAttribute('aria-selected')).toBe('true');
-    expect(cards()).toContain(example);
-  }
-  expect(cards()).toContain('Launch film');
-  await act(async () => filters[7].click());
-  expect(scenes[4].getAttribute('aria-pressed')).toBe('true');
-  expect(cards()).toEqual(['Fundraising']);
-  await act(async () => filters[5].click());
-  expect(cards()).toEqual(['Logo reveal']);
-  const search = container.querySelector<HTMLInputElement>('.om-sa-showcase-bar input')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Launch');
-    search.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  expect(cards()).toHaveLength(0);
-  await act(async () => scenes[2].click());
-  expect(search.value).toBe('');
-  expect(selected()).toContain('Social promo');
-  expect(cards()).toEqual(['Launch film']);
-  await act(async () => scenes[2].click());
-  expect(starterRow()).toBeNull();
-  expect(container.querySelectorAll('.om-sa-showcase-tab')).toHaveLength(8);
-  expect(selected()).toContain('All templates');
-  expect(cards()).toHaveLength(5);
-  expect(draft.textContent).toBe('Keep the colors.');
-  expect(container.querySelector('.om-sa-template-sweep')).toBeNull();
+  await checkSceneFilters(container, draft);
 });
 
 it('replaces the Motion template chip and prompt together while preserving the user draft', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    if (String(input).startsWith('/motion-api/template-catalog?')) {
+    if (isTemplateCatalogRequest(input)) {
       return Response.json({ next: null, items: [
         { id: 'product', kind: 'prism', title: 'Product reveal', uses: ['Product launch'], description: 'Reveal the product.', styleDescription: 'Use soft light.', tags: [] },
         { id: 'paper', title: 'Paper collage', description: 'Animate paper cutouts.', tags: [] },
@@ -1612,44 +1572,7 @@ it('replaces the Motion template chip and prompt together while preserving the u
   const draft = getComposerEditor();
   const [first, second] = container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card');
   await typeInComposer(draft, 'Keep my brand colors.');
-  const slot = container.querySelector<HTMLElement>('.om-sa-dock-slot')!;
-  const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
-  Object.defineProperty(scroll, 'clientHeight', { value: 600 });
-  vi.spyOn(slot, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100 - scroll.scrollTop, 700, 150));
-  async function scrollTo(top: number) {
-    await act(async () => {
-      scroll.scrollTop = top;
-      scroll.dispatchEvent(new Event('scroll'));
-    });
-  }
-  await scrollTo(350);
-  expect(slot.dataset.position).toBe('compact');
-  await act(async () => first.click());
-  expect(slot.dataset.position).toBe('expanded');
-  const inputSweep = () => slot.querySelector('.om-sa-composer[data-motion-integrated] > .om-sa-template-sweep');
-  let sweep = inputSweep();
-  expect(sweep).toBeTruthy();
-  expect(slot.querySelectorAll('.om-sa-template-sweep')).toHaveLength(1);
-  expect(slot.querySelector('.om-sa-remix-glow')).toBeNull();
-  expect(container.querySelector('.om-sa-template-chip')?.textContent).toContain('Product reveal');
-  expect(draft.querySelector('p:first-child')?.textContent).toBe('Keep my brand colors.');
-  expect(draft.textContent).toMatch(/Reveal the product\.\s*Use soft light\./);
-  await scrollTo(400);
-  expect(slot.dataset.position).toBe('compact');
-  for (let click = 0; click < 2; click++) {
-    await act(async () => second.click());
-    expect(slot.dataset.position).toBe('expanded');
-    expect(inputSweep()).not.toBe(sweep);
-    sweep = inputSweep();
-    expect(sweep).toBeTruthy();
-    expect([...draft.querySelectorAll('p')].map(p => p.textContent)).toEqual(['Keep my brand colors.', 'Animate paper cutouts.']);
-    expect(container.querySelectorAll('.om-sa-template-chip')).toHaveLength(1);
-    expect(container.querySelector('.om-sa-template-chip')?.textContent).toContain('Paper collage');
-    expect(container.querySelector('.om-sa-showcase-card[aria-pressed]')).toBeNull();
-  }
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-template-chip button')!.click());
-  expect(container.querySelector('.om-sa-template-chip')).toBeNull();
-  expect(draft.textContent).toContain('Animate paper cutouts.');
+  await checkTemplateReplacement(container, draft, first, second);
 });
 
 it('keeps the Motion media picker and parameters without a second plus button', async () => {
@@ -10879,7 +10802,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   setupDesignStudioMocks({ extraVideoAssets: 24, assetPageFailures: 1 });
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    if (String(input).startsWith('/motion-api/template-catalog?')) {
+    if (isTemplateCatalogRequest(input)) {
       return Response.json({ next: null, items: [
         { id: 'demo', title: 'Demo', kind: 'prism', brand: 'Framer', uses: ['Product demo'], tags: [] },
       ] });

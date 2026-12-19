@@ -1,3 +1,4 @@
+import { ResourceShowcaseThumb } from './ResourceShowcaseThumb';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { MotionTemplatePreview } from './MotionTemplatePreview';
 import { useTemplatePlaybackStore } from '../motion/useTemplatePlayback';
@@ -18,10 +19,10 @@ import type { SuperAgentDesignModuleId, SuperAgentModeId, SuperAgentResourceAtta
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
-import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
+
 import { gameSharePlayCounts } from '../components/webPublishStats';
 import { designClient } from '../design/designClient';
-import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+
 import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
 import { MoneyGameCoverGallery, useGameHeroPlayback } from './GameHeroCovers';
@@ -138,7 +139,7 @@ import {
   type ResearchDeliverableFormat,
   type VisualizationType,
 } from './ModeComposerControls';
-import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
+import { resourceDisplaySubtitle, resourceDisplayTitle, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
 import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
 import { designSkillToAttachment, loadPublicDesignTemplates } from './composerCatalog';
 import { PAGE_BATCH_SIZE, useWorkspaceResourceList } from './useWorkspaceResourceList';
@@ -858,67 +859,6 @@ function ShowcaseActionCue({ label, selected = false }: { label: string; selecte
 }
 
 type FilterOption = { id: string; label: string; count?: number };
-
-function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperAgentResourceAttachment; active?: boolean; children?: ReactNode }) {
-  const { t } = useI18n();
-  const [imgFailed, setImgFailed] = useState(false);
-
-  if ((item.kind === 'design-template' || item.kind === 'design-project') && item.previewUrl) {
-    return (
-      <div className="om-sa-showcase-thumb om-sa-showcase-iframe-wrap" aria-hidden="true">
-        <ScaledPreviewThumb src={item.previewUrl} title={item.title} active={active} />
-        {children}
-      </div>
-    );
-  }
-
-  if (item.kind === 'asset' && item.modality === 'video' && item.previewUrl) {
-    return (
-      <div className="om-sa-showcase-thumb" data-modality="video" aria-hidden="true">
-        <VideoFrameThumbnail key={item.previewUrl} src={item.previewUrl} fallbackLabel={t('Preview unavailable')} />
-        {children}
-      </div>
-    );
-  }
-
-  const showImg =
-    !imgFailed
-    && Boolean(item.previewUrl)
-    && (
-      item.kind === 'motion-template'
-      || item.kind === 'brand-kit'
-      || item.kind === 'skill'
-      || item.kind === 'design-skill'
-      || (item.kind === 'asset' && item.modality === 'image')
-    );
-
-  if (showImg) {
-    return (
-      <div className="om-sa-showcase-thumb" aria-hidden="true">
-        <img src={item.previewUrl} alt="" loading="lazy" decoding="async" onError={() => setImgFailed(true)} />
-        {children}
-      </div>
-    );
-  }
-
-  if (item.swatches?.length) {
-    return (
-      <div className="om-sa-showcase-thumb om-sa-showcase-swatches" aria-hidden="true">
-        {item.swatches.slice(0, 5).map((hex, i) => (
-          <span key={`${hex}-${i}`} style={{ background: hex }} />
-        ))}
-        {children}
-      </div>
-    );
-  }
-
-  return (
-    <div className="om-sa-showcase-thumb om-sa-showcase-icon-fallback" aria-hidden="true">
-      <RemixIcon name={resourceIcon(item)} size={24} />
-      {children}
-    </div>
-  );
-}
 
 type GameSort = 'relevance' | 'plays' | 'newest';
 
@@ -1860,7 +1800,7 @@ export function ModeResourceShowcase({
     if (mode.id === 'deck') return all.filter(i => i.scenario === 'deck' || i.scenario === 'document');
     if (mode.id === 'game') return all.filter(i => i.scenario === 'webgl' || i.scenario === 'live-artifact' || i.scenario === 'prototype');
     return all.filter(i => i.scenario !== 'deck' && i.scenario !== 'document' && i.scenario !== 'webgl');
-  }, [curatedCards, activeFilter, mode.id, modeOptions?.designFormat, modeOptions?.designScenario, isMotionGraphicsView, resourceQuery, brandKits, designSkills, assets, matchingMotionTemplates, locale, designTemplates, designProjects]);
+  }, [curatedCards, activeFilter, mode.id, modeOptions?.designFormat, modeOptions?.designScenario, isMotionGraphicsView, resourceQuery, brandKits, designSkills, assets, matchingMotionTemplates, designTemplates, designProjects]);
 
   const showGameCards = mode.id === 'game' && activeFilter !== 'brand-kit';
 
@@ -2888,19 +2828,19 @@ export function ModeResourceShowcase({
             </div>
           ) : isMotionGraphicsView && searchingMotion && !visibleResources.length ? (
             <div className="om-sa-showcase-empty om-game-search-fallback">
-              <p className="om-muted" role="status">{isZh ? '没有找到匹配的动态视频模板' : 'No matching Motion templates'}</p>
+              <p className="om-muted" role="status">{t('No matching Motion templates')}</p>
               <div className="om-game-search-fallback-actions">
                 <Button variant="primary" size="sm" type="button" onClick={() => {
                   const query = motionQuery.trim();
-                  const prompt = isZh ? `围绕「${query}」制作一支可编辑的动态视频。` : `Create an editable motion video about “${query}”.`;
+                  const prompt = t('Create an editable motion video about “{query}”.', { query });
                   onPickPrompt(prompt, { autoSend: canCreateFromQuery });
                   onApplyTemplate();
                   onFocusComposer?.();
                 }}>
                   <RemixIcon name="sparkling-line" size={14} />
                   {canCreateFromQuery
-                    ? (isZh ? '用 AI 按关键词生成' : 'Create with AI')
-                    : (isZh ? '将关键词加入提示词' : 'Add to prompt')}
+                    ? t('Create with AI')
+                    : t('Add to prompt')}
                 </Button>
                 <Button variant="plain" type="button" onClick={() => setMotionQuery('')}>
                   {t('Clear')}

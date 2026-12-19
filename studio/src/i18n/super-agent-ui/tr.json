@@ -1571,5 +1571,19 @@
   "Generate scenario media": "Senaryo medyası oluştur",
   "Submit transcription": "Transkripsiyonu gönder",
   "Run content batch (may generate paid media)": "İçerik grubunu çalıştır (ücretli medya oluşturabilir)",
-  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)"
+  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)",
+  "Explainer (Motion scene)": "Ürün anlatımı",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "Temel özelliği üç adımda göster. Her işleme yakınlaş ve sonucu kısa bir altyazıyla açıkla.",
+  "Product launch": "Ürün lansmanı",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "Malzeme detayından uzaklaşarak ürünün tamamını göster. Üç avantajı vurgula, ardından ürün adını ve çıkış tarihini göster.",
+  "Social promo": "Sosyal medya",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "9:16 dikey videoyu bir soruyla aç. Etkinliğin öne çıkan anlarını ritme göre değiştir ve sonunda izleyiciyi rezervasyon yapmaya davet et.",
+  "Logo animation": "Logo animasyonu",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "Geometrik çizgileri birleştirerek marka logosunu oluştur. Kenarlardan yumuşak bir ışık geçir ve logoyu ortada tut.",
+  "Kinetic type": "Hareketli yazı",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "Kalın siyah beyaz metni ritme göre kelime kelime göster. Boyut ve konum değişiklikleriyle anahtar kelimeleri vurgula.",
+  "No matching Motion templates": "Eşleşen Motion şablonu bulunamadı",
+  "Create an editable motion video about “{query}”.": "“{query}” hakkında düzenlenebilir bir animasyon videosu oluştur.",
+  "Create with AI": "Yapay zekâyla oluştur",
+  "Add to prompt": "İsteme ekle"
 }

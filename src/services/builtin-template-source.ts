@@ -236,7 +236,7 @@ export async function assembleBuiltinTemplate(
 
 // An older clone can predate a declaration present in the image. Only read the known
 // template's entry file to find it, without assembling its media or contacting the catalog.
-const projectDefinitions = [...BUILTIN_TEMPLATES, ...motionStarterProjects];
+export const projectDefinitions = [...BUILTIN_TEMPLATES, ...motionStarterProjects];
 const entryFiles = new Map<string, Promise<string | null>>();
 
 export function readBuiltinTemplateEntry(id?: string | null): Promise<string | null> {

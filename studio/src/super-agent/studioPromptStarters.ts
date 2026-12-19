@@ -22,7 +22,7 @@ import seedanceHeroArt from './starter-thumbs/launch-film.webp';
 import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
-import { aestheticsTemplate, motionCards, productPromotionPrompt, type MotionScene } from './motionStarterCards';
+import { aestheticsTemplate, motionBrief, motionCards, type MotionScene } from './motionStarterCards';
 import saImageArt from '../motion/scene-art/super-agent/image.webp';
 import saAudioArt from '../motion/scene-art/super-agent/audio.webp';
 import komonaSunsetArt from '../motion/scene-art/komona-sunset.webp';
@@ -80,7 +80,7 @@ interface LocalizedInspirationPool {
 }
 
 // Keep this unclassified example separate from the four curated cards per scene.
-export function getMotionProductPromotion(t: Translate, locale: string): StudioPromptStarter {
+export function getMotionProductPromotion(t: Translate): StudioPromptStarter {
   return {
     id: 'motion-featured-promo',
     projectTemplate: aestheticsTemplate,
@@ -92,7 +92,7 @@ export function getMotionProductPromotion(t: Translate, locale: string): StudioP
     motionOptions: { motionEngine: 'motion', motionAspect: '16:9', motionDuration: '54.25s', motionFps: '30fps', motionStyle: 'product' },
     label: t('Product promotion'),
     hint: t('Cut between colorful shapes and animated type, then show how one idea becomes a finished design.'),
-    prompt: locale.startsWith('zh') ? productPromotionPrompt : t('Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.'),
+    prompt: t('Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.'),
   };
 }
 
@@ -565,33 +565,19 @@ function resolveStarterLocale(locale?: string): Locale {
 }
 
 export function getMotionSceneTabs(locale: string) {
-  const zh = locale.startsWith('zh');
+  const resolved = resolveStarterLocale(locale);
+  const t = (key: string) => translate(resolved, key);
   return [
-    {
-      scene: 'explain' as const, icon: 'slideshow-line', label: zh ? '产品讲解' : 'Explainer',
-      prompt: zh ? '用三步演示产品的核心功能，放大关键操作，用简短字幕说明每一步的效果。'
-        : 'Show the core feature in three steps. Zoom in on each action and caption the result.',
-    },
-    {
-      scene: 'launch' as const, icon: 'film-line', label: zh ? '产品发布' : 'Product launch',
-      prompt: zh ? '从材质特写拉远到新品全貌，依次展示三个卖点，最后定格在产品名和发布日期。'
-        : 'Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.',
-    },
-    {
-      scene: 'social' as const, icon: 'smartphone-line', label: zh ? '社媒宣传' : 'Social promo',
-      prompt: zh ? '用 9:16 竖屏卡片快切展示活动亮点，开头用一句提问吸引观众，结尾引导预约。'
-        : 'In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.',
-    },
-    {
-      scene: 'logo' as const, icon: 'sparkling-line', label: zh ? 'logo动画' : 'Logo animation',
-      prompt: zh ? '让几何线条从四周汇聚成品牌 logo，沿轮廓扫过一道柔光，最后居中定格。'
-        : 'Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.',
-    },
-    {
-      scene: 'type' as const, icon: 'font-size', label: zh ? '文字动效' : 'Kinetic type',
-      prompt: zh ? '让黑白高对比大字跟随鼓点逐词入场，用缩放和错位排版突出关键词。'
-        : 'Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.',
-    },
+    { scene: 'explain' as const, icon: 'slideshow-line', label: translate(resolved, 'Explainer', {}, 'Motion scene'),
+      prompt: t('Show the core feature in three steps. Zoom in on each action and caption the result.') },
+    { scene: 'launch' as const, icon: 'film-line', label: t('Product launch'),
+      prompt: t('Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.') },
+    { scene: 'social' as const, icon: 'smartphone-line', label: t('Social promo'),
+      prompt: t('In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.') },
+    { scene: 'logo' as const, icon: 'sparkling-line', label: t('Logo animation'),
+      prompt: t('Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.') },
+    { scene: 'type' as const, icon: 'font-size', label: t('Kinetic type'),
+      prompt: t('Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.') },
   ];
 }
 
@@ -888,10 +874,7 @@ export function getStudioPromptStarters(
   const isZh = resolved.startsWith('zh');
   const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
   if (studio === 'motion') {
-    return motionCards.map(({ en, zh, ...card }) => ({
-      ...card,
-      ...(isZh ? zh : en),
-    }));
+    return motionCards.map(card => ({ ...card, ...motionBrief(card.projectTemplate.id, resolved) }));
   }
   return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
     if (studio === 'default') {

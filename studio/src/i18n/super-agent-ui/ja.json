@@ -1571,5 +1571,19 @@
   "Describe the video you want to generate, for example “{prompt}”.": "作りたい動画を説明してください。例「{prompt}」",
   "Slowly rotate a pair of headphones in midair. Sweep light across the metal shell, then reveal the brand name.": "ヘッドホンを空中でゆっくり回転させ、金属部分に光を走らせてからブランド名を表示する",
   "Turn a travel photo into a moving postcard with waves washing ashore and a handwritten title appearing slowly.": "旅の写真を動く絵はがきにして、波が浜辺に寄せると手書きのタイトルが浮かび上がる",
-  "Cut between bold colorful type and geometric shapes on the beat, then bring them together into a music festival poster.": "カラフルな太字と図形をリズムに合わせて切り替え、最後に音楽フェスのポスターに仕上げる"
+  "Cut between bold colorful type and geometric shapes on the beat, then bring them together into a music festival poster.": "カラフルな太字と図形をリズムに合わせて切り替え、最後に音楽フェスのポスターに仕上げる",
+  "Explainer (Motion scene)": "製品解説",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "主な機能を3ステップで実演。操作のたびにズームし、結果を短い字幕で示します。",
+  "Product launch": "製品発表",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "素材のクローズアップから引いて製品の全体像を見せ、3つの特長を紹介。最後に製品名と発売日を表示します。",
+  "Social promo": "SNS 宣伝",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "9:16 の縦型動画を問いかけで始め、音楽に合わせてイベントの見どころを切り替え、最後に予約を促します。",
+  "Logo animation": "ロゴアニメ",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "幾何学的な線を集めてブランドロゴを形成。輪郭に沿って柔らかな光を走らせ、中央で静止させます。",
+  "Kinetic type": "文字アニメ",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "白黒の太字をリズムに合わせて一語ずつ表示。拡大縮小と位置のずれでキーワードを強調します。",
+  "No matching Motion templates": "一致するモーションテンプレートがありません",
+  "Create an editable motion video about “{query}”.": "「{query}」をテーマに編集可能なモーション動画を作成してください。",
+  "Create with AI": "AI で作成",
+  "Add to prompt": "プロンプトに追加"
 }

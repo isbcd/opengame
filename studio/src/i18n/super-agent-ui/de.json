@@ -1577,5 +1577,19 @@
   "Generate scenario media": "Szenario-Medien generieren",
   "Submit transcription": "Transkription übermitteln",
   "Run content batch (may generate paid media)": "Content-Batch ausführen (kann kostenpflichtige Medien erzeugen)",
-  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)"
+  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)",
+  "Explainer (Motion scene)": "Erklärvideo",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "Zeige die Kernfunktion in drei Schritten. Vergrößere jede Aktion und beschreibe das Ergebnis mit einem kurzen Untertitel.",
+  "Product launch": "Produktstart",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "Zoome von einem Materialdetail zum ganzen Produkt heraus. Zeige drei Vorteile und dann den Namen und das Erscheinungsdatum.",
+  "Social promo": "Social Media",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "Beginne das vertikale 9:16-Video mit einer Frage. Zeige die Highlights der Veranstaltung im Takt und fordere am Ende zur Buchung auf.",
+  "Logo animation": "Logoanimation",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "Führe geometrische Linien zum Markenlogo zusammen. Lass sanftes Licht über die Konturen gleiten und halte das Logo in der Mitte.",
+  "Kinetic type": "Textanimation",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "Blende fette Schwarz-Weiß-Schrift Wort für Wort im Takt ein. Betone Schlüsselwörter durch Größe und Versatz.",
+  "No matching Motion templates": "Keine passenden Motion-Vorlagen",
+  "Create an editable motion video about “{query}”.": "Erstelle ein bearbeitbares Animationsvideo zum Thema „{query}“.",
+  "Create with AI": "Mit KI erstellen",
+  "Add to prompt": "Zum Prompt hinzufügen"
 }

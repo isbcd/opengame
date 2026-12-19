@@ -499,14 +499,14 @@ it.each(['popup', 'redirect'])('keeps the Motion prompt after %s sign-in and wai
     expect(requests[0]).toMatchObject({ mode: 'guest', preferPopup: true });
     if (flow === 'redirect') {
       requests[0].onBeforeAuthRedirect?.();
-      expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion' });
+      expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion' });
     }
 
     cloudState.guest = false;
     const signedIn = render(undefined, undefined, { mode: 'motion', key: flow === 'redirect' ? 2 : 1 });
     await flush();
     expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
-    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(readStorage('session', DRAFT_KEY)).toBeNull();
     expect(signedIn.onSend).not.toHaveBeenCalled();
   } finally {
     unsubscribe();

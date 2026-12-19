@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { TemplatePlaybackStore } from '../motion/useTemplatePlayback';
 import { MotionTemplatePreview, motionHoverClip } from './MotionTemplatePreview';
-import clips from './motionHoverClips.json';
+import clips from '../../../shared/motion-hover-clips.json';
 
 const source = 'https://r.open-design.ai/files/4564758acd84fd2f95e35213799473c4811bead609a4ba11f846cd580c561beb';
 

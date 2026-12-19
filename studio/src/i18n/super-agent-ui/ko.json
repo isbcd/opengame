@@ -1571,5 +1571,19 @@
   "Generate scenario media": "시나리오 미디어 생성 승인",
   "Submit transcription": "전사 제출 승인",
   "Run content batch (may generate paid media)": "콘텐츠 배치 실행 승인(유료 생성이 발생할 수 있음)",
-  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)"
+  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)",
+  "Explainer (Motion scene)": "제품 설명",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "핵심 기능을 세 단계로 보여 주세요. 각 동작을 확대하고 짧은 자막으로 결과를 설명하세요.",
+  "Product launch": "제품 출시",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "소재의 세부 모습에서 멀어지며 제품 전체를 보여 주세요. 장점 세 가지를 소개한 뒤 제품명과 출시일을 표시하세요.",
+  "Social promo": "SNS 홍보",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "9:16 세로 영상을 질문으로 시작하세요. 음악에 맞춰 행사의 주요 장면을 전환하고 마지막에 예약을 유도하세요.",
+  "Logo animation": "로고 애니메이션",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "기하학적인 선을 모아 브랜드 로고를 만드세요. 윤곽을 따라 부드러운 빛이 지나간 뒤 로고를 중앙에 고정하세요.",
+  "Kinetic type": "문자 효과",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "박자에 맞춰 굵은 흑백 글자를 한 단어씩 표시하고 크기와 위치를 바꿔 핵심 단어를 강조하세요.",
+  "No matching Motion templates": "일치하는 모션 템플릿이 없습니다",
+  "Create an editable motion video about “{query}”.": "‘{query}’에 관한 편집 가능한 모션 영상을 만들어 주세요.",
+  "Create with AI": "AI로 만들기",
+  "Add to prompt": "프롬프트에 추가"
 }

@@ -1,3 +1,5 @@
+import type { MentionMenuCategory } from './mentionCategories';
+export { mapResourceTabToMentionCategory, type MentionMenuCategory } from './mentionCategories';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
@@ -26,50 +28,11 @@ import { listAssetsCached } from '../motion/assetClient';
 import { assetAttachments, designTemplateToAttachment, loadCloudMotionTemplatesForMention, motionTemplateToAttachment } from './composerCatalog';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
-import {
-  ResourceThumbnail,
-  resourceDisplaySubtitle,
-  resourceDisplayTitle,
-  resourceKey,
-  resourceKindLabel,
-  type ResourceCategoryTab,
-} from './ResourcePickerDialog';
+import { ResourceThumbnail, resourceDisplaySubtitle, resourceDisplayTitle, resourceKey, resourceKindLabel } from './ResourcePickerDialog';
 import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superAgentClient';
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
 import type { ComposerSubmenuKind } from './useComposerResources';
 import { ComposerSubmenu } from './ComposerSubmenu';
-
-export type MentionMenuCategory =
-  | 'all'
-  | 'file'
-  | 'chat'
-  | 'asset'
-  | 'brand-kit'
-  | 'template'
-  | 'skills'
-  | 'projects'
-  | 'model';
-
-export function mapResourceTabToMentionCategory(tab: ResourceCategoryTab): MentionMenuCategory {
-  switch (tab) {
-    case 'motion-template':
-    case 'design-template':
-      return 'template';
-    case 'workflow':
-    case 'skills':
-      return 'skills';
-    case 'asset':
-      return 'asset';
-    case 'brand-kit':
-      return 'brand-kit';
-    case 'projects':
-      return 'projects';
-    case 'model':
-      return 'model';
-    default:
-      return 'all';
-  }
-}
 
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 

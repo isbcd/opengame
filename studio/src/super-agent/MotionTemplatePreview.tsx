@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useTemplatePlaybackActive, type TemplatePlaybackStore } from '../motion/useTemplatePlayback';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
-import clips from './motionHoverClips.json';
+import clips from '../../../shared/motion-hover-clips.json';
 
 const clipKeys = new Set(clips);
 const videoClass = 'pointer-events-none absolute inset-0 size-full object-cover';
@@ -44,7 +44,9 @@ export function MotionPreviewPlayer({ src, clip, requested, active }: {
     const video = intro.current;
     if (video) {
       video.currentTime = 0;
-      void video.play().catch(() => { /* The full preview can still play. */ });
+      void video.play().catch(() => {
+        // fail-open: Autoplay can be blocked. The full preview is started independently below.
+      });
     }
     const original = full.current!;
     let cancelled = false;

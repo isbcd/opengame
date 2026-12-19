@@ -2,14 +2,7 @@ import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalo
 import { discoveryPurposes } from '../motion/templateDiscoveryTaxonomy';
 import { motionCards, type MotionScene } from './motionStarterCards';
 
-const groups = [
-  ['launch', '产品发布', 'Product launches', ['Product launch films', 'Product launch']],
-  ['brand', '商业介绍', 'Company films', ['Brand promotion', 'Brand & company films', 'Fundraising announcements', 'Partnership announcements', 'Milestones & results']],
-  ['demo', '功能介绍', 'Features', ['Product demos & explainers', '功能介绍', 'Feature overview', 'Feature showcase']],
-  ['ad', '推广广告', 'Ads', ['Event & campaign films', '推广广告', '商品卖点', 'Promotional ads', 'Product selling points']],
-  ['intro', '片头与背景', 'Intros & backgrounds', ['片头与背景', 'Intros & backgrounds', 'Intro & background', 'Intros and backgrounds']],
-  ['concept', '概念讲解', 'Explainers', ['概念讲解', 'Concept explainer', 'Concept explainers']],
-] as const;
+import searchTerms from './motionSearchTerms.json';
 
 function motionPurposes(item: GalleryTemplate) {
   return new Set([...discoveryPurposes(item), ...(item.uses ?? [])].map(value => value.toLowerCase()));
@@ -17,7 +10,7 @@ function motionPurposes(item: GalleryTemplate) {
 
 export function motionDiscoveryGroups(items: GalleryTemplate[], zh: boolean) {
   const indexed = items.map(item => ({ item, purposes: motionPurposes(item) }));
-  return groups.map(([id, cn, en, aliases]) => ({
+  return searchTerms.groups.map(({ id, cn, en, aliases }) => ({
     id: 'motion-' + id,
     label: zh ? cn : en,
     items: indexed.filter(({ purposes }) => aliases.some(alias => purposes.has(alias.toLowerCase()))).map(({ item }) => item),
@@ -53,7 +46,7 @@ export function motionSceneGroups(catalog: GalleryTemplate[], tabs: readonly { s
   }));
   const matched = new Set<string>();
   const scenes = tabs.map(({ scene, label }) => {
-    const curated = new Set(motionCards.filter(card => card.motionScene === scene).map(card => card.projectTemplate?.id));
+    const curated = new Set<string>(motionCards.filter(card => card.motionScene === scene).map(card => card.projectTemplate.id));
     const direct: GalleryTemplate[] = [];
     const related: GalleryTemplate[] = [];
     for (const { item, labels } of indexed) {
@@ -74,11 +67,11 @@ export function motionSceneGroups(catalog: GalleryTemplate[], tabs: readonly { s
 export function motionSearchItem(item: GalleryTemplate) {
   const aliases = [...item.searchAliases ?? [], item.brand ?? ''];
   if (item.width && item.height) {
-    if (item.height > item.width) aliases.push('竖屏', 'portrait', 'vertical');
-    if (item.height < item.width) aliases.push('横屏', 'landscape', 'horizontal');
+    if (item.height > item.width) aliases.push(...searchTerms.portrait);
+    if (item.height < item.width) aliases.push(...searchTerms.landscape);
   }
   if (/立体|三维|3d/i.test([item.title, item.description, item.styleDescription, ...item.styles ?? []].join(' '))) {
-    aliases.push('3D', '三维', '立体');
+    aliases.push(...searchTerms.threeDimensional);
   }
   return { ...item, searchAliases: aliases };
 }

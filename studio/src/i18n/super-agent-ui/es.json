@@ -1577,5 +1577,19 @@
   "Generate scenario media": "Generar medios del escenario",
   "Submit transcription": "Enviar transcripción",
   "Run content batch (may generate paid media)": "Ejecutar lote de contenido (puede generar medios de pago)",
-  "Run or enable automation (may generate paid media)": "Ejecutar o activar automatización (puede generar medios de pago)"
+  "Run or enable automation (may generate paid media)": "Ejecutar o activar automatización (puede generar medios de pago)",
+  "Explainer (Motion scene)": "Explicación",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "Muestra la función principal en tres pasos. Amplía cada acción y añade un subtítulo breve con el resultado.",
+  "Product launch": "Lanzamiento",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "Aleja la cámara desde un detalle del material hasta mostrar el producto completo. Destaca tres ventajas y termina con el nombre y la fecha de lanzamiento.",
+  "Social promo": "Redes sociales",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "Abre el vídeo vertical 9:16 con una pregunta. Muestra lo mejor del evento al ritmo de la música e invita a reservar al final.",
+  "Logo animation": "Animación de logo",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "Une líneas geométricas para formar el logo de la marca, recorre los bordes con una luz suave y deja el logo en el centro.",
+  "Kinetic type": "Texto animado",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "Haz aparecer palabras en negrita en blanco y negro al ritmo de la música. Destaca las palabras clave con cambios de escala y posición.",
+  "No matching Motion templates": "No se encontraron plantillas de Motion",
+  "Create an editable motion video about “{query}”.": "Crea un vídeo animado editable sobre «{query}».",
+  "Create with AI": "Crear con IA",
+  "Add to prompt": "Añadir al prompt"
 }

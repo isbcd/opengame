@@ -1577,5 +1577,19 @@
   "Generate scenario media": "Genera media dello scenario",
   "Submit transcription": "Invia trascrizione",
   "Run content batch (may generate paid media)": "Esegui batch di contenuti (può generare media a pagamento)",
-  "Run or enable automation (may generate paid media)": "Esegui o attiva automazione (può generare media a pagamento)"
+  "Run or enable automation (may generate paid media)": "Esegui o attiva automazione (può generare media a pagamento)",
+  "Explainer (Motion scene)": "Spiegazione",
+  "Show the core feature in three steps. Zoom in on each action and caption the result.": "Mostra la funzione principale in tre passaggi. Ingrandisci ogni azione e descrivi il risultato con una breve didascalia.",
+  "Product launch": "Lancio prodotto",
+  "Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.": "Allontanati da un dettaglio del materiale per rivelare il prodotto. Mostra tre vantaggi, poi il nome e la data di lancio.",
+  "Social promo": "Promo social",
+  "In a 9:16 vertical video, open with a question, cut between event highlights on the beat, and end with a booking invitation.": "Apri il video verticale 9:16 con una domanda, mostra i momenti salienti dell’evento a ritmo di musica e invita a prenotare.",
+  "Logo animation": "Logo animato",
+  "Draw geometric lines together into the brand logo, sweep light along its edges, and hold it in the center.": "Riunisci linee geometriche per formare il logo. Fai scorrere una luce soffusa sui bordi e mantieni il logo al centro.",
+  "Kinetic type": "Testo animato",
+  "Bring bold black and white type in word by word on the beat. Emphasize key words with scale and offset layouts.": "Fai apparire il testo in grassetto in bianco e nero una parola alla volta, a ritmo. Evidenzia le parole chiave con variazioni di scala e posizione.",
+  "No matching Motion templates": "Nessun modello Motion corrispondente",
+  "Create an editable motion video about “{query}”.": "Crea un video animato modificabile su «{query}».",
+  "Create with AI": "Crea con IA",
+  "Add to prompt": "Aggiungi al prompt"
 }
