@@ -118,9 +118,11 @@ export function createOpenDesignCloudMount(deps: {
     const activeCanonicalId = auth.externalWorkspaceId || auth.workspaceId;
     const memberships: OpenDesignWorkspaceMembership[] = [];
     const seenIds = new Set<string>();
+    const directory = authCtx.get('designWorkspaceIds');
 
     for (const row of rows) {
       const canonicalId = row.externalWorkspaceId || row.workspaceId;
+      if (directory && !directory.has(canonicalId)) continue;
       if (seenIds.has(canonicalId)) continue;
       seenIds.add(canonicalId);
       const isActive = row.workspaceId === auth.workspaceId || canonicalId === activeCanonicalId;
