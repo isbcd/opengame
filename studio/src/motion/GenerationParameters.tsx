@@ -682,7 +682,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           </div>
         )}
         {hasVideoBatch && (
-          <div className="om-video-batch-row" role="group" aria-label={t('Batch size')}>
+          <div className="om-video-batch-row min-w-0" role="group" aria-label={t('Batch size')}>
             <span className="om-video-batch-label inline-flex min-w-0 items-center gap-1">
               <span className="truncate">{t('Batch size')}</span>
               {modelLocked && <RemixIcon className="shrink-0" name="lock-line" size={12} />}
