@@ -5658,7 +5658,7 @@ export class SuperAgentConversations {
         : failureCode ?? errorCode;
       countTurnEnd(active.chat, result, active);
     }
-    if (saved === 'saved' && active.chat.state === 'idle' && !active.stopped && !active.deleted &&
+    if (saved === 'saved' && active.chat.state === 'idle' && !active.deleted &&
         active.savedDesignVersions?.size) {
       const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
       for (const [projectId, versionId] of active.savedDesignVersions) {
@@ -13256,8 +13256,8 @@ export class SuperAgentConversations {
       }
     }
     active.chat.state = error ? 'failed' : state;
-    // A prompt, attachment or unchanged presentation is not a write receipt.
-    if (active.chat.state === 'idle' && !active.deleted && !active.stopped && active.mutatedDesignIds?.size) {
+    // stop() sets stopped for every terminal outcome. Only a successful turn with a saved version qualifies.
+    if (active.chat.state === 'idle' && !active.deleted && active.mutatedDesignIds?.size) {
       const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
       if (user?.attachments?.some(item => item.annotation?.mode === 'design-comment')) {
         user.savedDesignProjectIds = [...active.mutatedDesignIds];
