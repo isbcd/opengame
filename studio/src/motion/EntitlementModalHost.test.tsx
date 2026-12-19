@@ -61,7 +61,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
   });
 
-  it('emits valid entitlement_refresh_result on successful plan refresh and rejects private fields', async () => {
+  it.each([undefined, 'super_agent'] as const)('validates cloud checkout return for studio %s and rejects private fields', async studioId => {
     const entryId = '11111111-1111-4111-8111-111111111111';
     mocks.gatewayRequest.mockResolvedValueOnce({ billing: { plan: 'Go Plus', unavailable: false } });
     const host = document.createElement('div');
@@ -69,7 +69,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     root = createRoot(host);
     act(() => root!.render(<EntitlementModalHost />));
 
-    markExternalCheckoutPending('header_pricing', entryId);
+    markExternalCheckoutPending('header_pricing', entryId, studioId ? { studioId } : undefined);
     await triggerWindowReturn();
 
     expect(mocks.trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', {
@@ -78,6 +78,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
       outcome: 'success',
       hook_id: 'header_pricing',
       entry_id: entryId,
+      ...(studioId ? { studio_id: studioId } : {}),
     });
     const payload = mocks.trackMotion.mock.calls[0][1];
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);

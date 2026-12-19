@@ -1,4 +1,4 @@
-import type { SuperAgentChat } from '../../../shared/super-agent';
+import { modeToSuperAgentIntent, type SuperAgentChat, type SuperAgentModeId } from '../../../shared/super-agent';
 
 export function resolveLiveMediaStudioId(
   chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
@@ -10,6 +10,7 @@ export function resolveLiveMediaStudioId(
     || chat.intent === 'design'
     || chat.intent === 'website'
     || chat.intent === 'slides'
+    || chat.intent === 'document'
     || chat.intent === 'poster'
     || chat.intent === 'brand'
     || chat.intent === 'image'
@@ -19,7 +20,9 @@ export function resolveLiveMediaStudioId(
   return 'super_agent';
 }
 
-export function resolvePickerStudioId(mode: string | null, chat?: Pick<SuperAgentChat, 'projectKind' | 'intent'> | null): ReturnType<typeof resolveLiveMediaStudioId> {
-  if (mode === 'game' || mode === 'motion' || mode === 'design') return mode;
-  return chat ? resolveLiveMediaStudioId(chat) : 'super_agent';
+export function resolvePickerStudioId(
+  mode: SuperAgentModeId | 'poster' | null,
+  chat?: Pick<SuperAgentChat, 'projectKind' | 'intent'> | null,
+): ReturnType<typeof resolveLiveMediaStudioId> {
+  return resolveLiveMediaStudioId(mode ? { intent: modeToSuperAgentIntent(mode) } : chat ?? {});
 }
