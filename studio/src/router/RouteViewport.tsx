@@ -276,6 +276,8 @@ export function RouteViewport({
     navigatePage({ assets: true, settings: null, brandKit: null, templates: false });
   }, [navigatePage]);
   const activeRoute = resolveActiveWorkspaceRoute(page, { templatesPage, standaloneMcp });
+  const seedanceFromCreate = page.studio?.workspaceRail && page.studioTab === 'community'
+    && page.communityHub === 'seedance-2-6' && source && /\/agent\/?$/.test(new URL(source.href).pathname);
   const keepAliveRouteId = activeRoute.id === 'game' ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
@@ -595,7 +597,7 @@ export function RouteViewport({
                   : undefined
               }
               breadcrumb={
-                source && !showStudioBackToExplore ? (
+                source && !showStudioBackToExplore && !seedanceFromCreate ? (
                   <WorkspaceBreadcrumb
                     source={source}
                     destination={t(page.studio.landing ? page.studio.scene.label : page.studio.studio.title)}
