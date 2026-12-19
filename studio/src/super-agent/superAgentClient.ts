@@ -25,6 +25,7 @@ import {
   type SuperAgentTurnInput,
 } from '../../../shared/super-agent';
 import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
+import { clearTaskReceipts, gameTaskResumeEnabled, notifyTaskSnapshot, recordTaskReceipt, watchGameTasks } from './gameTaskSubscription';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
@@ -109,6 +110,7 @@ export function clearSuperAgentCache(): void {
   listCacheGeneration++;
   resourcesCacheGeneration++;
   chatCache.clear();
+  clearTaskReceipts();
   inflightChats.clear();
   chatListCache = null;
   inflightChatList = null;
@@ -405,15 +407,21 @@ export async function createSuperAgentChat(body: {
   turn?: SuperAgentTurnInput;
 } = {}) {
   invalidateChatListCache();
-  let res: { conversation: SuperAgentChat; turnStarted?: boolean };
+  const resume = body.turn && gameTaskResumeEnabled() && (body.intent === 'game' || body.turn.mode === 'game');
+  let res: { conversation: SuperAgentChat; turnStarted?: boolean; taskId?: string };
   try {
-    res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body);
+    res = resume && body.turn
+      ? await saRequest('/chats?taskResume=1', 'POST', { ...body, requestId: body.turn.requestId, intent: 'game' })
+      : await saRequest('/chats', 'POST', body);
   } catch (error) {
     // Another tab may have listed the conversation before the server removed it.
     invalidateChatListCache();
     throw error;
   }
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (resume && body.turn && res?.conversation && res.turnStarted) {
+    recordTaskReceipt(res.conversation, body.turn.requestId, res.taskId);
+  }
   // A server from before OPEND-6641 (still serving during a rolling deploy) creates the conversation and ignores
   // the message: start it the old way.
   if (body.turn && res?.conversation && !res.turnStarted) {
@@ -435,8 +443,9 @@ export async function getSuperAgentChat(id: string, { fresh = false }: { fresh?:
 
   const gen = chatCacheGeneration;
   const run = saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`).then(res => {
-    if (isClientCacheEnabled() && gen === chatCacheGeneration && res?.conversation) {
-      seedCachedSuperAgentChat(res.conversation);
+    if (gen === chatCacheGeneration && res?.conversation) {
+      if (isClientCacheEnabled()) seedCachedSuperAgentChat(res.conversation);
+      if (gameTaskResumeEnabled()) notifyTaskSnapshot(res.conversation);
     }
     return res;
   });
@@ -472,8 +481,13 @@ export async function deleteSuperAgentChat(id: string) {
 
 export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
+  const resume = gameTaskResumeEnabled() && (peekCachedSuperAgentChat(id)?.intent ?? input.mode ?? 'game') === 'game';
+  const path = `/chats/${encodeURIComponent(id)}/turn`;
+  const res = await saRequest<{ conversation: SuperAgentChat; taskId?: string }>(
+    resume ? path + '?taskResume=1' : path, 'POST', input,
+  );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (resume && res?.conversation) recordTaskReceipt(res.conversation, input.requestId, res.taskId);
   return res;
 }
 
@@ -535,6 +549,7 @@ export async function stopSuperAgentChat(id: string) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/stop`, 'POST', {});
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation && gameTaskResumeEnabled()) notifyTaskSnapshot(res.conversation);
   return res;
 }
 
@@ -565,6 +580,28 @@ export function subscribeSuperAgentChat(
   onError?: () => void,
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
+  if (!gameTaskResumeEnabled()) return subscribeLegacyChat(id, onChat, onError);
+  const owner = synchronizeCacheOwner();
+  const stop = watchGameTasks(id, receive => subscribeLegacyChat(id, receive, onError, false), next => {
+    if (owner !== superAgentCacheOwner()) return;
+    onChat(next);
+    seedCachedSuperAgentChat(next);
+  }, peekCachedSuperAgentChat(id));
+  const dispose = onGameApiDispose(close);
+  const unsubscribe = subscribeSuperAgentCacheOwner(() => {
+    if (owner !== superAgentCacheOwner()) close();
+  });
+  function close() {
+    stop();
+    dispose();
+    unsubscribe();
+  }
+  return close;
+}
+
+function subscribeLegacyChat(
+  id: string, onChat: (chat: SuperAgentChat) => void, onError?: () => void, seedCache = true,
+): () => void {
   const owner = synchronizeCacheOwner();
   let source: EventSource;
   let current: SuperAgentChat | null = null;
@@ -592,7 +629,7 @@ export function subscribeSuperAgentChat(
   };
   const show = (next: SuperAgentChat) => {
     current = next;
-    seedCachedSuperAgentChat(next);
+    if (seedCache) seedCachedSuperAgentChat(next);
     onChat(next);
   };
   const open = () => {
