@@ -1,12 +1,13 @@
 /**
  * Merged-site switches: serving this application under another host's path prefix (for example
- * `https://open-design.ai/studio/`). The gateway on that host translates the prefixed paths back to the internal ones
+ * `https://open-design.ai/studio/`). The gateway on that host forwards the full path in passthrough mode (otherwise it strips prefixes)
  * and marks each request it forwards with a trusted header; only those requests get the public base. Unset, or for any
  * other request, nothing changes.
  *
  * The trusted header's name and its check live only here so the platform contract can change in one place.
  */
 import { z } from 'zod';
+import { normalizeHostForOrigin, resolveIncomingRequestHost } from './request-host.ts';
 import {
   apiPath,
   assetPath,
@@ -39,6 +40,7 @@ export const mergedSiteEnvSchema = {
     value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.string().trim().url().optional(),
   ),
+  APP_MERGED_SITE_GATEWAY_HOST: z.string().trim().toLowerCase().optional(),
   APP_MERGED_SITE_PAGE_PREFIX: prefixEnv('/studio'),
   APP_MERGED_SITE_API_PREFIX: prefixEnv('/studio/_api/site'),
   APP_MERGED_SITE_AUTH_PREFIX: prefixEnv('/studio/_api/game'),
@@ -48,6 +50,9 @@ export const mergedSiteEnvSchema = {
 };
 
 export interface MergedSiteConfig {
+  readonly APP_MERGED_SITE_PASSTHROUGH?: boolean;
+  readonly APP_MERGED_SITE_GATEWAY_HOST?: string;
+  readonly PREVIEW_PUBLIC_ORIGIN?: string;
   readonly APP_PUBLIC_ORIGIN: string;
   readonly APP_COMMIT?: string;
   readonly TRUST_PROXY_HOPS: number;
@@ -72,6 +77,13 @@ export function validateMergedSiteConfig(config: MergedSiteConfig, productionClo
   if (url.origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
     throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must differ from APP_PUBLIC_ORIGIN.');
   }
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    const host = config.APP_MERGED_SITE_GATEWAY_HOST;
+    if (!host || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(host) ||
+      host.split(':')[0] === new URL(config.APP_PUBLIC_ORIGIN).hostname) {
+      throw new Error('INVALID_CONFIG: APP_MERGED_SITE_GATEWAY_HOST must be a gateway host distinct from the application host.');
+    }
+  }
   if (config.TRUST_PROXY_HOPS <= 0) {
     throw new Error(`INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires a trusted gateway (TRUST_PROXY_HOPS > 0) that sets ${MERGED_SITE_ORIGIN_HEADER}.`);
   }
@@ -83,12 +95,29 @@ function assetBuildSegment(config: MergedSiteConfig): string {
 }
 
 /**
+ * The gateway replaces X-Forwarded-Host after authenticating the router. As for preview routing,
+ * TRUST_PROXY_HOPS enables forwarded host handling, not indexing into a client-controlled list.
+ * Require one external host and never allow a forwarded value to override the legacy listener.
+ */
+export function isPassthroughGateway(config: MergedSiteConfig, request: Request): boolean {
+  if (!config.APP_MERGED_SITE_ORIGIN || !config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_GATEWAY_HOST || config.TRUST_PROXY_HOPS <= 0) return false;
+  const direct = resolveIncomingRequestHost(request, 0);
+  if (direct.split(':')[0].replace(/\.$/, '') === new URL(config.APP_PUBLIC_ORIGIN).hostname) return false;
+  const forwarded = request.headers.get('x-forwarded-host');
+  if (forwarded !== null && (!forwarded.trim() || forwarded.includes(','))) return false;
+  const host = resolveIncomingRequestHost(request, config.TRUST_PROXY_HOPS);
+  const origin = new URL(config.APP_MERGED_SITE_ORIGIN);
+  return normalizeHostForOrigin(host, origin) === normalizeHostForOrigin(config.APP_MERGED_SITE_GATEWAY_HOST, origin);
+}
+
+/**
  * The public base for a request forwarded by the merged host's gateway, or null for every other request (including
  * whenever the switches are off). Only an exact, single header value equal to the configured origin counts.
  */
 export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request): PublicBase | null {
   const base = configuredMergedSiteBase(config);
   if (!base) return null;
+  if (config.APP_MERGED_SITE_PASSTHROUGH && !isPassthroughGateway(config, request)) return null;
   const announced = request.headers.get(MERGED_SITE_ORIGIN_HEADER)?.trim();
   return announced === base.origin ? base : null;
 }
@@ -99,6 +128,13 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
  */
 export function configuredMergedSiteBase(config: MergedSiteConfig): PublicBase | null {
   if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    const prefix = config.APP_MERGED_SITE_PAGE_PREFIX;
+    return createPublicBase({
+      origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
+      pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+    });
+  }
   return createPublicBase({
     origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
     pagePrefix: config.APP_MERGED_SITE_PAGE_PREFIX,
@@ -191,5 +227,9 @@ export function rewriteMergedSitePage(html: string, base: PublicBase): string {
 /** The Studio document for a request: rewritten for the merged host, otherwise returned as is. */
 export function renderMergedSiteDocument(html: string, config: MergedSiteConfig, request: Request): string {
   const base = resolveMergedSiteBase(config, request);
-  return base ? rewriteMergedSiteDocument(html, base) : html;
+  if (!base) return html;
+  const document = config.APP_MERGED_SITE_PASSTHROUGH
+    ? html.replace('</head>', '<meta name="od-disable-draft-carry"></head>')
+    : html;
+  return rewriteMergedSiteDocument(document, base);
 }

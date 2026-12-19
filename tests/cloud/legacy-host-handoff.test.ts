@@ -61,7 +61,7 @@ const APP = 'https://apps.example.test';
 const SITE = 'https://site.example.test';
 const AMR_API_URL = 'https://amr-api.example.test';
 const AMR_ONE_TAP_URL = 'http://amr-api.internal.example.test:8080';
-const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: SITE };
+const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: SITE, 'x-forwarded-host': 'gateway.example.test' };
 const NAV = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
 const COMPLETE = `${SITE}/studio/_api/game/auth/legacy-handoff/complete`;
 const HOUR = 3600;
@@ -197,13 +197,15 @@ function cookieValue(response: Response, name: string): { value: string; header:
 
 /** Runs start → application-host page → complete like a browser; each step can be altered. */
 async function handOff(f: Fixture, oldToken: string | null, options: {
+  passthrough?: boolean;
   returnTo?: string;
   mergedCookies?: string[];
   alterCode?: (code: string) => string;
   alterStateCookie?: (value: string) => string | null;
   beforeComplete?: () => Promise<void>;
 } = {}) {
-  const start = await f.app.request(`/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
+  const prefix = options.passthrough ? '/studio' : '';
+  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
     headers: { ...GATEWAY, ...NAV },
   });
   assert.equal(start.status, 302);
@@ -226,8 +228,8 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   await options.beforeComplete?.();
   const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
   const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(stateValue)}`] : [])];
-  assert.equal(completeUrl.origin + completeUrl.pathname, COMPLETE);
-  const complete = await f.app.request(`/auth/legacy-handoff/complete${completeUrl.search}`, {
+  assert.equal(completeUrl.origin + completeUrl.pathname, options.passthrough ? SITE + prefix + '/auth/legacy-handoff/complete' : COMPLETE);
+  const complete = await f.app.request(`${prefix}/auth/legacy-handoff/complete${completeUrl.search}`, {
     headers: { ...GATEWAY, ...NAV, ...(cookies.length ? { cookie: cookies.join('; ') } : {}) },
   });
   return { start, state, pageUrl, page, html, code, completeUrl, complete, session: cookieValue(complete, SESSION_COOKIE_NAME) };
@@ -649,6 +651,16 @@ function runPage(html: string, storage: Record<string, string>): string {
 }
 
 describe('legacy host hand-off page hooks', () => {
+  it('transfers only the session without reading browser storage in passthrough mode', async () => {
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({ APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test' }) });
+    const original = await createBrowserSession(f.store, await f.user());
+    const result = await handOff(f, original.token, { passthrough: true });
+    assert.equal(result.page.status, 302);
+    assert.equal(await result.page.text(), '');
+    assert.ok(result.session);
+    assert.equal(result.complete.headers.get('location'), '/studio/editor/p1?tab=2#');
+  });
+
   it('carries the drafts when mounted like the API entrypoint', async () => {
     const f = await fixture({ mountLikeApi: true });
     const { userId, workspaceId } = await f.user();
@@ -761,4 +773,47 @@ describe('legacy host hand-off switched off', () => {
     const noGetdel = { get: async () => null, set: async () => {}, del: async () => {} };
     assert.equal(createLegacyHostHandoffRoutes({ config: makeConfig(), store, cache: noGetdel }), null);
   });
+});
+
+describe('console logout account binding', () => {
+  for (const prefix of ['', '/studio']) {
+    it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
+      const gateway = 'gateway.example.test';
+      const f = await fixture({ config: makeConfig({
+        APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+      }) });
+      const user = await f.user('account+two');
+      const session = await createBrowserSession(f.store, user);
+      const expected = encodeURIComponent('app_account+two');
+      const logout = (id?: string, token = session.token) => f.app.request(prefix + '/auth/logout', {
+        method: 'POST',
+        headers: {
+          ...(prefix ? { ...GATEWAY, host: gateway, origin: SITE } : { host: new URL(APP).host, origin: APP }),
+          cookie: token ? SESSION_COOKIE_NAME + '=' + token : '',
+          ...(id === undefined ? {} : { 'X-Expected-App-User-Id': id }),
+        },
+      });
+      for (const wrong of ['usr_app_1', user.userId, '', '%ZZ', expected + ', ' + expected]) {
+        const response = await logout(wrong);
+        assert.equal(response.status, 409);
+        assert.equal(response.headers.has('set-cookie'), false);
+        assert.deepEqual(await response.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+        assert.equal(await signedIn(f, session.token), user.userId);
+        assert.deepEqual(f.stoppedPilotSessions, []);
+      }
+      const guest = await logout(expected, '');
+      assert.equal(guest.status, 409);
+      assert.equal(guest.headers.has('set-cookie'), false);
+      const matched = await logout(expected);
+      assert.equal(matched.status, 200);
+      assert.deepEqual(await matched.json(), { ok: true });
+      assert.ok(cookieValue(matched, SESSION_COOKIE_NAME));
+      assert.equal(await signedIn(f, session.token), null);
+      const legacy = await createBrowserSession(f.store, user);
+      const unbound = await logout(undefined, legacy.token);
+      assert.equal(unbound.status, 200);
+      assert.deepEqual(await unbound.json(), { ok: true });
+      assert.equal(await signedIn(f, legacy.token), null);
+    });
+  }
 });

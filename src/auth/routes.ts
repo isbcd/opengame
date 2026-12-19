@@ -1,6 +1,5 @@
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
-import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -79,7 +78,7 @@ import {
   verifyCsrfOrigin,
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
-import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
+import { internalReturnTo, mergedSiteCallbackUrl, publicBillingReturn, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
 
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
@@ -1288,15 +1287,23 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
     }
 
+    // A delayed console logout must not clear a different account's session or sign-in attempts.
+    const expected = c.req.header('x-expected-app-user-id');
+    const resolveSession = (token: string) => resolveBrowserSession(deps.store, token, {
+      authMode: deps.config.AUTH_MODE,
+      cache: deps.cache,
+    }).catch(() => null);
+    const checked = expected !== undefined && rawSession ? await resolveSession(rawSession) : null;
+    if (expected !== undefined && (!checked?.auth.appUserId || encodeURIComponent(checked.auth.appUserId) !== expected)) {
+      return c.json({ ok: false, code: 'ACCOUNT_MISMATCH' }, 409);
+    }
+
     await revokeEmbeddedAttempt(deps.cache, cookies);
     await cancelPendingSilentSignIns(cookies);
     let cachedIdToken: string | null = null;
     if (rawSession) {
       const tokenHash = sha256Hex(rawSession);
-      const resolved = await resolveBrowserSession(deps.store, rawSession, {
-        authMode: deps.config.AUTH_MODE,
-        cache: deps.cache,
-      }).catch(() => null);
+      const resolved = checked ?? await resolveSession(rawSession);
       await deleteSessionProof(tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {
@@ -2252,7 +2259,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
-        ? publicAppUrl(deps.config, c.req.raw, billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, internalReturnTo(deps.config, c.req.raw, returnPage)))
+        ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({
