@@ -1858,7 +1858,7 @@ export function SuperAgentWorkspace({
     if (payload.newChat !== false && !payload.initialArtifact) {
       latestSnapshot.current = null;
       setActiveChat(null);
-      setViewerOpen(false);
+      if (!requestedDesignProjectId) setViewerOpen(false);
       handledRequestedGameRef.current = null;
     }
 
@@ -1886,7 +1886,7 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, attachments, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, attachments, requestedDesignProjectId, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.
@@ -2434,7 +2434,12 @@ export function SuperAgentWorkspace({
 
   const openedDesignProjectRef = useRef<string | null>(null);
   useEffect(() => {
+    const prevId = openedDesignProjectRef.current;
     if (!active || !requestedDesignProjectId) {
+      if (prevId && !requestedDesignProjectId) {
+        setViewerOpen(false);
+        setOpenTabIds(prev => prev.filter(id => id !== `design:${prevId}`));
+      }
       openedDesignProjectRef.current = null;
       return;
     }
@@ -3601,6 +3606,9 @@ export function SuperAgentWorkspace({
       setViewerOpen(false);
       handledRequestedGameRef.current = null;
       onRequestedGameIdChangeRef.current?.(null);
+      if (requestedDesignProjectId && tabId === `design:${requestedDesignProjectId}`) {
+        onCloseDesignProject?.();
+      }
     }
   };
 

@@ -31,11 +31,32 @@
   all: revert-layer;
 }
 
+:root[data-motion-ui] .od-cloud-surface textarea:focus,
+:root[data-motion-ui] .od-cloud-surface textarea:focus-visible,
+:root[data-motion-ui] .od-cloud-surface input[type="search"]:focus,
+:root[data-motion-ui] .od-cloud-surface input[type="search"]:focus-visible,
+:root[data-motion-ui] .od-cloud-surface .od-cloud-input:focus-visible,
+:root[data-motion-ui] .od-cloud-surface .od-cloud-textarea:focus-visible,
+:root[data-motion-ui] .od-cloud-surface .od-cloud-select:focus-visible,
+:root[data-motion-ui] [data-odui-component="dropdown-content"]:focus-visible,
+:root[data-motion-ui] [role="menu"][data-open]:focus-visible,
 .od-cloud-surface textarea:focus-visible,
 .od-cloud-surface input[type="search"]:focus-visible,
 [data-odui-component="dropdown-content"]:focus-visible,
 [role="menu"][data-open]:focus-visible {
   outline: none;
+}
+
+.od-cloud-surface[data-catalog-only="true"] {
+  height: auto;
+  overflow: visible;
+  background: transparent;
+}
+
+.od-cloud-surface[data-catalog-only="true"] > main {
+  height: auto;
+  overflow: visible;
+  background: transparent;
 }
 
 .od-cloud-dialog-backdrop {

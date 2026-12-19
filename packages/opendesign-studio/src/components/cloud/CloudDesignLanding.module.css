@@ -137,6 +137,28 @@
 .ideas span { width: 28px; height: 28px; border-radius: 5px; background: linear-gradient(150deg, #fafafa 35%, #bbb 36% 42%, #ddd 43% 55%, #eee 56%); }
 .ideas [data-art="1"] { background: linear-gradient(138deg, #122134 42%, #2266ac 45%, #142439 53%, #296baf 67%, #112239 70%); }
 .ideas [data-art="2"] { background: linear-gradient(60deg, #b6a490 25%, #634a37 26% 50%, #dbd2c6 52% 70%, #a7998b 72%); }
+.landing[data-catalog-only="true"] {
+  padding: 0;
+  background: transparent;
+}
+.landing[data-catalog-only="true"] .panel {
+  margin-top: 0;
+  max-width: none;
+}
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.panelHeaderTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
 .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 44px auto 0; max-width: 1680px; }
 .panel h2 { font-size: 21px; line-height: 1.3; margin: 0; font-weight: 600; }
 .bar, .rail { gap: 4px; font-size: 13px; color: var(--text-muted); }

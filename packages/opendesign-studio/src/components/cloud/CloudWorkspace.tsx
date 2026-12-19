@@ -40,11 +40,23 @@ type WorkspaceActions = Pick<ReturnType<typeof useCloudWorkspaceSession>, 'selec
 };
 
 export function CloudWorkspace({
-  workspaceMemberId, pilotEnabled, workspaceRevoked = false, onUnsavedDraftChange, ...actions
+  workspaceMemberId,
+  pilotEnabled,
+  workspaceRevoked = false,
+  catalogOnly = false,
+  activeScenario,
+  onAttachTemplate,
+  onAttachSystem,
+  onUnsavedDraftChange,
+  ...actions
 }: WorkspaceActions & {
   workspaceMemberId?: string;
   pilotEnabled: boolean;
   workspaceRevoked?: boolean;
+  catalogOnly?: boolean;
+  activeScenario?: string;
+  onAttachTemplate?: (item: DesignTemplate) => void;
+  onAttachSystem?: (item: DesignSystemSummary) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
 }) {
   const { workspaceId } = actions.context;
@@ -57,7 +69,19 @@ export function CloudWorkspace({
     onUnsavedDraftChange?.(false);
     if (workspaceRevoked) void actions.refreshSession();
   }, [route.kind, workspaceRevoked, onUnsavedDraftChange, actions.refreshSession]);
-  if (route.kind !== 'project') return <Projects pilotEnabled={pilotEnabled && !isCompanion(host)} {...actions} client={client} />;
+  if (route.kind !== 'project') {
+    return (
+      <Projects
+        pilotEnabled={pilotEnabled && !isCompanion(host)}
+        catalogOnly={catalogOnly}
+        activeScenario={activeScenario}
+        onAttachTemplate={onAttachTemplate}
+        onAttachSystem={onAttachSystem}
+        {...actions}
+        client={client}
+      />
+    );
+  }
   const key = JSON.stringify([workspaceId, workspaceMemberId, route.projectId]);
   return <ProjectSession key={key} projectAuthorizationKey={key} client={client} context={actions.context}
     projectId={route.projectId} fileName={route.fileName} pilotEnabled={pilotEnabled && !companion}
@@ -65,7 +89,25 @@ export function CloudWorkspace({
     refreshSession={actions.refreshSession} />;
 }
 
-function Projects({ client, context, select, logout, refreshSession, pilotEnabled }: WorkspaceActions & { client: DesignCloudClient; pilotEnabled: boolean }) {
+function Projects({
+  client,
+  context,
+  select,
+  logout,
+  refreshSession,
+  pilotEnabled,
+  catalogOnly = false,
+  activeScenario,
+  onAttachTemplate,
+  onAttachSystem,
+}: WorkspaceActions & {
+  client: DesignCloudClient;
+  pilotEnabled: boolean;
+  catalogOnly?: boolean;
+  activeScenario?: string;
+  onAttachTemplate?: (item: DesignTemplate) => void;
+  onAttachSystem?: (item: DesignSystemSummary) => void;
+}) {
   const hosted = workbenchHost() !== undefined;
   const oidc = !!client.workspaceMemberId && isBrowserWorkspace(context);
   const mounted = useRef(false);
@@ -155,8 +197,25 @@ function Projects({ client, context, select, logout, refreshSession, pilotEnable
     }
   }
 
+  const catalogHeaderTools = catalogOnly ? (
+    <>
+      {oidc && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
+      {oidc && <CloudMemberConsole context={context} />}
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<ArrowUpFromLine />}
+        data-testid="open-desktop-migration-button"
+        disabled={!!creating || workspaceReadOnly}
+        onClick={() => setMigrating(true)}
+      >
+        {copy.start}
+      </Button>
+    </>
+  ) : undefined;
+
   return <main className={styles.home}>
-    <header className={styles.bar} data-hosted={hosted}>
+    {!catalogOnly && <header className={styles.bar} data-hosted={hosted}>
       <div className={styles.identity}>
         {!hosted && <>
           <img alt="" src="/logo-mark.svg" width="30" height="30" />
@@ -172,7 +231,7 @@ function Projects({ client, context, select, logout, refreshSession, pilotEnable
         {!hosted && <Button size="sm" variant="ghost" icon={<LogOut />} aria-label={t('settings.amrLogout')}
           title={t('settings.amrLogout')} onClick={() => void logout().catch(() => setError(true))} />}
       </div>
-    </header>
+    </header>}
     {migrating && <DesktopMigrationModal workspaceId={client.workspaceId} onClose={() => setMigrating(false)} onCompleted={reload}
       onOpenTarget={oidc ? async (destination, projectId) => {
         const target = (await cloudDirectory()).find(row => row.workspaceId === destination);
@@ -200,6 +259,8 @@ function Projects({ client, context, select, logout, refreshSession, pilotEnable
       </div>}
       <CloudDesignLanding hosted={hosted} pilotEnabled={pilotEnabled} client={client} templates={templates} systems={designSystems}
         projects={projects} workspaceReadOnly={workspaceReadOnly} creating={creating}
+        catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogHeaderTools}
+        onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
         create={create} renderProject={project => {
           const matchedTemplate = project.templateId ? templates.find(item => item.templateId === project.templateId) : undefined;
           const posterUrl = matchedTemplate?.previewPosterUrl;

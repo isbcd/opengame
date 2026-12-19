@@ -24,6 +24,11 @@ interface Props {
   hosted: boolean;
   pilotEnabled: boolean;
   workspaceReadOnly: boolean;
+  catalogOnly?: boolean;
+  activeScenario?: string;
+  headerTools?: ReactNode;
+  onAttachTemplate?(item: DesignTemplate): void;
+  onAttachSystem?(item: DesignSystemSummary): void;
   create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string): Promise<void>;
   renderProject(project: DesignProjectSummary): ReactNode;
 }
@@ -190,7 +195,23 @@ function rank(item: DesignTemplate) {
   return index < 0 ? (['blank', 'portfolio'].includes(item.templateId) ? 100 : 50) : index;
 }
 
-export function CloudDesignLanding({ client, templates, systems, projects, creating, hosted, pilotEnabled, workspaceReadOnly, create, renderProject }: Props) {
+export function CloudDesignLanding({
+  client,
+  templates,
+  systems,
+  projects,
+  creating,
+  hosted,
+  pilotEnabled,
+  workspaceReadOnly,
+  catalogOnly = false,
+  activeScenario,
+  headerTools,
+  onAttachTemplate,
+  onAttachSystem,
+  create,
+  renderProject,
+}: Props) {
   const { locale, t } = useI18n();
   const zh = locale.startsWith('zh');
   const copy = catalogCopy(locale);
@@ -203,6 +224,36 @@ export function CloudDesignLanding({ client, templates, systems, projects, creat
   const [system, attachSystem] = useState<DesignSystemSummary>();
   const [prompt, setPrompt] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!activeScenario) return;
+    if ((categories as readonly string[]).includes(activeScenario)) {
+      const next = activeScenario as typeof categories[number];
+      setScene(next);
+      setTab(next);
+      setQuery('');
+    }
+  }, [activeScenario]);
+
+  function handleAttachTemplate(item: DesignTemplate) {
+    if (onAttachTemplate) {
+      setGallery(undefined);
+      onAttachTemplate(item);
+      return;
+    }
+    attachTemplate(item);
+    focusPrompt();
+  }
+
+  function handleAttachSystem(item: DesignSystemSummary) {
+    if (onAttachSystem) {
+      setGallery(undefined);
+      onAttachSystem(item);
+      return;
+    }
+    attachSystem(item);
+    focusPrompt();
+  }
   const disabled = workspaceReadOnly || !!creating;
   const [label, placeholder, ...ideas] = labels[scene];
   const blank = zh ? '空白页' : 'Blank page';
@@ -259,8 +310,8 @@ export function CloudDesignLanding({ client, templates, systems, projects, creat
     void create(project, text);
   }
   const modal = { client, workspaceReadOnly, creating, onClose: () => setGallery(undefined) };
-  return <div className={styles.landing}>
-    <section className={styles.hero}>
+  return <div className={styles.landing} data-catalog-only={catalogOnly ? 'true' : undefined}>
+    {!catalogOnly && <section className={styles.hero}>
       <h1>{zh ? '从视觉大片到交互 HTML，一站式设计' : 'Design anything, from visuals to live HTML'}</h1>
       <div className={styles.dock} role="group" aria-label={zh ? '设计场景' : 'Design scenarios'}>
         {scenes.map(id => <button key={id} aria-pressed={scene === id} onClick={() => {
@@ -305,9 +356,12 @@ export function CloudDesignLanding({ client, templates, systems, projects, creat
           <Sparkles size={14} />{zh ? '随机灵感' : 'Surprise me'}
         </button>
       </div>
-    </section>
+    </section>}
     <section className={styles.panel}>
-      <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
+      <div className={styles.panelHeader}>
+        <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
+        {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
+      </div>
       <div className={styles.bar}>
         <CategoryRail active={tab}>
           {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
@@ -333,7 +387,7 @@ export function CloudDesignLanding({ client, templates, systems, projects, creat
             useLabel={remixLabel}
             disabled={disabled}
             onOpen={() => setGallery({ kind: 'templates', id: item.templateId })}
-            onAttach={() => { attachTemplate(item); focusPrompt(); }}
+            onAttach={() => handleAttachTemplate(item)}
             onUse={() => void create({ templateId: item.templateId })}
           />)}
       </div>
@@ -345,9 +399,9 @@ export function CloudDesignLanding({ client, templates, systems, projects, creat
         <p className={styles.empty}>{copy.noMatches}</p>}
     </section>
     {gallery?.kind === 'templates' && <CloudTemplateGalleryModal {...modal} templates={templates} initialTemplateId={gallery.id}
-      onAttachTemplate={item => { attachTemplate(item); focusPrompt(); }} onSelectTemplate={templateId => void create({ templateId })} />}
+      onAttachTemplate={handleAttachTemplate} onSelectTemplate={templateId => void create({ templateId })} />}
     {gallery?.kind === 'systems' && <CloudDesignSystemsModal {...modal} systems={systems} initialSystemId={gallery.id}
-      onAttachSystem={item => { attachSystem(item); focusPrompt(); }}
+      onAttachSystem={handleAttachSystem}
       onCreateWithSystem={item => void create({ templateId: 'blank', title: item.name, designSystemId: item.id })} />}
   </div>;
 }

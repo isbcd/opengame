@@ -9,6 +9,7 @@ import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/sr
 import type { CompanionEvent, designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
 import { installWorkbenchHost, type WorkbenchHost, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import { OpenDesignRouterProvider, type OpenDesignRoute } from '../../../packages/opendesign-studio/src/router';
+import type { DesignSystemSummary, DesignTemplate } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 
 const GUEST_CONTEXT: WorkspaceCollabContext = {
@@ -41,8 +42,11 @@ export interface OpenDesignStudioSurfaceProps {
   scene: DesignSceneTarget | null;
   projectId: string | null;
   embedded?: boolean;
+  catalogOnly?: boolean;
+  activeScenario?: string;
   onNavigateDesign: (next: { scene: DesignSceneTarget; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
+  onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
   onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onRequestSignIn?: () => void;
@@ -93,8 +97,11 @@ export default function OpenDesignStudioSurface({
   scene,
   projectId,
   embedded = false,
+  catalogOnly = false,
+  activeScenario,
   onNavigateDesign,
   onOpenSuperAgentDesign,
+  onAttachResource,
   onAttachAnnotations,
   onToggleFullscreen,
   onRequestSignIn,
@@ -239,12 +246,47 @@ export default function OpenDesignStudioSurface({
     [scene, onNavigateDesign],
   );
 
+  const handleAttachTemplate = useCallback(
+    (item: DesignTemplate) => {
+      if (!onAttachResource) return;
+      onAttachResource({
+        id: item.templateId,
+        kind: 'design-template',
+        title: item.title,
+        subtitle: [item.scenario, item.category].filter(Boolean).join(' · '),
+        scenario: item.scenario ?? undefined,
+        previewUrl: item.previewPosterUrl ?? undefined,
+        tags: item.tags ? [...item.tags] : undefined,
+      });
+    },
+    [onAttachResource],
+  );
+
+  const handleAttachSystem = useCallback(
+    (item: DesignSystemSummary) => {
+      if (!onAttachResource) return;
+      onAttachResource({
+        id: `design-system:${item.id}`,
+        kind: 'brand-kit',
+        title: item.name,
+        subtitle: item.category || item.description,
+        swatches: [...item.swatches],
+      });
+    },
+    [onAttachResource],
+  );
+
   const authenticated = Boolean(runtime?.session.authenticated && runtime.context);
   const activeContext = runtime?.context ?? GUEST_CONTEXT;
 
   return (
-    <div className="od-cloud-surface" data-theme="dark" data-testid="opendesign-cloud-surface">
-      {!authenticated && runtime !== undefined && (
+    <div
+      className="od-cloud-surface"
+      data-theme="dark"
+      data-catalog-only={catalogOnly ? 'true' : undefined}
+      data-testid="opendesign-cloud-surface"
+    >
+      {!catalogOnly && !authenticated && runtime !== undefined && (
         <div className="od-cloud-guest-banner" role="status">
           <span>
             {locale.toLowerCase().startsWith('zh')
@@ -274,6 +316,10 @@ export default function OpenDesignStudioSurface({
             context={activeContext}
             workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
             pilotEnabled={false}
+            catalogOnly={catalogOnly}
+            activeScenario={activeScenario}
+            onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
+            onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
             workspaceRevoked={workspaceRevoked}
             onUnsavedDraftChange={setHasUnsavedDraft}
             select={select}
