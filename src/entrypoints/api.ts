@@ -1,3 +1,4 @@
+import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import { serializeJob } from './media-job-response.ts';
 import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
@@ -4643,36 +4644,21 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   });
 
-  app.get('/api/health/live', (c) => {
+  app.get(healthPaths.live, (c) => {
     return c.json({ ok: true, status: 'live', service: 'api', version: VERSION, ts: Date.now() }, 200);
   });
 
-  app.get('/api/health/ready', async (c) => {
+  app.get(healthPaths.ready, async (c) => {
     const report = await checkReadiness();
     return c.json(report, report.ok ? 200 : 503);
   });
 
-  app.get('/api/health', async (c) => {
+  const respondHealth = async (c: Context<AuthEnv>) => {
     const report = await checkReadiness();
-    return c.json(
-      {
-        ...report,
-        mcp: externalMcpCapabilities,
-      },
-      report.ok ? 200 : 503,
-    );
-  });
-
-  app.get('/motion-api/health', async (c) => {
-    const report = await checkReadiness();
-    return c.json(
-      {
-        ...report,
-        mcp: externalMcpCapabilities,
-      },
-      report.ok ? 200 : 503,
-    );
-  });
+    return c.json({ ...report, mcp: externalMcpCapabilities }, report.ok ? 200 : 503);
+  };
+  app.get('/api/health', respondHealth);
+  app.get('/motion-api/health', respondHealth);
 
   // -------------------------------------------------------------------------
   // 1b. Cutover Handoff Endpoint & Legacy Route Compatibility

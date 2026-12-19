@@ -1,3 +1,4 @@
+import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
@@ -2705,26 +2706,7 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     assert.equal((await pick({ ...request, limit: 500 })).status, 400);
   });
 
-  it('gates readiness but keeps liveness during a cold Prism startup', async (t) => {
-    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-    t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
-    const { app } = createApiFixture({
-      config: {
-        PRISM_CONTENT_ENV: 'dev',
-        PRISM_PUBLIC_ORIGIN: 'https://cms.example.test',
-        PRISM_CATALOG_READINESS_TIMEOUT_MS: '500',
-      },
-      deps: {
-        checkDbHealth: async () => true,
-        checkRedisHealth: async () => true,
-        checkStorageHealth: async () => true,
-      },
-    });
-    assert.equal((await app.request('/api/health/live')).status, 200);
-    assert.equal((await app.request('/api/health/ready')).status, 503);
-    t.mock.timers.tick(500);
-    assert.equal((await app.request('/api/health/ready')).status, 200);
-  });
+  registerPrismReadinessCases(createApiFixture);
 
   it('serves /api/health/live (200), /api/health/ready (200 healthy, 503 degraded), and /api/health', async () => {
     let pgOk = true;
@@ -2772,11 +2754,7 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     redisOk = false;
     const degradedRes = await app.request('/api/health/ready');
     assert.equal(degradedRes.status, 503);
-    const degraded = (await degradedRes.json()) as {
-      ok: boolean;
-      status: string;
-      checks: { postgres: boolean; redis: boolean; storage: boolean };
-    };
+    const degraded = (await degradedRes.json()) as typeof ready;
     assert.equal(degraded.ok, false);
     assert.equal(degraded.status, 'not_ready');
     assert.deepEqual(degraded.checks, { postgres: true, redis: false, storage: true });
