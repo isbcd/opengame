@@ -20,7 +20,7 @@ import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { buildTvCanvasArtifactUrl } from '../motion/tvStudioHost';
+import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';

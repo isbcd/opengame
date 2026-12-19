@@ -4,7 +4,7 @@ import {
   isRemoteWebArtifact,
   isTvCanvasArtifact,
   tvCanvasEmbedPath,
-} from './tvStudioHost';
+} from '../../../shared/tv-studio-host';
 
 describe('tvStudioHost', () => {
   it('builds and recognizes TV canvas artifact URLs', () => {

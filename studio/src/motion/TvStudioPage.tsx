@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { bindTvHostSync, readTvHostTheme, toTvLocale } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
-import { readTvHostTheme, toTvLocale, useTvHostSync } from './tvStudioHost';
 import './tvStudio.css';
 
 type TvSuperAgentLaunch = {
@@ -51,7 +51,7 @@ export function TvStudioPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
-  useTvHostSync(frameRef, locale);
+  useEffect(() => bindTvHostSync(() => frameRef.current, locale), [locale]);
 
   // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
   useEffect(() => {
