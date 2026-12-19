@@ -242,9 +242,38 @@ it('requires the selected origin for passthrough logout before translating reque
   const app = createMergedSiteTestApp(root, env);
   for (const origin of [config.APP_PUBLIC_ORIGIN, 'null', MERGED_ORIGIN + '/path', '']) {
     const response = await app.request('/studio/auth/logout', {
-      method: 'POST', headers: { ...headers, origin, referer: MERGED_ORIGIN + '/studio/' },
+      method: 'POST', headers: { ...headers, origin, 'sec-fetch-site': 'same-origin', referer: MERGED_ORIGIN + '/studio/' },
     });
     assert.equal(response.status, 403);
     assert.equal(response.headers.has('set-cookie'), false);
+  }
+});
+
+it('allows originless logout only for same-origin fetches and checks the selected host with multiple origins', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const second = 'https://second.example.test';
+  const single = createMergedSiteTestApp(root, env);
+  const multi = createMergedSiteTestApp(root, { ...env, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + second });
+  const request = async (app: typeof single, selected: string, host: string, site: string, status: number) => {
+    const res = await app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: { ...headers, host, 'x-od-public-origin': selected, 'sec-fetch-site': site, referer: selected + '/studio/' },
+    });
+    assert.equal(res.status, status);
+    if (status === 200) assert.deepEqual(await res.json(), { ok: true });
+    else assert.equal(res.headers.has('set-cookie'), false);
+  };
+  await request(single, MERGED_ORIGIN, gateway, 'same-origin', 200);
+  await request(single, MERGED_ORIGIN, gateway, 'cross-site', 403);
+  for (const selected of [MERGED_ORIGIN, second]) {
+    const host = new URL(selected).host;
+    const other = new URL(selected === MERGED_ORIGIN ? second : MERGED_ORIGIN).host;
+    await request(multi, selected, host, 'same-origin', 200);
+    await request(multi, selected, other, 'same-origin', 403);
+    await request(multi, selected, gateway, 'same-origin', 403);
+    for (const site of ['same-site', 'cross-site', 'none', '']) {
+      await request(multi, selected, host, site, 403);
+    }
   }
 });

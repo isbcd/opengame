@@ -112,6 +112,17 @@ async function rewriteSignInPage(c: Context, base: PublicBase): Promise<void> {
   c.res = response;
 }
 
+function acceptsLogoutOrigin(request: Request, base: PublicBase, multiple: boolean): boolean {
+  const origin = request.headers.get('origin');
+  if (origin !== null) return origin === base.origin;
+  if (request.headers.get('sec-fetch-site')?.trim().toLowerCase() !== 'same-origin') return false;
+  if (!multiple) return true;
+  // The trusted forwarded host identifies the gateway. Check the original Host independently.
+  const selected = new URL(base.origin);
+  const host = request.headers.get('host');
+  return host !== null && normalizeHostForOrigin(host, selected) === selected.host;
+}
+
 export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandler {
   const appOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
   const origins = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
@@ -120,7 +131,7 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     const base = origins.length ? resolveMergedSiteBase(config, c.req.raw) : null;
     // After origin translation the application host and the selected host would be indistinguishable.
     if (base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.method === 'POST' &&
-        c.req.path === '/auth/logout' && c.req.header('origin') !== base.origin) {
+        c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
       return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
     }
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
