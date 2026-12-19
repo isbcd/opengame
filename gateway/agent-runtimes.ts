@@ -39,8 +39,7 @@ import {
   cloudRuntimeDirectory,
   listCloudModels,
   listGrantedCloudModels,
-  getCachedCloudModels,
-  listPublicCloudModels,
+  guestPilotDirectory,
   pilotPickerDirectory,
 } from './cloud/pilot/models.ts';
 import { localAgentsFor } from './local-agents.ts';
@@ -378,8 +377,7 @@ export class AgentRuntimeRegistry {
       }
       const origin = resolvePublicOrigin(fallbackOrigin);
       if (hasStaticPilotTicket()) return cloudRuntimeDirectory(await listCloudModels(), origin);
-      const models = await listPublicCloudModels({ freshOnly: true });
-      return models ? pilotPickerDirectory(models, origin, 'guest') : cloudRuntimeDirectory(getCachedCloudModels(), origin);
+      return guestPilotDirectory(origin);
     }
     const state = await this.loadState();
     const localDirectAvailable = isLocalDirectEnabled();

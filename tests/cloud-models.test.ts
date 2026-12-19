@@ -294,6 +294,10 @@ describe('public cloud model catalog and fallback', () => {
     const publicModels = [HAIKU, SONNET, alternate, vision, { ...HAIKU, id: 'unlisted' }];
     const server = createServer((req, res) => {
       if (req.method === 'GET' && req.url === '/v1/models') {
+        if (req.headers.authorization === 'Bearer empty-ticket') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [] }));
+          return;
+        }
         if (req.headers.authorization === 'Bearer pro-ticket') {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU, SONNET] }));
           return;
@@ -384,6 +388,10 @@ describe('public cloud model catalog and fallback', () => {
       assert.deepEqual(guest?.previewModels, [
         { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other,
       ]);
+      const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
+      assert.deepEqual(empty?.agents[0]?.models, []);
+      assert.deepEqual(empty?.runnableAgentIds, []);
+      assert.deepEqual(empty?.agents[0]?.previewModels, guest?.previewModels);
       const locked = (await registry.directory(origin, free.access)).runtimes[0]?.agents[0];
       assert.deepEqual(locked?.models, freeDir.runtimes[0]?.agents[0]?.models);
       assert.deepEqual(locked?.previewModels, [paid, other]);
@@ -416,6 +424,7 @@ describe('public cloud model catalog and fallback', () => {
       const degraded503 = await quiet(() => registry.directory('https://app.example.test', down.access));
       assert.equal(down.opens(), 2);
       assert.equal(degraded503.runtimes[0]?.status, 'offline');
+      assert.equal(degraded503.runtimes[0]?.agents[0]?.previewModels, undefined);
 
       // Lost AMR identity (401) does not retry and degrades cleanly to offline.
       const unauth = makeAccess('expired', () => new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again'));

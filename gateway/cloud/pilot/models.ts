@@ -65,6 +65,14 @@ export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
 }
 
+export async function guestPilotDirectory(origin: string, allowStaticFallback = false): Promise<AgentRuntimeDirectory> {
+  const models = await listPublicCloudModels({ freshOnly: true });
+  if (models?.length) return pilotPickerDirectory(models, origin, 'guest');
+  const cached = getCachedCloudModels();
+  const fallback = allowStaticFallback && !cached?.length ? await listCloudModels() : cached;
+  return cloudRuntimeDirectory(fallback, origin);
+}
+
 /** Guests already read the public catalog. Signed-in callers supply only granted models. */
 export async function pilotPickerDirectory(
   models: CloudModel[] | null,
@@ -72,7 +80,7 @@ export async function pilotPickerDirectory(
   audience: 'guest' | 'signed-in',
 ): Promise<AgentRuntimeDirectory> {
   const directory = cloudRuntimeDirectory(models, publicOrigin);
-  if (!models?.length || !pilotPreviewModels.length) return directory;
+  if (models === null || !pilotPreviewModels.length) return directory;
   const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
   const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
   const catalog = audience === 'guest' ? models : await listPublicCloudModels({
