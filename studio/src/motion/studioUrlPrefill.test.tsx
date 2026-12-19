@@ -8,7 +8,7 @@ import { mediaEditorDestination, studioDraftKey } from './creativeStudios';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { setPrivateSwrIdentity } from './swrCache';
 import { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
-import { readStudioUrlPrefill, applyStudioUrlPrefill } from './studioUrlPrefill';
+import { readStudioUrlPrefill, applyStudioUrlPrefill, initialStudioMobileView } from './studioUrlPrefill';
 import type { StudioCreation } from './CreativeWorkspace';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
@@ -230,3 +230,38 @@ it.each(['switch', 'logout', 'same-account return'])('retires unclaimed intent w
   expect(lastStudioProp?.initialDraft?.prompt).not.toBe('private A');
   expect(submit).not.toHaveBeenCalled();
 });
+
+it.each(['guide', 'library', 'community'])('honors an explicit %s tab over a previous prompt', tab => {
+  const draft: AssetDraft = { modality: 'video', prompt: 'previous', references: [] };
+  history.replaceState(null, '', '?tab=' + tab);
+  expect(initialStudioMobileView(tab, draft)).toBe('library');
+  history.replaceState(null, '', '?tab=' + tab + '&prompt=new');
+  expect(initialStudioMobileView(tab, { ...draft, prompt: 'new' })).toBe('create');
+});
+
+it.each(['unmount', 'pagehide', '/settings/general', '/motion', '/studios/game', '/assets'])(
+  'retires authorization on %s when identity arrived after mount',
+  async departure => {
+    function Frame({ path }: { path: string }) {
+      useStudioDraftBoundary(path);
+      return null;
+    }
+    const key = 'cinema/text-to-video';
+    const path = '/' + key;
+    setPrivateSwrIdentity(null);
+    savePersistedStudioDraft(key, { modality: 'video', prompt: 'guest', model: 'video-a', references: [] });
+    armGuestStudioAutoSubmit(key);
+    const registrations = vi.spyOn(window, 'addEventListener');
+    await act(async () => root.render(<Frame path={path} />));
+    const pageHide = registrations.mock.calls.find(([name]) => name === 'pagehide')?.[1];
+    if (typeof pageHide !== 'function') throw new Error('Missing pagehide listener');
+    pageHide.call(window, new Event('pagehide'));
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+    if (departure === 'pagehide') pageHide.call(window, new Event('pagehide'));
+    else await act(async () => root.render(departure === 'unmount' ? null : <Frame path={departure} />));
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+    expect(readPersistedStudioDrafts()[key]?.prompt).toBe('guest');
+  },
+);

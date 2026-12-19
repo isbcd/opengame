@@ -100,6 +100,7 @@ function fillOldHost() {
   const host = oldHost();
   host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft()));
   host.sessionStorage.setItem(GUEST, JSON.stringify(guestDraft()));
+  host.sessionStorage.setItem('om:studio-draft-owner', JSON.stringify([ACCOUNT, ACCOUNT, null]));
   host.sessionStorage.setItem(STUDIO, JSON.stringify(studioDrafts()));
   host.localStorage.setItem(HOME, 'A short film about tea');
   host.localStorage.setItem(CONVERSATION_A, 'Make the intro slower');
@@ -134,8 +135,20 @@ describe('draft carry collector', () => {
     expect(draftCarryFragment(collection)).toBe(`#og_carry=${collection.value}`);
   });
 
+  it.each(['unowned', 'switched', 'logout', 'handoff mismatch'])('omits stale Studio drafts at the source (%s)', reason => {
+    const host = fillOldHost();
+    if (reason === 'unowned') host.sessionStorage.removeItem('om:studio-draft-owner');
+    if (reason === 'switched') host.localStorage.setItem(SCOPE, 'other:workspace');
+    if (reason === 'logout') host.localStorage.setItem('om:studio-logout-revision', 'new');
+    const expectedScope = reason === 'handoff mismatch' ? 'other:workspace' : host.localStorage.getItem(SCOPE)!;
+    const payload = decodeDraftCarry(collectDraftCarry(host, { expectedScope }).value)!;
+    expect(payload.drafts[STUDIO]).toBeUndefined();
+    expect(payload.drafts[HOME]).toBeTruthy();
+  });
+
   it('carries reference images as asset references only and strips inline image data', () => {
     const host = oldHost();
+    host.sessionStorage.setItem('om:studio-draft-owner', JSON.stringify([null, null, null]));
     host.sessionStorage.setItem(STUDIO, JSON.stringify({
       'image:default': {
         modality: 'image',
