@@ -24,10 +24,10 @@ import {
   type SuperAgentTurnFeedbackAction,
   type SuperAgentTurnInput,
 } from '../../../shared/super-agent';
-import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
+import { subscribeLegacyChat } from './legacyChatStream';
 import { clearTaskReceipts, gameTaskResumeEnabled, notifyTaskSnapshot, recordTaskReceipt, watchGameTasks } from './gameTaskSubscription';
 import { uploadLibraryAsset } from '../motion/assetClient';
-import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
+import { gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
@@ -569,20 +569,22 @@ export async function approveSuperAgentAction(
   return res;
 }
 
-/** `EventSource.CLOSED`: the browser will not reconnect this stream by itself. */
-const EVENT_SOURCE_CLOSED = 2;
-const STREAM_REOPEN_BASE_MS = 1_000;
-const STREAM_REOPEN_MAX_MS = 30_000;
-
 export function subscribeSuperAgentChat(
   id: string,
   onChat: (chat: SuperAgentChat) => void,
   onError?: () => void,
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
-  if (!gameTaskResumeEnabled()) return subscribeLegacyChat(id, onChat, onError);
   const owner = synchronizeCacheOwner();
-  const stop = watchGameTasks(id, receive => subscribeLegacyChat(id, receive, onError, false), next => {
+  const observe = (receive: typeof onChat) => subscribeLegacyChat(
+    id, receive, onError, () => owner === superAgentCacheOwner(), subscribeSuperAgentCacheOwner,
+    () => getSuperAgentChat(id, { fresh: true }),
+  );
+  if (!gameTaskResumeEnabled()) return observe(next => {
+    seedCachedSuperAgentChat(next);
+    onChat(next);
+  });
+  const stop = watchGameTasks(id, observe, next => {
     if (owner !== superAgentCacheOwner()) return;
     onChat(next);
     seedCachedSuperAgentChat(next);
@@ -596,109 +598,6 @@ export function subscribeSuperAgentChat(
     dispose();
     unsubscribe();
   }
-  return close;
-}
-
-function subscribeLegacyChat(
-  id: string, onChat: (chat: SuperAgentChat) => void, onError?: () => void, seedCache = true,
-): () => void {
-  const owner = synchronizeCacheOwner();
-  let source: EventSource;
-  let current: SuperAgentChat | null = null;
-  /** The SSE ID of the event `current` came from; a patch applies only to that state. */
-  let currentEventId = '';
-  let closed = false;
-  let reopenTimer: ReturnType<typeof setTimeout> | null = null;
-  let reopenAttempt = 0;
-  let unsubscribeOwner = () => {};
-  let unsubscribeDispose = () => {};
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    if (reopenTimer !== null) clearTimeout(reopenTimer);
-    reopenTimer = null;
-    source.close();
-    unsubscribeOwner();
-    unsubscribeDispose();
-  };
-  const isCurrent = () => {
-    if (closed) return false;
-    if (owner === superAgentCacheOwner()) return true;
-    close();
-    return false;
-  };
-  const show = (next: SuperAgentChat) => {
-    current = next;
-    if (seedCache) seedCachedSuperAgentChat(next);
-    onChat(next);
-  };
-  const open = () => {
-    current = null;
-    currentEventId = '';
-    source = createGameEventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
-    source.addEventListener('chat', event => {
-      if (!isCurrent()) return;
-      reopenAttempt = 0;
-      try {
-        show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
-        currentEventId = (event as MessageEvent).lastEventId;
-      } catch {
-        /* ignore malformed frame */
-      }
-    });
-    // While a turn runs the server sends only what changed since its previous event.
-    source.addEventListener('chat-patch', event => {
-      if (!isCurrent()) return;
-      let next: SuperAgentChat | null = null;
-      try {
-        const patch = JSON.parse((event as MessageEvent).data) as SuperAgentChatPatch;
-        if (current && patch.base === currentEventId) next = applyChatPatch(current, patch);
-      } catch {
-        /* resubscribe below */
-      }
-      if (next) {
-        show(next);
-        currentEventId = (event as MessageEvent).lastEventId;
-        return;
-      }
-      // This view missed an event: subscribe again for the whole conversation.
-      source.close();
-      if (!closed) open();
-    });
-    source.onerror = () => {
-      if (!isCurrent()) return;
-      onError?.();
-      // The browser retries a dropped stream by itself, but a stream answered with an error status (a 503
-      // during a rolling deploy) stays closed for good.
-      if (source.readyState === EVENT_SOURCE_CLOSED) reopenAfterClose();
-    };
-  };
-  const reopenAfterClose = () => {
-    if (closed || reopenTimer !== null) return;
-    const delay = Math.min(STREAM_REOPEN_MAX_MS, STREAM_REOPEN_BASE_MS * 2 ** reopenAttempt);
-    reopenAttempt += 1;
-    reopenTimer = setTimeout(() => {
-      reopenTimer = null;
-      if (!isCurrent()) return;
-      // EventSource hides the status that closed it. The conversation request tells a conversation that is
-      // gone or no longer readable apart from a restarting or briefly unavailable server.
-      void getSuperAgentChat(id, { fresh: true }).then(
-        () => {
-          if (isCurrent()) open();
-        },
-        (error: unknown) => {
-          if (!isCurrent()) return;
-          const status = (error as { status?: unknown } | null)?.status;
-          if (status === 401 || status === 403 || status === 404) return;
-          if ((error as { name?: unknown } | null)?.name === 'AbortError') return;
-          reopenAfterClose();
-        },
-      );
-    }, delay);
-  };
-  open();
-  unsubscribeDispose = onGameApiDispose(close);
-  unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
   return close;
 }
 

@@ -50,7 +50,8 @@ async function* taskEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal
         try {
           if (data) frame = JSON.parse(data);
         } catch {
-          // A damaged frame requires a consistent snapshot.
+          yield null; // A damaged frame requires a consistent snapshot.
+          return;
         }
         yield frame && /^id: ?(.*)$/m.exec(block)?.[1] === String(frame.seq) ? frame : null;
       }

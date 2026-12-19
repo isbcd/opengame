@@ -1,11 +1,10 @@
-import { currentProductId } from '../../../shared/product-identity';
+import { usesHostedStudioAccount } from '../utils/cloudFeatures';
 import type { SuperAgentChat } from '../../../shared/super-agent';
-import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { followGameTask } from './gameTaskStream';
 
 export function gameTaskResumeEnabled() {
   return import.meta.env?.VITE_GAME_TASK_RESUME_ENABLED === '1'
-    && getCachedCloudDisklessMode() && currentProductId() === 'opengame';
+    && usesHostedStudioAccount();
 }
 
 type Receipt = { id: string; supported: boolean; updatedAt: number };
