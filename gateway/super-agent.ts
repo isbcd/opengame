@@ -504,6 +504,8 @@ interface ActiveSuperAgentChat {
   deliveredDesignIds?: Set<string>;
   mutatedDesignIds?: Set<string>;
   touchedMotionIds?: Set<string>;
+  deliveredMotionIds?: Set<string>;
+  mutatedMotionIds?: Set<string>;
   writtenGameCodeIds?: Set<string>;
   /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
   revalidateGameIds?: Set<string>;
@@ -6413,6 +6415,8 @@ export class SuperAgentConversations {
       active.deliveredDesignIds = new Set();
       active.mutatedDesignIds = new Set();
       active.touchedMotionIds = new Set();
+      active.deliveredMotionIds = new Set();
+      active.mutatedMotionIds = new Set();
       active.v2EmittedGenerationCallIds = new Set();
       active.v2PilotJobModels = new Map();
       this.syncProjectDir(chat);
@@ -12251,9 +12255,10 @@ export class SuperAgentConversations {
       const projectMeta = catalog.projects.find(item => item.id === value.projectId);
       const session = catalog.sessions?.find(item => item.artifacts.some(a => a.projectId === value.projectId));
       const artifactId = `motion:${value.projectId}`;
-      if (active.pilotDelivery && name === 'opendesign_file_write'
-        && isMotionContentEdit(value, args, active.pilotDelivery.candidates.get(artifactId))) {
-        active.pilotDelivery.candidates.set(artifactId, value.revision);
+      if (name === 'opendesign_file_write'
+        && isMotionContentEdit(value, args, active.pilotDelivery?.candidates.get(artifactId))) {
+        (active.mutatedMotionIds ??= new Set()).add(value.projectId);
+        active.pilotDelivery?.candidates.set(artifactId, value.revision);
       }
       const artifactDraft: SuperAgentArtifact = {
         id: artifactId,
@@ -12288,6 +12293,13 @@ export class SuperAgentConversations {
           : null;
     if (motionExportJob) {
       const encodedJobId = encodeURIComponent(motionExportJob.id);
+      const deliveredMotionProjectId = value.projectId ?? motionExportJob.projectId;
+      if (deliveredMotionProjectId && motionExportJob.id) {
+        const createdAtMs = typeof motionExportJob.createdAt === 'string' ? Date.parse(motionExportJob.createdAt) : Number.NaN;
+        if (!Number.isFinite(createdAtMs) || createdAtMs >= active.turnStartedAt) {
+          (active.deliveredMotionIds ??= new Set()).add(deliveredMotionProjectId);
+        }
+      }
       if (motionExportJob.id && typeof motionExportJob.createdAt === 'string' && Date.parse(motionExportJob.createdAt) >= active.turnStartedAt) {
         active.pilotDelivery?.candidates.set(`export:${motionExportJob.id}`, motionExportJob.id);
       }
@@ -13387,13 +13399,14 @@ export class SuperAgentConversations {
         turnChangedFileCount > 0 ||
         (active.mutatedGameIds?.size ?? 0) > 0 ||
         (active.mutatedDesignIds?.size ?? 0) > 0 ||
+        (active.mutatedMotionIds?.size ?? 0) > 0 ||
         (active.writtenGameCodeIds?.size ?? 0) > 0 ||
-        (active.wroteGameFilesIds?.size ?? 0) > 0 ||
-        (active.mutatedDesignIds?.size ?? 0) > 0;
+        (active.wroteGameFilesIds?.size ?? 0) > 0;
       const isWorkUsableBeforeTurn = Boolean(active.v2IsWorkUsableBeforeTurn);
       const isUsableAfterTurn = Boolean(
         gameReadyAfterTurn ||
         (active.deliveredDesignIds?.size ?? 0) > 0 ||
+        (active.deliveredMotionIds?.size ?? 0) > 0 ||
         isWorkUsableBeforeTurn,
       );
 
