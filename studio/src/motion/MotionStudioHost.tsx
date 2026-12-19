@@ -60,7 +60,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     if (chrome?.settingsOpen) usePlayerStore.getState().requestPlayback(false);
   }, [chrome?.settingsOpen]);
   const saving = useSyncExternalStore(subscribeStudioEditSaving, isStudioEditSaving, isStudioEditSaving);
-  const load = useRef({ id: crypto.randomUUID(), sent: false });
+  const load = useRef({ id: crypto.randomUUID(), started: performance.now(), sent: false });
   // The workspace catalogue already says which template a project came from; exports are attributed to it.
   const templateId = chrome?.workspace.projects.find(project => project.id === projectId)?.templateId;
   useEffect(() => { setProjectTemplate(templateId); return () => setProjectTemplate(undefined); }, [templateId]);
@@ -71,7 +71,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     setProjectTemplate(templateId);
     // Whatever is in memory right now; the timeline and file tree are usually still loading, so `unknown`.
     const player = usePlayerStore.getState();
-    const loadDurationMs = Math.min(86_400_000, Math.round(performance.now()));
+    const loadDurationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - load.current.started)));
     const embedded = workspacePresentation(location.search).embedded;
     const project = projectFields(projectId);
     recordPerformanceMetric('openmotion.studio.load_ms', loadDurationMs, {

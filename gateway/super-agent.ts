@@ -39,6 +39,7 @@ import { legacyToolName } from '../shared/public-names.mjs';
 import { isProviderSetupOpenTool, providerSetupOpenedFields, type OmTracking } from '../shared/tracking.ts';
 import { scheduleBackgroundSourceUpdate } from '../shared/source-update.ts';
 import { getCloudTrackingBridge, runWithCloudTrackingActor } from './cloud-tracking-context.ts';
+import { buildSuperAgentTurnTrackingActor, resolveSuperAgentTurnId, runWithSuperAgentTurnTrackingActor } from './super-agent-tracking-helpers.ts';
 import type { CloudBridgeTurnFinishedEvent, CloudTrackingBridgeActor } from '../shared/cloud-tracking-bridge.ts';
 import {
   canonicalV2TurnId,
@@ -9028,20 +9029,8 @@ export class SuperAgentConversations {
     });
     const designs = designProjectsFor(this.store.directory);
     const bridge = getCloudTrackingBridge(this.store.directory);
-    const baseActor = active.v2Actor ?? bridge?.actor;
-    const turnId =
-      active.v2TurnId ||
-      (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
-      active.turnUserMessageId;
-    const deliveryActor: CloudTrackingBridgeActor | undefined = baseActor
-      ? {
-          ...baseActor,
-          caller: 'own_agent',
-          chatId: active.chat.id,
-          ...(turnId ? { turnId } : {}),
-          traceId: active.v2TraceId ?? turnId ?? baseActor.traceId ?? active.chat.id,
-        }
-      : undefined;
+    const turnId = resolveSuperAgentTurnId(active);
+    const deliveryActor = buildSuperAgentTurnTrackingActor(active, bridge?.actor);
     for (const project of projects) {
       if (project.studio !== 'design') continue;
       const shown = active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
@@ -9119,20 +9108,7 @@ export class SuperAgentConversations {
    */
   private async deliverPilotGame(active: ActiveSuperAgentChat, gameId: string, selection?: SuperAgentResourceAttachment, revision?: string) {
     const bridge = getCloudTrackingBridge(this.store.directory);
-    const baseActor = active.v2Actor ?? bridge?.actor;
-    const turnId =
-      active.v2TurnId ||
-      (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
-      active.turnUserMessageId;
-    const deliveryActor: CloudTrackingBridgeActor | undefined = baseActor
-      ? {
-          ...baseActor,
-          caller: 'own_agent',
-          chatId: active.chat.id,
-          ...(turnId ? { turnId } : {}),
-          traceId: active.v2TraceId ?? turnId ?? baseActor.traceId ?? active.chat.id,
-        }
-      : undefined;
+    const deliveryActor = buildSuperAgentTurnTrackingActor(active, bridge?.actor);
     const result = await runWithCloudTrackingActor(deliveryActor, this.store.directory, () =>
       checkPilotDelivery({
         gameId,
@@ -9583,10 +9559,7 @@ export class SuperAgentConversations {
                 };
               }),
             );
-            const mediaTurnId =
-              active.v2TurnId ||
-              (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
-              active.turnUserMessageId;
+            const mediaTurnId = resolveSuperAgentTurnId(active);
             const genEvents = extractPilotMediaGenerationEvents({
               callId: ev.callId,
               tool: ev.tool,
@@ -10882,7 +10855,13 @@ export class SuperAgentConversations {
     }
   }
 
-  private async executeToolCall(
+  private executeToolCall(
+    active: ActiveSuperAgentChat, toolName: string, rawArgs: Record<string, unknown>,
+    callId: string, runtime: SuperAgentRuntimeContext, signal?: AbortSignal,
+  ): Promise<unknown> {
+    return runWithSuperAgentTurnTrackingActor(active, this.store.directory, () => this.runToolCall(active, toolName, rawArgs, callId, runtime, signal));
+  }
+  private async runToolCall(
     active: ActiveSuperAgentChat,
     toolName: string,
     rawArgs: Record<string, unknown>,
@@ -13341,11 +13320,7 @@ export class SuperAgentConversations {
     const finishBridge = getCloudTrackingBridge(this.store.directory);
     let finishEvent: CloudBridgeTurnFinishedEvent | undefined;
     if (finishBridge) {
-      const turnId =
-        active.v2TurnId ||
-        (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
-        active.turnUserMessageId ||
-        randomUUID();
+      const turnId = resolveSuperAgentTurnId(active) || randomUUID();
       const latestGameId = [...(active.touchedGameIds ?? [])].at(-1);
       const latestMotionId = [...(active.touchedMotionIds ?? [])].at(-1);
       const latestDesignId = [...(active.touchedDesignIds ?? [])].at(-1);

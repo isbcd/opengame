@@ -50,16 +50,9 @@ import {
 } from './shared/design-system-audit.ts';
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
 import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
-import {
-  designExportFormatToV2ExportFormat,
-  designScenarioToV2WorkType,
-} from './shared/cloud-tracking-bridge.ts';
-import type {
-  V2ExportFailureCode,
-  V2ExportFailureStage,
-  V2FailureCategory,
-} from './tracking/v2/enums.ts';
-export { designExportFormatToV2ExportFormat, designScenarioToV2WorkType };
+import { runTrackedDesignExport } from './gateway/design-export-tracking.ts';
+import { designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
+export { designScenarioToV2WorkType };
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
@@ -4422,63 +4415,6 @@ export function designPreviewBody(body: Buffer, mime: string, params: URLSearchP
   return isValidPreviewBridgeToken(bridgeToken) ? injectPreviewBridgeHtml(body, bridgeToken, true) : body;
 }
 
-function classifyDesignExportFailure(
-  error: unknown,
-  format?: string,
-): {
-  failureStage: V2ExportFailureStage;
-  failureCode: V2ExportFailureCode;
-  failureCategory: V2FailureCategory;
-} {
-  if (error instanceof DesignError) {
-    if (error.code === 'INVALID_ARGUMENT' || error.code === 'NOT_FOUND') {
-      return { failureStage: 'validation', failureCode: 'invalid_project', failureCategory: 'user' };
-    }
-    if (error.code === 'AUTH_REQUIRED') {
-      return { failureStage: 'validation', failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (error.code === 'UNSUPPORTED') {
-      return { failureStage: 'validation', failureCode: 'render_failed', failureCategory: 'product' };
-    }
-  }
-  const normalized = (format ?? '').trim().toLowerCase();
-  const isVisual = normalized === 'pdf' || normalized === 'png' || normalized === 'pptx';
-  return isVisual
-    ? { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'infra' }
-    : { failureStage: 'package', failureCode: 'package_failed', failureCategory: 'infra' };
-}
-
-function emitDesignExportFinished(input: {
-  dataDirectory: string;
-  exportId?: string;
-  workId: string;
-  scenario?: string | null;
-  format?: string;
-  startedMs: number;
-  outcome: 'success' | 'failure';
-  error?: unknown;
-}): void {
-  const bridge = getCloudTrackingBridge(input.dataDirectory);
-  if (!bridge?.hooks.onExportFinished) return;
-  const failure = input.outcome === 'failure'
-    ? classifyDesignExportFailure(input.error, input.format)
-    : undefined;
-  void Promise.resolve(bridge.hooks.onExportFinished(bridge.actor, {
-    exportId: input.exportId || randomUUID(),
-    attemptNo: 1,
-    workId: input.workId,
-    workType: designScenarioToV2WorkType(input.scenario),
-    studio: 'design',
-    format: designExportFormatToV2ExportFormat(input.format),
-    caller: bridge.actor.caller ?? 'user',
-    ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
-    ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
-    outcome: input.outcome,
-    ...(failure ?? {}),
-    durationMs: Math.max(0, Date.now() - input.startedMs),
-  })).catch(() => {});
-}
-
 export async function designHttp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -4670,39 +4606,9 @@ export async function designHttp(
     const exportMatch = /^projects\/([^/]+)\/export$/.exec(sub);
     if (exportMatch && req.method === 'POST') {
       const body = await input(req, 32 * 1024);
-      const startedMs = Date.now();
-      const projectId = exportMatch[1];
-      let result: Awaited<ReturnType<DesignProjects['exportProject']>>;
-      let kept: DesignExportRecord | null = null;
-      try {
-        result = await service.exportProject(projectId, body ?? {});
-        kept = service.keepsEditorExports
-          ? await service.saveExportRecord(projectId, result, {
-            format: body?.format, versionId: body?.versionId, projectRevision: result.projectRevision, filePath: body?.filePath,
-          })
-          : null;
-      } catch (err) {
-        const fallbackProject = await service.get(projectId).catch(() => null);
-        emitDesignExportFinished({
-          dataDirectory,
-          workId: projectId,
-          scenario: fallbackProject?.scenario,
-          format: typeof body?.format === 'string' ? body.format : undefined,
-          startedMs,
-          outcome: 'failure',
-          error: err,
-        });
-        throw err;
-      }
-      emitDesignExportFinished({
-        dataDirectory,
-        exportId: kept?.exportId,
-        workId: projectId,
-        scenario: result.scenario,
-        format: typeof body?.format === 'string' ? body.format : undefined,
-        startedMs,
-        outcome: 'success',
-      });
+      const { exported: result, saved: kept } = await runTrackedDesignExport(
+        dataDirectory, service, exportMatch[1], body ?? {}, service.keepsEditorExports,
+      );
       res.writeHead(200, {
         'Content-Type': result.mime,
         ...(kept ? { 'X-OpenMotion-Export-Id': kept.exportId } : {}),
@@ -4968,40 +4874,10 @@ export async function dispatchDesignTool(
       }
       case 'export': {
         if (!args.projectId || !args.format) throw new DesignError('INVALID_ARGUMENT', 'projectId and format are required');
-        const startedMs = Date.now();
-        let exported: Awaited<ReturnType<DesignProjects['exportProject']>>;
-        let saved: DesignExportRecord;
-        try {
-          exported = await service.exportProject(args.projectId, { format: args.format, versionId: args.versionId, filePath: args.filePath });
-          saved = await service.saveExportRecord(args.projectId, exported, {
-            format: args.format,
-            versionId: args.versionId,
-            projectRevision: exported.projectRevision,
-            filePath: args.filePath,
-            outputPath: typeof args.outputPath === 'string' && args.outputPath.trim() ? args.outputPath : undefined,
-          });
-        } catch (err) {
-          const fallbackProject = await service.get(args.projectId).catch(() => null);
-          emitDesignExportFinished({
-            dataDirectory,
-            workId: args.projectId,
-            scenario: fallbackProject?.scenario,
-            format: args.format,
-            startedMs,
-            outcome: 'failure',
-            error: err,
-          });
-          throw err;
-        }
-        emitDesignExportFinished({
-          dataDirectory,
-          exportId: saved.exportId,
-          workId: args.projectId,
-          scenario: exported.scenario,
-          format: args.format,
-          startedMs,
-          outcome: 'success',
-        });
+        const { exported, saved } = await runTrackedDesignExport(dataDirectory, service, args.projectId, {
+          format: args.format, versionId: args.versionId, filePath: args.filePath,
+          outputPath: typeof args.outputPath === 'string' && args.outputPath.trim() ? args.outputPath : undefined,
+        }, true);
         return {
           projectId: args.projectId,
           exportId: saved.exportId,
