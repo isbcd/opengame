@@ -846,7 +846,12 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       ...(db && cloudDesignStudioEnabled(config, true)
         ? {
-            designs: createOpenDesignBackedDesignRecords(db),
+            designs: createOpenDesignBackedDesignRecords(db, async owner => {
+              if (!authStore || (config.AUTH_MODE === 'oidc' && !activeCloudBridgeAmrIdentity)) return false;
+              return resolveCloudPilotWriteAccess(authStore, owner, {
+                authMode: config.AUTH_MODE, amrIdentity: activeCloudBridgeAmrIdentity, fresh: true,
+              });
+            }),
             designPreviewBase: (owner: CloudDataOwner, projectId: string) => designPreviewBase(
               isolatedPreviewOrigin(config)!.origin,
               projectId,
