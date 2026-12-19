@@ -96,7 +96,7 @@ export function privacyFindings(name, text, kind = 'source') {
     if (!/(?:powerformer\.(?:net|com)|feishu\.(?:cn|com)|larksuite\.com)/i.test(url)) return false;
     const digest = createHash('sha256').update(url).digest('hex');
     if (isApprovedRootNpmrc && digest === approvedInternalRegistryUrlDigest) return false;
-    if (publicCommunity && digest === 'd3337d48607e553372bf4a64d1fb41299487d510b1cc95d565698ff4540003b3') return false;
+    if (publicCommunity && digest === 'cdaa2df32c0d9bf45afbca7946308385962fef9b104b6962196172e797fd9bc7') return false;
     if (isBundledStudioAsset && approvedBundledCollectorDigests.has(digest)) return false;
     return true;
   })) add('internal-link');
@@ -177,7 +177,9 @@ export async function scanSource(source, binary) {
       const file = path.join(source, name); assert(lstatSync(file).isFile(), 'Tracked links are forbidden');
       let unit = 'source';
       if (name.startsWith('docs/readme/')) unit = 'gallery';
+      if (name.startsWith('library/skills/')) unit = 'skills';
       if (name.startsWith('library/templates/catalog/')) unit = 'catalog';
+      if (name.startsWith('examples/')) unit = 'examples';
       if (name.startsWith('templates/games/')) unit = 'games-' + name.split('/')[2];
       const data = readFileSync(file);
       totalFiles++; totalBytes += data.length;
