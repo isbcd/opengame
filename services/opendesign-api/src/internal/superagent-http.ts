@@ -231,6 +231,36 @@ function manifestToFiles(entries: readonly ManifestFileEntry[]): InternalDesignF
   }));
 }
 
+/**
+ * List Shelf's live HEAD revision for a project (omitting `revision` on page 1 so direct
+ * Pilot/sandbox Shelf commits are immediately observed, then pinning `page.revision` across
+ * continuation pages for snapshot consistency).
+ */
+async function liveManifest(
+  shelf: Pick<ShelfClient, 'listFiles'>,
+  projectId: string,
+): Promise<{ revision: string; files: ManifestFileEntry[] }> {
+  const files: ManifestFileEntry[] = [];
+  let cursor: string | undefined;
+  let revision: string | undefined;
+  do {
+    const page = await shelf.listFiles({
+      projectId,
+      ...(revision !== undefined ? { revision } : {}),
+      recursive: true,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (revision === undefined) {
+      revision = page.revision;
+    } else if (page.revision !== revision) {
+      throw new CloudError('SHELF_UNAVAILABLE', 'Unexpected Shelf revision');
+    }
+    for (const file of page.files) files.push(file);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return { revision: revision ?? '0', files };
+}
+
 async function readJsonBody(req: IncomingMessage, maxBytes = 24 * 1024 * 1024): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -620,10 +650,15 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               };
             }
 
-            if (payload.basis && String(payload.basis) !== String(locked.head_revision)) {
-              throw new CloudError('REVISION_CONFLICT', 'Project revision changed', {
-                details: { headRevision: String(locked.head_revision) },
-              });
+            const requestedBasis = typeof payload.basis === 'string' ? payload.basis.trim() : '';
+            let commitBaseRevision = String(locked.head_revision);
+            if (requestedBasis) {
+              if (!/^(0|[1-9]\d*)$/.test(requestedBasis) || BigInt(requestedBasis) < BigInt(locked.head_revision)) {
+                throw new CloudError('REVISION_CONFLICT', 'Project revision changed', {
+                  details: { headRevision: String(locked.head_revision) },
+                });
+              }
+              commitBaseRevision = requestedBasis;
             }
 
             let shelfResult: { projectId: string; revision: string };
@@ -632,7 +667,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               shelfResult = await deps.shelf.commit({
                 projectId: locked.shelf_project_id,
                 requestId: shelfRequestId,
-                baseRevision: String(locked.head_revision),
+                baseRevision: commitBaseRevision,
                 puts,
                 deletes,
               });
@@ -711,10 +746,10 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           try {
-            const entries = await manifest(deps.shelf, row.shelf_project_id, String(row.head_revision));
+            const live = await liveManifest(deps.shelf, row.shelf_project_id);
             const response: InternalDesignSnapshotResponse = {
-              revision: String(row.head_revision),
-              files: manifestToFiles(entries),
+              revision: live.revision,
+              files: manifestToFiles(live.files),
             };
             sendJson(res, 200, response);
           } catch (error) {
@@ -738,12 +773,12 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           if (!row || !isOwnedByActor(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
-          const revision = payload.revision?.trim() || String(row.head_revision);
+          const explicitRevision = payload.revision?.trim() || undefined;
           try {
             const result = await deps.shelf.readFileStream({
               projectId: row.shelf_project_id,
               path: filePath,
-              revision,
+              ...(explicitRevision ? { revision: explicitRevision } : {}),
             });
             if (result.status !== 'ok') {
               sendJson(res, 200, { found: false } satisfies InternalDesignReadFileResponse);
@@ -761,7 +796,9 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               sendJson(res, 200, { found: false } satisfies InternalDesignReadFileResponse);
               return true;
             }
-            throw mapShelfErrorToCloudError(error, { historicalRevision: revision !== String(row.head_revision) });
+            throw mapShelfErrorToCloudError(error, {
+              historicalRevision: Boolean(explicitRevision && explicitRevision !== String(row.head_revision)),
+            });
           }
           return true;
         }
@@ -855,7 +892,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
 
             await tx.query(
               `UPDATE design_projects
-                  SET current_version_id = $2,
+                  SET current_version_id = CASE WHEN CAST($3 AS BIGINT) >= head_revision THEN $2 ELSE current_version_id END,
                       head_revision = GREATEST(head_revision, CAST($3 AS BIGINT)),
                       updated_at = NOW()
                 WHERE project_id = $1`,
@@ -1180,7 +1217,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             return true;
           }
           try {
-            const entries = await manifest(deps.shelf, row.shelf_project_id, String(row.head_revision));
+            const live = await liveManifest(deps.shelf, row.shelf_project_id);
             sendJson(res, 200, {
               found: true,
               project: {
@@ -1188,8 +1225,8 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                 title: row.title,
                 entryPath: row.entry_path || 'index.html',
                 scenario: row.scenario || 'prototype',
-                revision: String(row.head_revision),
-                files: entries.map(entry => ({ path: entry.path, size: entry.sizeBytes })),
+                revision: live.revision,
+                files: live.files.map(entry => ({ path: entry.path, size: entry.sizeBytes })),
               },
             } satisfies InternalDesignShareSourceResponse);
           } catch (error) {

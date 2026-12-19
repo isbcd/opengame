@@ -263,7 +263,7 @@ export type CloudBridge = {
     call: { gameId: string; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Indexes mounted game assets or a single conversation output in the workspace library. */
@@ -778,9 +778,9 @@ export async function createCloudBridge(
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.getGameVersions(claims, call);
     },
-    async getDesign(claims, projectId) {
+    async getDesign(claims, projectId, options) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      return gameTools.getDesign(claims, projectId);
+      return gameTools.getDesign(claims, projectId, options);
     },
     async applyDesignSystem(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);

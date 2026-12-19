@@ -46,6 +46,7 @@ export interface OpenDesignStudioSurfaceProps {
   catalogOnly?: boolean;
   activeScenario?: string;
   externalRevision?: string;
+  externalReloadKey?: number;
   onNavigateDesign: (next: { scene: DesignSceneTarget; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
@@ -102,6 +103,7 @@ export default function OpenDesignStudioSurface({
   catalogOnly = false,
   activeScenario,
   externalRevision,
+  externalReloadKey,
   onNavigateDesign,
   onOpenSuperAgentDesign,
   onAttachResource,
@@ -327,6 +329,7 @@ export default function OpenDesignStudioSurface({
               catalogOnly={catalogOnly}
               activeScenario={activeScenario}
               externalRevision={externalRevision}
+              externalReloadKey={externalReloadKey}
               onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
               onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
               workspaceRevoked={workspaceRevoked}

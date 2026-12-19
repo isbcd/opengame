@@ -152,7 +152,9 @@ export function CloudDocument(props: Props) {
 
   // FileViewer remounts for a different file, history entry, restore or remote revision.
   // A local visual save already has the committed HTML and must not re-read it.
-  const [initialVersionId] = useState(versionId);
+  // Track the latest versionId in a ref so a retry after an in-place visual save reads the latest version.
+  const latestVersionIdRef = useRef(versionId);
+  latestVersionIdRef.current = versionId;
   const [text, setText] = useState<string>();
   const [history, setHistory] = useState<CloudVisualHistory>();
   const [previewMarkup, setPreviewMarkup] = useState<string>();
@@ -250,7 +252,7 @@ export function CloudDocument(props: Props) {
     const abort = new AbortController();
     stagedAssetsRef.current = new Map();
     setStagedAssets(stagedAssetsRef.current);
-    const options = { versionId: initialVersionId, signal: abort.signal };
+    const options = { versionId: latestVersionIdRef.current, signal: abort.signal };
     const read = preview ? client.readPreviewFile(projectId, path, options).then((r: Response) => r.text())
       : controller.readFileText(path, options);
     void read.then((value: string) => {
@@ -267,7 +269,7 @@ export function CloudDocument(props: Props) {
       }
     });
     return () => abort.abort();
-  }, [client, projectId, controller, path, initialVersionId, binary, preview, attempt]);
+  }, [client, projectId, controller, path, binary, preview, attempt]);
 
   // Keep previewMarkup synced while in Source view so switching back to Preview renders
   // the latest visual/source HTML on the very first mount without a double reload.

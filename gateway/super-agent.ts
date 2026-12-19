@@ -9043,10 +9043,10 @@ export class SuperAgentConversations {
     for (const project of projects) {
       if (project.studio !== 'design') continue;
       const shown = active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
-      const edited = project.access === 'rw' && Boolean(project.shelfProjectId && revisions[project.shelfProjectId]);
-      if (shown && !edited) continue;
+      const writableShelf = project.access === 'rw' && Boolean(project.shelfProjectId);
+      if (shown && !writableShelf) continue;
       try {
-        const recorded = edited
+        const recorded = writableShelf
           ? await runWithCloudTrackingActor(deliveryActor, this.store.directory, () =>
               designs.recordAgentChange(project.projectId, '', { chatId: active.chat.id, ...(turnId ? { turnId } : {}) }),
             )
@@ -12010,9 +12010,13 @@ export class SuperAgentConversations {
       && value.artifact?.id
     ) {
       const candidate = value.artifact as SuperAgentArtifact;
-      const alreadyPresented = Boolean(
+      const existingArtifact = active.chat.artifacts.find(item => item.id === candidate.id);
+      const revisionAdvanced = candidate.kind === 'design-project'
+        && Boolean(candidate.revision)
+        && candidate.revision !== existingArtifact?.revision;
+      const alreadyPresented = !revisionAdvanced && Boolean(
         active.presentedArtifactIds?.has(candidate.id)
-        || active.chat.artifacts.some(item => item.id === candidate.id && item.presentedAt !== undefined),
+        || (existingArtifact && existingArtifact.presentedAt !== undefined),
       );
       if (alreadyPresented) {
         return candidate;
