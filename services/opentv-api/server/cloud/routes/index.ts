@@ -90,7 +90,12 @@ export function cloudApp(
 
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
-    app.route(OPENTV_INTERNAL_PREFIX, internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN));
+    app.route(
+      OPENTV_INTERNAL_PREFIX,
+      internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
+        quoteSecret: env.SESSION_SECRET,
+      }),
+    );
   }
 
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));

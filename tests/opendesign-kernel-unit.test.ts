@@ -81,7 +81,7 @@ test('evaluateKernelGates rejects tool count overflow, single-tool bloat, descri
 
   // Oversized single tool triggers max_single_tool_bytes
   const bloatedTool = OPENDESIGN_KERNEL_TOOLS.map((t, i) =>
-    i === 0 ? { ...t, inputSchema: { type: 'object', properties: { pad: { type: 'string', description: 'x'.repeat(4600) } } } } : t,
+    i === 0 ? { ...t, inputSchema: { type: 'object', properties: { pad: { type: 'string', description: 'x'.repeat(KERNEL_GATE_LIMITS.maxSingleToolBytes + 100) } } } } : t,
   );
   const overSingle = evaluateKernelGates(bloatedTool);
   assert.equal(overSingle.ok, false);
@@ -117,7 +117,7 @@ test('evaluateKernelGates rejects tool count overflow, single-tool bloat, descri
 
 test('StudioRegistry declarations stay in sync with Kernel verifiers and actions', () => {
   const summaries = summarizeStudioSpecs();
-  assert.deepEqual(summaries.map(s => s.id), ['game', 'design', 'motion']);
+  assert.deepEqual(summaries.map(s => s.id), ['game', 'design', 'motion', 'tv']);
   for (const spec of STUDIO_SPECS) {
     const described = describeStudio(spec.id);
     assert.ok(described);
