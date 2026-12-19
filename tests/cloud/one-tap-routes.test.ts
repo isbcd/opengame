@@ -1104,9 +1104,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       };
       for (const routes of [app, enabled]) {
         const returning = routes === enabled;
-        const originalLength = returning ? 524 : locale === 'pt-br' ? 525 : 522;
+        const originalLength: number = returning ? 524 : locale === 'pt-br' ? 525 : 522;
         for (const size of [511, 512, 513, originalLength]) {
-          const fields = size === originalLength ? campaign : {
+          const fields: Record<string, string> = size === originalLength ? campaign : {
             ...campaign, utm_source: 'ad', utm_campaign: 'x'.repeat(size - originalLength + 17),
           };
           const response = await routes.request(link({ ...fields, studioReturnPage: '/explore' }), { headers });
