@@ -55,4 +55,12 @@ Account changes and unmounts abort reads and discard the in-memory cursor. Disco
 
 ## Migration order
 
-On the main baseline ending at 0028, `0031_game_task_resume.sql` has journal index 29 and timestamp 1798185600000. When integrating with a branch containing `0029_auth_session_lineage` and `0030_studio_products`, preserve their entries and place 0031 at index 31 after them. Apply 0029, 0030 and 0031 in order on the combined line. Applying 0031 first can cause the timestamp-based migrator to skip the earlier migrations.
+The main baseline ends at 0028. This branch includes the two unchanged prerequisite migrations from the merged-site line. Both lines use the same journal order and timestamps.
+
+| Journal index | SQL file | Timestamp |
+| --- | --- | --- |
+| 29 | `0029_auth_session_lineage.sql` | 1798012800000 |
+| 30 | `0030_studio_products.sql` | 1798099200000 |
+| 31 | `0031_game_task_resume.sql` | 1798185600000 |
+
+Apply the migrations in that order. A database already at 0030 needs only 0031. Keep a single entry for each migration when combining branches. Drizzle skips timestamps at or below the last applied timestamp. The migration entry point checks the journal and the applied records and objects under the migration lock before asking Drizzle to advance. An out-of-order database fails explicitly even when Drizzle would skip the entire batch. Stop and review its migration history separately. The guard does not rewrite history or repair a live database.
