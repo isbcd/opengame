@@ -1,7 +1,5 @@
-import type { PilotGenerationEvent } from '../gateway/cloud/pilot/media-tracking.ts';
-import { createHash } from 'node:crypto';
-import { Redis } from 'ioredis';
-import { generationAttemptGaps, generationAttempts, generationAttemptsLost } from './observability/metrics.ts';
+import { withGenerationMonitor } from './observability/metrics.ts';
+import type { GenerationMeta } from './observability/generation-attempts.ts';
 import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,
@@ -71,11 +69,7 @@ import {
   type UnknownHostSummary,
 } from '../tracking/v2/ingest-helpers.ts';
 
-export {
-  CLOUD_ALLOWED_STUDIO_EVENTS,
-  CLOUD_V2_CLIENT_EVENTS,
-  isCloudFullTrackingEnabled,
-};
+export { CLOUD_ALLOWED_STUDIO_EVENTS, CLOUD_V2_CLIENT_EVENTS, isCloudFullTrackingEnabled };
 
 const MAX_BROWSER_BATCH_SIZE = 25;
 const MAX_POSTHOG_QUEUE_SIZE = 1024;
@@ -171,11 +165,7 @@ export interface V2ServerActorContext {
   readonly anonymousKey?: string | null;
 }
 
-export interface V2EmitMeta {
-  /** Preserve legacy analytics defaults without counting synthesized identities. */
-  readonly generationGap?: 'missing_id' | 'invalid_attempt';
-  readonly generationObservations?: PilotGenerationEvent['generationObservations'];
-  readonly monitorOnly?: boolean;
+export interface V2EmitMeta extends GenerationMeta {
   readonly occurredAt?: Date | string;
   readonly eventId?: string;
 }
@@ -377,117 +367,12 @@ export function resolveCloudTrackingAppCommit(
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
 }
 
-// Lost reconciliation looks back 24h. Pilot retains up to 200 jobs by count, so
-// a replay after 31 idle days can count again. This is monitoring, not billing.
-const ATTEMPT_TTL_SECONDS = 31 * 86400;
-const CLAIM_ATTEMPT = `
-local previous = redis.call('GET', KEYS[1])
-if previous == 'done' or previous == ARGV[1] then
-  redis.call('EXPIRE', KEYS[1], ARGV[2])
-  return 0
-end
-redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
-return 1
-`;
-
-// Operational counters run independently of the analytics sinks. Never queue
-// commands on the business Redis connection or replay writes after disconnect.
-function generationMonitor(url: string | undefined) {
-  let client: Redis | undefined;
-  let closed = false;
-  const pending = new Set<Promise<void>>();
-  function gap(reason: 'missing_id' | 'invalid_attempt' | 'storage' | 'invalid_outcome' | 'counter') {
-    try {
-      generationAttemptGaps.inc({ reason });
-    } catch {
-      // A broken registry must not reject the background task.
-    }
-  }
-
-  async function observe(props: V2GenerationFinishedProps, meta?: V2EmitMeta): Promise<void> {
-    const { generation_id: id, attempt_no: attempt, outcome } = props;
-    if (meta?.generationGap === 'missing_id' || typeof id !== 'string' || !id.trim()) return gap('missing_id');
-    if (meta?.generationGap === 'invalid_attempt' || !Number.isSafeInteger(attempt) || attempt < 1) {
-      return gap('invalid_attempt');
-    }
-    if (outcome !== 'lost' && outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') {
-      return gap('invalid_outcome');
-    }
-    if (!url || closed) return gap('storage');
-    if (!client || client.status === 'end') {
-      client = new Redis(url, {
-        connectTimeout: 500, commandTimeout: 1000, socketTimeout: 2000,
-        retryStrategy: () => null, maxRetriesPerRequest: 0, autoResendUnfulfilledCommands: false,
-      });
-      // Command rejections below account for gaps without logging connection details.
-      client.on('error', () => {});
-    }
-    const digest = createHash('sha256').update(JSON.stringify([id, attempt])).digest('hex');
-    const claimed = await client.eval(CLAIM_ATTEMPT, 1, `om:metrics:generation:v1:${digest}`,
-      outcome === 'lost' ? 'lost' : 'done', ATTEMPT_TTL_SECONDS);
-    if (claimed !== 1) return;
-    try {
-      if (outcome === 'lost') return generationAttemptsLost.inc();
-      const commercial = props.failure_code === 'insufficient_balance' ||
-        (props.failure_code === 'rate_limited' && props.failure_category === 'user');
-      const failureClass = outcome !== 'failure' ? 'none' : commercial ? 'commercial' : 'technical';
-      generationAttempts.inc({ outcome, failure_class: failureClass });
-    } catch {
-      gap('counter');
-    }
-  }
-
-  return {
-    record(props: V2GenerationFinishedProps, meta?: V2EmitMeta) {
-      if (pending.size >= 256) return gap('storage');
-      const task = observe(props, meta).catch(() => gap('storage'));
-      pending.add(task);
-      void task.finally(() => pending.delete(task));
-    },
-    async close(timeoutMs = 1000) {
-      closed = true;
-      if (!client) return;
-      const timer = setTimeout(() => client?.disconnect(), Math.min(1000, timeoutMs));
-      await Promise.allSettled(pending);
-      clearTimeout(timer);
-      client.disconnect();
-    },
-  };
-}
-
-export function createCloudTracking(
-  appVersion: string,
-  env: NodeJS.ProcessEnv = process.env,
-  options: CloudTrackingOptions = {},
-): CloudTrackingHandle {
-  const tracking = createAnalyticsTracking(appVersion, env, options);
-  const monitor = generationMonitor(env.REDIS_URL);
-  return {
-    ...tracking,
-    trackGenerationFinished(actor, props, meta) {
-      if (meta?.generationObservations) {
-        for (const row of meta.generationObservations) {
-          monitor.record({
-            ...props, generation_id: row.generationId, attempt_no: row.attemptNo,
-            outcome: row.outcome, failure_code: row.failureCode, failure_category: row.failureCategory,
-          }, { generationGap: row.generationGap });
-        }
-      } else {
-        monitor.record(props, meta);
-      }
-      if (meta?.monitorOnly) return false;
-      return tracking.trackGenerationFinished(actor, props, meta);
-    },
-    async shutdown(opts) {
-      await Promise.all([tracking.shutdown(opts), monitor.close(opts?.timeoutMs)]);
-    },
-  };
-}
+export const createCloudTracking = withGenerationMonitor(createAnalyticsTracking);
 
 function createAnalyticsTracking(
   appVersion: string,
-  env: NodeJS.ProcessEnv,
-  options: CloudTrackingOptions,
+  env: NodeJS.ProcessEnv = process.env,
+  options: CloudTrackingOptions = {},
 ): CloudTrackingHandle {
   const appCommit = resolveCloudTrackingAppCommit(env);
   const lockReason = cloudTrackingLockReason(env);

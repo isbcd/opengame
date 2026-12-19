@@ -8,12 +8,11 @@
  * SuperAgent media tracking gap without double-counting OpenGame MCP media tools or re-emitted
  * poll responses.
  */
+import { addGeneration, immediateGeneration, sourceGap, type PilotGenerationEvent } from './generation-observations.ts';
 import { createHash } from 'node:crypto';
 import {
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
-  type CloudTrackingBridgeHooks,
-  type CloudTrackingBridgeActor,
 } from '../../../shared/cloud-tracking-bridge.ts';
 import {
   sanitizeV2EntityId,
@@ -807,52 +806,6 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
   }
 }
 
-type GenerationGap = 'missing_id' | 'invalid_attempt';
-type Observation = Pick<CloudBridgeGenerationFinishedEvent,
-  'generationId' | 'attemptNo' | 'outcome' | 'failureCode' | 'failureCategory'> & { generationGap?: GenerationGap };
-
-export type PilotGenerationEvent = CloudBridgeGenerationFinishedEvent & {
-  generationGap?: GenerationGap;
-  generationObservations?: Observation[];
-};
-
-export type PilotTrackingHooks = CloudTrackingBridgeHooks & {
-  onGenerationReplay?: (actor: CloudTrackingBridgeActor, event: PilotGenerationEvent) => void | Promise<void>;
-};
-
-// Preserve the original per-turn analytics key. A replay can still carry the
-// first trusted identity, a distinct retry number or a diagnostic.
-export function dispatchPilotGenerationEvents(
-  hooks: PilotTrackingHooks, actor: CloudTrackingBridgeActor, events: PilotGenerationEvent[], emittedIds: Set<string>,
-) {
-  for (const event of events) {
-    const attemptKey = `${event.generationId}:${event.attemptNo}`;
-    if (emittedIds.has(attemptKey)) {
-      try {
-        void Promise.resolve(hooks.onGenerationReplay?.(actor, event)).catch(() => {});
-      } catch {
-        // Monitoring must never interrupt a turn.
-      }
-      continue;
-    }
-    emittedIds.add(attemptKey);
-    void Promise.resolve(hooks.onGenerationFinished?.(actor, event)).catch(() => {});
-  }
-}
-
-function observation(event: PilotGenerationEvent): Observation {
-  const { generationId, attemptNo, outcome, failureCode, failureCategory, generationGap } = event;
-  return { generationId, attemptNo, outcome, failureCode, failureCategory, generationGap };
-}
-
-function sourceGap(jobId: string | undefined, attempt: unknown): GenerationGap | undefined {
-  if (!jobId) return 'missing_id';
-  // Pilot omits attemptNo for the initial job.
-  if (attempt !== undefined && (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt < 1)) {
-    return 'invalid_attempt';
-  }
-}
-
 /**
  * Extracts zero or more strict OpenDesign Tracking v2 `generation_finished` payloads from a settled
  * Cloud Pilot built-in media tool result:
@@ -926,11 +879,6 @@ export function extractPilotMediaGenerationEvents(
       ? job.attemptNo : 1;
     const generationGap = sourceGap(jobId, job.attemptNo);
     const attemptKey = `${generationKey}:${attemptNo}`;
-    const prior = seenKeys.get(attemptKey);
-    const first = prior === undefined ? undefined : events[prior];
-    // A single legacy key can have one trusted result and two distinct diagnostics.
-    if (first && (first.generationObservations ?? [first]).some(row => row.generationGap === generationGap)) continue;
-
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
     const outcomeInfo =
       terminalState === 'completed'
@@ -954,17 +902,7 @@ export function extractPilotMediaGenerationEvents(
       rawErrorText,
       durationMs: jobDurationMs,
     });
-    if (event) {
-      const row = generationGap ? { ...event, generationGap } : event;
-      if (first) {
-        const observations = first.generationObservations ??= [observation(first)];
-        observations.push(observation(row));
-        if (!generationGap) delete first.generationGap;
-      } else {
-        seenKeys.set(attemptKey, events.length);
-        events.push(row);
-      }
-    }
+    if (event) addGeneration(events, seenKeys, attemptKey, event, generationGap);
   }
 
   // Immediate failure on `opendesign_capability_run` before a job object is returned.
@@ -984,14 +922,7 @@ export function extractPilotMediaGenerationEvents(
       rawErrorText,
       durationMs: input.durationMs,
     });
-    if (event) {
-      const attemptNo = outputObj?.attemptNo;
-      const generationGap = sourceGap(jobId, attemptNo);
-      if (generationGap) events.push({ ...event, generationGap });
-      else if (typeof attemptNo === 'number' && attemptNo !== event.attemptNo) {
-        events.push({ ...event, generationObservations: [{ ...observation(event), attemptNo }] });
-      } else events.push(event);
-    }
+    if (event) events.push(immediateGeneration(event, jobId, outputObj?.attemptNo));
   }
 
   return events;

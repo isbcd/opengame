@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { Redis } from 'ioredis';
 import { deterministicV2EventId } from '../../../tracking/v2/contract.ts';
-import { dispatchPilotGenerationEvents, extractPilotMediaGenerationEvents } from './media-tracking.ts';
+import { runtimeEnv } from '../../../shared/runtime-env.ts';
+import { newGenerationEvents } from './generation-observations.ts';
+import { extractPilotMediaGenerationEvents } from './media-tracking.ts';
 import { createCloudTracking } from '../../../src/cloud-tracking.ts';
 import { generationAttempts, generationAttemptsLost, generationAttemptGaps } from '../../../src/observability/metrics.ts';
 import { createApiApp } from '../../../src/entrypoints/api.ts';
@@ -17,7 +19,7 @@ import { MockModelGateway } from '../../../src/services/mock-model-adapter.ts';
 import { processMediaGenerateJob } from '../../../src/workers/media-generate.ts';
 import { jobs } from '../../../src/db/schema/jobs.ts';
 
-const url = process.env.TEST_GENERATION_REDIS_URL;
+const url = runtimeEnv.source.TEST_GENERATION_REDIS_URL;
 const actor = { accountId: 'test-account', workspaceType: 'personal', externalWorkspaceId: 'test-ws' };
 const props = {
   generation_id: randomUUID(), attempt_no: 1, outcome: 'success', modality: 'image',
@@ -36,6 +38,9 @@ function capture(events) {
     events.push(...JSON.parse(init.body).batch);
     return Response.json({ status: 1 });
   };
+}
+function dispatchPilotGenerationEvents(hooks, actor, batch, keys) {
+  for (const event of newGenerationEvents(hooks, actor, batch, keys)) hooks.onGenerationFinished(actor, event);
 }
 function pilot(job, callId) {
   return extractPilotMediaGenerationEvents({
@@ -89,9 +94,10 @@ test('two processes atomically claim the same terminal, lost never overwrites it
     const redis = new Redis(url);
     t.after(() => redis.disconnect());
     const run = () => promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+      import { runtimeEnv } from './shared/runtime-env.ts';
       import {createCloudTracking} from './src/cloud-tracking.ts';
       import {generationAttempts} from './src/observability/metrics.ts';
-      const handle = createCloudTracking('1', { REDIS_URL: process.env.TEST_GENERATION_REDIS_URL });
+      const handle = createCloudTracking('1', { REDIS_URL: runtimeEnv.source.TEST_GENERATION_REDIS_URL });
       for (let i = 0; i < 16; i++) handle.trackGenerationFinished({}, ${JSON.stringify(props)});
       await handle.shutdown();
       console.log((await generationAttempts.get()).values[0]?.value ?? 0);
@@ -120,7 +126,7 @@ test('two processes atomically claim the same terminal, lost never overwrites it
 
 // Execute the actual AMR wire serializer with a synthetic stored job. No provider credentials.
 function pilotOutput(state) {
-  const root = process.env.PILOT_ROOT;
+  const root = runtimeEnv.source.PILOT_ROOT;
   const request = randomUUID();
   if (!root) return { id: request, state, modality: 'image' };
   const output = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
@@ -229,15 +235,15 @@ for (const outcome of ['success', 'failure']) {
       for (const id of ['pilot:job:' + job.id, first.job.id]) {
         assert.ok(finished.some(e => e.generation_id === id && e.attempt_no === 1 && e.outcome === outcome));
       }
-      t.diagnostic(`${process.env.PILOT_ROOT ? 'AMR serializer' : 'fixture'} -> pilot:job:<id>/1 x2, invalid x2, API -> queued <jobId>/1 -> worker x1 + API duplicate, replay skipped; ${outcome} +2, gaps +2`);
+      t.diagnostic(`${runtimeEnv.source.PILOT_ROOT ? 'AMR serializer' : 'fixture'} -> pilot:job:<id>/1 x2, invalid x2, API -> queued <jobId>/1 -> worker x1 + API duplicate, replay skipped; ${outcome} +2, gaps +2`);
     });
 }
 
-test('only balance and user limits are commercial, cancellation is separate', { skip: !url }, async () => {
+test('entitlement, balance and user limits are commercial, cancellation is separate', { skip: !url }, async () => {
   const handle = createCloudTracking('1', { REDIS_URL: url });
   const before = await Promise.all(['commercial', 'technical', 'cancelled'].map(key => total(generationAttempts, key)));
   for (const [failure_code, failure_category] of [
-    ['insufficient_balance', 'user'], ['rate_limited', 'user'], ['rate_limited', 'upstream'], ['invalid_input', 'user'],
+    ['entitlement_required', 'user'], ['insufficient_balance', 'user'], ['rate_limited', 'user'], ['rate_limited', 'upstream'], ['invalid_input', 'user'],
   ]) {
     handle.trackGenerationFinished(actor, { ...props, generation_id: randomUUID(), outcome: 'failure',
       failure_code, failure_category });
@@ -245,7 +251,7 @@ test('only balance and user limits are commercial, cancellation is separate', { 
   handle.trackGenerationFinished(actor, { ...props, generation_id: randomUUID(), outcome: 'cancelled' });
   await handle.shutdown();
   const after = await Promise.all(['commercial', 'technical', 'cancelled'].map(key => total(generationAttempts, key)));
-  assert.deepEqual(after.map((n, i) => n - before[i]), [2, 2, 1]);
+  assert.deepEqual(after.map((n, i) => n - before[i]), [3, 2, 1]);
   for (const row of (await generationAttempts.get()).values) {
     assert.deepEqual(Object.keys(row.labels).sort(), ['failure_class', 'outcome']);
   }
@@ -447,3 +453,42 @@ test('a throwing replay observer does not block the next analytics event', () =>
   }, actor, [one, one, two], new Set());
   assert.deepEqual(sent, ['pilot:job:one', 'pilot:job:two']);
 });
+
+test('a healthy Redis counts all 500 synchronous observations on shutdown', { skip: !url }, async () => {
+  const handle = createCloudTracking('1', { REDIS_URL: url });
+  const before = await total(generationAttempts, 'success');
+  const gaps = await total(generationAttemptGaps);
+  for (let i = 0; i < 500; i++) {
+    handle.trackGenerationFinished(actor, { ...props, generation_id: randomUUID() });
+  }
+  await handle.shutdown();
+  assert.equal(await total(generationAttempts, 'success') - before, 500);
+  assert.equal(await total(generationAttemptGaps), gaps);
+});
+
+test('stalled writes bound concurrency and backlog, preserve analytics and time out once',
+  { skip: !url, timeout: 5000 }, async t => {
+    const blocked = Promise.withResolvers();
+    const writes = t.mock.method(Redis.prototype, 'eval', () => blocked.promise);
+    const events = [];
+    const handle = createCloudTracking('1', { ...trackingEnv, REDIS_URL: url }, { posthogFetch: capture(events) });
+    const before = await total(generationAttempts);
+    const storage = await total(generationAttemptGaps, 'storage');
+    const overflow = await total(generationAttemptGaps, 'overflow');
+    assert.equal(handle.trackGenerationFinished(actor, { ...props, generation_id: randomUUID() }), true);
+    for (let i = 0; i < 1041; i++) {
+      handle.trackGenerationFinished(actor, { ...props, generation_id: randomUUID() }, { monitorOnly: true });
+    }
+    assert.equal(writes.mock.calls.length, 16);
+    assert.equal(await total(generationAttemptGaps, 'overflow') - overflow, 2);
+    assert.equal(await total(generationAttemptGaps, 'storage'), storage);
+    await handle.shutdown({ timeoutMs: 100 });
+    assert.equal(events.length, 1);
+    assert.equal(await total(generationAttemptGaps, 'storage') - storage, 1040);
+    blocked.resolve(1);
+    await new Promise(resolve => setImmediate(resolve));
+    await handle.shutdown();
+    assert.equal(writes.mock.calls.length, 16);
+    assert.equal(await total(generationAttempts), before);
+    assert.equal(await total(generationAttemptGaps, 'storage') - storage, 1040);
+  });

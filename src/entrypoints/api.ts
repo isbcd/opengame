@@ -25,7 +25,8 @@ import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
 import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
-import type { PilotGenerationEvent, PilotTrackingHooks } from '../../gateway/cloud/pilot/media-tracking.ts';
+import type { PilotTrackingHooks } from '../../gateway/cloud/pilot/generation-observations.ts';
+import { createPilotGenerationTracker } from './pilot-generation-tracking.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
@@ -3383,48 +3384,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     isPilot === true && actor.caller !== 'external_client'
     && cloudTracking.isExternalProductionAccount(actor.accountId, actor.email);
 
-  function trackPilotGeneration(actor: CloudTrackingBridgeActor, event: PilotGenerationEvent, monitorOnly = false) {
-    cloudTracking.trackGenerationFinished(
-      {
-        accountId: actor.accountId,
-        workspaceId: actor.externalWorkspaceId,
-        workspaceType: actor.workspaceType,
-        email: actor.email ?? null,
-        studio: event.studio,
-        workType: event.workType,
-        surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
-        traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
-      },
-      {
-        generation_id: event.generationId,
-        attempt_no: event.attemptNo,
-        modality: event.modality,
-        model_id: event.modelId,
-        model_provider: event.modelProvider,
-        ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
-        billing_route: event.billingRoute,
-        caller: event.caller,
-        ...(event.clientApp ? { client_app: event.clientApp } : {}),
-        outcome: event.outcome,
-        ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
-        ...(event.failureCode ? { failure_code: event.failureCode } : {}),
-        ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
-        ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
-        duration_ms: event.durationMs,
-        ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
-        ...(event.workId ? { work_id: event.workId } : {}),
-        ...(event.chatId ? { chat_id: event.chatId } : {}),
-        ...(event.turnId ? { turn_id: event.turnId } : {}),
-      },
-      {
-        ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
-        monitorOnly,
-        generationGap: event.generationGap,
-        generationObservations: event.generationObservations,
-      },
-    );
-  }
-
+  const trackPilotGeneration = createPilotGenerationTracker(cloudTracking);
   activeCloudBridgeTrackingHooks = {
     async onWorkCreated(actor, event) {
       await workUsableMilestones

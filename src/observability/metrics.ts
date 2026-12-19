@@ -1,3 +1,4 @@
+import { createGenerationMetrics } from './generation-attempts.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
@@ -18,26 +19,6 @@ export const METRICS_CONTENT_TYPE = metricsRegistry.contentType;
 collectDefaultMetrics({ register: metricsRegistry });
 
 // ---------------------------------------------------------------------------
-export const generationAttempts = new Counter({
-  name: 'opengame_generation_attempts_total',
-  help: 'Unique terminal generation attempts across Pilot and standalone media within the replay window.',
-  labelNames: ['outcome', 'failure_class'] as const,
-  registers: [metricsRegistry],
-});
-
-export const generationAttemptsLost = new Counter({
-  name: 'opengame_generation_attempts_lost_total',
-  help: 'Attempts first observed lost before a terminal outcome. Not a gauge of pending jobs.',
-  registers: [metricsRegistry],
-});
-
-export const generationAttemptGaps = new Counter({
-  name: 'opengame_generation_attempt_gaps_total',
-  help: 'Generation observations skipped due to missing identity or unavailable monitoring.',
-  labelNames: ['reason'] as const,
-  registers: [metricsRegistry],
-});
-
 // Bounded Label Dictionaries & Sanitizers
 // ---------------------------------------------------------------------------
 
@@ -224,12 +205,11 @@ function normalizeDependencyOp(op: string): string {
   return KNOWN_DEPENDENCY_OPS.has(normalized) ? normalized : 'other';
 }
 
-// ---------------------------------------------------------------------------
-// Metric Definitions
-// ---------------------------------------------------------------------------
-
 /** Product prefix for metric names exported by this service. */
 export const METRIC_NAME_PREFIX = 'opengame_';
+
+export const { generationAttempts, generationAttemptsLost, generationAttemptGaps, withGenerationMonitor } =
+  createGenerationMetrics(metricsRegistry, METRIC_NAME_PREFIX);
 
 export const httpRequestsTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}http_requests_total`,
