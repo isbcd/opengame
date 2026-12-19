@@ -314,7 +314,7 @@ function EntitlementMarketingModal({
       return;
     }
     markExternalCheckoutPending(hookId, entryId, attribution);
-    const resolvedTemplateAttr = resolveTemplateAttribution(attribution);
+    const { gameId, templateId } = resolveTemplateAttribution(attribution) ?? {};
     const targetUrl = getCachedCloudDisklessMode()
       ? buildCloudSubscriptionUrl(
           {
@@ -322,14 +322,15 @@ function EntitlementMarketingModal({
             entryId,
             studioId: attribution?.studioId,
             modality: attribution?.modality,
-            gameId: resolvedTemplateAttr.gameId,
-            templateId: resolvedTemplateAttr.templateId,
+            gameId,
+            templateId,
           },
           undefined,
           { requireAuth: true },
         )
       : campaignPricingUrl(locale, productCampaignSource('header_pricing'), entryId, {
-          ...resolvedTemplateAttr,
+          gameId,
+          templateId,
           studioId: attribution?.studioId,
           modality: attribution?.modality,
           hookId,
@@ -337,7 +338,11 @@ function EntitlementMarketingModal({
         });
     const page = window.open(targetUrl, '_blank');
     if (page) {
-      try { page.opener = null; } catch { /* COOP */ }
+      try {
+        page.opener = null;
+      } catch {
+        // fail-open: COOP or cross-origin windows can disallow mutating opener; the tab is already open.
+      }
     } else if (!pricingLinkTargetProps().target) {
       window.location.assign(targetUrl);
     }
