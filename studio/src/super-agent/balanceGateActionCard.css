@@ -2,7 +2,7 @@
 .om-sa-action-card-structured[data-kind='top_up'] .om-sa-action-card-head,
 .om-sa-action-card-structured[data-kind='top_up'] .om-sa-action-card-body,
 .om-sa-action-card-structured[data-kind='top_up'] .om-sa-action-card-foot {
-  background: var(--motion-bg);
+  background: var(--motion-panel);
 }
 
 :where([data-theme='paper']) .om-sa-action-card-structured[data-kind='top_up'],
