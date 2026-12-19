@@ -34,7 +34,7 @@ import {
   type SuperAgentConceptArtOption,
   type SuperAgentInteractionTrack,
 } from './super-agent-choice-card.ts';
-import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
+import { inferGameCustomizeSubAction, inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
@@ -1387,8 +1387,12 @@ export function resolveStructuredToolEventMeta(
             : typeof params.command === 'string'
               ? params.command
               : '';
-        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio) && effectiveAction === 'tune'
-          ? (inferGameTuneSubAction(params) ?? '')
+        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio)
+          ? effectiveAction === 'tune'
+            ? (inferGameTuneSubAction(params) ?? '')
+            : effectiveAction === 'customize'
+              ? (inferGameCustomizeSubAction(params) ?? '')
+              : ''
           : '';
         const sub = explicitSub || inferredSub;
         const readOnly =

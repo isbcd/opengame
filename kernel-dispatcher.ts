@@ -43,7 +43,7 @@ import { projectArchive } from './project-archive.ts';
 import { explorePreview, providerSettingsPreview, templateLibraryPreview } from './shared/workspace-url.ts';
 import { describeStudio, getStudioSpec, summarizeStudioSpecs } from './shared/registries/studio-registry.ts';
 import { dispatchCatalogQuery } from './catalog-service.ts';
-import { assertProjectWriteMetaFieldScope, getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
+import { assertProjectWriteMetaFieldScope, getKernelTool, inferGameCustomizeSubAction, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
 import { resolveAcquireGameKitRequest } from './shared/game-runtime-kit.ts';
 import { gameTools, normalizePlaytestScripts } from './shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
@@ -1144,8 +1144,17 @@ export async function dispatchKernelTool(
 
       if (studio === 'game') {
         if (action === 'customize') {
-          validateInput(opSpec.inputSchema, params);
-          return phase1.runSerialized(() => dispatchGameTool('motion_game_customize', { ...params, id: args.projectId }, store.directory, phase1.runtimeRoot));
+          const inferredSub = inferGameCustomizeSubAction(params);
+          const { value: sub, rest } = resolveValidatedSubAction(params, {
+            allowedKeys: ['subAction', 'action'],
+            allowedValues: new Set(['get', 'save']),
+            ...(inferredSub ? { defaultValue: inferredSub } : {}),
+            context: 'opendesign_studio_action(studio=game, action=customize)',
+            expectedSchema: opSpec.inputSchema,
+          });
+          const normalized = { ...rest, subAction: sub };
+          validateInput(opSpec.inputSchema, normalized);
+          return phase1.runSerialized(() => dispatchGameTool('motion_game_customize', { ...normalized, id: args.projectId }, store.directory, phase1.runtimeRoot));
         }
         if (action === 'capture_cover') {
           const safeParams = rejectControlParams(params, 'opendesign_studio_action(studio=game, action=capture_cover)');

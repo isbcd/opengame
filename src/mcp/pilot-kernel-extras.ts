@@ -2,7 +2,11 @@ import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { isDesignCatalogId } from '../../shared/design-catalog.ts';
 import { designRoutes } from '../../shared/design-project.ts';
 import { resolveAcquireGameKitRequest } from '../../shared/game-runtime-kit.ts';
-import { normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
+import {
+  extractParamsToTopLevel,
+  hoistTopLevelIntoParams,
+  normalizeGameKernelArgs,
+} from '../../shared/opendesign-kernel-tools.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import {
@@ -29,6 +33,63 @@ type Args = Record<string, unknown>;
 const BUILTIN_PROP_KIT_RE = /^opengame-kits:[a-z0-9_-]+\/[a-z0-9_-]+$/;
 const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
+const VALID_ASSET_STUDIOS = new Set(['game', 'design', 'motion']);
+const ASSET_READ_PARAM_KEYS = ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'] as const;
+const ASSET_WRITE_TOP_LEVEL_KEYS = ['requestId', 'assetId', 'catalogId', 'name'] as const;
+const ASSET_WRITE_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
+  import: ['projectId', 'gameId', 'versionId', 'path', 'paths', 'url', 'sourceUrl', 'source', 'checkJobId', 'expectedModality', 'targetProjectId', 'parentVersionId'],
+  update: ['trashed', 'currentVersionId'],
+  acquire_catalog: ['projectId', 'gameId', 'palette', 'catalogIds', 'expectedRevision', 'revision'],
+};
+
+/**
+ * Tolerantly normalize workspace-scoped `opendesign_asset_read` inputs without mutating `rawArgs`.
+ * Explicitly rejects `projectId` rather than silently dropping a requested project filter.
+ */
+export function normalizePilotAssetReadArgs(rawArgs: Args): Args {
+  const out: Args = { ...rawArgs };
+  const rawParams = isPlainRecord(out.params) ? out.params : undefined;
+  if (out.projectId !== undefined || rawParams?.projectId !== undefined) {
+    throw new ToolInputError(
+      'opendesign_asset_read searches workspace-level assets and does not filter by projectId; omit projectId and filter with source ("upload" | "generated" | "game" | "render") or query.',
+      'projectId',
+      'invalid_combination',
+    );
+  }
+  if (typeof out.studio === 'string' && VALID_ASSET_STUDIOS.has(out.studio)) {
+    delete out.studio;
+  }
+  extractParamsToTopLevel(out, ASSET_READ_PARAM_KEYS, { dropEmptyParams: true });
+  if ((out.action === 'get' || out.action === 'read') && out.assetId === undefined && typeof out.id === 'string' && out.id.trim()) {
+    out.assetId = out.id.trim();
+    delete out.id;
+  } else if (out.action === 'brand_kit_get' && out.kitId === undefined && typeof out.id === 'string' && out.id.trim()) {
+    out.kitId = out.id.trim();
+    delete out.id;
+  }
+  if (out.query === undefined && typeof out.q === 'string') {
+    out.query = out.q;
+    delete out.q;
+  }
+  return out;
+}
+
+/**
+ * Tolerantly normalize workspace-scoped `opendesign_asset_write` flat-vs-nested inputs
+ * without mutating `rawArgs` or bypassing conflict, scope, or `sourcePath` guards.
+ */
+export function normalizePilotAssetWriteArgs(rawArgs: Args): Args {
+  const out: Args = { ...rawArgs };
+  if (typeof out.studio === 'string' && VALID_ASSET_STUDIOS.has(out.studio)) {
+    delete out.studio;
+  }
+  extractParamsToTopLevel(out, ASSET_WRITE_TOP_LEVEL_KEYS);
+  if (typeof out.action === 'string') {
+    const hoistKeys = ASSET_WRITE_HOIST_KEYS[out.action];
+    if (hoistKeys) hoistTopLevelIntoParams(out, hoistKeys);
+  }
+  return out;
+}
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
   'projectId',
   'sessionId',
@@ -398,10 +459,11 @@ export async function handlePilotAssetRead(
   rawArgs: Args,
 ): Promise<{ result: Args; isMultimodalRead?: boolean }> {
   const def = pilotTurnToolsByName.get('opendesign_asset_read')!;
-  validateInput(def.inputSchema, rawArgs);
+  const args = normalizePilotAssetReadArgs(rawArgs);
+  validateInput(def.inputSchema, args);
   requireScopes(ctx.auth, ['assets:read']);
 
-  const action = String(rawArgs.action);
+  const action = String(args.action);
   if (action === 'brand_kit_list') {
     return {
       result: {
@@ -412,7 +474,7 @@ export async function handlePilotAssetRead(
     };
   }
   if (action === 'brand_kit_get') {
-    const kitId = typeof rawArgs.kitId === 'string' && rawArgs.kitId.trim() ? rawArgs.kitId.trim() : undefined;
+    const kitId = typeof args.kitId === 'string' && args.kitId.trim() ? args.kitId.trim() : undefined;
     if (!kitId) {
       throw new ToolInputError('kitId is required for action="brand_kit_get".', 'kitId', 'missing');
     }
@@ -428,29 +490,29 @@ export async function handlePilotAssetRead(
 
   if (action === 'list') {
     // Cloud workspace assets table currently indexes image, video, and audio; return an empty list cleanly for 3d.
-    if (rawArgs.modality === '3d') {
+    if (args.modality === '3d') {
       return { result: { assets: [], total: 0, nextOffset: null } };
     }
     const result = await ports.assets.handleAssetsUse(
       ctx.auth,
       {
         action: 'list',
-        ...(typeof rawArgs.modality === 'string' ? { modality: rawArgs.modality } : {}),
-        ...(typeof rawArgs.source === 'string' ? { source: rawArgs.source } : {}),
-        ...(typeof rawArgs.query === 'string' ? { query: rawArgs.query } : {}),
-        ...(typeof rawArgs.offset === 'number' ? { offset: rawArgs.offset } : {}),
-        ...(typeof rawArgs.limit === 'number' ? { limit: rawArgs.limit } : {}),
+        ...(typeof args.modality === 'string' ? { modality: args.modality } : {}),
+        ...(typeof args.source === 'string' ? { source: args.source } : {}),
+        ...(typeof args.query === 'string' ? { query: args.query } : {}),
+        ...(typeof args.offset === 'number' ? { offset: args.offset } : {}),
+        ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
       },
       { compatAlias: false, entrySurface: 'studio' },
     );
     return { result };
   }
 
-  const assetId = typeof rawArgs.assetId === 'string' && rawArgs.assetId.trim() ? rawArgs.assetId.trim() : undefined;
+  const assetId = typeof args.assetId === 'string' && args.assetId.trim() ? args.assetId.trim() : undefined;
   if (!assetId) {
     throw new ToolInputError(`assetId is required for action="${action}".`, 'assetId', 'missing');
   }
-  const versionId = typeof rawArgs.versionId === 'string' && rawArgs.versionId.trim() ? rawArgs.versionId.trim() : undefined;
+  const versionId = typeof args.versionId === 'string' && args.versionId.trim() ? args.versionId.trim() : undefined;
 
   if (action === 'get') {
     const result = await ports.assets.handleAssetsUse(
@@ -484,7 +546,7 @@ export async function handlePilotAssetRead(
       action: 'read',
       assetId,
       versionId: resolvedVersionId,
-      ...(Array.isArray(rawArgs.timestamps) ? { timestamps: rawArgs.timestamps } : {}),
+      ...(Array.isArray(args.timestamps) ? { timestamps: args.timestamps } : {}),
     },
     { compatAlias: false, entrySurface: 'studio' },
   );
@@ -509,10 +571,11 @@ export async function handlePilotAssetWrite(
   }
 
   const def = pilotTurnToolsByName.get('opendesign_asset_write')!;
-  validateInput(def.inputSchema, rawArgs);
+  const args = normalizePilotAssetWriteArgs(rawArgs);
+  validateInput(def.inputSchema, args);
 
-  const action = String(rawArgs.action);
-  const params = isPlainRecord(rawArgs.params) ? rawArgs.params : {};
+  const action = String(args.action);
+  const params = isPlainRecord(args.params) ? args.params : {};
 
   if (action === 'brand_kit_write') {
     requireScopes(ctx.auth, ['assets:write']);
@@ -523,11 +586,11 @@ export async function handlePilotAssetWrite(
   if (action === 'update') {
     requireScopes(ctx.auth, ['assets:write']);
     assertPilotWritable(ctx.auth);
-    const assetId = typeof rawArgs.assetId === 'string' && rawArgs.assetId.trim() ? rawArgs.assetId.trim() : undefined;
+    const assetId = typeof args.assetId === 'string' && args.assetId.trim() ? args.assetId.trim() : undefined;
     if (!assetId) {
       throw new ToolInputError('assetId is required for action="update".', 'assetId', 'missing');
     }
-    const name = typeof rawArgs.name === 'string' ? rawArgs.name : typeof params.name === 'string' ? params.name : undefined;
+    const name = typeof args.name === 'string' ? args.name : typeof params.name === 'string' ? params.name : undefined;
     const trashed = typeof params.trashed === 'boolean' ? params.trashed : undefined;
     const currentVersionId = typeof params.currentVersionId === 'string' ? params.currentVersionId : undefined;
     if (name === undefined && trashed === undefined && currentVersionId === undefined) {
@@ -554,8 +617,8 @@ export async function handlePilotAssetWrite(
 
   if (action === 'import') {
     const assetId =
-      typeof rawArgs.assetId === 'string' && rawArgs.assetId.trim()
-        ? rawArgs.assetId.trim()
+      typeof args.assetId === 'string' && args.assetId.trim()
+        ? args.assetId.trim()
         : typeof params.assetId === 'string' && params.assetId.trim()
           ? params.assetId.trim()
           : undefined;
@@ -590,7 +653,7 @@ export async function handlePilotAssetWrite(
     if (assetId && projectId) {
       requireScopes(ctx.auth, ['assets:read', 'projects:write']);
       assertPilotWritable(ctx.auth);
-      const requestId = typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim() ? rawArgs.requestId.trim() : undefined;
+      const requestId = typeof args.requestId === 'string' && args.requestId.trim() ? args.requestId.trim() : undefined;
       if (!requestId) {
         throw new ToolInputError('requestId is required when importing a library asset into a Motion project.', 'requestId', 'missing');
       }
@@ -618,8 +681,8 @@ export async function handlePilotAssetWrite(
         throw new CloudError('NOT_FOUND', `Asset '${assetId}' has no importable version.`, { status: 404, applied: false });
       }
       const name =
-        typeof rawArgs.name === 'string' && rawArgs.name.trim()
-          ? rawArgs.name.trim()
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim()
           : typeof params.name === 'string' && params.name.trim()
             ? params.name.trim()
             : undefined;
@@ -679,7 +742,7 @@ export async function handlePilotAssetWrite(
     if (publicUrl) {
       requireScopes(ctx.auth, ['assets:write']);
       assertPilotWritable(ctx.auth);
-      const requestId = typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim() ? rawArgs.requestId.trim() : undefined;
+      const requestId = typeof args.requestId === 'string' && args.requestId.trim() ? args.requestId.trim() : undefined;
       if (!requestId) {
         throw new ToolInputError('requestId is required when importing from a public HTTPS URL.', 'requestId', 'missing');
       }
@@ -692,8 +755,8 @@ export async function handlePilotAssetWrite(
         }
       })();
       const name =
-        typeof rawArgs.name === 'string' && rawArgs.name.trim()
-          ? rawArgs.name.trim()
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim()
           : typeof params.name === 'string' && params.name.trim()
             ? params.name.trim()
             : fallbackName;
@@ -711,7 +774,7 @@ export async function handlePilotAssetWrite(
         requestId,
         ...(expectedModality ? { expectedModality } : {}),
         ...(typeof params.targetProjectId === 'string' ? { targetProjectId: params.targetProjectId } : {}),
-        ...(typeof rawArgs.assetId === 'string' ? { targetAssetId: rawArgs.assetId } : {}),
+        ...(typeof args.assetId === 'string' ? { targetAssetId: args.assetId } : {}),
         ...(typeof params.parentVersionId === 'string' ? { parentVersionId: params.parentVersionId } : {}),
       });
       return { result };
@@ -726,8 +789,8 @@ export async function handlePilotAssetWrite(
 
   // action === 'acquire_catalog'
   const catalogId =
-    typeof rawArgs.catalogId === 'string' && rawArgs.catalogId.trim()
-      ? rawArgs.catalogId.trim()
+    typeof args.catalogId === 'string' && args.catalogId.trim()
+      ? args.catalogId.trim()
       : typeof params.catalogId === 'string' && params.catalogId.trim()
         ? params.catalogId.trim()
         : undefined;
@@ -845,8 +908,8 @@ export async function handlePilotAssetWrite(
       throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
     }
     const requestId =
-      typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim()
-        ? rawArgs.requestId.trim()
+      typeof args.requestId === 'string' && args.requestId.trim()
+        ? args.requestId.trim()
         : undefined;
     if (
       params.expectedRevision !== undefined
