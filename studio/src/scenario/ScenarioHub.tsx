@@ -718,11 +718,7 @@ export function ScenarioHub({
       return;
     }
     const trimmed = raw.trim();
-    const isUrl = /(https?:\/\/|www\.)/i.test(trimmed);
-    const targetId: ScenarioId =
-      trimmed && isUrl && !/(naver|shop|amazon|taobao|tmall|product|item|dp\/)/i.test(trimmed)
-        ? 'design-full-chain'
-        : 'black-friday';
+    const targetId: ScenarioId = 'black-friday';
 
     if (trimmed) {
       const urlMatch = trimmed.match(/https?:\/\/\S+|www\.\S+/i);

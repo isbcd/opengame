@@ -60,7 +60,7 @@ test("the local audit records the original workspace and resolved imports", () =
     for (const edge of [...imports, ...lazy]) assert.ok(graph[edge], edge);
   }
   for (const [name, hash] of Object.entries(media)) {
-    assert.match(name, /\.(?:avif|webp|svg|m4a)$/i);
+    assert.match(name, /\.(?:avif|webp|svg|m4a|webm|mp4)$/i);
     assert.equal(createHash("sha256").update(readFileSync(join("../..", name))).digest("hex"), hash, name);
   }
   for (const [name, hash] of Object.entries(sources)) {
