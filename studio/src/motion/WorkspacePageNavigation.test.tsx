@@ -1,7 +1,6 @@
 import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
-import repositoryMedia from '../../../repository-media.json';
 import { skillSubmissionUrl } from './SkillSubmissionLink';
 import { act, useEffect } from 'react';
 import { gemini4Videos } from './gemini4Videos';

@@ -13,7 +13,7 @@ describe('Studio UI layout regressions', () => {
 
   it('uses the shell surface throughout the pinned sidebar and mobile drawer', () => {
     const css = readStudioCss('./appSidebar.css');
-    for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
+    for (const suffix of ['', '-slot', '-drawer', '-foot']) {
       const selector = 'om-app-sidebar' + suffix;
       const rule = css.match(new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, 'm'));
       expect(rule?.[1], selector).toContain('background: var(--design-shell);');

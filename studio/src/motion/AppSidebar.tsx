@@ -723,7 +723,6 @@ export function AppSidebar({
   onNotify,
   onCollapse,
   onAfterNavigate,
-  onPricingCheckout,
   inDrawer = false,
   workspaceOnly = false,
   showFooterAccount = false,
@@ -732,7 +731,6 @@ export function AppSidebar({
   searchNavigation?: Partial<WorkspaceSearchProps>;
   onCollapse: () => void;
   onAfterNavigate?: () => void;
-  onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
   workspaceOnly?: boolean;
   showFooterAccount?: boolean;
@@ -1247,6 +1245,25 @@ export function AppSidebar({
       )
     : null;
 
+  const renderMcpNavButton = (className: string, closeFlyoutOnEnter = false) => (
+    <Button
+      variant="plain"
+      type="button"
+      className={className}
+      data-active={currentPage === 'mcp' || undefined}
+      aria-current={currentPage === 'mcp' ? 'page' : undefined}
+      onPointerEnter={() => { if (closeFlyoutOnEnter) scheduleCloseFlyout(70); prefetchStudioTarget('mcp'); }}
+      onFocus={() => prefetchStudioTarget('mcp')}
+      onClick={() => {
+        reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+        navigateAndClose(() => onOpenPage('mcp'));
+      }}
+    >
+      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RemixIcon name="plug-line" size={16} /></span>
+      <span className="om-app-sidebar-item-label">MCP</span>
+    </Button>
+  );
+
   return (
     <aside
       ref={sidebarRef}
@@ -1529,29 +1546,7 @@ export function AppSidebar({
               <SidebarHoverIcon name="folder-open-line" filled={assetsOpen || settings === 'brand-kit'} />
               <span className="om-app-sidebar-item-label">{t('Library')}</span>
             </Button>
-            {workspaceOnly && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-app-sidebar-item"
-                data-active={currentPage === 'mcp' || undefined}
-                aria-current={currentPage === 'mcp' ? 'page' : undefined}
-                onPointerEnter={() => {
-                  scheduleCloseFlyout(70);
-                  prefetchStudioTarget('mcp');
-                }}
-                onFocus={() => prefetchStudioTarget('mcp')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('mcp'));
-                }}
-              >
-                <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="plug-line" size={16} />
-                </span>
-                <span className="om-app-sidebar-item-label">MCP</span>
-              </Button>
-            )}
+            {workspaceOnly && renderMcpNavButton('om-app-sidebar-item', true)}
           </div>
 
           {workspaceOnly && (
@@ -1801,24 +1796,7 @@ export function AppSidebar({
               data-open={openFlyout === 'mcp' || undefined}
               onPointerEnter={event => scheduleOpenFlyout('mcp', event.currentTarget)}
             >
-              <Button
-                variant="plain"
-                type="button"
-                className="om-app-sidebar-item om-app-sidebar-split-main"
-                data-active={currentPage === 'mcp' || undefined}
-                aria-current={currentPage === 'mcp' ? 'page' : undefined}
-                onPointerEnter={() => prefetchStudioTarget('mcp')}
-                onFocus={() => prefetchStudioTarget('mcp')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('mcp'));
-                }}
-              >
-                <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="plug-line" size={16} />
-                </span>
-                <span className="om-app-sidebar-item-label">MCP</span>
-              </Button>
+              {renderMcpNavButton('om-app-sidebar-item om-app-sidebar-split-main')}
               {!inDrawer && (
                 <Button
                   variant="plain"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -47,6 +47,71 @@ function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   if (ua.includes('mac')) return 'mac';
   if (ua.includes('win')) return 'windows';
   return 'other';
+}
+
+type PricingClickBinding = Parameters<typeof campaignPricingHref>[4];
+
+function dispatchHeaderPricingClick({
+  event,
+  locale,
+  trackingPage,
+  routeCtx,
+  entryId,
+  handoff,
+  binding,
+  cloudWeb,
+  yearEnd,
+  hookId,
+  markCheckoutReturn,
+  afterExposure,
+  rotateEntryId,
+  onAfterClick,
+}: {
+  event: MouseEvent<HTMLAnchorElement>;
+  locale: Locale;
+  trackingPage: CreativePage;
+  routeCtx: ReturnType<typeof useV2RouteContext>;
+  entryId: string;
+  handoff: boolean;
+  binding?: PricingClickBinding;
+  cloudWeb: boolean;
+  yearEnd: Record<string, unknown>;
+  hookId: 'yearend_modal' | 'header_pricing';
+  markCheckoutReturn: (entryId: string) => void;
+  afterExposure: (fn: () => void) => void;
+  rotateEntryId: () => void;
+  onAfterClick?: () => void;
+}) {
+  markCheckoutReturn(entryId);
+  trackV2ElementClicked({
+    page: routeCtx.page,
+    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+    area: 'header',
+    element: 'pricing_entry',
+    nav_target: 'pricing',
+    hook_id: 'pricing_cta',
+    entry_id: entryId,
+    ...templateTrackingIds(),
+  });
+  event.currentTarget.href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, {
+    ...binding,
+    persistAuthContext: true,
+  });
+  const report = (destination: UpgradeDestination) => {
+    void trackMotion('ui_click', {
+      page_name: trackingPage,
+      area: 'header',
+      element: 'open_pricing',
+      ...yearEnd,
+      hook_id: hookId,
+      entry_id: entryId,
+      destination,
+    });
+  };
+  if (cloudWeb) report('landing_pricing');
+  else routeUpgradeClick(event, productCampaignSource('header_pricing'), entryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
+  onAfterClick?.();
+  window.setTimeout(() => afterExposure(rotateEntryId), 0);
 }
 
 /** Top-right monetization cluster: Router link (localized to open-design.ai/[locale]/router/). */
@@ -156,37 +221,22 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
 
   const handleCheckout = (event: MouseEvent<HTMLAnchorElement>) => {
-    const clickedId = entryId;
-    markCheckoutReturn(clickedId);
-    trackV2ElementClicked({
-      page: routeCtx.page,
-      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-      area: 'header',
-      element: 'pricing_entry',
-      nav_target: 'pricing',
-      hook_id: 'pricing_cta',
-      entry_id: clickedId,
-      ...templateTrackingIds(),
+    dispatchHeaderPricingClick({
+      event,
+      locale,
+      trackingPage,
+      routeCtx,
+      entryId,
+      handoff,
+      binding,
+      cloudWeb,
+      yearEnd,
+      hookId: 'yearend_modal',
+      markCheckoutReturn,
+      afterExposure,
+      rotateEntryId: () => setEntryId(newCampaignEntryId()),
+      onAfterClick: () => setOpen(false),
     });
-    event.currentTarget.href = campaignPricingHref(locale, productCampaignSource('header_pricing'), clickedId, handoff, {
-      ...binding,
-      persistAuthContext: true,
-    });
-    const report = (destination: UpgradeDestination) => {
-      void trackMotion('ui_click', {
-        page_name: trackingPage,
-        area: 'header',
-        element: 'open_pricing',
-        ...yearEnd,
-        hook_id: 'yearend_modal',
-        entry_id: clickedId,
-        destination,
-      });
-    };
-    if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    setOpen(false);
-    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   };
 
   return (
@@ -305,36 +355,21 @@ export function TopBarBalanceUpgradePill({
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
 
   const handleUpgrade = (event: MouseEvent<HTMLAnchorElement>) => {
-    const clickedId = entryId;
-    markCheckoutReturn(clickedId);
-    trackV2ElementClicked({
-      page: routeCtx.page,
-      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-      area: 'header',
-      element: 'pricing_entry',
-      nav_target: 'pricing',
-      hook_id: 'pricing_cta',
-      entry_id: clickedId,
-      ...templateTrackingIds(),
+    dispatchHeaderPricingClick({
+      event,
+      locale,
+      trackingPage,
+      routeCtx,
+      entryId,
+      handoff,
+      binding,
+      cloudWeb,
+      yearEnd,
+      hookId: 'header_pricing',
+      markCheckoutReturn,
+      afterExposure,
+      rotateEntryId: () => setEntryId(newCampaignEntryId()),
     });
-    event.currentTarget.href = campaignPricingHref(locale, productCampaignSource('header_pricing'), clickedId, handoff, {
-      ...binding,
-      persistAuthContext: true,
-    });
-    const report = (destination: UpgradeDestination) => {
-      void trackMotion('ui_click', {
-        page_name: trackingPage,
-        area: 'header',
-        element: 'open_pricing',
-        ...yearEnd,
-        hook_id: 'header_pricing',
-        entry_id: clickedId,
-        destination,
-      });
-    };
-    if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   };
 
   return (
@@ -370,6 +405,26 @@ export function TopBarBalanceUpgradePill({
       >
         <span>{t('Upgrade')}</span>
       </a>
+    </div>
+  );
+}
+
+/** Top-right stage cluster combining Router, Year-End gift, Balance/Upgrade pill, and trailing account trigger. */
+export function StageTopRightBar({
+  trackingPage,
+  openSubscription,
+  children,
+}: {
+  trackingPage: CreativePage;
+  openSubscription: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={styles.stageTopRightBar} data-testid="stage-topbar-monetization">
+      <TopBarRouterLink trackingPage={trackingPage} />
+      <TopBarYearEndGiftButton trackingPage={trackingPage} />
+      <TopBarBalanceUpgradePill trackingPage={trackingPage} openSubscription={openSubscription} />
+      {children}
     </div>
   );
 }
