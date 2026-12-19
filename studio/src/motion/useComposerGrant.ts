@@ -8,7 +8,7 @@ import { campaignPricingUrl, studioFreeGateSource } from './campaignAttribution'
 import { openExternalUrl } from '../utils/platformHost';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
-import { signupUsageState, defaultSignupGrantImageModel, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+import { signupUsageState, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
 
 type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' | 'activeGrant'> & {
   account: ReturnType<typeof useAccountSummary>['account'];
@@ -28,9 +28,9 @@ export function useComposerGrant({
   const currentGrantModel = eligibleGrantModel(model);
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
   const imageGrantState = grant && signupUsageState(grant);
-  // Wallet cash does not grant access to Studio models. Keep any runnable
-  // ordinary provider available, including when signup credit has ended.
-  const exhaustedGrant = Boolean(defaultSignupGrantImageModel(grant)
+  // Ineligible workspaces have an empty grant catalog. Only a runnable model
+  // can replace the upgrade action, even when the API wallet has funds.
+  const exhaustedGrant = Boolean(grant?.enabled
     && (imageGrantState === 'exhausted' || imageGrantState === 'expired' || imageGrantState === 'none')
     && account?.plan?.trim().toLowerCase() === 'free' && available.length === 0);
   const [grantWarningEntryId] = useState(tracking.newTrackingId);

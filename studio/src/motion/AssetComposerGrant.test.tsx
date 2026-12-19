@@ -114,7 +114,8 @@ it.each([
   ['0', 'expired', false, false],
   ['0', 'exhausted', false, false, false, null, '15'],
   ['0', 'expired', false, false, false, null, '15'],
-  ['0', 'ineligible', false, false, false, null, '15'],
+  ['0', 'ineligible', false, false, false, null, '30.38'],
+  ['0', 'ineligible', false, false, false, null, '30.38', true],
   ['0', 'exhausted', false, false, false, null, '15', true],
   ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
 ] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false) => {
@@ -133,16 +134,22 @@ it.each([
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
+  // A workspace that never received a grant has no personal model catalog.
+  const offer = status === 'ineligible' ? { enabled: true, defaultImageModelId: null, models: [] } : hostedSignupOffer;
   gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
     plan: 'free', balanceUsd: wallet, hasBalance: Number(wallet) > 0,
-    signupGrantUsage: { ...hostedSignupOffer, status, balanceUsd, expiresAt },
+    signupGrantUsage: { ...offer, status, balanceUsd, expiresAt },
   } });
   generate.mockResolvedValue({ job: { id: 'hosted-signup-job' } });
   try {
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
       destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
         catalog: { mode: 'opendesign', models: active || ordinaryAccess ? [live] : [], status: {
-          routes: {}, providers: [{ ...unifiedCloudProvider, available: active || ordinaryAccess, mediaEntitlement: withReference || ordinaryAccess ? 'included' : 'not-included' }], capabilities: [], agents: [],
+          routes: {}, providers: [{
+            ...unifiedCloudProvider, available: active || ordinaryAccess || status === 'ineligible',
+            mediaEntitlement: withReference || ordinaryAccess ? 'included' : 'not-included',
+            ...(status === 'ineligible' && !ordinaryAccess ? { signupGrantState: 'none' as const, entitledModelIds: [] } : {}),
+          }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),
       },
     }} />));
@@ -166,6 +173,10 @@ it.each([
       open.mockClear();
     }
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    if (status === 'ineligible' && !ordinaryAccess) {
+      expect(container.querySelector('.om-dock-model-slot')?.textContent).toContain('No active signup gift remains.');
+      expect(submit.disabled).toBe(false);
+    }
     await act(async () => submit.click());
     if (ordinaryAccess) {
       expect(generate).toHaveBeenCalledTimes(1);
