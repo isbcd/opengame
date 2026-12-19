@@ -12,6 +12,8 @@ import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
 import { motionApi } from './useWorkspace';
 import { useWorkspaceChrome } from './WorkspaceFrame';
+import { TemplateUsageBadge } from './TemplateUsageBadge';
+import { recordTemplateUsage } from './templateUsageCount';
 import { trackMotion } from './tracking';
 
 const categories = [
@@ -95,6 +97,7 @@ export function HomeTemplates({ onSelect }: { onSelect?: (template: GalleryTempl
     }
   }
   function action(template: GalleryTemplate) {
+    recordTemplateUsage(template.id);
     if (onSelect) { if (!switchingDisabled) { setPreview(null); onSelect(template); } return; }
     if (isEditableTemplate(template)) {
       if (!switchingDisabled) {
@@ -128,7 +131,7 @@ export function HomeTemplates({ onSelect }: { onSelect?: (template: GalleryTempl
           <span className="motion-template-preview-hint"><MotionIcon name="eye" />{t('Preview')}</span>
         </Button>
         <div className="motion-template-info"><h3>{template.title}</h3>
-          <div className="motion-template-footer"><div><a href={template.sourceUrl} target="_blank" rel="noreferrer">{template.authorName || template.author}<MotionIcon name="arrow-up-right" size={11} /></a>{template.social && <small title={`${template.social.platform} · ${template.social.views} · ${template.social.syncedAt}`}>{formatTemplateViews(template.social.views, locale)} {t('views')}</small>}</div>
+          <div className="motion-template-footer"><div><a href={template.sourceUrl} target="_blank" rel="noreferrer">{template.authorName || template.author}<MotionIcon name="arrow-up-right" size={11} /></a>{template.social && <small title={`${template.social.platform} · ${template.social.views} · ${template.social.syncedAt}`}>{formatTemplateViews(template.social.views, locale)} {t('views')}</small>}<TemplateUsageBadge templateId={template.id} /></div>
             <Button variant="plain" className="motion-button" disabled={(Boolean(onSelect) || isEditableTemplate(template)) && switchingDisabled} onClick={() => action(template)}><MotionIcon name={onSelect ? 'plus' : isEditableTemplate(template) ? 'scissors' : 'copy'} size={14} />{t(onSelect ? 'Use template' : isEditableTemplate(template) ? 'Open and edit' : 'Copy to recreate')}</Button>
           </div>
         </div>

@@ -272,6 +272,7 @@ export type CampaignPricingContext = {
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
+  placementId?: string;
   recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
@@ -374,7 +375,7 @@ function publicCampaignPricingUrl(
     od_entry_source: entrySourceHookId[source],
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: at.toISOString(),
-    od_placement_id: buildPlacementId(
+    od_placement_id: context?.placementId || buildPlacementId(
       'gui',
       'studio',
       context?.studioId ?? defaultStudioForSource[source],
@@ -424,13 +425,14 @@ export function campaignPricingHref(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>) {
+export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId' | 'placementId'>) {
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
   };

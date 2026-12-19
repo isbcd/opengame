@@ -43,6 +43,7 @@ import { useIntegrationInfo } from './useIntegrationInfo';
 import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
 import type { WorkspaceChrome } from './WorkspaceChromeContext';
 import { useAccountSummary } from './AccountSettings';
+import { McpFreeUpgradeStrip } from './monetization/SkillMcpUpgradeCard';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
 import '../../../packages/design-system/studio/mcp.css';
@@ -65,20 +66,12 @@ const DSH_PLUGIN_URL = 'https://github.com/nexu-io/openmotion/tree/main/integrat
 
 function buildCursorDeeplink(info: IntegrationInfo | null): string | null {
   if (!info || info.transport.type !== 'stdio' || info.deployment?.type === 'docker') return null;
-  const payload = {
-    command: info.transport.command,
-    args: info.transport.args,
-    env: info.transport.env,
-  };
+  const payload = { command: info.transport.command, args: info.transport.args, env: info.transport.env };
   try {
-    const json = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(json);
     let binary = '';
-    for (const b of bytes) binary += String.fromCharCode(b);
+    for (const b of new TextEncoder().encode(JSON.stringify(payload))) binary += String.fromCharCode(b);
     return `cursor://anysphere.cursor-deeplink/mcp/install?name=openmotion&config=${encodeURIComponent(btoa(binary))}`;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 export function McpConnectionPage({
@@ -427,6 +420,7 @@ export function McpConnectionPage({
           </Button>
         </div>
       )}
+      {!signedOut && <McpFreeUpgradeStrip account={account} inSettings={inSettings} />}
 
       {/* Full-bleed Hero Ambient Matrix Zone: 5-Tab Client Dock + Spacious H1 + Dual Equal-Height CTA */}
       <div className="om-mcp-ambient-wrap">

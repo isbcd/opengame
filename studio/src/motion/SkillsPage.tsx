@@ -27,6 +27,7 @@ import { motionApi } from './useWorkspace';
 import { isStreamableHttpTransport, setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { hasDismissedLocalAgentHandoff, TemplateAiMediaPrepStrip, TemplateCopiedHandoffCard } from './TemplateHandoffInfo';
+import { SkillMcpUpgradeCard } from './monetization/SkillMcpUpgradeCard';
 import { useCloudWebMode } from './entitlementModalBus';
 import { AssetPicker } from './AssetBrowser';
 import { Popover } from '../components/ui/Popover';
@@ -269,6 +270,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           </div>
           <p>{t('Pick a skill, fill in the brief and copy the instruction. Your Agent builds an editable project in OpenMotion.')}</p>
         </section>}
+        {!studio && <SkillMcpUpgradeCard surface="skills" />}
         {studio && chrome && !query.trim() && <StudioTemplateShelf key={studio.id + locale} studio={studio.id} root={main} active={previewsEnabled && !selected} />}
         {studio && <header className="om-studio-skills-heading"><h2 className="om-title om-studio-techniques-title">{t(studio.id === '3d' ? '3D Creative Skills' : 'Creative Skills')}</h2>{comingSoon && <p className="om-muted">{t('While the Studio is coming soon, choose a Skill below and copy its brief to your Agent to start creating.')}</p>}</header>}
         <div className="om-gallery-sticky-header">
@@ -373,6 +375,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             </Popover>
           </>}
         </div>
+        <SkillMcpUpgradeCard surface="skill_detail" skillId={selected.id} compact />
         {(chrome || onCreate) && <TemplateAiMediaPrepStrip pageName="skills" skillId={selected.id} onGenerate={() => {
           if (onCreate) { onCreate(mediaEditorDestination('text-to-image')); return; }
           chrome?.openAssets();

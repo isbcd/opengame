@@ -10,11 +10,12 @@ import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { useAccountSummary } from '../AccountSettings';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
-import { newCampaignEntryId } from '../campaignAttribution';
+import { newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { openBalanceGate } from './monetizationGateBus';
+import './wave2Upsell.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -71,21 +72,29 @@ export function resetFirstExportUpsellDismissal(): void {
 const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
   motion: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
-    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+    subtitle: 'Includes OpenDesign cloud flagship multimodal models with zero API key setup.',
   },
   game: {
     title: 'Upgrade to Plus to unlock AI game art, SFX & music',
-    subtitle: 'Includes 20 concurrent tasks and hosted multimodal models.',
+    subtitle: 'Includes OpenDesign cloud image, video & audio flagship models with zero API key setup.',
   },
   design: {
-    title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
-    subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
+    title: 'Upgrade to Plus to unlock hosted image & multimodal models',
+    subtitle: 'Includes OpenDesign cloud image, video & audio flagship models with zero API key setup.',
   },
 };
+
+export function deliverableUpsellStudioId(kind: string): 'motion' | 'game' | 'design' | null {
+  if (kind === 'game-project') return 'game';
+  if (kind === 'design-project' || kind === 'brand-kit' || kind === 'asset-image') return 'design';
+  if (kind === 'motion-project' || kind === 'motion-export' || kind === 'asset-video' || kind === 'asset-audio') return 'motion';
+  return null;
+}
 
 export interface FirstExportUpsellBarProps {
   studioId: 'motion' | 'game' | 'design';
   pageName?: CreativePage;
+  placementId?: string;
   className?: string;
 }
 
@@ -96,9 +105,11 @@ export interface FirstExportUpsellBarProps {
 export function FirstExportUpsellBar({
   studioId,
   pageName = 'creative_studio',
+  placementId,
   className,
 }: FirstExportUpsellBarProps) {
   const { t } = useI18n();
+  const campaign = useBlackFridayActive();
   const { account } = useAccountSummary({ eager: false });
   const accountKey = accountDismissalKey(account);
   const storageEpoch = getPrivateStorageEpoch();
@@ -174,6 +185,7 @@ export function FirstExportUpsellBar({
       },
       { studio: studioId },
     );
+    const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
     openBalanceGate({
       reason: 'plan_not_included',
       pageName,
@@ -181,6 +193,7 @@ export function FirstExportUpsellBar({
       modality: 'all',
       entryId: clickedId,
       hookId: 'export_done_upsell',
+      placementId: resolvedPlacementId,
     });
     if (typeof isTrackingV2Protocol !== 'function' || !isTrackingV2Protocol()) {
       setEntryId(newCampaignEntryId());
@@ -203,41 +216,45 @@ export function FirstExportUpsellBar({
     if (isCurrentPrivateStorageEpoch(storageEpoch)) writeDismissed(accountKey);
   }
 
+  const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
+
   return (
     <div
-      className={className}
+      className={className ? `om-first-export-upsell-bar ${className}` : 'om-first-export-upsell-bar'}
       role="status"
       data-testid="first-export-upsell-bar"
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '8px',
-        padding: '8px 10px',
-        marginTop: '8px',
-        borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset)',
-        border: '1px solid var(--motion-border-subtle)',
-      }}
+      data-campaign={campaign ? 'year-end' : 'standard'}
+      data-placement-id={resolvedPlacementId}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: '1 1 200px' }}>
-        <strong style={{ fontSize: 'var(--motion-text-sm, 12px)', color: 'var(--motion-text)' }}>
-          {t(copy.title)}
-        </strong>
-        <span style={{ fontSize: 'var(--motion-text-xs, 11px)', color: 'var(--motion-muted)' }}>
-          {t(copy.subtitle)}
+      <div className="om-first-export-upsell-lead">
+        <span className="om-wave2-upsell-icon" aria-hidden="true">
+          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={14} />
         </span>
+        <div className="om-first-export-upsell-copy">
+          <div className="om-wave2-upsell-title-row">
+            <strong className="om-first-export-upsell-title">
+              {t(copy.title)}
+            </strong>
+            {campaign && (
+              <span className="om-wave2-upsell-discount" aria-hidden="true" lang="en">
+                -60%
+              </span>
+            )}
+          </div>
+          <span className="om-first-export-upsell-subtitle">
+            {t(copy.subtitle)}
+          </span>
+        </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-        <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
-          <RemixIcon name="sparkling-line" size={13} />
+      <div className="om-first-export-upsell-actions">
+        <Button size="sm" variant="plain" type="button" className="om-wave2-upsell-cta" onClick={handleUpgrade}>
           {t('Upgrade to Plus')}
         </Button>
         <IconButton
           size="sm"
           variant="plain"
           type="button"
+          className="om-wave2-upsell-dismiss"
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
           icon={<RemixIcon name="close-line" size={14} />}

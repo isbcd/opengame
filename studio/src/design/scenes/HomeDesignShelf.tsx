@@ -9,6 +9,8 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { currentReturnToPath } from '../../motion/authRecoveryStore';
 import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from '../../motion/entitlementModalBus';
 import { ExploreShelf } from '../../motion/ExploreShelf';
+import { TemplateUsageBadge } from '../../motion/TemplateUsageBadge';
+import { recordTemplateUsage } from '../../motion/templateUsageCount';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
 import { trackV2ElementClicked } from '../../motion/trackingV2';
@@ -135,6 +137,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
   const [remixing, setRemixing] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const openPreview = (index: number, trigger: HTMLButtonElement, template: DesignTemplateSummary) => {
+    recordTemplateUsage(template.id);
     previewTrigger.current = trigger;
     setPreviewIdx(index);
     onPreview?.(template, index);
@@ -213,7 +216,10 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
             onClick={event => openPreview(index, event.currentTarget, template)} />
         </div>
         <strong className="om-home-design-title">{template.title}</strong>
-        {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
+        <div className="om-motion-template-tags">
+          {scene && <span className="om-badge">{t(scene.label)}</span>}
+          <TemplateUsageBadge templateId={template.id} heatWeight={0.4} />
+        </div>
       </article>;
     })}
     {previewIdx !== null && <DesignTemplateDetailModal templates={items} index={previewIdx} remixing={remixing}

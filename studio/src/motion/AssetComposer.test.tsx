@@ -904,7 +904,7 @@ it.each([
   }
   expect(container.querySelector('[data-generation-offer]')).toBeNull();
   expect(container.textContent).not.toMatch(/needs setup before generating|Configure \{provider\}|This task’s model is unavailable|Sync models/);
-  expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Generation model"]') === null).toBe(catalogState !== 'cached');
   expect(container.querySelector('.om-generation-summary')).toBeNull();
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit.disabled).toBe(true);
@@ -2648,11 +2648,11 @@ it('opens the 2K Pro gate and closes Generation settings when a Plus user re-cli
   const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
   closeMonetizationGate();
 
-  const gptImage2Base: Model = {
-    id: 'account:gpt-image-2',
+  const nb3ModelBase: Model = {
+    id: 'account:nano-banana-3',
     provider: 'account',
-    modelId: 'gpt-image-2',
-    label: 'GPT Image 2',
+    modelId: 'nano-banana-3',
+    label: 'Nano Banana 3',
     modality: 'image',
     mode: 'text-to-image',
     source: 'live',
@@ -2669,7 +2669,7 @@ it('opens the 2K Pro gate and closes Generation settings when a Plus user re-cli
       },
     },
   };
-  const gptImage2: Model = { ...gptImage2Base, generationOptions: generationOptions(gptImage2Base) };
+  const gptImage2: Model = { ...nb3ModelBase, generationOptions: generationOptions(nb3ModelBase) };
   const plusCatalog = {
     models: [gptImage2],
     status: {

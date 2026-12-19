@@ -23,6 +23,8 @@ import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { normalizePlanTier } from './yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { trackV2ElementViewedWithEntryId } from './trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.webp';
@@ -147,7 +149,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     preview?: boolean;
   };
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; signupOffer?: SignupGrantOffer; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; signupOffer?: SignupGrantOffer; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model, entryId?: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive() && !suppressCampaign;
@@ -224,6 +226,9 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     const isCloudHostedModel = model.provider === 'opendesign' && isUnifiedCloudGateway(providers);
     if (signedInAccount && isFreePlanUser && isCloudHostedModel && !isModelRunnableOnProvider(model, providers)) {
       return { kind: 'plus', label: 'Plus', locked: true };
+    }
+    if (!signedInAccount && isCloudHostedModel && !isModelRunnableOnProvider(model, providers)) {
+      return imageTier === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };
     }
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
       && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
@@ -372,7 +377,9 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign && !cloudWeb });
   const pickerAttribution = { studioId: 'model_picker', ...(pickerModality !== 'all' ? { modality: pickerModality } : {}) };
   // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
-  const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
+  const [tierEntryId, setTierEntryId] = useState<string>(newCampaignEntryId);
+  const lockedPickerRouteCtx = useV2RouteContext({ page: 'studio' });
+  const lockedPickerSeenRef = useRef<string | null>(null);
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign && !cloudWeb });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
@@ -381,9 +388,35 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     if (modelMenuOpen) { pickerWasOpen.current = true; return; }
     if (!pickerWasOpen.current) return;
     pickerWasOpen.current = false;
+    lockedPickerSeenRef.current = null;
     setCampaignEntryId(newCampaignEntryId());
     setTierEntryId(newCampaignEntryId());
   }, [modelMenuOpen]);
+  const hasLockedVisibleModel = useMemo(
+    () => providerModels.some(model => modelTierState(model).locked),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [providerModels, providers, account, signupOffer, accountPrompt],
+  );
+  useEffect(() => {
+    if (!modelMenuOpen || !onLockedModelClick || !hasLockedVisibleModel || lockedPickerRouteCtx.suppressed) return;
+    const dedupKey = `${pickerModality}:${tierEntryId}`;
+    if (lockedPickerSeenRef.current === dedupKey) return;
+    lockedPickerSeenRef.current = dedupKey;
+    const result = trackV2ElementViewedWithEntryId(
+      {
+        page: lockedPickerRouteCtx.page,
+        ...(lockedPickerRouteCtx.scene ? { scene: lockedPickerRouteCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'model_switcher_gate',
+        entry_id: tierEntryId,
+      },
+      { studio: lockedPickerRouteCtx.studio, viewKey: `model_picker_locked:${pickerModality}` },
+    );
+    if (result?.status === 'duplicate' && result.entryId && result.entryId !== tierEntryId) {
+      setTierEntryId(result.entryId);
+    }
+  }, [hasLockedVisibleModel, lockedPickerRouteCtx.page, lockedPickerRouteCtx.scene, lockedPickerRouteCtx.studio, lockedPickerRouteCtx.suppressed, modelMenuOpen, onLockedModelClick, pickerModality, tierEntryId]);
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
     const method = interactionMethod(event);
@@ -438,7 +471,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
             onClick={() => {
               close();
               if (tierState.locked && onLockedModelClick) {
-                onLockedModelClick(model);
+                onLockedModelClick(model, tierEntryId);
                 return;
               }
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
@@ -628,7 +661,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
         onSelect={(id, model) => {
           if (model && tierFor(model)?.locked && onLockedModelClick) {
             setMenuOpen(false);
-            onLockedModelClick(model);
+            onLockedModelClick(model, tierEntryId);
             return;
           }
           setQuery('');

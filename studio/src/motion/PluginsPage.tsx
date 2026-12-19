@@ -7,6 +7,7 @@ import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { SkillCard, SkillsPage } from './SkillsPage';
+import { SkillMcpUpgradeCard } from './monetization/SkillMcpUpgradeCard';
 import { motionSkills, type MotionSkill } from './skillCatalog';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import '../../../packages/design-system/studio/mcp.css';
@@ -107,6 +108,8 @@ export function PluginsPage({
             <h1 id="plugins-title">{t('Plugins')}</h1>
             <p>{t('Connect supported AI tools via MCP and launch popular Agent Skills in one place.')}</p>
           </section>
+
+          <SkillMcpUpgradeCard surface="plugins" />
 
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
