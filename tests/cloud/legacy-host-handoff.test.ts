@@ -858,8 +858,12 @@ it('binds the application-host hop, code, session cookie and logout to each init
       method: 'POST', headers: { ...headers, origin: from, cookie: SESSION_COOKIE_NAME + '=' + session.value,
         'x-expected-app-user-id': 'usr_app_1' },
     });
-    assert.equal((await logout(other)).status, 403);
-    assert.equal(await signedIn(f, session.value), user.userId);
+    for (const from of [other, APP]) {
+      const rejected = await logout(from);
+      assert.equal(rejected.status, 403);
+      assert.equal(rejected.headers.has('set-cookie'), false);
+      assert.equal(await signedIn(f, session.value), user.userId);
+    }
     const response = await logout(origin);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });

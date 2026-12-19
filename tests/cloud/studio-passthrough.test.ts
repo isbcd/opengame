@@ -205,3 +205,46 @@ it('validates every exact origin and selects one for documents, login and billin
     })).status, 403);
   }
 });
+
+it('ignores multiple origins without passthrough and on direct application requests', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origins = [MERGED_ORIGIN, 'https://second.example.test'];
+  const list = { APP_MERGED_SITE_ORIGIN: origins.join(',') };
+  const plain = createMergedSiteTestApp(root);
+  const legacy = new URL(config.APP_PUBLIC_ORIGIN);
+  const login = { path: '/auth/login?returnTo=%2Fmotion', name: 'legacy login' };
+  const baseline = await captureResponse(plain, login, { host: legacy.host });
+  for (const mode of [undefined, 'false', 'true']) {
+    const opts = { ...list, APP_MERGED_SITE_PASSTHROUGH: mode,
+      APP_MERGED_SITE_GATEWAY_HOST: mode === 'true' ? gateway : undefined };
+    const app = createMergedSiteTestApp(root, opts);
+    for (const origin of origins) {
+      const forged = { host: legacy.host, 'x-od-public-origin': origin, 'x-forwarded-host': gateway };
+      assert.deepEqual(await captureResponse(app, login, forged), baseline, String(mode));
+      const direct = (from: string) => app.request('/auth/logout', {
+        method: 'POST', headers: { ...forged, origin: from },
+      });
+      assert.equal((await direct(origin)).status, 403);
+      assert.equal((await direct(legacy.origin)).status, 200);
+    }
+    if (mode !== 'true') {
+      const settings = parseConfig({ ...MERGED_SITE_BASE_ENV, ...opts });
+      assert.equal(settings.APP_MERGED_SITE_ORIGIN, undefined);
+      assert.deepEqual(resolveApiCorsAllowedOrigins(settings), [legacy.origin]);
+    }
+  }
+});
+
+it('requires the selected origin for passthrough logout before translating request headers', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, env);
+  for (const origin of [config.APP_PUBLIC_ORIGIN, 'null', MERGED_ORIGIN + '/path', '']) {
+    const response = await app.request('/studio/auth/logout', {
+      method: 'POST', headers: { ...headers, origin, referer: MERGED_ORIGIN + '/studio/' },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.has('set-cookie'), false);
+  }
+});

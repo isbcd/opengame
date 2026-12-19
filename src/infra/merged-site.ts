@@ -68,8 +68,8 @@ export function mergedSiteOrigins(value: string | undefined): string[] {
   return value ? value.split(',').map(entry => entry.trim().replace(/\/$/, '')) : [];
 }
 
-/** Startup validation; throws `INVALID_CONFIG` errors like the rest of the configuration. */
-export function validateMergedSiteConfig(config: MergedSiteConfig, productionCloud: boolean): void {
+/** Validate all entries and return the effective origin setting for every downstream consumer. */
+export function validateMergedSiteConfig(config: MergedSiteConfig, productionCloud: boolean): string | undefined {
   if (!config.APP_MERGED_SITE_ORIGIN) return;
   const hosts = new Set<string>();
   for (const entry of mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN)) {
@@ -87,6 +87,8 @@ export function validateMergedSiteConfig(config: MergedSiteConfig, productionClo
     if (hosts.has(url.hostname)) throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires distinct hostnames.');
     hosts.add(url.hostname);
   }
+  // Split-prefix mounts predate gateway host verification and support just one origin.
+  if (hosts.size > 1 && !config.APP_MERGED_SITE_PASSTHROUGH) return undefined;
   if (config.APP_MERGED_SITE_PASSTHROUGH) {
     const host = config.APP_MERGED_SITE_GATEWAY_HOST;
     if (!host || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(host) ||
@@ -97,6 +99,7 @@ export function validateMergedSiteConfig(config: MergedSiteConfig, productionClo
   if (config.TRUST_PROXY_HOPS <= 0) {
     throw new Error(`INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires a trusted gateway (TRUST_PROXY_HOPS > 0) that sets ${MERGED_SITE_ORIGIN_HEADER}.`);
   }
+  return config.APP_MERGED_SITE_ORIGIN;
 }
 
 /** The build segment of public asset paths; it only has to change when the build does. */
@@ -137,6 +140,7 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
 export function configuredMergedSiteBase(config: MergedSiteConfig, selected?: string): PublicBase | null {
   if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
   const origins = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+  if (origins.length > 1 && !config.APP_MERGED_SITE_PASSTHROUGH) return null;
   const origin = selected ?? (origins.length === 1 ? origins[0] : undefined);
   if (!origin || !origins.includes(origin)) return null;
   if (config.APP_MERGED_SITE_PASSTHROUGH) {

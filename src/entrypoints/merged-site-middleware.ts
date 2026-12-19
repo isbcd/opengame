@@ -118,6 +118,11 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
   const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   return async (c, next) => {
     const base = origins.length ? resolveMergedSiteBase(config, c.req.raw) : null;
+    // After origin translation the application host and the selected host would be indistinguishable.
+    if (base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.method === 'POST' &&
+        c.req.path === '/auth/logout' && c.req.header('origin') !== base.origin) {
+      return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
+    }
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
