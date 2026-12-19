@@ -130,6 +130,7 @@ export interface PilotTvPort {
   sculta3d?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
   interactiveStory?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
   getInteractiveStory?(actor: PilotTvActor, input: { projectId: string; storyId?: string }): Promise<TvInternalInteractiveStoryGraph | null>;
+  listInteractiveStories?(actor: PilotTvActor, input: { projectId: string }): Promise<{ stories: TvInternalInteractiveStoryGraph[] }>;
   listJobs?(actor: PilotTvActor, input: { projectId?: string; runId?: string; limit?: number }): Promise<{ jobs: TvInternalJobRecord[] }>;
   getJob?(actor: PilotTvActor, input: { projectId?: string; canvasId?: string; jobId: string }): Promise<TvInternalJobRecord | null>;
   cancelJob?(actor: PilotTvActor, input: { projectId?: string; canvasId?: string; jobId: string; requestId?: string }): Promise<TvInternalJobRecord>;
@@ -155,7 +156,9 @@ export function canonicalTvGraphJson(graph: TvCanvasGraphDocument): string {
 
 /**
  * Computes the deterministic SHA-256 fingerprint binding a quote to an exact
- * `(projectId, canvasId, expectedRevision, batchId, nodeId, graph)` tuple.
+ * `(projectId, canvasId, expectedRevision, batchId, nodeId, graphText)` tuple.
+ * Uses PostgreSQL's `rawGraphText` (`graph::text`) when available for byte-exact
+ * parity with OpenTV's `pilot/quotes.ts`, falling back to `canonicalTvGraphJson`.
  */
 export function computeTvQuoteFingerprint(input: {
   projectId: string;
@@ -164,7 +167,11 @@ export function computeTvQuoteFingerprint(input: {
   batchId: string;
   nodeId?: string;
   graph: TvCanvasGraphDocument;
+  rawGraphText?: string;
 }): string {
+  const graphText = typeof input.rawGraphText === 'string'
+    ? input.rawGraphText
+    : canonicalTvGraphJson(input.graph);
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -173,7 +180,7 @@ export function computeTvQuoteFingerprint(input: {
         input.expectedRevision,
         input.batchId,
         input.nodeId ?? null,
-        canonicalTvGraphJson(input.graph),
+        graphText,
       ]),
     )
     .digest('hex');
@@ -198,6 +205,7 @@ function isNodeReady(node: TvCanvasGraphNode): boolean {
     return true;
   }
   if (Array.isArray(data.outputAssets) && data.outputAssets.length > 0) return true;
+  if (Array.isArray(data.takeHistory) && data.takeHistory.length > 0) return true;
   if (typeof data.outputUrl === 'string' && data.outputUrl.trim().length > 0) return true;
   return false;
 }
@@ -998,13 +1006,32 @@ export async function dispatchPilotTvTool(
           });
         }
 
+        const isRetake = subAction === 'retake' || stage === 'retake';
+        const targetNodeId = typeof params.targetNodeId === 'string' && params.targetNodeId.trim()
+          ? params.targetNodeId.trim()
+          : nodeId;
+        if (isRetake && !targetNodeId) {
+          throw new ToolInputError('params.targetNodeId (or params.nodeId) is required for retake.', 'targetNodeId', 'missing');
+        }
+        if (isRetake && liveQuote.nodeId && targetNodeId && liveQuote.nodeId !== targetNodeId) {
+          throw new ToolInputError(
+            `INVALID_RETAKE: targetNodeId "${targetNodeId}" does not match single-node quote "${liveQuote.nodeId}".`,
+            'targetNodeId',
+            'invalid_combination',
+          );
+        }
+
+        // For retakes against a confirmed batch quote (`liveQuote.nodeId === undefined`),
+        // bind the fingerprint to the batch quote's `liveQuote.nodeId` rather than `targetNodeId`.
+        const quoteNodeId = isRetake ? liveQuote.nodeId : nodeId;
         const expectedFingerprint = computeTvQuoteFingerprint({
           projectId,
           canvasId,
           expectedRevision,
           batchId,
-          nodeId,
+          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
           graph: liveCanvas.graph,
+          ...(typeof liveCanvas.rawGraphText === 'string' ? { rawGraphText: liveCanvas.rawGraphText } : {}),
         });
 
         if (
@@ -1030,16 +1057,9 @@ export async function dispatchPilotTvTool(
           );
         }
 
-        const isRetake = subAction === 'retake' || stage === 'retake';
-        const targetNodeId = typeof params.targetNodeId === 'string' && params.targetNodeId.trim()
-          ? params.targetNodeId.trim()
-          : nodeId;
         let retakeCostStr: string | undefined;
 
-        if (isRetake) {
-          if (!targetNodeId) {
-            throw new ToolInputError('params.targetNodeId (or params.nodeId) is required for retake.', 'targetNodeId', 'missing');
-          }
+        if (isRetake && targetNodeId) {
           const baselineCost = parseNonNegativeBigInt(liveQuote.baselineCost, 'baselineCost');
           const reservedCost = parseNonNegativeBigInt(liveQuote.reservedCost ?? '0', 'reservedCost');
           const retakeCap = baselineCost / BigInt(TV_RETAKE_CAP_DIVISOR);
@@ -1090,7 +1110,7 @@ export async function dispatchPilotTvTool(
           batchId,
           quoteId,
           ...(stage ? { stage } : isRetake ? { stage: 'retake' } : subAction === 'stitch' ? { stage: 'stitch' } : {}),
-          ...(nodeId ? { nodeId } : {}),
+          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
           ...(targetNodeId && isRetake ? { targetNodeId } : {}),
           ...(retakeCostStr ? { retakeCost: retakeCostStr } : {}),
         });
@@ -1148,13 +1168,44 @@ export async function dispatchPilotTvTool(
       }
 
       if (action === 'interactive_story') {
-        const subAction = typeof params.subAction === 'string' ? params.subAction.trim() : 'get';
+        const subAction = typeof params.subAction === 'string' ? params.subAction.trim().toLowerCase() : 'get';
         const isRead = subAction === 'get' || subAction === 'list';
         requireTvScopes(auth, [isRead ? 'projects:read' : 'projects:write']);
         if (!projectId) {
           throw new ToolInputError('projectId is required for interactive_story.', 'projectId', 'missing');
         }
         const port = requireTvPort(tvPort);
+        if (subAction === 'get') {
+          if (!port.getInteractiveStory) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story read service is unavailable.', { status: 503, applied: false });
+          }
+          const storyId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : undefined;
+          const story = await port.getInteractiveStory(actor, { projectId, ...(storyId ? { storyId } : {}) });
+          if (!story) {
+            throw new CloudError('NOT_FOUND', `Interactive story not found for TV project "${projectId}".`, { status: 404, applied: false });
+          }
+          return {
+            workId: projectId,
+            result: { studio: 'tv', action: 'interactive_story', subAction: 'get', story },
+          };
+        }
+        if (subAction === 'list') {
+          if (port.listInteractiveStories) {
+            const listed = await port.listInteractiveStories(actor, { projectId });
+            return {
+              workId: projectId,
+              result: { studio: 'tv', action: 'interactive_story', subAction: 'list', stories: listed.stories },
+            };
+          }
+          if (port.getInteractiveStory) {
+            const story = await port.getInteractiveStory(actor, { projectId });
+            return {
+              workId: projectId,
+              result: { studio: 'tv', action: 'interactive_story', subAction: 'list', stories: story ? [story] : [] },
+            };
+          }
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story read service is unavailable.', { status: 503, applied: false });
+        }
         if (!port.interactiveStory) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story service is unavailable.', { status: 503, applied: false });
         }
@@ -1311,6 +1362,7 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         memberId: actor.memberId,
         name: input.name,
         ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
+        ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
       }),
     updateProjectMeta: (actor, input) =>
       requestJson('PATCH', `/projects/${encodeURIComponent(input.projectId)}`, actor, {
@@ -1365,6 +1417,14 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         if (error instanceof CloudError && error.status === 404) return null;
         throw error;
       }
+    },
+    listInteractiveStories: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId, list: '1' });
+      return requestJson<{ stories: TvInternalInteractiveStoryGraph[] }>(
+        'GET',
+        `/projects/${encodeURIComponent(input.projectId)}/interactive?${qs.toString()}`,
+        actor,
+      );
     },
     listJobs: (actor, input) => {
       const qs = new URLSearchParams({ workspaceId: actor.workspaceId });

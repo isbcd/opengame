@@ -87,7 +87,7 @@ export function resolveTvAdvancedCapabilities(
   } else {
     const tokens = new Set(
       normalized
-        .split(',')
+        .split(/[,;\s]+/)
         .map(part => part.trim())
         .filter(part => ADVANCED_ACTION_SET.has(part)),
     );
@@ -409,6 +409,12 @@ export const FORBIDDEN_TV_OUTPUT_SLOT_KEYS: ReadonlySet<string> = new Set([
   'outputUrl',
   'outputMedia',
   'outputs',
+  'outputText',
+  'takeHistory',
+  'activeTakeIndex',
+  'activeTakeId',
+  'lastJobId',
+  'lastCostUsd',
   'generatedUrl',
   'generatedMediaUrl',
   'generatedAssets',
@@ -431,6 +437,8 @@ export const FORBIDDEN_TV_OUTPUT_SLOT_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 const FORBIDDEN_COMPLETED_STATUSES = new Set(['completed', 'succeeded', 'done', 'generated']);
+const ALLOWED_USER_REFERENCE_SUBTREE_KEYS = new Set(['referenceAssets', 'uploadedAssets', 'consistencyLock']);
+const MAX_OUTPUT_SCAN_DEPTH = 8;
 
 export interface ForbiddenOutputSlotViolation {
   readonly path: string;
@@ -438,13 +446,24 @@ export interface ForbiddenOutputSlotViolation {
   readonly reason: string;
 }
 
-function scanNodeDataForForbiddenOutputs(
-  data: Record<string, unknown>,
+function scanValueForForbiddenOutputs(
+  value: unknown,
   basePath: string,
   violations: ForbiddenOutputSlotViolation[],
+  depth: number,
 ): void {
-  for (const [key, value] of Object.entries(data)) {
-    if (value === undefined) continue;
+  if (depth > MAX_OUTPUT_SCAN_DEPTH || value === null || value === undefined || typeof value !== 'object') {
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) => {
+      scanValueForForbiddenOutputs(item, `${basePath}[${idx}]`, violations, depth + 1);
+    });
+    return;
+  }
+  const obj = value as Record<string, unknown>;
+  for (const [key, entry] of Object.entries(obj)) {
+    if (entry === undefined) continue;
     if (FORBIDDEN_TV_OUTPUT_SLOT_KEYS.has(key)) {
       violations.push({
         path: `${basePath}.${key}`,
@@ -453,34 +472,32 @@ function scanNodeDataForForbiddenOutputs(
       });
       continue;
     }
-    if (key === 'status' && typeof value === 'string' && FORBIDDEN_COMPLETED_STATUSES.has(value.trim().toLowerCase())) {
+    if (
+      depth === 0
+      && key === 'status'
+      && typeof entry === 'string'
+      && FORBIDDEN_COMPLETED_STATUSES.has(entry.trim().toLowerCase())
+    ) {
       violations.push({
         path: `${basePath}.status`,
         key: 'status',
-        reason: `Status "${value}" cannot be forged by canvas_author; only confirmed stage_produce runs may mark media outputs completed.`,
+        reason: `Status "${entry}" cannot be forged by canvas_author; only confirmed stage_produce runs may mark media outputs completed.`,
       });
       continue;
     }
-    // Check nested `outputs` or `generated` objects without blocking user-uploaded `referenceAssets`.
-    if (
-      value
-      && typeof value === 'object'
-      && !Array.isArray(value)
-      && key !== 'referenceAssets'
-      && key !== 'uploadedAssets'
-      && key !== 'consistencyLock'
-    ) {
-      for (const nestedKey of Object.keys(value as Record<string, unknown>)) {
-        if (FORBIDDEN_TV_OUTPUT_SLOT_KEYS.has(nestedKey)) {
-          violations.push({
-            path: `${basePath}.${key}.${nestedKey}`,
-            key: nestedKey,
-            reason: `Nested field "${nestedKey}" is a server-owned AI media output slot and cannot be written by canvas_author.`,
-          });
-        }
-      }
+    // Recursively inspect nested objects and arrays without blocking user-uploaded reference subtrees.
+    if (entry && typeof entry === 'object' && !ALLOWED_USER_REFERENCE_SUBTREE_KEYS.has(key)) {
+      scanValueForForbiddenOutputs(entry, `${basePath}.${key}`, violations, depth + 1);
     }
   }
+}
+
+function scanNodeDataForForbiddenOutputs(
+  data: Record<string, unknown>,
+  basePath: string,
+  violations: ForbiddenOutputSlotViolation[],
+): void {
+  scanValueForForbiddenOutputs(data, basePath, violations, 0);
 }
 
 /**

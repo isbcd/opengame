@@ -656,7 +656,7 @@ export function runTvCanvasAudit(
 
 interface OutgoingTransition {
   readonly targetId: string;
-  readonly kind: 'choice' | 'next' | 'event';
+  readonly kind: 'choice' | 'next' | 'event' | 'timeout';
   readonly choiceId?: string;
 }
 
@@ -678,6 +678,16 @@ function collectSceneTransitions(scene: TvInternalInteractiveScene): OutgoingTra
   if (typeof scene.nextNodeId === 'string' && scene.nextNodeId.trim()) {
     out.push({ targetId: scene.nextNodeId.trim(), kind: 'next' });
   }
+  const directTimeoutTarget = typeof scene.timeoutTargetNodeId === 'string' ? scene.timeoutTargetNodeId.trim() : '';
+  if (directTimeoutTarget) {
+    out.push({ targetId: directTimeoutTarget, kind: 'timeout' });
+  }
+  const triggerTimeoutTarget = typeof scene.choiceTrigger?.timeoutTargetNodeId === 'string'
+    ? scene.choiceTrigger.timeoutTargetNodeId.trim()
+    : '';
+  if (triggerTimeoutTarget && triggerTimeoutTarget !== directTimeoutTarget) {
+    out.push({ targetId: triggerTimeoutTarget, kind: 'timeout', choiceId: scene.choiceTrigger?.timeoutChoiceId });
+  }
   if (Array.isArray(scene.events)) {
     for (const ev of scene.events) {
       if (!ev || typeof ev !== 'object') continue;
@@ -686,6 +696,15 @@ function collectSceneTransitions(scene: TvInternalInteractiveScene): OutgoingTra
         if (typeof target === 'string' && target.trim()) {
           out.push({ targetId: target.trim(), kind: 'event', choiceId: ev.id });
         }
+      }
+      if (typeof ev.hotspot?.targetNodeId === 'string' && ev.hotspot.targetNodeId.trim()) {
+        out.push({ targetId: ev.hotspot.targetNodeId.trim(), kind: 'event', choiceId: ev.id });
+      }
+      if (typeof ev.qte?.successTargetNodeId === 'string' && ev.qte.successTargetNodeId.trim()) {
+        out.push({ targetId: ev.qte.successTargetNodeId.trim(), kind: 'event', choiceId: ev.id });
+      }
+      if (typeof ev.qte?.failTargetNodeId === 'string' && ev.qte.failTargetNodeId.trim()) {
+        out.push({ targetId: ev.qte.failTargetNodeId.trim(), kind: 'event', choiceId: ev.id });
       }
       if (Array.isArray(ev.branches)) {
         for (const branch of ev.branches) {

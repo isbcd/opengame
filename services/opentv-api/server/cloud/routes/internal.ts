@@ -15,7 +15,7 @@ import {
   type TvInternalQuoteCard,
   type TvSuperAgentCanvasSummary,
 } from '../../../../../packages/opentv-contracts/index.ts';
-import { readCanvas } from '../db/index.ts';
+import { fingerprint } from '../pilot/quotes.ts';
 import { transaction } from './projects/common.ts';
 import { createCanvas, createProject } from './projects/templates.ts';
 
@@ -121,6 +121,12 @@ const FORBIDDEN_OUTPUT_KEYS = new Set([
   'outputUrl',
   'outputMedia',
   'outputs',
+  'outputText',
+  'takeHistory',
+  'activeTakeIndex',
+  'activeTakeId',
+  'lastJobId',
+  'lastCostUsd',
   'generatedUrl',
   'generatedMediaUrl',
   'generatedAssets',
@@ -143,6 +149,8 @@ const FORBIDDEN_OUTPUT_KEYS = new Set([
 ]);
 
 const FORBIDDEN_STATUS_VALUES = new Set(['completed', 'succeeded', 'done', 'generated']);
+const ALLOWED_USER_REFERENCE_SUBTREE_KEYS = new Set(['referenceAssets', 'uploadedAssets', 'consistencyLock']);
+const MAX_OUTPUT_SCAN_DEPTH = 8;
 
 const BLOCKED_SOCIAL_HOST_SUFFIXES = [
   'douyin.com',
@@ -171,16 +179,39 @@ function isSocialBlockedUrl(raw: string): boolean {
   }
 }
 
-function hasForbiddenOutputWrites(data: Record<string, unknown> | undefined): string | null {
-  if (!data) return null;
-  for (const [key, value] of Object.entries(data)) {
-    if (value === undefined) continue;
+function scanValueForForbiddenOutputWrites(value: unknown, depth: number): string | null {
+  if (depth > MAX_OUTPUT_SCAN_DEPTH || value === null || value === undefined || typeof value !== 'object') {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const bad = scanValueForForbiddenOutputWrites(item, depth + 1);
+      if (bad) return bad;
+    }
+    return null;
+  }
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === undefined) continue;
     if (FORBIDDEN_OUTPUT_KEYS.has(key)) return key;
-    if (key === 'status' && typeof value === 'string' && FORBIDDEN_STATUS_VALUES.has(value.trim().toLowerCase())) {
-      return `status=${value}`;
+    if (
+      depth === 0
+      && key === 'status'
+      && typeof entry === 'string'
+      && FORBIDDEN_STATUS_VALUES.has(entry.trim().toLowerCase())
+    ) {
+      return `status=${entry}`;
+    }
+    if (entry && typeof entry === 'object' && !ALLOWED_USER_REFERENCE_SUBTREE_KEYS.has(key)) {
+      const nested = scanValueForForbiddenOutputWrites(entry, depth + 1);
+      if (nested) return nested;
     }
   }
   return null;
+}
+
+function hasForbiddenOutputWrites(data: Record<string, unknown> | undefined): string | null {
+  if (!data) return null;
+  return scanValueForForbiddenOutputWrites(data, 0);
 }
 
 function canonicalReplacer(_key: string, value: unknown): unknown {
@@ -199,19 +230,21 @@ function computeInternalFingerprint(input: {
   batchId: string;
   nodeId?: string;
   graph: TvCanvasGraphDocument;
+  graphText?: string | null;
 }): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        input.projectId,
-        input.canvasId,
-        input.expectedRevision,
-        input.batchId,
-        input.nodeId ?? null,
-        canonicalGraphJson(input.graph),
-      ]),
-    )
-    .digest('hex');
+  const serialized = typeof input.graphText === 'string'
+    ? input.graphText
+    : canonicalGraphJson(input.graph);
+  return fingerprint(
+    input.projectId,
+    {
+      canvasId: input.canvasId,
+      expectedRevision: input.expectedRevision,
+      batchId: input.batchId,
+      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    },
+    serialized,
+  );
 }
 
 function embedPathFor(projectId: string, canvasId: string): string {
@@ -229,10 +262,13 @@ export interface InternalSuperAgentRoutesOptions {
   /** Secret used to sign quote preview IDs (defaults to serviceToken when omitted). */
   readonly quoteSecret?: string;
   /** Optional node cost estimator returning exact positive integer credits per priced node. */
-  readonly estimateNodeCredits?: (node: { id: string; type?: string; data: Record<string, unknown> }) => Promise<bigint>;
+  readonly estimateNodeCredits?: (
+    node: { id: string; type?: string; data: Record<string, unknown> },
+    actor: { workspaceId: string; memberId: string; role: string },
+  ) => Promise<bigint>;
 }
 
-async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
+export async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
   const explicit = node.data?.estimatedCredits;
   if (typeof explicit === 'number' && Number.isSafeInteger(explicit) && explicit > 0) return BigInt(explicit);
   const type = String(node.type ?? node.data?.nodeType ?? '').toLowerCase();
@@ -318,11 +354,23 @@ export function internalSuperAgentRoutes(
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
-    const { workspaceId, memberId, name } = parsed.data;
+    const { workspaceId, memberId, name, aspectRatio } = parsed.data;
 
     const { project, canvas } = await transaction(db, async client => {
       const createdProject = await createProject(client, workspaceId, memberId ?? 'super-agent', name);
       const { canvas: createdCanvas } = await createCanvas(client, workspaceId, createdProject.id);
+      if (aspectRatio) {
+        const updated = await client.query<{ revision: string }>(
+          `UPDATE tv_canvases
+           SET graph = COALESCE(graph, '{}'::jsonb) || jsonb_build_object('aspectRatio', $4::text)
+           WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3
+           RETURNING revision::text`,
+          [workspaceId, createdProject.id, createdCanvas.id, aspectRatio],
+        );
+        if (updated.rows[0]?.revision) {
+          createdCanvas.revision = updated.rows[0].revision;
+        }
+      }
       return { project: createdProject, canvas: createdCanvas };
     });
 
@@ -364,22 +412,39 @@ export function internalSuperAgentRoutes(
 
     let canvasId = requestedCanvasId ?? '';
     let graph: TvCanvasGraphDocument | undefined;
+    let rawGraphText: string | undefined;
     let revision = '1';
 
     if (canvasId) {
-      const existing = await readCanvas(db, workspaceId, projectId, canvasId);
-      if (!existing) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
-      graph = (existing.graph ?? { nodes: [], edges: [] }) as TvCanvasGraphDocument;
-      revision = String(existing.revision);
+      const { rows } = await db.query<{
+        canvas_id?: string;
+        graph: TvCanvasGraphDocument;
+        graph_text?: string;
+        revision: string;
+      }>(
+        `SELECT canvas_id, graph, graph::text AS graph_text, revision::text FROM tv_canvases
+         WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+        [workspaceId, projectId, canvasId],
+      );
+      if (!rows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
+      graph = (rows[0].graph ?? { nodes: [], edges: [] }) as TvCanvasGraphDocument;
+      rawGraphText = typeof rows[0].graph_text === 'string' ? rows[0].graph_text : undefined;
+      revision = String(rows[0].revision);
     } else {
-      const { rows } = await db.query<{ canvas_id: string; graph: TvCanvasGraphDocument; revision: string }>(
-        `SELECT canvas_id, graph, revision::text FROM tv_canvases
+      const { rows } = await db.query<{
+        canvas_id: string;
+        graph: TvCanvasGraphDocument;
+        graph_text?: string;
+        revision: string;
+      }>(
+        `SELECT canvas_id, graph, graph::text AS graph_text, revision::text FROM tv_canvases
          WHERE workspace_id = $1 AND project_id = $2 ORDER BY canvas_id LIMIT 1`,
         [workspaceId, projectId],
       );
       if (!rows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
       canvasId = rows[0].canvas_id;
       graph = rows[0].graph ?? { nodes: [], edges: [] };
+      rawGraphText = typeof rows[0].graph_text === 'string' ? rows[0].graph_text : undefined;
       revision = rows[0].revision;
     }
 
@@ -412,6 +477,7 @@ export function internalSuperAgentRoutes(
         ...(graph.maxDurationSec !== undefined ? { maxDurationSec: graph.maxDurationSec } : {}),
         ...(graph.consistencyLock ? { consistencyLock: graph.consistencyLock } : {}),
       },
+      ...(rawGraphText !== undefined ? { rawGraphText } : {}),
       ...(quoteRes.rows[0]?.quote_id ? { pendingQuoteId: quoteRes.rows[0].quote_id } : {}),
       activeJobs: Number(activeJobsRes.rows[0]?.cnt ?? '0'),
       embedPath: embedPathFor(projectId, canvasId),
@@ -555,8 +621,18 @@ export function internalSuperAgentRoutes(
     const parsed = quotePreviewSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
     const input = parsed.data;
+    const role = c.req.header('x-od-member-role') || 'editor';
 
-    const canvas = await readCanvas(db, input.workspaceId, input.projectId, input.canvasId);
+    const { rows: canvasRows } = await db.query<{
+      graph: TvCanvasGraphDocument;
+      graph_text?: string;
+      revision: string;
+    }>(
+      `SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases
+       WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+      [input.workspaceId, input.projectId, input.canvasId],
+    );
+    const canvas = canvasRows[0];
     if (!canvas) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
     if (String(canvas.revision) !== input.expectedRevision) {
       return c.json({ error: 'REVISION_CONFLICT', currentRevision: String(canvas.revision) }, 409);
@@ -578,7 +654,11 @@ export function internalSuperAgentRoutes(
     const pricedNodeIds: string[] = [];
     const perNodeCosts: Array<[string, string]> = [];
     for (const node of selected) {
-      const cost = await estimateCredits(node);
+      const cost = await estimateCredits(node, {
+        workspaceId: input.workspaceId,
+        memberId: input.memberId,
+        role,
+      });
       if (cost > 0n) {
         baseline += cost;
         pricedNodeIds.push(node.id);
@@ -593,6 +673,7 @@ export function internalSuperAgentRoutes(
       batchId: input.batchId,
       nodeId: input.nodeId,
       graph,
+      graphText: canvas.graph_text,
     });
     const signature = createHmac('sha256', quoteSecret)
       .update(JSON.stringify(['quote-v1', input.workspaceId, input.memberId, inputFingerprint, perNodeCosts]))
@@ -619,6 +700,7 @@ export function internalSuperAgentRoutes(
     const projectId = c.req.param('projectId');
     const quoteId = c.req.param('quoteId');
     const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
+    const memberId = c.req.query('memberId') || c.req.header('x-od-member-id') || null;
     if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
 
     const { rows } = await db.query<{
@@ -637,8 +719,9 @@ export function internalSuperAgentRoutes(
        FROM tv_quote_confirmations q
        LEFT JOIN tv_dag_runs r
          ON r.workspace_id = q.workspace_id AND r.project_id = q.project_id AND r.run_id = q.execution_id
-       WHERE q.workspace_id = $1 AND q.project_id = $2 AND q.quote_id = $3`,
-      [workspaceId, projectId, quoteId],
+       WHERE q.workspace_id = $1 AND q.project_id = $2 AND q.quote_id = $3
+         AND ($4::text IS NULL OR q.member_id = $4)`,
+      [workspaceId, projectId, quoteId, memberId],
     );
     if (!rows.length) return c.json({ error: 'QUOTE_NOT_FOUND' }, 404);
     const row = rows[0];
@@ -667,8 +750,12 @@ export function internalSuperAgentRoutes(
     const input = parsed.data;
 
     const outcome = await transaction(db, async client => {
-      const { rows: [canvas] } = await client.query<{ graph: TvCanvasGraphDocument; revision: string }>(
-        `SELECT graph, revision::text FROM tv_canvases
+      const { rows: [canvas] } = await client.query<{
+        graph: TvCanvasGraphDocument;
+        graph_text?: string;
+        revision: string;
+      }>(
+        `SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases
          WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3 FOR SHARE`,
         [input.workspaceId, input.projectId, input.canvasId],
       );
@@ -684,6 +771,7 @@ export function internalSuperAgentRoutes(
         batchId: input.batchId,
         nodeId: input.nodeId,
         graph: canvas.graph ?? { nodes: [], edges: [] },
+        graphText: canvas.graph_text,
       });
 
       const quoteRes = await client.query<{
@@ -809,11 +897,31 @@ export function internalSuperAgentRoutes(
   });
 
   // 11. Interactive story read & author
+  function toStoryGraph(row: { story_id: string; project_id: string; draft: Record<string, unknown> }): TvInternalInteractiveStoryGraph {
+    return {
+      id: row.story_id,
+      projectId: row.project_id,
+      title: typeof row.draft?.title === 'string' ? row.draft.title : undefined,
+      startNodeId: typeof row.draft?.startNodeId === 'string' ? row.draft.startNodeId : '',
+      nodes: Array.isArray(row.draft?.nodes) ? (row.draft.nodes as TvInternalInteractiveStoryGraph['nodes']) : [],
+    };
+  }
+
   app.get('/projects/:projectId/interactive', async c => {
     const projectId = c.req.param('projectId');
     const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
     const storyId = c.req.query('storyId') ?? null;
+    const isList = c.req.query('list') === '1';
     if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    if (isList) {
+      const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
+        `SELECT story_id, project_id, draft FROM tv_interactive_stories
+         WHERE workspace_id = $1 AND project_id = $2
+         ORDER BY story_id`,
+        [workspaceId, projectId],
+      );
+      return c.json({ stories: rows.map(toStoryGraph) });
+    }
     const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
       `SELECT story_id, project_id, draft FROM tv_interactive_stories
        WHERE workspace_id = $1 AND project_id = $2 AND ($3::text IS NULL OR story_id = $3)
@@ -821,15 +929,7 @@ export function internalSuperAgentRoutes(
       [workspaceId, projectId, storyId],
     );
     if (!rows.length) return c.json({ error: 'STORY_NOT_FOUND' }, 404);
-    const row = rows[0];
-    const story: TvInternalInteractiveStoryGraph = {
-      id: row.story_id,
-      projectId: row.project_id,
-      title: typeof row.draft?.title === 'string' ? row.draft.title : undefined,
-      startNodeId: typeof row.draft?.startNodeId === 'string' ? row.draft.startNodeId : '',
-      nodes: Array.isArray(row.draft?.nodes) ? (row.draft.nodes as TvInternalInteractiveStoryGraph['nodes']) : [],
-    };
-    return c.json(story);
+    return c.json(toStoryGraph(rows[0]));
   });
 
   app.post('/projects/:projectId/interactive', async c => {
@@ -838,15 +938,46 @@ export function internalSuperAgentRoutes(
     if (!raw || typeof raw !== 'object') return c.json({ error: 'invalid_input' }, 400);
     const workspaceId = typeof raw.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id') ?? '';
     if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const subAction = typeof raw.subAction === 'string' ? raw.subAction.trim().toLowerCase() : '';
     const params = (raw.params && typeof raw.params === 'object' ? raw.params : {}) as Record<string, unknown>;
+
+    // Defense-in-depth: read-only subActions never mutate tv_interactive_stories.
+    if (subAction === 'list') {
+      const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
+        `SELECT story_id, project_id, draft FROM tv_interactive_stories
+         WHERE workspace_id = $1 AND project_id = $2
+         ORDER BY story_id`,
+        [workspaceId, projectId],
+      );
+      return c.json({ stories: rows.map(toStoryGraph) });
+    }
+    if (subAction === 'get') {
+      const requestedStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : null;
+      const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
+        `SELECT story_id, project_id, draft FROM tv_interactive_stories
+         WHERE workspace_id = $1 AND project_id = $2 AND ($3::text IS NULL OR story_id = $3)
+         ORDER BY story_id LIMIT 1`,
+        [workspaceId, projectId, requestedStoryId],
+      );
+      if (!rows.length) return c.json({ error: 'STORY_NOT_FOUND' }, 404);
+      return c.json(toStoryGraph(rows[0]));
+    }
+
     const storyId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : randomUUID();
     const draft = (params.story && typeof params.story === 'object' ? params.story : {}) as Record<string, unknown>;
-    await db.query(
+    // Matches `0007_interactive.sql` PRIMARY KEY (workspace_id, story_id) with project_id ownership guard.
+    const result = await db.query<{ story_id: string }>(
       `INSERT INTO tv_interactive_stories (workspace_id, project_id, story_id, draft)
        VALUES ($1, $2, $3, $4::jsonb)
-       ON CONFLICT (workspace_id, project_id, story_id) DO UPDATE SET draft = EXCLUDED.draft`,
+       ON CONFLICT (workspace_id, story_id) DO UPDATE
+         SET draft = EXCLUDED.draft
+         WHERE tv_interactive_stories.project_id = EXCLUDED.project_id
+       RETURNING story_id`,
       [workspaceId, projectId, storyId, JSON.stringify({ ...draft, id: storyId, projectId })],
     );
+    if (!result.rows.length) {
+      return c.json({ error: 'STORY_PROJECT_CONFLICT' }, 409);
+    }
     return c.json({ projectId, storyId, saved: true });
   });
 

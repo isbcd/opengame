@@ -110,8 +110,11 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     adaptDrama: 0,
     sculta3d: 0,
     interactiveStory: 0,
+    getInteractiveStory: 0,
+    listInteractiveStories: 0,
     cancelJob: 0,
   };
+  let lastProduceInput: TvInternalProduceRequest | undefined;
   let canvas: TvInternalCanvasRecord = {
     projectId: 'tv-proj-1',
     canvasId: 'canvas-1',
@@ -202,6 +205,7 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
         batchId: input.batchId,
         nodeId: input.nodeId,
         graph: canvas.graph,
+        ...(typeof canvas.rawGraphText === 'string' ? { rawGraphText: canvas.rawGraphText } : {}),
       });
       const card: TvInternalQuoteCard = {
         quoteId: `${fp}sig1234`,
@@ -224,6 +228,7 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     },
     async executeStageProduce(_actor, input: TvInternalProduceRequest) {
       calls.executeStageProduce += 1;
+      lastProduceInput = structuredClone(input);
       return {
         executedRunId: `run-${input.requestId}`,
         quoteId: input.quoteId,
@@ -248,7 +253,12 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
       return { ok: true, storyId: story.id, subAction: input.subAction };
     },
     async getInteractiveStory() {
+      calls.getInteractiveStory += 1;
       return structuredClone(story);
+    },
+    async listInteractiveStories() {
+      calls.listInteractiveStories += 1;
+      return { stories: [structuredClone(story)] };
     },
     async listJobs() {
       return { jobs: [...jobs.values()] };
@@ -275,6 +285,9 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     },
     setStory: (next: TvInternalInteractiveStoryGraph) => {
       story = next;
+    },
+    getLastProduceInput() {
+      return lastProduceInput;
     },
   };
 }
@@ -458,7 +471,12 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     const forbiddenPayloads = [
       { graph: { nodes: [{ id: 'img-1', type: 'image', data: { prompt: 'hero', outputUrl: 'https://cdn.example/fake.png' } }], edges: [] } },
       { graph: { nodes: [{ id: 'vid-1', type: 'video', data: { prompt: 'shot', outputAssets: [{ id: 'a1', kind: 'video' }] } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-2', type: 'video', data: { prompt: 'shot', takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'a1', kind: 'video' }] }] } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-3', type: 'video', data: { prompt: 'shot', activeTakeIndex: 0, lastJobId: 'job-fake', lastCostUsd: 0.42 } }], edges: [] } },
+      { graph: { nodes: [{ id: 'scr-1', type: 'script', data: { prompt: 'scene', outputText: 'forged output text' } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-4', type: 'video', data: { prompt: 'shot', meta: { history: [{ outputAssets: [{ id: 'nested-a1' }] }] } } }], edges: [] } },
       { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { status: 'completed' } }] },
+      { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { activeTakeId: 'take-forged' } }] },
       { operations: [{ op: 'add_node', node: { id: 'aud-1', type: 'audio', data: { audioUrl: 'https://cdn.example/fake.mp3' } } }] },
     ];
 
@@ -693,7 +711,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.notEqual(okExec.isError, true, JSON.stringify(okExec.structuredContent));
     assert.equal(mock.calls.executeStageProduce, 1);
 
-    // 7. Retake within <= 20% cap (cost 15 <= 20) succeeds!
+    // 7. Retake within <= 20% cap (cost 15 <= 20) succeeds via targetNodeId AND via nodeId against a batch quote!
     const okRetake = await dispatcher.dispatch(
       'opendesign_studio_action',
       {
@@ -714,6 +732,89 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.notEqual(okRetake.isError, true, JSON.stringify(okRetake.structuredContent));
     assert.equal(mock.calls.executeStageProduce, 2);
+    assert.equal(mock.getLastProduceInput()?.nodeId, undefined, 'batch-quote retake must keep quote-level nodeId undefined');
+    assert.equal(mock.getLastProduceInput()?.targetNodeId, 'vid-shot1');
+
+    // 7b. Retake passing params.nodeId (without params.targetNodeId) against a batch quote must NOT break fingerprint!
+    const okRetakeViaNodeId = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-retake-via-nodeid',
+        params: {
+          subAction: 'retake',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+          nodeId: 'vid-shot1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(okRetakeViaNodeId.isError, true, JSON.stringify(okRetakeViaNodeId.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 3);
+    assert.equal(mock.getLastProduceInput()?.nodeId, undefined);
+    assert.equal(mock.getLastProduceInput()?.targetNodeId, 'vid-shot1');
+
+    // 7c. PostgreSQL rawGraphText fingerprint parity (PG jsonb::text spacing differs from canonicalTvGraphJson)
+    const pgFormattedRawGraphText = '{ "aspectRatio": "9:16", "edges": [], "nodes": [ { "id": "vid-shot1" } ] }';
+    mock.setCanvas({ ...originalCanvas, rawGraphText: pgFormattedRawGraphText });
+    const pgPreview = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: {
+          dryRun: true,
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-pg-parity',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(pgPreview.isError, true, JSON.stringify(pgPreview.structuredContent));
+    const pgCard = (pgPreview.structuredContent as { quote: TvInternalQuoteCard }).quote;
+    assert.equal(
+      pgCard.inputFingerprint,
+      computeTvQuoteFingerprint({
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        expectedRevision: '3',
+        batchId: 'stage-pg-parity',
+        graph: originalCanvas.graph,
+        rawGraphText: pgFormattedRawGraphText,
+      }),
+    );
+    mock.quotes.set(pgCard.quoteId, {
+      ...pgCard,
+      confirmed: true,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const pgExec = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-pg-parity-ok',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-pg-parity',
+          quoteId: pgCard.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(pgExec.isError, true, JSON.stringify(pgExec.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 4);
+    mock.setCanvas(originalCanvas);
 
     // 8. Retake exceeding remaining 20% cap (reservedCost=15, remaining=5, requested=15 > 5) -> blocked, 0 additional paid calls!
     mock.quotes.set(quoteCard.quote.quoteId, {
@@ -742,7 +843,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.equal(overCapRetake.isError, true);
     assert.equal((overCapRetake.structuredContent?.error as { code?: string })?.code, 'RETAKE_BUDGET_EXCEEDED');
-    assert.equal(mock.calls.executeStageProduce, 2, 'Over-cap retake must make 0 additional paid calls');
+    assert.equal(mock.calls.executeStageProduce, 4, 'Over-cap retake must make 0 additional paid calls');
   });
 
   it('HARD GUARD: deterministically intercepts anti-bot social URLs in 0ms while allowing direct public MP4 URLs', async () => {
@@ -855,30 +956,49 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(scultaOk.result.zeroGpu, true);
     assert.equal(mock.calls.sculta3d, 1);
 
-    await assert.rejects(
-      () =>
-        dispatchPilotTvTool(
-          'opendesign_studio_action',
-          { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'get' } },
-          auth,
-          mock.port,
-          { env: envSubset },
-        ),
-      /TV_ADVANCED_ACTION_DISABLED/,
+    // Subset parses comma, semicolon, and whitespace delimiters identically to PR 2
+    const semiSubset = resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'adapt_drama; sculta_3d' });
+    assert.deepEqual(semiSubset.enabled, ['adapt_drama', 'sculta_3d']);
+    assert.deepEqual(semiSubset.disabled, ['interactive_story']);
+
+    // Read-only interactive_story get & list must NOT invoke write mutation port.interactiveStory
+    const getStory = await dispatchPilotTvTool(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'get' } },
+      auth,
+      mock.port,
     );
+    assert.equal((getStory.result.story as { id: string }).id, 'story-1');
+    const listStories = await dispatchPilotTvTool(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'list' } },
+      auth,
+      mock.port,
+    );
+    assert.equal((listStories.result.stories as unknown[]).length, 1);
+    assert.equal(mock.calls.getInteractiveStory, 1);
+    assert.equal(mock.calls.listInteractiveStories, 1);
+    assert.equal(mock.calls.interactiveStory, 0, 'get/list must never invoke write mutation endpoint');
   });
 
-  it('sends Contract ② internal HTTP headers and paths via createHttpPilotTvPort', async () => {
-    const seen: Array<{ url: string; method: string; token: string | null }> = [];
+  it('sends Contract ② internal HTTP headers, aspectRatio, and read-only interactive GET paths via createHttpPilotTvPort', async () => {
+    const seen: Array<{ url: string; method: string; token: string | null; body?: unknown }> = [];
     const mockFetch: typeof fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const headers = new Headers(init?.headers);
+      const parsedBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
       seen.push({
         url,
         method: init?.method ?? 'GET',
         token: headers.get('x-internal-service-token'),
+        body: parsedBody,
       });
-      return new Response(JSON.stringify({ projects: [], nextCursor: null }), {
+      const payload = url.includes('/canvases')
+        ? { projectId: 'p-new', canvasId: 'c-new', name: 'Pilot', revision: '2', embedPath: '/opentv-app/projects/p-new/canvas/c-new?cloud=1&embed=studio' }
+        : url.includes('list=1')
+          ? { stories: [] }
+          : { projects: [], nextCursor: null };
+      return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -892,8 +1012,15 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     const actor: PilotTvActor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', writable: true };
     const listed = await httpPort.listProjects(actor, { limit: 10 });
     assert.deepEqual(listed.projects, []);
-    assert.equal(seen.length, 1);
+    await httpPort.createProject(actor, { requestId: 'req-ar', name: 'Vertical Drama', aspectRatio: '9:16' });
+    await httpPort.listInteractiveStories?.(actor, { projectId: 'p-new' });
+
+    assert.equal(seen.length, 3);
     assert.equal(seen[0].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects?workspaceId=ws-1&limit=10');
     assert.equal(seen[0].token, 'svc-secret-token-12345678901234567890');
+    assert.equal(seen[1].method, 'POST');
+    assert.equal((seen[1].body as { aspectRatio?: string }).aspectRatio, '9:16');
+    assert.equal(seen[2].method, 'GET');
+    assert.equal(seen[2].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects/p-new/interactive?workspaceId=ws-1&list=1');
   });
 });

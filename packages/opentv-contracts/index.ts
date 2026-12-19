@@ -44,6 +44,7 @@ export interface TvSuperAgentCreateCanvasRequest {
   workspaceId: string;
   name: string;
   initialPrompt?: string;
+  aspectRatio?: string;
 }
 
 export interface TvSuperAgentCanvasSummary {
@@ -99,6 +100,8 @@ export interface TvInternalCanvasRecord {
   revision: string;
   aspectRatio?: string;
   graph: TvCanvasGraphDocument;
+  /** Exact PostgreSQL `graph::text` serialization for quote fingerprint parity with `pilot/quotes.ts`. */
+  rawGraphText?: string;
   pendingQuoteId?: string;
   activeJobs?: number;
   embedPath: string;
@@ -214,15 +217,23 @@ export interface TvInternalInteractiveSceneChoice {
 export interface TvInternalInteractiveScene {
   id: string;
   title?: string;
-  role?: 'start' | 'main' | 'branch' | 'ending';
-  nextNodeId?: string;
+  role?: 'start' | 'main' | 'branch' | 'converge' | 'ending';
+  nextNodeId?: string | null;
+  timeoutTargetNodeId?: string | null;
+  choiceTrigger?: {
+    mode?: string;
+    timeoutChoiceId?: string;
+    timeoutTargetNodeId?: string | null;
+  };
   choices?: TvInternalInteractiveSceneChoice[];
   events?: Array<{
     id?: string;
-    targetNodeId?: string;
-    successTargetNodeId?: string;
-    failTargetNodeId?: string;
-    branches?: Array<{ id?: string; targetNodeId: string }>;
+    targetNodeId?: string | null;
+    successTargetNodeId?: string | null;
+    failTargetNodeId?: string | null;
+    branches?: Array<{ id?: string; targetNodeId: string | null }>;
+    hotspot?: { targetNodeId?: string | null };
+    qte?: { successTargetNodeId?: string | null; failTargetNodeId?: string | null };
   }>;
   ending?: { id?: string; title?: string; kind?: string };
 }
