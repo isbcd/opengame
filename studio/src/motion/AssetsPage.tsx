@@ -61,14 +61,13 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
+import { cancelPendingRemix } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
 
-const LazyStudioCommunityShowcase = lazy(() =>
-  Promise.all([
-    import('./StudioCommunityShowcase'),
-    ensureActiveLocaleNamespaces(['model-hub']),
-  ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })),
-);
+const LazyStudioCommunityShowcase = lazy(() => Promise.all([
+  import('./StudioCommunityShowcase'),
+  ensureActiveLocaleNamespaces(['model-hub']),
+]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
 export type LibraryAssetTab = AssetKind | 'games';
 
 function hasUnseenJobOutput(
@@ -187,10 +186,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
+      if (active && draft.prompt !== lastStudioDraft.current.prompt) cancelPendingRemix();
       lastStudioDraft.current = draft;
       studioForm.remember(draft);
     }
-  }, [studioForm, draft, draftKeyState]);
+  }, [active, studioForm, draft, draftKeyState]);
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
