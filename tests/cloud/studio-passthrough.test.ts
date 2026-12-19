@@ -15,8 +15,9 @@ import {
   createMergedSiteTestApp, createMergedSiteTestRuntime,
 } from './merged-site-harness.ts';
 
-const env = { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_MERGED_SITE_PASSTHROUGH: 'true' };
-const headers = { 'x-od-public-origin': MERGED_ORIGIN };
+const gateway = 'gateway.example.test';
+const env = { APP_MERGED_SITE_GATEWAY_HOST: gateway, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_MERGED_SITE_PASSTHROUGH: 'true' };
+const headers = { 'x-forwarded-host': gateway, 'x-od-public-origin': MERGED_ORIGIN };
 const config = parseConfig({ ...MERGED_SITE_BASE_ENV, ...env });
 
 it('shares one prefix without treating API and asset paths as handoff destinations', () => {
@@ -110,4 +111,51 @@ it('accepts lazy requests from the Node HTTP adapter', async t => {
   });
   assert.equal(response.status, 200);
   assert.equal(await response.text(), 'payload');
+});
+
+it('requires a distinct gateway and a single exact public origin before translating paths', async () => {
+  const legacy = new URL(config.APP_PUBLIC_ORIGIN).host;
+  const marker = { 'x-od-public-origin': MERGED_ORIGIN };
+  for (const host of [undefined, legacy, 'https://gateway.example.test/path']) {
+    assert.throws(() => parseConfig({ ...MERGED_SITE_BASE_ENV, ...env, APP_MERGED_SITE_GATEWAY_HOST: host }),
+      /APP_MERGED_SITE_GATEWAY_HOST/);
+  }
+  const app = new Hono();
+  installMergedSite(app, { ...config, TRUST_PROXY_HOPS: 3 });
+  app.get('/motion', c => c.text('internal'));
+  app.get('/studio/motion', c => c.text('untranslated'));
+  for (const incoming of [
+    { ...marker, host: legacy },
+    { ...headers, host: legacy.toUpperCase() + ':443' },
+    { ...marker, 'x-forwarded-host': legacy },
+    { ...marker, host: 'unrelated.example.test' },
+    { ...marker, 'x-forwarded-host': gateway + ', ' + legacy },
+    { ...marker, 'x-forwarded-host': legacy + ', ' + gateway },
+  ]) {
+    const response = await app.request('/studio/motion', { headers: incoming });
+    assert.equal(await response.text(), 'untranslated');
+    assert.equal(await (await app.request('/motion', { headers: incoming })).text(), 'internal');
+  }
+  for (const incoming of [headers, { ...marker, host: gateway.toUpperCase() + ':443' }]) {
+    assert.equal(await (await app.request('/studio/motion', { headers: incoming })).text(), 'internal');
+  }
+  for (const origin of [undefined, 'https://wrong.example.test', MERGED_ORIGIN + '/', MERGED_ORIGIN + ', ' + MERGED_ORIGIN]) {
+    const incoming = new Headers({ host: gateway });
+    if (origin) incoming.set('x-od-public-origin', origin);
+    assert.equal((await app.request('/studio/motion', { headers: incoming })).status, 403);
+  }
+});
+
+it('keeps isolated previews frameable by merged Studio without rewriting legacy CSP', async () => {
+  const preview = 'https://preview.example.test';
+  const app = new Hono();
+  installMergedSite(app, { ...config, PREVIEW_PUBLIC_ORIGIN: preview });
+  const policy = 'frame-ancestors ' + config.APP_PUBLIC_ORIGIN;
+  app.get('/play', () => new Response('ok', { headers: { 'content-security-policy': policy } }));
+  const framed = await app.request(preview + '/play');
+  assert.equal(framed.headers.get('content-security-policy'), policy + ' ' + MERGED_ORIGIN);
+  const legacy = await app.request(config.APP_PUBLIC_ORIGIN + '/play', {
+    headers: { 'x-od-public-origin': MERGED_ORIGIN },
+  });
+  assert.equal(legacy.headers.get('content-security-policy'), policy);
 });

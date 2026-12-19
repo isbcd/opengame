@@ -4,11 +4,13 @@
  * sign-in page links move under the public prefixes. While the merged origin is configured, documents that let the
  * application frame them also let the merged host frame them. With the switches off it is not installed at all.
  */
+import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-base.ts';
 import {
   MERGED_SITE_KEEP_LOCATION_HEADER,
+  isPassthroughGateway,
   publicLocation,
   publicServerPath,
   publicSetCookie,
@@ -112,12 +114,18 @@ async function rewriteSignInPage(c: Context, base: PublicBase): Promise<void> {
 export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandler {
   const appOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
   const mergedOrigin = config.APP_MERGED_SITE_ORIGIN ? new URL(config.APP_MERGED_SITE_ORIGIN).origin : null;
+  const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   return async (c, next) => {
     const base = mergedOrigin ? resolveMergedSiteBase(config, c.req.raw) : null;
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
-    if ((!base && config.APP_MERGED_SITE_PASSTHROUGH) || !mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
+    if (!mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
+    if (!base && config.APP_MERGED_SITE_PASSTHROUGH) {
+      if (!preview || preview.origin === appOrigin) return;
+      const host = resolveIncomingRequestHost(c.req.raw, config.TRUST_PROXY_HOPS);
+      if (normalizeHostForOrigin(host, preview) !== preview.host) return;
+    }
     const framing = CSP_HEADERS.some(name => /\bframe-ancestors\b/i.test(c.res.headers.get(name) ?? ''));
     if (!base && !framing) return;
     if (base) await rewriteSignInPage(c, base);
@@ -145,7 +153,10 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
     const dispatch = app.fetch;
     app.fetch = (request, ...args) => {
       const base = resolveMergedSiteBase(config, request);
-      if (!base) return dispatch(request, ...args);
+      if (!base) {
+        if (isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
+        return dispatch(request, ...args);
+      }
       const url = new URL(request.url);
       const prefix = base.pagePrefix;
       if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });

@@ -61,7 +61,7 @@ const APP = 'https://apps.example.test';
 const SITE = 'https://site.example.test';
 const AMR_API_URL = 'https://amr-api.example.test';
 const AMR_ONE_TAP_URL = 'http://amr-api.internal.example.test:8080';
-const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: SITE };
+const GATEWAY = { [MERGED_SITE_ORIGIN_HEADER]: SITE, 'x-forwarded-host': 'gateway.example.test' };
 const NAV = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
 const COMPLETE = `${SITE}/studio/_api/game/auth/legacy-handoff/complete`;
 const HOUR = 3600;
@@ -652,7 +652,7 @@ function runPage(html: string, storage: Record<string, string>): string {
 
 describe('legacy host hand-off page hooks', () => {
   it('transfers only the session without reading browser storage in passthrough mode', async () => {
-    const f = await fixture({ mountLikeApi: true, config: makeConfig({ APP_MERGED_SITE_PASSTHROUGH: 'true' }) });
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({ APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test' }) });
     const original = await createBrowserSession(f.store, await f.user());
     const result = await handOff(f, original.token, { passthrough: true });
     assert.equal(result.page.status, 302);
