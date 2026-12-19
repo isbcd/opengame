@@ -18,7 +18,7 @@ import {
 import type { DesignCloudProjectController, DesignCloudSessionState } from '../providers/design-cloud-controller';
 import { navigate as navigateCloud } from '../router';
 import { ShareTab } from './share/CloudSharePanel';
-import { CloudDocument, type CloudLocateRequest } from './cloud/CloudDocument';
+import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
 import { CloudSpeakerNotes } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
 import { CloudVersionList } from './cloud/CloudVersionList';
@@ -125,6 +125,8 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
   const [brokenAnchorIds, setBrokenAnchorIds] = useState<Set<string>>(() => new Set());
   const [locateRequest, setLocateRequest] = useState<CloudLocateRequest | null>(null);
+  const [slideRequest, setSlideRequest] = useState<CloudSlideRequest | null>(null);
+  const slideSeqRef = useRef(0);
   const [history, setHistory] = useState<DesignVersionRecord[]>();
   const [version, setVersion] = useState<DesignVersionRecord>();
   const [error, setError] = useState('');
@@ -159,6 +161,14 @@ export function CloudFileViewer(props: CloudEditorProps) {
   useEffect(() => {
     if (source || !canAnnotateHtml) setAnnotateMode(false);
   }, [source, canAnnotateHtml]);
+
+  useEffect(() => {
+    if (panel !== 'notes') setSlideRequest(null);
+  }, [panel]);
+
+  useEffect(() => {
+    setSlideRequest(null);
+  }, [path]);
 
   useEffect(() => {
     if (panel !== 'versions') return;
@@ -425,6 +435,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           annotate={canAnnotateHtml && annotateMode}
           focusedCommentId={focusedCommentId}
           locateRequest={locateRequest}
+          slideRequest={panel === 'notes' ? slideRequest : null}
           onBrokenAnchorsChange={setBrokenAnchorIds}
           onPinClick={commentId => {
             setFocusedCommentId(commentId);
@@ -518,6 +529,13 @@ export function CloudFileViewer(props: CloudEditorProps) {
               headRevision={headRevision}
               versionId={versionId}
               readOnly={revoked || !!version || !capabilities.canWrite || Boolean(props.cloud.workspaceReadOnly)}
+              onSlideChange={slideIndex => {
+                setSlideRequest({
+                  filePath: path,
+                  slideIndex,
+                  seq: ++slideSeqRef.current,
+                });
+              }}
             />
           )}
           {panel === 'versions' && (

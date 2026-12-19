@@ -307,7 +307,12 @@ function hasUniqueElementId(el: Element, doc: Document): boolean {
 
 export function isVisualOutlineNode(el: Element | null): boolean {
   return Boolean(
-    el && (el.hasAttribute(VISUAL_OUTLINE_ATTR) || el.hasAttribute('data-om-visual-outline') || el.hasAttribute('data-om-hover')),
+    el && (
+      el.hasAttribute(VISUAL_OUTLINE_ATTR)
+      || el.hasAttribute('data-om-visual-outline')
+      || el.hasAttribute('data-om-hover')
+      || el.hasAttribute('data-od-preview-static')
+    ),
   );
 }
 

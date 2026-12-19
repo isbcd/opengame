@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n';
 import type { DesignCloudClient } from '../../providers/design-cloud-client';
 import type { DesignCloudProjectController } from '../../providers/design-cloud-controller';
 import {
+  estimateHtmlSlideCount,
   extractSpeakerNotesFromHtml,
   normalizeSpeakerNotes,
   upsertSpeakerNotesInHtml,
@@ -20,11 +21,7 @@ interface Props {
   headRevision: string | null;
   versionId?: string;
   readOnly: boolean;
-}
-
-function estimateSlideCount(html: string): number {
-  const slideMatches = html.match(/<(?:section|div)\b[^>]*(?:class=["'][^"']*\bslide\b|data-slide)/gi);
-  return Math.max(slideMatches?.length ?? 0, 1);
+  onSlideChange?: (slideIndex: number) => void;
 }
 
 export function CloudSpeakerNotes({
@@ -35,6 +32,7 @@ export function CloudSpeakerNotes({
   headRevision,
   versionId,
   readOnly,
+  onSlideChange,
 }: Props) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh-CN' || locale === 'zh-TW';
@@ -48,12 +46,16 @@ export function CloudSpeakerNotes({
   const [status, setStatus] = useState<'saved' | 'error' | null>(null);
 
   useEffect(() => {
+    setSlideIndex(0);
+  }, [projectId, filePath]);
+
+  useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
     setStatus(null);
     void client.readProjectFileText(projectId, filePath, { versionId, signal: abort.signal }).then(html => {
       if (abort.signal.aborted) return;
-      const estimated = estimateSlideCount(html);
+      const estimated = estimateHtmlSlideCount(html);
       const parsed = extractSpeakerNotesFromHtml(html, estimated);
       const total = Math.max(estimated, parsed.length, 1);
       setSourceHtml(html);
@@ -79,6 +81,7 @@ export function CloudSpeakerNotes({
     setSlideIndex(clamped);
     setDraft(notes[clamped] ?? '');
     setStatus(null);
+    onSlideChange?.(clamped);
   }
 
   function addSlide() {
