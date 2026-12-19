@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import test from 'node:test';
-import { cursorError, serveGameTask } from '../gateway/game-task-stream.ts';
-import type { GameTaskPage, GameTaskStore } from '../src/contracts/agent-conversations.ts';
-import { parseConfig } from '../src/infra/config.ts';
+import { cursorError, serveGameTask } from '../../gateway/game-task-stream.ts';
+import type { GameTaskPage, GameTaskStore } from '../../src/contracts/agent-conversations.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 
 function page(first: number, head: number, ...ids: number[]): GameTaskPage {
   return {
