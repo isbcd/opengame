@@ -12326,7 +12326,7 @@
 }
 
 .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-motion-integrated] .om-sa-composer-editor {
-  min-height: calc(clamp(92px, 7cqi + var(--motion-space-8), 104px) - var(--sa-motion-prompt-inset, 0px));
+  min-height: calc(clamp(84px, 7cqi, 96px) - var(--sa-motion-prompt-inset, 0px));
 }
 
 .om-sa-composer-top-bar.om-sa-design-inner-head,
