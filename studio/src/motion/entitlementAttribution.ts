@@ -268,8 +268,16 @@ export function resolveSettingsAttribution(attribution: EntryAttribution): Entry
         ? 'design'
         : undefined
   );
-  const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(attribution) ?? {};
   const placementId = validPlacementId(attribution.placementId);
+  const hasExplicitTemplateContext = Boolean(
+    validResourceId(attribution.gameId)
+    || validResourceId(attribution.templateId)
+    || validResourceId(attribution.hubId)
+    || validResourceId(attribution.skillId),
+  );
+  // Skip sessionStorage active template fallback when an explicit placementId (e.g. MCP recovery) is supplied.
+  const { gameId, templateId, hubId, skillId } =
+    placementId && !hasExplicitTemplateContext ? {} : (resolveTemplateAttribution(attribution) ?? {});
   return {
     hookId: attribution.hookId,
     entryId: attribution.entryId,

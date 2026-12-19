@@ -67,7 +67,8 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
         await openHostedUrl();
         return;
       }
-      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
+      const payload = clickOptions?.billing ? { ...attribution, billing: clickOptions.billing } : attribution;
+      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', payload);
       if (opened) return;
       const page = window.open(url, '_blank');
       if (page) page.opener = null;

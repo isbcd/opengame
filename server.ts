@@ -493,6 +493,12 @@ async function accountAttribution(req: IncomingMessage) {
     entryFrom: body?.entryFrom,
     gameId: body?.gameId,
     templateId: body?.templateId,
+    hubId: body?.hubId,
+    skillId: body?.skillId,
+    subGate: body?.subGate,
+    placementId: body?.placementId,
+    campaignId: body?.campaignId,
+    billing: body?.billing,
     trackingContext: body?.trackingContext,
   };
 }
@@ -1983,6 +1989,11 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           entryFrom: attribution.entryFrom,
           gameId: attribution.gameId,
           templateId: attribution.templateId,
+          hubId: attribution.hubId,
+          skillId: attribution.skillId,
+          subGate: attribution.subGate,
+          placementId: attribution.placementId,
+          campaignId: attribution.campaignId,
           ...(hostContext ? { hostContext } : {}),
         }));
       }
@@ -1998,6 +2009,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           entryFrom: attribution.entryFrom,
           gameId: attribution.gameId,
           templateId: attribution.templateId,
+          hubId: attribution.hubId,
+          skillId: attribution.skillId,
+          subGate: attribution.subGate,
+          placementId: attribution.placementId,
+          campaignId: attribution.campaignId,
+          billing: attribution.billing,
         }));
       }
       return json(res, 404, { error: 'Settings endpoint not found' });

@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import * as tracking from './pageTracking';
-import { setPendingAttribution, type EntryAttribution } from './entitlementAttribution';
+import { clearActiveTemplateAttribution, setPendingAttribution, type EntryAttribution } from './entitlementAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
@@ -68,6 +68,8 @@ export function McpAccountRecoveryBanner({
 
   useEffect(() => {
     if (!landing) return;
+    // Clear any stale template/game/hub session context so MCP recovery URLs never mix unrelated template IDs.
+    clearActiveTemplateAttribution();
     const context = {
       studioId: 'mcp',
       modality: 'all' as const,

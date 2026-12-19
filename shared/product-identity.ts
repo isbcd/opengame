@@ -394,17 +394,16 @@ export function buildPlacementId(
     sanitizeSegment(modality, 'all', 31),
   ];
   const ctx = resolvePlacementContextSegment(context);
-  let subGate = context?.subGate ? sanitizeSegment(context.subGate, '', PLACEMENT_SUBGATE_MAX_LENGTH) : '';
-
-  if (!ctx && !subGate) {
+  if (!ctx) {
     const joined = base.join('__');
     return joined.length <= MAX_PLACEMENT_ID_LENGTH
       ? joined
       : joined.slice(0, MAX_PLACEMENT_ID_LENGTH).replace(/[^a-z0-9]+$/g, '');
   }
 
-  let ctxSegment = ctx ? `${ctx.kind}_${ctx.slug}` : '';
-  const assemble = () => [...base, ...(ctxSegment ? [ctxSegment] : []), ...(subGate ? [subGate] : [])].join('__');
+  let ctxSegment = `${ctx.kind}_${ctx.slug}`;
+  let subGate = context?.subGate ? sanitizeSegment(context.subGate, '', PLACEMENT_SUBGATE_MAX_LENGTH) : '';
+  const assemble = () => [...base, ctxSegment, ...(subGate ? [subGate] : [])].join('__');
   let joined = assemble();
   if (joined.length <= MAX_PLACEMENT_ID_LENGTH) return joined;
 
@@ -425,17 +424,15 @@ export function buildPlacementId(
     const excess = joined.length - MAX_PLACEMENT_ID_LENGTH;
     if (subGate.length - excess >= PLACEMENT_SUBGATE_MIN_LENGTH) {
       subGate = trimSegmentTo(subGate, subGate.length - excess);
-    } else if (ctxSegment) {
+    } else {
       // Drop subGate only when needed to keep the tpl_/hub_/skl_ context segment intact.
       subGate = '';
-    } else {
-      subGate = trimSegmentTo(subGate, Math.max(1, subGate.length - excess));
     }
     joined = assemble();
   }
 
   // Priority 3: trim only the slug portion of the 5th segment, always preserving the `tpl_`/`hub_`/`skl_` prefix.
-  if (joined.length > MAX_PLACEMENT_ID_LENGTH && ctx && ctxSegment) {
+  if (joined.length > MAX_PLACEMENT_ID_LENGTH) {
     const prefix = `${ctx.kind}_`;
     const otherLen = [...base, ...(subGate ? [subGate] : [])].join('__').length + 2;
     const maxCtxLen = Math.max(prefix.length + 1, MAX_PLACEMENT_ID_LENGTH - otherLen);

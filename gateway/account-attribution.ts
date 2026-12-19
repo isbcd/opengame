@@ -29,6 +29,7 @@ export type AccountAttribution = {
   subGate?: unknown;
   placementId?: unknown;
   campaignId?: unknown;
+  billing?: unknown;
   hostContext?: HostContext;
 };
 
@@ -81,6 +82,9 @@ export const validEntityId = (value: unknown): string | undefined =>
 export const validPlacementId = (value: unknown): string | undefined =>
   typeof value === 'string' && placementIdPattern.test(value) ? value : undefined;
 
+export const validBillingMode = (value: unknown): 'plan' | 'recharge' | undefined =>
+  value === 'plan' || value === 'recharge' ? value : undefined;
+
 /**
  * Console billing attribution shared by Settings subscription links.
  * Uses the 4D `od_*` protocol with optional 5th/6th placement segments and no `utm_*` params.
@@ -89,6 +93,7 @@ export function consoleAttributionParams(entryId: string, attribution?: AccountA
   const hookId = validHookId(attribution?.hookId) ?? 'settings_subscription';
   const studioId = validPlacementStudioId(attribution?.studioId) ?? 'settings';
   const modality = validModality(attribution?.modality) ?? 'all';
+  const billing = validBillingMode(attribution?.billing) ?? 'plan';
   const gameId = validEntityId(attribution?.gameId);
   const templateId = validEntityId(attribution?.templateId);
   const hubId = validEntityId(attribution?.hubId);
@@ -99,7 +104,7 @@ export function consoleAttributionParams(entryId: string, attribution?: AccountA
     validPlacementId(attribution?.placementId) ??
     buildPlacementId('gui', 'studio', studioId, modality, toPlacementContext({ gameId, templateId, hubId, skillId, subGate }));
   return {
-    billing: 'plan',
+    billing,
     od_origin: currentProductId(),
     od_entry_source: hookId,
     od_entry_id: attributedEntryId(entryId),

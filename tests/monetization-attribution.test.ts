@@ -12,6 +12,7 @@ import {
   OpenDesignAccount,
   accountTerminalTaskMessage,
 } from '../gateway/account.ts';
+import { accountPaths } from '../gateway/account-paths.ts';
 import { resetBalanceLowRecords } from '../gateway/media-use.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -84,6 +85,11 @@ test('buildPlacementId appends 5th/6th context segments, collapses double unders
   assert.equal(
     buildPlacementId('mcp_http', 'claude_code', 'motion', 'image', { skillId: 'kinetic__type' }),
     'mcp_http__claude_code__motion__image__skl_kinetic_type',
+  );
+  // A subGate without any template/game/hub/skill context must stay 4-segment and never occupy the 5th slot.
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'game', 'all', { subGate: 'failure_topup' }),
+    'gui__studio__game__all',
   );
 
   // Prefix segments are compressed before the 5th context segment when the combined length would exceed 128 chars.
@@ -784,3 +790,111 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
     tracking.close();
   }
 })));
+
+test('local /api/settings/account/login and subscription routes forward hubId, skillId, subGate, placementId, campaignId, and billing mode', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  const realOpenSubscription = gateway.account.openSubscription.bind(gateway.account);
+  const loginCalls: Array<Record<string, unknown> | undefined> = [];
+  t.mock.method(gateway.account, 'login', async (attribution?: Record<string, unknown>) => {
+    loginCalls.push(attribution);
+    return { state: 'authorizing', billingUnavailable: false } as any;
+  });
+  t.mock.method(gateway.account, 'openSubscription', async (_launch?: unknown, attribution?: Parameters<typeof realOpenSubscription>[1]) => (
+    realOpenSubscription(async () => {}, attribution)
+  ));
+  const http = transport(store, { runtimeRoot: pluginRoot });
+
+  try {
+    // 1. Login route forwards 5th/6th placement context and explicit placementId + campaignId.
+    const loginEntryId = randomUUID();
+    const loginRes = await http(accountPaths.settingsLogin, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'model_hub_signin',
+        entryId: loginEntryId,
+        studioId: 'game',
+        modality: 'video',
+        hubId: 'fable-5-2',
+        skillId: 'skill-a',
+        subGate: 'hero',
+        placementId: 'local_app__mcp__all__media__mcp_402',
+        campaignId: 'camp-2026',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginCalls.length, 1);
+    assert.deepEqual(loginCalls[0], {
+      hookId: 'model_hub_signin',
+      entryId: loginEntryId,
+      studioId: 'game',
+      modality: 'video',
+      entryFrom: undefined,
+      gameId: undefined,
+      templateId: undefined,
+      hubId: 'fable-5-2',
+      skillId: 'skill-a',
+      subGate: 'hero',
+      placementId: 'local_app__mcp__all__media__mcp_402',
+      campaignId: 'camp-2026',
+    });
+
+    // 2. Subscription route builds 6-segment hub_fable-5-2__hero placement and defaults to billing=plan.
+    const hubEntryId = randomUUID();
+    const hubSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'model_hub_upgrade',
+        entryId: hubEntryId,
+        studioId: 'model_hub',
+        modality: 'video',
+        hubId: 'fable-5-2',
+        subGate: 'hero',
+        campaignId: 'camp-2026',
+        billing: 'plan',
+      }),
+    });
+    assert.equal(hubSubRes.status, 200);
+    const hubSubUrl = new URL((await hubSubRes.json() as { url: string }).url);
+    assert.equal(hubSubUrl.searchParams.get('billing'), 'plan');
+    assert.equal(hubSubUrl.searchParams.get('od_entry_source'), 'model_hub_upgrade');
+    assert.equal(hubSubUrl.searchParams.get('od_placement_id'), 'gui__studio__model_hub__video__hub_fable-5-2__hero');
+    assert.equal(hubSubUrl.searchParams.get('hub_id'), 'fable-5-2');
+    assert.equal(hubSubUrl.searchParams.get('od_campaign_id'), 'camp-2026');
+
+    // 3. Subscription route preserves explicit MCP placementId and billing=recharge for balance-low recovery.
+    const mcpEntryId = randomUUID();
+    const mcpSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'mcp_balance_low',
+        entryId: mcpEntryId,
+        studioId: 'mcp',
+        modality: 'all',
+        placementId: 'local_app__mcp__all__media__mcp_402',
+        billing: 'recharge',
+      }),
+    });
+    assert.equal(mcpSubRes.status, 200);
+    const mcpSubUrl = new URL((await mcpSubRes.json() as { url: string }).url);
+    assert.equal(mcpSubUrl.searchParams.get('billing'), 'recharge');
+    assert.equal(mcpSubUrl.searchParams.get('od_entry_source'), 'mcp_balance_low');
+    assert.equal(mcpSubUrl.searchParams.get('od_placement_id'), 'local_app__mcp__all__media__mcp_402');
+
+    // 4. Invalid billing values safely fall back to billing=plan.
+    const invalidSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'settings_subscription',
+        billing: 'unexpected',
+      }),
+    });
+    assert.equal(invalidSubRes.status, 200);
+    assert.equal(new URL((await invalidSubRes.json() as { url: string }).url).searchParams.get('billing'), 'plan');
+  } finally {
+    await gateway.close();
+  }
+}));
