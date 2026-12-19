@@ -232,6 +232,19 @@ describe('OpenDesign Cloud unified package', () => {
         }),
       });
       assert.equal(batchRes.status, 200);
+      const update = async (status: string, onlyOpen = false) => {
+        const result = await router.request(`/projects/${created.projectId}/comments/batch-status`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspaceId: personalWs.workspaceId, commentIds: [comment.commentId], status, onlyOpen }),
+        });
+        assert.equal(result.status, 200);
+        return (await result.json() as { updatedIds: string[] }).updatedIds;
+      };
+      assert.deepEqual(await update('resolved'), [comment.commentId]);
+      assert.deepEqual(await update('pending_review', true), []);
+      assert.deepEqual(await update('open'), [comment.commentId]);
+      assert.deepEqual(await update('pending_review', true), [comment.commentId]);
+      assert.deepEqual(await update('pending_review', true), []);
 
       // 5. Streaming HTML and ZIP export
       const htmlExport = await router.request(

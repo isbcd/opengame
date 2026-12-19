@@ -13237,6 +13237,13 @@ export class SuperAgentConversations {
       }
     }
     active.chat.state = error ? 'failed' : state;
+    // A prompt, attachment or unchanged presentation is not a write receipt.
+    if (active.chat.state === 'idle' && !active.deleted && !active.stopped && active.mutatedDesignIds?.size) {
+      const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
+      if (user?.attachments?.some(item => item.annotation?.mode === 'design-comment')) {
+        user.savedDesignProjectIds = [...active.mutatedDesignIds];
+      }
+    }
     active.chat.error = error?.slice(0, 1000);
     // The new Agent session has received the carried conversation once a turn finishes cleanly.
     if (!error && state === 'idle') active.chat.engineSwitchHistory = undefined;

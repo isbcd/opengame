@@ -126,6 +126,7 @@ export default function OpenDesignStudioSurface({
         if (event.designSystemId) parts.push(`[Design System: ${event.designSystemId}]`);
         queueSuperAgentHandoff({
           prompt: parts.join('\n'),
+          ...(event.attachments && { attachments: toSuperAgentAttachments(event.attachments) }),
           mode: 'design',
           designModule: moduleId,
           newChat: !embedded,
@@ -147,6 +148,7 @@ export default function OpenDesignStudioSurface({
           mode: 'design',
           designModule: 'prototype',
           newChat: false,
+          attachments: toSuperAgentAttachments(event.attachments),
           autoSend: false,
         });
         onOpenSuperAgentDesign?.('prototype');
