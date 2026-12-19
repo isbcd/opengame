@@ -404,3 +404,11 @@ test('a prompt from a previous workspace cannot resume work or retain a replayab
   assert.equal(resumed, 0);
   assert.equal(state.intent, null);
 });
+
+test('a billing return forces both first reads without starting checkout', async t => {
+  const { host, state } = await mount(t, signedIn(), true);
+  for (const read of [host.session.getAccount, host.billing.getSummary]) {
+    assert.deepEqual(read.mock.calls.map(call => call.arguments), [[{ refresh: true }]]);
+  }
+  assert.deepEqual(state.calls, []);
+});

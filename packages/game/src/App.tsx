@@ -18,6 +18,7 @@ import { createGameTracking } from "./host/tracking";
 import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
+import { prepareGameEntry } from "./host/router/entry";
 import { createGameRoute, knownPage, relativeGamePath } from "./host/router/routes";
 import { gameI18n, isLocale, translate, useI18n } from "./host/i18n";
 import "./mount.css";
@@ -35,6 +36,11 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const doc = el.ownerDocument;
+  const entry = prepareGameEntry(doc.defaultView ?? window, basePath);
+  if (entry.redirect) {
+    doc.location.replace(entry.redirect);
+    return { async unmount() {} };
+  }
   const root = doc.createElement("section");
   const viewport = doc.createElement("div");
   const loading = doc.createElement("div");
@@ -114,6 +120,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const { projects, models } = withInvokeOptions(sdk, { signal, timeoutMs: 3000 });
     const feedback: GameFeedback = {};
     const account = await createGameAccount({
+      billingReturn: entry.billingReturn,
       session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"),
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);

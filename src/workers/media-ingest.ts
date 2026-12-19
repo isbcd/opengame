@@ -19,6 +19,7 @@ import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
+import { NonPublicAddressError } from '../../gateway/public-address-error.ts';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { indexChatOutputs } from '../../gateway/cloud/shelf/outputs.ts';
 import { execute, pluginRoot } from '../../hyperframes.ts';
@@ -109,6 +110,9 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
+
+export { TerminalMediaImportError } from './media-import-failure.ts';
 
 export const DEFAULT_MAX_REDIRECTS = 3;
 export const DEFAULT_FETCH_IDLE_TIMEOUT_MS = 60_000;
@@ -750,11 +754,11 @@ async function resolvePublicAddressesStrict(
     try {
       addresses = await resolveBrandAddresses(hostname, signal);
     } catch (error) {
-      throw new CloudError(
-        'SSRF_BLOCKED',
-        error instanceof Error ? error.message : 'Host resolved to a non-public address',
-        { status: 400 },
-      );
+      signal.throwIfAborted();
+      if (error instanceof NonPublicAddressError) {
+        throw new CloudError('SSRF_BLOCKED', error.message, { status: 400, cause: error });
+      }
+      throw error;
     }
   } else {
     addresses = await lookup(hostname, { all: true });
@@ -789,7 +793,7 @@ export async function safePublicHttpsFetchToFile(
 
   const totalController = new AbortController();
   const totalTimer = setTimeout(() => {
-    totalController.abort(new CloudError('INVALID_ARGUMENT', 'Public URL download timed out', { status: 408 }));
+    totalController.abort(new CloudError('SERVICE_UNAVAILABLE', 'Public URL download timed out', { status: 408 }));
   }, totalTimeoutMs);
   totalTimer.unref();
 
@@ -856,7 +860,8 @@ export async function safePublicHttpsFetchToFile(
 
             if (status !== 200) {
               res.resume();
-              reject(new CloudError('INVALID_ARGUMENT', `Public URL download failed with HTTP ${status}`, { status: 400 }));
+              const code = isTransientStatus(status) ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT';
+              reject(new CloudError(code, `Public URL download failed with HTTP ${status}`, { status }));
               return;
             }
 
@@ -913,7 +918,7 @@ export async function safePublicHttpsFetchToFile(
         );
 
         req.setTimeout(idleTimeoutMs, () => {
-          req.destroy(new CloudError('INVALID_ARGUMENT', 'Remote download idle timeout', { status: 408 }));
+          req.destroy(new CloudError('SERVICE_UNAVAILABLE', 'Remote download idle timeout', { status: 408 }));
         });
         req.on('error', reject);
       });
@@ -929,6 +934,10 @@ export async function safePublicHttpsFetchToFile(
         contentType: hopOutcome.contentType,
       };
     }
+  } catch (error) {
+    // Node can surface an AbortError instead of the timeout that caused the abort.
+    totalController.signal.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(totalTimer);
     options.signal?.removeEventListener('abort', onParentAbort);
@@ -1131,6 +1140,14 @@ async function insertLibraryVersion(
     .update(assets)
     .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
     .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+}
+
+function importProjectPath(raw: string): string {
+  try {
+    return projectPath(raw);
+  } catch (cause) {
+    throw new CloudError('INVALID_PATH', cause instanceof Error ? cause.message : 'Invalid target path', { cause });
+  }
 }
 
 async function promoteFileToLibraryOrProject(
@@ -1347,7 +1364,7 @@ async function promoteFileToLibraryOrProject(
           throw new CloudError('PROJECT_TRASHED', 'Target project is in trash', { status: 400 });
         }
 
-        committedProjectPath = projectPath(params.targetPath);
+        committedProjectPath = importProjectPath(params.targetPath);
         const existingFiles = await tx
           .select()
           .from(projectFiles)
@@ -1365,7 +1382,7 @@ async function promoteFileToLibraryOrProject(
 
         let licenseTargetPath: string | null = null;
         if (licenseSha256 && params.licenseBuffer && params.licenseFilename) {
-          licenseTargetPath = projectPath(
+          licenseTargetPath = importProjectPath(
             path.posix.join(path.posix.dirname(committedProjectPath), params.licenseFilename),
           );
           committedLicensePath = licenseTargetPath;
@@ -1964,60 +1981,7 @@ export async function handleUploadCommitJob(
 
     return promoted;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Upload commit failed';
-    const errorCode = isCloudError(error) ? error.code : 'UPLOAD_COMMIT_FAILED';
-    const now = new Date();
-    await Promise.allSettled([
-      deps.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now }))
-        .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId))),
-      deps.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            failureStage: 'upload_commit',
-            errorCode,
-            errorMessage: message,
-            terminalAt: now,
-            updatedAt: now,
-          }),
-        )
-        .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId))),
-      deps.eventBus.publish(jobChannel(payload.jobId), {
-        jobId: payload.jobId,
-        workspaceId: payload.workspaceId,
-        projectId: payload.targetProjectId ?? null,
-        kind: 'media_ingest',
-        state: 'failed',
-        stage: 'failed',
-        progress: 0,
-        errorCode,
-        errorMessage: message,
-        ts: Date.now(),
-      } satisfies JobProgressEvent),
-      ...(payload.targetProjectId
-        ? [
-            deps.eventBus.publish(projectChannel(payload.workspaceId, payload.targetProjectId), {
-              type: 'media-ingest-status',
-              workspaceId: payload.workspaceId,
-              projectId: payload.targetProjectId,
-              ticketId: payload.uploadId,
-              jobId: payload.jobId,
-              filename: payload.name,
-              ...(payload.targetPath ? { targetPath: payload.targetPath } : {}),
-              source: 'web_upload',
-              state: 'failed',
-              stage: 'failed',
-              error: message,
-              ts: Date.now(),
-            } satisfies ProjectEvent),
-          ]
-        : []),
-    ]);
-    throw error;
+    return await failMediaImport(deps, payload, error);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2191,6 +2155,7 @@ export async function handleUrlFetchJob(
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
   const claimToken = randomUUID();
   const fetchToFile = deps.fetchPublicUrlToFile ?? safePublicHttpsFetchToFile;
+  let downloading = false;
 
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -2213,6 +2178,7 @@ export async function handleUrlFetchJob(
       .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
 
     const fetchedPath = path.join(workDir, 'fetched.bin');
+    downloading = true;
     const fetched = await fetchToFile(validatedUrl, fetchedPath, {
       maxBytes: MAX_ASSET_BYTES,
       maxRedirects: DEFAULT_MAX_REDIRECTS,
@@ -2244,6 +2210,7 @@ export async function handleUrlFetchJob(
         : undefined,
     });
 
+    downloading = false;
     if (payload.expectedSha256 && fetched.sha256 !== payload.expectedSha256) {
       throw new CloudError('INVALID_ARGUMENT', 'Downloaded object SHA-256 does not match expectedSha256', {
         status: 400,
@@ -2267,55 +2234,7 @@ export async function handleUrlFetchJob(
       ingestSource: 'mcp_url',
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'URL import failed';
-    const errorCode = isCloudError(error) ? error.code : 'URL_FETCH_FAILED';
-    const now = new Date();
-    await Promise.allSettled([
-      deps.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            failureStage: 'url_fetch',
-            errorCode,
-            errorMessage: message,
-            terminalAt: now,
-            updatedAt: now,
-          }),
-        )
-        .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId))),
-      deps.eventBus.publish(jobChannel(payload.jobId), {
-        jobId: payload.jobId,
-        workspaceId: payload.workspaceId,
-        projectId: payload.targetProjectId ?? null,
-        kind: 'media_ingest',
-        state: 'failed',
-        stage: 'failed',
-        progress: 0,
-        errorCode,
-        errorMessage: message,
-        ts: Date.now(),
-      } satisfies JobProgressEvent),
-      ...(payload.targetProjectId
-        ? [
-            deps.eventBus.publish(projectChannel(payload.workspaceId, payload.targetProjectId), {
-              type: 'media-ingest-status',
-              workspaceId: payload.workspaceId,
-              projectId: payload.targetProjectId,
-              jobId: payload.jobId,
-              filename: payload.name,
-              ...(payload.targetPath ? { targetPath: payload.targetPath } : {}),
-              source: 'mcp_url',
-              state: 'failed',
-              stage: 'failed',
-              error: message,
-              ts: Date.now(),
-            } satisfies ProjectEvent),
-          ]
-        : []),
-    ]);
-    throw error;
+    return await failMediaImport(deps, payload, error, downloading);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
