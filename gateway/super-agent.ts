@@ -316,6 +316,7 @@ import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from '.
 import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
 export { setPilotTurnStore } from './super-agent-turns.ts';
+import { sha256Canonical } from '../shared/idempotency-key.ts';
 import { GameTaskStreams, displaySnapshot, isReplay } from './game-task-stream.ts';
 import { conversationStoresFor } from './super-agent-stores.ts';
 export { setConversationStores } from './conversation-store-bindings.ts';
@@ -3654,7 +3655,7 @@ export class SuperAgentConversations {
     const receipt = this.stores.chats.tasks && chat.intent === 'game' ? chat.requestReceipts?.at(-1) : undefined;
     const version = await this.stores.chats.save(stored as unknown as StoredChat, {
       ...(receipt ? { task: {
-        taskId: receipt.requestId, inputHash: receipt.inputHash,
+        taskId: receipt.requestId, inputHash: receipt.taskInputHash ?? receipt.inputHash,
         display: this.prepareLiveDisplaySnapshot(chat, chat.state === 'running' || chat.state === 'waiting') as unknown as StoredChat,
       } } : {}),
       version: options.created ? null : base!.version,
@@ -5846,15 +5847,16 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const unboundUploads = await this.validateUploadAttachmentsForChat(id, input.attachments);
     const requestHash = assetHash(input);
+    const taskHash = this.stores.chats.tasks ? sha256Canonical(input) : undefined;
     // The bounded chat receipts may already have rolled over. Check before steering another active turn.
     const durable = this.stores.chats.tasks && await this.stores.chats.tasks.receipt(id, input.requestId);
     if (durable !== undefined) {
-      if (durable !== requestHash) throw new Error('REQUEST_ID_CONFLICT');
+      if (durable !== taskHash && durable !== requestHash) throw new Error('REQUEST_ID_CONFLICT');
       return this.get(id);
     }
     const existing = this.active.get(id);
     if (existing) {
-      if (isReplay(existing.chat, input.requestId, requestHash)) {
+      if (isReplay(existing.chat, input.requestId, requestHash, taskHash)) {
         await existing.writes;
         return this.get(id);
       }
@@ -5891,7 +5893,7 @@ export class SuperAgentConversations {
     if (this.starting.has(id) || this.steering.has(id)) {
       if (input.followUpBehavior === 'queue') {
         const current = await this.get(id);
-        if (isReplay(current, input.requestId, requestHash)) return current;
+        if (isReplay(current, input.requestId, requestHash, taskHash)) return current;
         const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
         if (
           !this.starting.has(id)
@@ -5922,7 +5924,7 @@ export class SuperAgentConversations {
       if (!acquiredHold) {
         if (!this.cluster) throw new Error(TURN_HELD_ELSEWHERE);
         const current = await this.get(id);
-        if (isReplay(current, input.requestId, requestHash)) return current;
+        if (isReplay(current, input.requestId, requestHash, taskHash)) return current;
         if (input.followUpBehavior === 'queue') {
           const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
           if (queued.state === 'idle' && !(await this.turns.heldElsewhere(id))) {
@@ -5973,7 +5975,7 @@ export class SuperAgentConversations {
       this.preparingHoldTokens.set(id, holdToken);
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.readChat(id, true);
-      if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      if (isReplay(chat, input.requestId, requestHash, taskHash)) return this.get(id);
       // Mirror same-replica steer: if the remote holder processed our stop and Pilot did not
       // confirm stopping within the confirm window, reject before appending the follow-up message.
       if (remoteStopAcked && deploymentMode() === 'cloud' && chat.remote?.activeInput) {
@@ -6309,7 +6311,9 @@ export class SuperAgentConversations {
       }
 
       chat.requestReceipts ??= [];
-      chat.requestReceipts.push({ requestId: input.requestId, inputHash: requestHash });
+      // Preserve the original digest for older replicas during a rolling upgrade.
+      const extra = taskHash && chat.intent === 'game' ? { taskInputHash: taskHash } : {};
+      chat.requestReceipts.push({ requestId: input.requestId, inputHash: requestHash, ...extra });
       if (chat.requestReceipts.length > 100) chat.requestReceipts.splice(0, chat.requestReceipts.length - 100);
       chat.state = 'running';
       chat.error = undefined;

@@ -30,10 +30,12 @@ export function displaySnapshot(sanitize: (text: string) => string, snapshot: Su
   return mutated ? { ...snapshot, messages } : snapshot;
 }
 
-export function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string) {
-  const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId)?.inputHash;
-  if (previous === undefined) return false;
-  if (previous !== inputHash) throw new Error('REQUEST_ID_CONFLICT');
+export function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string, taskHash?: string) {
+  const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId);
+  if (!previous) return false;
+  if (previous.inputHash !== inputHash && (!taskHash || (previous.taskInputHash ?? previous.inputHash) !== taskHash)) {
+    throw new Error('REQUEST_ID_CONFLICT');
+  }
   return true;
 }
 

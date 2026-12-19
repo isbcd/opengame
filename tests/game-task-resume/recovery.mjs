@@ -39,7 +39,7 @@ test('Game browser session resumes across API replicas behind a loopback proxy',
   const [a, b] = await Promise.all([replica(), replica()]);
   a.select();
   const taskId = 'synthetic-01';
-  const turn = { requestId: taskId, text: 'Build a game' };
+  const turn = { text: 'Build a game', requestId: taskId };
   const create = { intent: 'game', requestId: taskId, turn };
   const start = await ok(await send('?taskResume=1', create));
   const chat = '/' + start.conversation.id;
@@ -89,6 +89,14 @@ test('Game browser session resumes across API replicas behind a loopback proxy',
   const duplicate = await ok(await send('?taskResume=1', create));
   assert.equal(duplicate.conversation.id, start.conversation.id);
   assert.equal(duplicate.taskId, taskId);
+  const reordered = { requestId: taskId, text: turn.text };
+  assert.equal((await ok(await send('?taskResume=1', { ...create, turn: reordered }))).taskId, taskId);
+  assert.equal((await ok(await send(chat + '/turn?taskResume=1', reordered))).taskId, taskId);
+  // Simulate the durable receipt of a writer that only knew the original JSON digest.
+  const legacyHash = duplicate.conversation.requestReceipts.at(-1).inputHash;
+  await query('UPDATE game_tasks SET input_hash=$1 WHERE task_id=$2', [legacyHash, taskId]);
+  assert.equal((await ok(await send(chat + '/turn?taskResume=1', turn))).taskId, taskId);
+  t.diagnostic('reordered create=200 reordered turn=200 legacy receipt=200 changed text=409');
   assert.equal((await send(chat + '/turn?taskResume=1', { ...turn, text: 'conflict' })).status, 409);
   assert.deepEqual(pilot.submitted, [key]);
   assert.deepEqual(pilot.charges, [{ requestId: key, units: 1 }]);
@@ -138,7 +146,7 @@ test('graceful drain, rolling fallback, cancellation and terminal snapshot isola
   for await (const item of events(await subscribe(taskId, seen.at(-1).seq))) seen.push(item);
   assert.deepEqual(seen.map(e => e.seq), seen.map((_, index) => index + 1));
   assert.equal(seen.at(-1).conversation.state, 'idle');
-  const second = { requestId: 'cancel-02', text: 'Make a game' };
+  const second = { requestId: 'cancel-02', text: 'Make a game', metadata: [{ a: 1, b: 2 }, { a: 3 }] };
   const started = await ok(await send(path + '/turn?taskResume=1', second));
   assert.equal(started.taskId, second.requestId);
   await pilot.waitForInput(key(second.requestId));
@@ -149,6 +157,11 @@ test('graceful drain, rolling fallback, cancellation and terminal snapshot isola
   assert.equal(cancelFrames.at(-1).terminal, true);
   const original = await ok(await send(path + '?taskId=drain%3A01'));
   assert.deepEqual(original, seen.at(-1));
+  const retry = metadata => send(path + '/turn?taskResume=1', { ...second, metadata });
+  assert.equal((await ok(await retry([{ b: 2, a: 1 }, { a: 3 }]))).taskId, second.requestId);
+  assert.equal((await retry([...second.metadata].reverse())).status, 409);
+  assert.equal((await retry([{ a: 1, b: '2' }, { a: 3 }])).status, 409);
+  t.diagnostic('nested reordered=200 reversed array=409 changed value type=409');
   assert.deepEqual(pilot.submitted, [key(taskId), key(second.requestId)]);
   const legacy = await replica(false);
   const old = await send(path + '/events?taskId=drain%3A01');
