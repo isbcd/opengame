@@ -986,7 +986,7 @@ describe('L17 passthrough top-level silent sign-in', () => {
       APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
     }) });
     const jar = new Map<string, string>();
-    const step = async (path: string, beforeCookieWrite = false) => {
+    const request = async (path: string, beforeCookieWrite = false) => {
       const url = new URL(path, SITE);
       const cookie = [...jar].filter(([key]) => !beforeCookieWrite || !key.startsWith('om_oidc_silent_'))
         .map(([key, value]) => key + '=' + value).join('; ');
@@ -994,21 +994,59 @@ describe('L17 passthrough top-level silent sign-in', () => {
         headers: url.origin === SITE ? { ...GATEWAY, ...NAV, cookie } : NAV,
       });
       assert.equal(response.status, 302);
-      for (const header of response.headers.getSetCookie()) {
-        const [key, value] = header.split(';')[0]!.split('=');
-        if (value) jar.set(key!, value);
-        else jar.delete(key!);
-      }
-      return new URL(response.headers.get('location')!, url);
+      return () => {
+        for (const header of response.headers.getSetCookie()) {
+          const [key, value] = header.split(';')[0]!.split('=');
+          if (value) jar.set(key!, value);
+          else jar.delete(key!);
+        }
+        return new URL(response.headers.get('location')!, url);
+      };
     };
+    const step = async (path: string, beforeCookieWrite = false) => (await request(path, beforeCookieWrite))();
     const start = async (page: string, id: string) => {
       const params = new URLSearchParams({ returnTo: page, attempt: id });
       return step((await step('/studio/auth/legacy-handoff/start?' + params)).href);
     };
-    return { start, step, jar };
+    return { start, step, jar, request, f };
   }
 
   for (const dual of [false, true]) {
+    for (const delay of [14000, 16000]) {
+      for (const success of [true, false]) {
+        it(`keeps one authorization while complete is in transit (dual=${dual}, delay=${delay}, success=${success})`, async t => {
+          t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+          const { start, step, request, jar, f } = await sharedBrowser(dual);
+          const deliver = await request((await start(returnTo, attempt)).href);
+          t.mock.timers.tick(delay);
+          const b = await start('/studio/sound', 'b'.repeat(32));
+          const c = await start('/studio/game', 'c'.repeat(32));
+          assert.equal((await step(c.href)).pathname, '/studio/game');
+          assert.equal((await step(b.href)).pathname, '/studio/sound');
+          assert.equal([...jar.keys()].some(key => key.startsWith('om_handoff_failed_')), false);
+          const auth = deliver();
+          assert.equal(auth.searchParams.get('prompt'), 'none');
+          f.nonce = auth.searchParams.get('nonce')!;
+          const outcome = success ? 'code=test' : 'error=login_required';
+          const back = await step('/studio/auth/callback?' + outcome + '&state=' + auth.searchParams.get('state'));
+          assert.equal(back.pathname + back.search, returnTo);
+          assert.equal(jar.has('om_sso_session'), success);
+          assert.equal(jar.has('om_handoff_failed_' + attempt), !success);
+        });
+      }
+    }
+
+    it(`recovers after closing a tab before delivery of complete (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { start, step, request } = await sharedBrowser(dual);
+      await request((await start(returnTo, attempt)).href);
+      t.mock.timers.tick(16000);
+      assert.equal((await step((await start('/studio/game', 'b'.repeat(32))).href)).pathname, '/studio/game');
+      t.mock.timers.tick(105000);
+      const retry = await step((await start('/studio/game', 'c'.repeat(32))).href);
+      assert.equal(retry.searchParams.get('prompt'), 'none');
+    });
+
     it(`ignores an abandoned state after another tab consumed its claim (dual=${dual})`, async t => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
       const { start, step } = await sharedBrowser(dual);

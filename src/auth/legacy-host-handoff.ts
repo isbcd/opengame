@@ -39,7 +39,7 @@ import {
 import type { OidcService } from './oidc.ts';
 import { EMBEDDED_AUTH_COOKIE } from './embedded-auth.ts';
 import {
-  HANDOFF_COOKIE_PREFIX, HANDOFF_SILENT_PREFIX, silentSignInCookie, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
+  handoffGroupKey, handoffTransactionKey, HANDOFF_COOKIE_PREFIX, HANDOFF_SILENT_PREFIX, silentSignInCookie, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
 } from './silent-signin.ts';
 import { serializeScriptJson } from './browser-handoff.ts';
 import {
@@ -251,7 +251,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const passthrough = deps.config.APP_MERGED_SITE_PASSTHROUGH;
   const stateName = (hash: string) => passthrough ? LEGACY_HANDOFF_STATE_COOKIE + '_' + hash : LEGACY_HANDOFF_STATE_COOKIE;
   const authorizationKey = (hash: string) => `om:auth:legacy-handoff:authorization:${hash}`;
-  const readClaim = cache.get.bind(cache);
+  const readGroup = cache.get.bind(cache);
   async function pendingGroup(cookies: Record<string, string>, base: PublicBase): Promise<string | undefined> {
     const seen = new Set<string>();
     for (const [name, value] of Object.entries(cookies)) {
@@ -266,7 +266,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // A closed tab can leave a valid target cookie after its sibling consumed the claim.
       // This read only selects a group. Completion must still win the atomic GETDEL.
       try {
-        if (await readClaim(authorizationKey(group)) === base.origin) return group;
+        if (await readGroup(handoffGroupKey(group)) === base.origin) return group;
       } catch {
         // On an uncertain read, keep the existing group rather than issuing a competing claim.
         return group;
@@ -318,7 +318,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // Bind the whole round trip to this browser's sign-in intent, including a logout while away.
       const binding = silentSessionBinding(cookies);
       try {
-        if (!group) await cache.set(authorizationKey(hash), base.origin, STATE_TTL_SEC);
+        if (!group) {
+          await cache.set(authorizationKey(hash), base.origin, STATE_TTL_SEC);
+          await cache.set(handoffGroupKey(hash), base.origin, STATE_TTL_SEC);
+        }
         await cache.set(attemptKey(hash, base.origin, returnTo), binding, STATE_TTL_SEC);
       } catch {
         log.info('Legacy hand-off will skip silent authorization', { reason: 'cache_unavailable' });
@@ -443,23 +446,30 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
           Object.keys(cookies).some(name => name.startsWith(HANDOFF_COOKIE_PREFIX))) {
         return finish(fallback, 'silent_skipped');
       }
+      const group = pending.group ?? hash;
+      let claimed = false;
       try {
         const token = readBrowserSessionToken(cookies);
         if (token && await resolveBrowserSession(deps.store, token, sessionOptions)) {
           return finish(fallback, 'already_signed_in');
         }
-        if (await getdel(authorizationKey(pending.group ?? hash)) !== base.origin) {
+        if (await getdel(authorizationKey(group)) !== base.origin) {
           return finish(fallback, 'silent_already_claimed');
         }
+        claimed = true;
         const attempt = pending.attempt;
         const login = await silent.startLogin(fallback, {
           callbackUrl: base.origin + base.authPrefix + '/auth/callback',
           prompt: 'none', statePrefix: HANDOFF_SILENT_PREFIX + (attempt ? attempt + '.' : ''), trackingSuppressed: true,
         });
+        await cache.set(handoffTransactionKey(login.txCookieValue), group, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
         await silent.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
         headers.append('Set-Cookie', silentSignInCookie(login.state, login.txCookieValue, isHttpsOrigin(base.origin)));
         return finish(login.authorizationUrl, 'silent_started');
       } catch {
+        if (claimed) await cache.del(handoffGroupKey(group)).catch(() => {
+          log.warn('Unable to release a failed silent sign-in group');
+        });
         return finish(fallback, 'silent_unavailable');
       }
     }

@@ -1,5 +1,6 @@
+import { createLogger } from '../infra/logger.ts';
 import { serializeCookie } from './session.ts';
-import { sha256Hex } from './store.ts';
+import { type AuthKeyValueCache, sha256Hex } from './store.ts';
 
 export const HANDOFF_SILENT_PREFIX = 's.h.';
 export const SILENT_SIGNIN_COOKIE_PREFIX = 'om_oidc_silent_';
@@ -29,4 +30,20 @@ export function markHandoffDenial(headers: Headers, state: string, error: string
   headers.append('Set-Cookie', serializeCookie('om_handoff_failed_' + id, '1', {
     httpOnly: false, secure, sameSite: 'Lax', path: '/', maxAgeSec: SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
   }));
+}
+
+// The single-use claim is consumed before the browser receives its redirect.
+// Keep the group discoverable through that gap, bounded by the handoff state lifetime.
+export const handoffGroupKey = (group: string) => 'om:auth:legacy-handoff:open:' + group;
+export const handoffTransactionKey = (tx: string) => 'om:auth:legacy-handoff:tx:' + sha256Hex(tx);
+
+export async function releaseHandoffGroup(cache: AuthKeyValueCache | undefined, tx: string): Promise<void> {
+  if (!cache) return;
+  try {
+    const group = await cache.getdel?.(handoffTransactionKey(tx));
+    if (group) await cache.del(handoffGroupKey(group));
+  } catch {
+    // The lease expires independently if cleanup is unavailable.
+    createLogger({ bindings: { component: 'legacy-handoff' } }).warn('Unable to release the silent sign-in group');
+  }
 }

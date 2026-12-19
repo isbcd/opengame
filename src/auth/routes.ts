@@ -1,6 +1,6 @@
 import {
   HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
-  silentSignInCookieName, silentSignInCookie, markHandoffDenial,
+  silentSignInCookieName, silentSignInCookie, markHandoffDenial, releaseHandoffGroup, HANDOFF_COOKIE_PREFIX,
 } from './silent-signin.ts';
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
@@ -713,6 +713,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const { txCookieValue } = parseSilentSignInAttempt(value);
       if (!txCookieValue) continue;
       const grant = await deps.oidc?.readSilentSession(txCookieValue, true);
+      if (name.startsWith(HANDOFF_COOKIE_PREFIX)) await releaseHandoffGroup(deps.cache, txCookieValue);
       if (grant) await discardSilentSession(grant.token);
     }
   }
@@ -1264,6 +1265,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 500 | 502 | 503);
       }
       throw error;
+    } finally {
+      if (handoff && verifiedPopupMeta && txCookieValue) await releaseHandoffGroup(deps.cache, txCookieValue);
     }
   });
 
