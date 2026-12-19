@@ -604,11 +604,10 @@
 }
 
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link {
-  width: var(--motion-control-sm);
   height: var(--motion-control-sm);
-  min-width: var(--motion-control-sm);
   min-height: var(--motion-control-sm);
-  padding: 0;
+  padding: 0 6px;
+  gap: 4px;
   border: 0;
   border-radius: var(--motion-radius-md);
   background: transparent;
@@ -626,10 +625,6 @@
   min-width: var(--motion-control-sm);
   min-height: var(--motion-control-sm);
   border-radius: var(--motion-radius-md);
-}
-
-:is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link span {
-  display: none;
 }
 
 .om-app-sidebar-auth-row {

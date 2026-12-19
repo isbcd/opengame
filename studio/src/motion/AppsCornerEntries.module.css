@@ -1,0 +1,335 @@
+/* Three-corner apps chrome entries (top-right monetization, bottom-left utility, bottom-right help widget). */
+
+.routerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--motion-text);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.routerLink:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+.giftPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid light-dark(rgba(124, 58, 237, 0.28), rgba(167, 139, 250, 0.36));
+  border-radius: 999px;
+  background: light-dark(#f5f0ff, #271f3b);
+  color: light-dark(#6d28d9, #d8b4fe);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.giftPill:hover {
+  background: light-dark(#ede4ff, #32274c);
+  border-color: light-dark(rgba(124, 58, 237, 0.45), rgba(167, 139, 250, 0.55));
+}
+
+.balanceUpgradePill {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid light-dark(rgba(16, 185, 129, 0.32), rgba(52, 211, 153, 0.32));
+  background: light-dark(#ecfdf5, #142822);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.balanceBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 9px 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--motion-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.balanceBtn:hover {
+  background: light-dark(rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.2));
+}
+
+.balanceIcon {
+  color: light-dark(#059669, #34d399);
+  display: inline-flex;
+}
+
+.pillDivider {
+  width: 1px;
+  height: 14px;
+  background: light-dark(rgba(16, 185, 129, 0.28), rgba(52, 211, 153, 0.28));
+  flex: none;
+}
+
+.upgradeLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 11px 0 9px;
+  background: light-dark(#059669, #10b981);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: filter 140ms ease;
+}
+
+.upgradeLink:hover {
+  filter: brightness(1.06);
+}
+
+/* Year-End Promo Anchored Popover Card (drops directly below the gift pill) */
+.giftAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.promoPopover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 120;
+  width: 300px;
+  border-radius: 16px;
+  border: 1px solid light-dark(rgba(124, 58, 237, 0.22), rgba(167, 139, 250, 0.28));
+  background: light-dark(
+    linear-gradient(180deg, #faf7ff 0%, #ffffff 48%),
+    linear-gradient(180deg, #211a33 0%, #18191d 52%)
+  );
+  color: var(--motion-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.promoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.promoTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--motion-strong);
+}
+
+.promoZap {
+  color: light-dark(#059669, #34d399);
+  display: inline-flex;
+}
+
+.promoBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: light-dark(rgba(124, 58, 237, 0.12), rgba(139, 92, 246, 0.24));
+  color: light-dark(#6d28d9, #d8b4fe);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.promoList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--motion-muted);
+}
+
+.promoList li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.promoDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: light-dark(#8b5cf6, #a78bfa);
+  margin-top: 7px;
+  flex: none;
+}
+
+.promoList strong {
+  color: var(--motion-strong);
+  font-weight: 600;
+}
+
+.promoCta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border-radius: 10px;
+  background: light-dark(#111215, #ffffff);
+  color: light-dark(#ffffff, #111215);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: opacity 140ms ease;
+}
+
+.promoCta:hover {
+  opacity: 0.9;
+}
+
+/* Bottom-left sidebar download button */
+.sidebarDownloadLink {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--motion-radius-md);
+  border: 1px solid var(--motion-border);
+  background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+  color: var(--motion-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.sidebarDownloadLink:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+/* Bottom-right Intercom-style floating help button */
+.floatingHelpRoot {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.floatingHelpPanel {
+  min-width: 236px;
+  width: max-content;
+  max-width: calc(100vw - 36px);
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--motion-border);
+  background: light-dark(#ffffff, #1b1c20);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.floatingHelpItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--motion-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.floatingHelpItem:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+.floatingHelpExternal {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--motion-muted);
+  flex: none;
+}
+
+.floatingHelpFab {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--motion-border);
+  background: light-dark(#ffffff, #1b1c20);
+  color: var(--motion-text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.floatingHelpFab:hover {
+  color: var(--motion-strong);
+  transform: translateY(-1px);
+}
+
+/* Persistent borderless top header row for expanded-sidebar workspace views (prevents scroll overlap) */
+.stageTopRightBar {
+  flex: 0 0 auto;
+  height: 48px;
+  min-height: 48px;
+  width: 100%;
+  padding: 0 16px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--design-bg, var(--motion-bg));
+  z-index: 20;
+}

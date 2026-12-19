@@ -33,6 +33,7 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { SidebarDownloadDesktopLink, TopBarBalanceUpgradePill, TopBarRouterLink, TopBarYearEndGiftButton } from './AppsCornerEntries';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
@@ -51,12 +52,9 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { FeedbackPopover } from './FeedbackPopover';
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
-import { PricingEntry } from './PricingEntry';
-import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -1529,6 +1527,29 @@ export function AppSidebar({
               <SidebarHoverIcon name="folder-open-line" filled={assetsOpen || settings === 'brand-kit'} />
               <span className="om-app-sidebar-item-label">{t('Library')}</span>
             </Button>
+            {workspaceOnly && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-app-sidebar-item"
+                data-active={currentPage === 'mcp' || undefined}
+                aria-current={currentPage === 'mcp' ? 'page' : undefined}
+                onPointerEnter={() => {
+                  scheduleCloseFlyout(70);
+                  prefetchStudioTarget('mcp');
+                }}
+                onFocus={() => prefetchStudioTarget('mcp')}
+                onClick={() => {
+                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+                  navigateAndClose(() => onOpenPage('mcp'));
+                }}
+              >
+                <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                  <RemixIcon name="plug-line" size={16} />
+                </span>
+                <span className="om-app-sidebar-item-label">MCP</span>
+              </Button>
+            )}
           </div>
 
           {workspaceOnly && (
@@ -1908,27 +1929,12 @@ export function AppSidebar({
 
       <div
         className="om-app-sidebar-upgrade"
-        data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
-        <SidebarUpgradeCard
-          trackingPage={trackingPage}
-          onCheckout={onPricingCheckout}
-          visible={visible}
-          isCreatePage={isNewTaskActive}
-        />
+        <SidebarDownloadDesktopLink trackingPage={trackingPage} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        <div className="om-app-sidebar-foot-account">
-          <ApplicationAccountMenu
-            variant="sidebar"
-            settings={settings}
-            openSettings={section => navigateAndClose(() => openSettings(section))}
-            trackingPage={trackingPage}
-          />
-        </div>
         <div className="om-app-sidebar-links">
-          <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
           <CommunityLink />
           <GitHubLink />
         </div>
@@ -2094,10 +2100,9 @@ export function AppCollapsedTopBar({
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
             {sidebarCollapsed && (
               <div className="om-app-header-links">
-                <FeedbackPopover />
-                <CommunityLink />
-                <PricingEntry trackingPage={trackingPage} layout="header" />
-                <GitHubLink />
+                <TopBarRouterLink trackingPage={trackingPage} />
+                <TopBarYearEndGiftButton trackingPage={trackingPage} />
+                <TopBarBalanceUpgradePill trackingPage={trackingPage} openSubscription={() => openSettings('subscription')} />
               </div>
             )}
             {sidebarCollapsed && (

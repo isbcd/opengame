@@ -56,7 +56,10 @@ import { setObservabilityContext } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
+import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { FloatingHelpWidget, TopBarBalanceUpgradePill, TopBarRouterLink, TopBarYearEndGiftButton } from './AppsCornerEntries';
+import appsCornerStyles from './AppsCornerEntries.module.css';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
@@ -1085,10 +1088,19 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     skillsReturnFocus.current = skillsTrigger.current;
     returnToExplore();
   };
-  const openMcp = (client?: McpClient, example?: string, fromPage = false) => {
+  const openMcp = (client?: McpClient, example?: string, fromPage = false, keepWorkspaceRail = false) => {
     connectionEntry.current = 'app_header';
-    navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }) },
-      false, fromPage ? 'from-page' : undefined);
+    navigatePage(
+      {
+        settings: 'mcp',
+        templates: false,
+        mcpExample: example ?? null,
+        ...(client && { client, setup: 'agent' }),
+        ...(keepWorkspaceRail && { workspaceRail: true }),
+      },
+      false,
+      fromPage ? 'from-page' : undefined,
+    );
   };
   const openPage = (target: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient, example?: string) => {
     if (target === 'explore') { openHome(); return; }
@@ -1109,7 +1121,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       setAgentHomeVisit(visit => visit + 1);
       return;
     }
-    openMcp(client, example);
+    openMcp(client, example, false, dockWorkspaceRail);
   };
   const openAgentStart = (mode: SuperAgentRouteMode | null) => {
     navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: mode, selectedAgentMode: mode ?? undefined, settings: null, templates: false });
@@ -1454,6 +1466,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && (
+                <div className={appsCornerStyles.stageTopRightBar} data-testid="stage-topbar-monetization">
+                  <TopBarRouterLink trackingPage={navTrackingPage} />
+                  <TopBarYearEndGiftButton trackingPage={navTrackingPage} />
+                  <TopBarBalanceUpgradePill trackingPage={navTrackingPage} openSubscription={() => openSettings('subscription')} />
+                  <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
+                </div>
+              )}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
@@ -1564,6 +1584,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
+    {!editorRoute && !hostChrome && <FloatingHelpWidget />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (
