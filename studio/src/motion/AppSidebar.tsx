@@ -1588,6 +1588,15 @@ export function AppSidebar({
                   >
                     <SidebarHoverIcon name={modalityIcons[kind]} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(mediaLabels[kind])}</span>
+                    <span className="om-app-sidebar-model-slot" aria-hidden="true">
+                      <span className="om-badge om-app-sidebar-model">
+                        {kind === 'image' ? (
+                          <><NanoBananaMark monochrome />Nano Banana 3</>
+                        ) : (
+                          <><span className="om-app-sidebar-seedance-mark" />Seedance 2.6</>
+                        )}
+                      </span>
+                    </span>
                   </Button>
                 );
               })}
