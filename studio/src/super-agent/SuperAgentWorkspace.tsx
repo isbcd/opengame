@@ -21,6 +21,7 @@ import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
 import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
+import { applyDesignReviews, completedDesignReviews } from '../opendesign/designReview';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -1400,6 +1401,10 @@ export function SuperAgentWorkspace({
       }
     }
     const prevChat = latestSnapshot.current;
+    const reviews = completedDesignReviews(prevChat, next);
+    if (reviews.size) {
+      void applyDesignReviews(reviews).catch(() => showToast(t('Could not update design comments')));
+    }
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
@@ -1558,7 +1563,7 @@ export function SuperAgentWorkspace({
       refreshResources();
     }
     prevBusyRef.current = busy;
-  }, [refreshResources, setConversations, upsertGlobalConversation]);
+  }, [refreshResources, setConversations, upsertGlobalConversation, showToast, t]);
 
   const backgroundActiveChatId = !active && activeChat && (activeChat.state === 'running' || activeChat.state === 'waiting')
     ? activeChat.id

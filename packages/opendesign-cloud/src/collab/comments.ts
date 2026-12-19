@@ -179,7 +179,7 @@ export async function updateComment(deps: CollabDeps, input: CommentRef & {
 }
 
 export async function batchUpdateCommentsStatus(deps: CollabDeps, input: ProjectRef & {
-  commentIds: readonly string[]; status: DesignCommentStatus;
+  commentIds: readonly string[]; status: DesignCommentStatus; onlyOpen?: boolean;
 }) {
   if (!isDesignCommentStatus(input.status)) {
     throw new CloudError('INVALID_ARGUMENT', 'Invalid comment status');
@@ -237,7 +237,6 @@ export async function batchUpdateCommentsStatus(deps: CollabDeps, input: Project
       throw new CloudError('FORBIDDEN', 'Comment actor changed');
     }
 
-    const updatePlaceholders = uniqueIds.map((_, i) => `$${i + 3}`).join(', ');
     const { rows: projRows } = await tx.query<Pick<
       DesignProjectRecord,
       'project_id' | 'workspace_id' | 'owner_member_id' | 'visibility' | 'project_mode' | 'head_revision' | 'deleted_at'
@@ -280,13 +279,19 @@ export async function batchUpdateCommentsStatus(deps: CollabDeps, input: Project
       }
     }
 
+    // Recheck under the row locks so a concurrent resolution always wins.
+    const targets = input.onlyOpen
+      ? lockedComments.filter(row => row.status === 'open').map(row => row.comment_id)
+      : uniqueIds;
+    if (!targets.length) return { updatedIds: [], comments: [] };
+    const updatePlaceholders = targets.map((_, i) => `$${i + 3}`).join(', ');
     const { rows } = await tx.query<DesignCommentRecord>(
       `UPDATE design_project_comments SET status = $2, updated_at = NOW()
        WHERE project_id = $1 AND comment_id IN (${updatePlaceholders})
        RETURNING ${COMMENT_SELECT_COLUMNS}`,
-      [project.projectId, input.status, ...uniqueIds],
+      [project.projectId, input.status, ...targets],
     );
-    if (rows.length !== uniqueIds.length) {
+    if (rows.length !== targets.length) {
       throw new CloudError('NOT_FOUND', 'Comment not found');
     }
     rows.sort((a, b) => {
