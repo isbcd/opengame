@@ -1,5 +1,6 @@
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
+import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -84,8 +85,8 @@ import { internalReturnTo, mergedSiteCallbackUrl, publicBillingReturn, publicPag
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', '/zh/pricing'] as const;
-const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', '/zh/pricing'] as const;
+const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
+const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
 // Attribution the upgrade handoff may forward to the console. Studio's cloud subscription and plan links emit
 // `od_placement_id`, so the allowlist must carry it or placement attribution survives the direct console URL only.
 const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
