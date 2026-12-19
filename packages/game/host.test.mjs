@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
+import { buffer } from "node:stream/consumers";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -87,9 +89,9 @@ test("the Game dev server serves guest promo media outside the package root", as
   await server.listen();
   const poster = resolve("../../studio/public/editor-assets/epm-animated-ui-kit-poster.webp");
   const url = new URL("/@fs/" + poster.replaceAll("\\", "/"), server.resolvedUrls.local[0]);
-  const response = await fetch(url);
-  assert.equal(response.status, 200);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), readFileSync(poster));
+  const response = await new Promise((resolve, reject) => get(url, resolve).on("error", reject));
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(await buffer(response), readFileSync(poster));
 });
 
 test("standalone, static and lazy imports resolve to the right files", async (t) => {
