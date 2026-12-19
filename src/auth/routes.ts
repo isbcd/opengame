@@ -2555,7 +2555,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...(validated.resource ? { resource: validated.resource } : {}),
       },
     });
-    applyOAuthConsentSecurityHeaders(c);
+    applyOAuthConsentSecurityHeaders(c, validated);
     return c.html(html, 200);
   });
 
