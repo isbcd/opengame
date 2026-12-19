@@ -181,6 +181,16 @@ it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, a
     return dir;
   };
   const baseline = await stage('main', entries.slice(0, 29));
+  if (!entries.some((entry: { tag: string }) => entry.tag === '0031_game_task_resume')) {
+    // The draft keeps 0031 outside the active journal until both prerequisite migrations land.
+    const pending = '0031_game_task_resume';
+    const invalid = await stage('premature', [...entries.slice(0, 29), { idx: 29, tag: pending, when: 1798185600000 }]);
+    await cp(path.join(MIGRATIONS_DIR, '../pending', pending + '.sql'), path.join(invalid, pending + '.sql'));
+    await assert.rejects(runMigrations({ connectionString: ONLINE_DB_URL, migrationsFolder: invalid }),
+      /Migration order violation: expected 0029/);
+    t.diagnostic('Pending Game SQL cannot advance an incomplete journal.');
+    return;
+  }
   const site = await stage('site', entries.slice(0, 31));
   const broken = await stage('out-of-order', [...entries.slice(0, 29), { ...entries[31], idx: 29 }]);
   for (const scenario of ['fresh', 'main', 'site', 'out-of-order', 'missing-object']) {
@@ -237,6 +247,8 @@ it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, a
         assert.deepEqual(before.objects, scenario === 'main' ? [] : expected.filter(name => !name.startsWith('game_')));
       }
       if (scenario === 'missing-object') {
+        await db.pool.query('ALTER TABLE studio_products DROP CONSTRAINT studio_products_user_id_users_id_fk');
+        await reject(() => apply(), /Migration object missing for 0030.*foreign keys/);
         await db.pool.query('DROP INDEX idx_studio_products_owner_created');
         await reject(() => apply(), /Migration object missing for 0030/);
         assert.ok(!(await inventory()).objects.includes('game_tasks'));

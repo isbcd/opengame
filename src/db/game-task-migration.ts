@@ -45,6 +45,12 @@ export async function checkGameTaskMigrations(client: PoolClient, migrationsFold
       throw new Error(`Migration object missing for ${step.tag}: ${missing.rows.map(row => row.name).join(', ')}.`);
     }
   }
+  if (watermark >= steps[1].when) {
+    const constraints = await client.query(`SELECT conname FROM pg_constraint
+      WHERE conrelid = 'public.studio_products'::regclass AND contype = 'f' AND convalidated
+        AND conname IN ('studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk')`);
+    if (constraints.rowCount !== 2) throw new Error('Migration object missing for 0030_studio_products: foreign keys.');
+  }
   const column = await client.query(`SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'auth_sessions' AND column_name = 'lineage_root' AND udt_name = 'uuid'`);
   if (!column.rowCount) throw new Error('Migration object missing for 0029_auth_session_lineage: auth_sessions.lineage_root.');

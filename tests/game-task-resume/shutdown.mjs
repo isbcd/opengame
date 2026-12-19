@@ -43,6 +43,7 @@ for (const drain of [false, true]) test(drain ? 'full API SIGTERM' : 'full API c
   const [a, b] = await Promise.all(['A', 'B'].map(label => fullApi(t, f, redis, label)));
   t.after(() => {
     for (const api of [a, b]) {
+      assert.ok(api.trace.some(item => item.event === 'RESPONSE_ALREADY_SENT' && item.sent));
       assert.equal(api.duplicateHeaders(), false);
       assert.ok(api.trace.every(item => !['writeHead', 'Connection'].includes(item.event) || !item.sent));
     }
@@ -111,9 +112,6 @@ for (const drain of [false, true]) test(drain ? 'full API SIGTERM' : 'full API c
   assert.equal(applied.at(-1).messages.at(-1).text, 'Synthetic final ✓');
   assert.equal(applied.filter(chat => chat.state === 'idle').length, 1);
   assert.deepEqual(calls, drain ? [['0', 200], [String(frames[0].at(-1).seq), 200]] : [['0', 200]]);
-  for (const api of [a, b]) {
-    assert.ok(api.trace.some(item => item.event === 'RESPONSE_ALREADY_SENT' && item.sent) || (!drain && api === b));
-  }
   b.select();
   const snapshot = await f.send('/' + id + '?taskId=' + task, null, { 'x-synthetic-id': 'snapshot' });
   assert.deepEqual(await snapshot.json(), seen.at(-1));
