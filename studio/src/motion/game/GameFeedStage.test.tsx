@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameCard } from '../../../../shared/game-contract';
 import { attributedEntryId, currentProductId } from '../../../../shared/product-identity';
 import { I18nProvider } from '../../i18n/I18n';
@@ -393,6 +393,8 @@ describe('GameFeedStage', () => {
   });
 
   it('activates embedded WebView fallback fullscreen when native requestFullscreen rejects and exits on Escape or button', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const iframeRef = createRef<HTMLIFrameElement>();
 
     await act(async () => {
@@ -431,6 +433,8 @@ describe('GameFeedStage', () => {
 
     expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBe('true');
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
+    // Let the native fullscreen watchdog settle before testing each exit path.
+    act(() => { vi.advanceTimersByTime(150); });
     const exitBtn = container.querySelector<HTMLButtonElement>('.om-gf-fs-exit');
     expect(exitBtn).not.toBeNull();
 
@@ -453,6 +457,7 @@ describe('GameFeedStage', () => {
     });
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
 
+    act(() => { vi.advanceTimersByTime(150); });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('.om-gf-fs-exit')!.click();
     });
