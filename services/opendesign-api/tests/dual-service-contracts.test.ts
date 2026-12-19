@@ -515,6 +515,55 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
       assert.equal(fetched.status, 200);
       assert.equal((fetched.json.versions as unknown[]).length, 2);
 
+      // Both a replayed save and a mounted Pilot turn must use the server's actual version.
+      assert.equal(addVer.json.versionId, commit1.json.versionId);
+      const commentId = randomUUID();
+      const otherId = randomUUID();
+      const note = (id: string) => ({ id, file: 'index.html', target: {}, body: 'Note', status: 'open' });
+      const sync = (ids: string[], change?: object) => callInternal('projects/comments/sync', {
+        actor, projectId, comments: ids.map(note), change,
+      });
+      const status = async () => (await targetPool.query(
+        'SELECT status FROM design_project_comments WHERE comment_id = $1', [commentId],
+      )).rows[0]?.status;
+      const review = (overrides: object = {}) => callInternal('projects/comments/review', {
+        actor, projectId, versionId: addVer.json.versionId, commentIds: [commentId], ...overrides,
+      });
+      assert.equal((await sync([commentId])).status, 200);
+      assert.equal((await review({ versionId: randomUUID() })).status, 403);
+      assert.equal((await review({ actor: { ...actor, workspaceId: 'elsewhere' } })).status, 403);
+      assert.equal((await review({ actor: { ...actor, effectiveWriteAccess: 'read_only' } })).status, 403);
+      await review({ actor: { ...actor, workspaceMemberId: 'other' } });
+      assert.equal(await status(), 'open');
+      assert.equal((await review()).status, 200);
+      assert.equal(await status(), 'pending_review');
+      assert.equal((await sync([commentId])).status, 200);
+      assert.equal(await status(), 'pending_review');
+      for (const change of [
+        { kind: 'create', id: otherId },
+        { kind: 'update', id: otherId, status: 'resolved' },
+        { kind: 'delete', id: otherId },
+        { kind: 'update', id: commentId, text: 'Edited note' },
+      ]) {
+        assert.equal((await sync([commentId, otherId], change)).status, 200);
+        assert.equal(await status(), 'pending_review');
+      }
+      assert.equal((await sync([commentId], { kind: 'update', id: commentId, status: 'open' })).status, 200);
+      assert.equal(await status(), 'open');
+      await review();
+      await sync([commentId], { kind: 'update', id: commentId, status: 'resolved' });
+      await review();
+      assert.equal(await status(), 'resolved');
+
+      const shelfId = (created.json.project as { shelfProjectId: string }).shelfProjectId;
+      await shelf.commit({
+        projectId: shelfId, baseRevision: '2', requestId: randomUUID(),
+        puts: [{ path: 'index.html', data: Buffer.from('<h1>v3</h1>'), contentType: 'text/html' }],
+      });
+      const snapshot = (agentHead: boolean) => callInternal('projects/files/snapshot', { actor, projectId, agentHead });
+      assert.equal((await snapshot(false)).json.revision, '2');
+      assert.equal((await snapshot(true)).json.revision, '3');
+
       // Read file back
       const readRes = await callInternal('projects/files/read', { actor, projectId, filePath: 'index.html' });
       assert.equal(readRes.status, 200);
