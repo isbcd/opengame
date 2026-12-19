@@ -8390,9 +8390,6 @@
     }
   },
   "studio/src/motion/campaignAttribution.ts": {
-    "od/no-locale-branch": {
-      "count": 1
-    },
     "od/no-product-literal": {
       "count": 1
     },
@@ -8407,9 +8404,6 @@
     }
   },
   "studio/src/motion/campaignPricingEnvironment.test.ts": {
-    "od/no-locale-branch": {
-      "count": 1
-    },
     "od/no-product-literal": {
       "count": 1
     }
