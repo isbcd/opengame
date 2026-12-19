@@ -21,7 +21,7 @@ import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
+import { WorkspaceBreadcrumb, isSeedanceFromCreate } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -276,8 +276,6 @@ export function RouteViewport({
     navigatePage({ assets: true, settings: null, brandKit: null, templates: false });
   }, [navigatePage]);
   const activeRoute = resolveActiveWorkspaceRoute(page, { templatesPage, standaloneMcp });
-  const seedanceFromCreate = page.studio?.workspaceRail && page.studioTab === 'community'
-    && page.communityHub === 'seedance-2-6' && source && /\/agent\/?$/.test(new URL(source.href).pathname);
   const keepAliveRouteId = activeRoute.id === 'game' ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
@@ -597,7 +595,7 @@ export function RouteViewport({
                   : undefined
               }
               breadcrumb={
-                source && !showStudioBackToExplore && !seedanceFromCreate ? (
+                source && !showStudioBackToExplore && !isSeedanceFromCreate(page, source) ? (
                   <WorkspaceBreadcrumb
                     source={source}
                     destination={t(page.studio.landing ? page.studio.scene.label : page.studio.studio.title)}
