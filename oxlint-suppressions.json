@@ -13560,13 +13560,10 @@
       "count": 1
     },
     "unicorn/no-thenable": {
-      "count": 8
+      "count": 4
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 2
-    },
-    "unicorn/no-useless-spread": {
-      "count": 1
     },
     "unicorn/prefer-string-starts-ends-with": {
       "count": 1

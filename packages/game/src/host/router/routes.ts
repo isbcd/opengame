@@ -1,4 +1,5 @@
 import { isInAppPath } from "@opendesignai/contracts";
+import { gameBookmarkRedirect } from "../../../../../shared/spa-routes.ts";
 import type { GameHost } from "../types.ts";
 
 function objectId(path: string): string | null {
@@ -15,6 +16,22 @@ function objectId(path: string): string | null {
 
 export function knownPage(path: string) {
   return path === "/" || /^\/explore\/?$/.test(path) || objectId(path) !== null;
+}
+
+// Production Studio replaces these bookmarks before rendering (LegacyQueryRedirect).
+// Resolve them against the public Game home so the mount lands on the same page.
+const publicGameHome = "/studios/game";
+
+export type LegacyGameRedirect = { route: string } | { shell: string };
+
+export function legacyGameRedirect(path: string, search = "", hash = ""): LegacyGameRedirect | null {
+  if (path === "/" || !knownPage(path)) return null;
+  const target = gameBookmarkRedirect(publicGameHome + path, search, hash);
+  if (!target) return null;
+  if (target === publicGameHome || /^\/studios\/game[?#]/.test(target)) {
+    return { route: "/" + target.slice(publicGameHome.length) };
+  }
+  return isInAppPath(target) ? { shell: target } : null;
 }
 
 export function gamePage(url: Pick<URL, "searchParams">, path = "/") {
@@ -59,10 +76,10 @@ export function updateGamePage(url: URL, patch: { chat?: string | null; game?: s
   return "/" + (query.size ? "?" + query : "") + url.hash;
 }
 
-export async function navigateShell(host: Pick<GameHost, "chrome" | "signal">, to: string) {
+export async function navigateShell(host: Pick<GameHost, "chrome" | "signal">, to: string, options?: { replace?: boolean }) {
   host.signal.throwIfAborted();
   if (!isInAppPath(to)) throw new Error("Invalid shell destination");
-  const result = await host.chrome.navigate({ to });
+  const result = await host.chrome.navigate(options?.replace ? { to, replace: true } : { to });
   if (!result.ok) throw new Error("Shell navigation unavailable");
 }
 

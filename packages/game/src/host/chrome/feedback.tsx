@@ -17,6 +17,8 @@ export function getGameToastStack(portalRoot: HTMLElement): HTMLElement {
 }
 
 export function StudioToastLayer({ children }: { children: ReactNode }) {
-  const { portalRoot } = useGameHost();
-  return createPortal(children, getGameToastStack(portalRoot));
+  const { root, portalRoot } = useGameHost();
+  // A native modal makes sibling portals inert, regardless of their z-index.
+  const dialog = root.querySelector<HTMLElement>("dialog.om-epm-dialog[open]");
+  return createPortal(children, getGameToastStack(dialog ?? portalRoot));
 }
