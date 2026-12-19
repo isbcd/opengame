@@ -113,11 +113,11 @@ export function McpAccountRecoveryBanner({
             : t('Your current plan does not include this multimodal model. Upgrade to Go Plus or above, then retry in your Agent.')}
         </p>
       </div>
-      <div className="om-settings-actions">
+      <div className="om-settings-actions shrink-0">
         <Button
           variant="plain"
           type="button"
-          className="om-button h-auto"
+          className="om-button h-auto whitespace-nowrap"
           data-primary
           data-testid="mcp-upgrade-handoff-cta"
           disabled={busy}
