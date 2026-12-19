@@ -1,4 +1,4 @@
-import { currentProductId } from '../../../shared/product-identity';
+import { usesHostedStudioAccount } from '../utils/cloudFeatures';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import type { useAccountSummary } from './AccountSettings';
 import type { AssetDraft } from './AssetComposer';
@@ -29,7 +29,7 @@ export function useCreationModels(
   // The status request already supplies the workspace plan. Supplement only the
   // picker, without another billing read or writes to the executable catalog.
   const provider = catalog?.status.providers[0];
-  const previewCatalog = cloudWeb && !hostedGuest && currentProductId() === 'opengame'
+  const previewCatalog = usesHostedStudioAccount(cloudWeb) && !hostedGuest
     && catalog?.mode === 'opendesign' && isUnifiedCloudGateway(catalog.status.providers)
     && provider?.mediaEntitlement === 'not-included' && (provider.plan === 'free' || provider.plan === 'go')
     && ((destination?.studio.id === 'design' && draft.modality === 'image')

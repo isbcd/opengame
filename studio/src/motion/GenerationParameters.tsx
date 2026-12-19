@@ -1,3 +1,4 @@
+import { applyImageProfileDefaults, defaultProfileResolution } from './generationDefaults';
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -22,30 +23,6 @@ export type ParameterDraft = { values: Record<string, unknown>; advanced: string
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
 
 export const durationUnitsPerSecond = (field: GenerationOption) => field.key === 'music_length_ms' ? 1000 : 1;
-
-function defaultProfileResolution(allowed: string[], preferred: unknown) {
-  return typeof preferred === 'string' && allowed.includes(preferred) ? preferred : allowed[0];
-}
-
-/** Fill the visible output profile before validation. Explicit output and size use separate provider contracts. */
-function applyImageProfileDefaults(model: Model, parameters: Record<string, unknown>, hasInputImage: boolean) {
-  if (model.modality !== 'image' || !['opendesign', 'account'].includes(model.provider)) return;
-  const effective = { ...model.defaults, ...parameters };
-  if (effective.output !== undefined || effective.size !== undefined) return;
-  const isEdit = hasInputImage || (Array.isArray(effective.images) && effective.images.length > 0);
-  const fields = ((isEdit ? generationOptions(model, true) : undefined) ?? model.generationOptions ?? generationOptions(model))?.fields;
-  const ratioField = fields?.find(field => field.key === 'aspect_ratio');
-  const resolutionField = fields?.find(field => field.key === 'resolution');
-  if (!ratioField || !resolutionField) return;
-  const ratio = effective.aspect_ratio ?? ratioField.default;
-  const allowed = compatibleImageResolutions(model, ratio, isEdit);
-  // A resolution-only JSON request may target a different ratio. Let the catalogue resolve that pair.
-  if (parameters.aspect_ratio === undefined && typeof parameters.resolution === 'string' && allowed && !allowed.includes(parameters.resolution)) return;
-  if (ratio !== undefined) parameters.aspect_ratio = ratio;
-  const preferredResolution = effective.resolution ?? resolutionField.default;
-  const resolution = allowed ? defaultProfileResolution(allowed, preferredResolution) : preferredResolution;
-  if (resolution !== undefined) parameters.resolution ??= resolution;
-}
 
 export function durationTicks(min: number, max: number): number[] {
   if (max <= min) return [min];

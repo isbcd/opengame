@@ -1,3 +1,4 @@
+import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
@@ -380,22 +381,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? (isOpenDesignProvider(parameterModel.provider) ? `opendesign:${parameterModel.modelId}` : parameterModel.id)
     : '';
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModelKey}` : '';
-  const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
-    if (model?.id === (selected ?? preferred)?.id && currentGrantModel?.parameters) {
-      const defaults = Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));
-      const resolution = model?.generationOptions?.fields.find(field => field.key === 'resolution');
-      if (defaults.size && resolution) {
-        const { size, ...rest } = defaults;
-        const choice = resolution.choices?.find(option => String(option.value).toLowerCase() === size.toLowerCase());
-        return { ...rest, resolution: choice?.value ?? size };
-      }
-      return defaults;
-    }
-    if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
-    const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
-    return qualityField?.choices?.some(choice => choice.value === 'medium') ? { quality: 'medium' } : undefined;
-  };
-  const activeDefaultValues = studioDefaultValues(parameterModel);
+  const activeDefaultValues = studioDefaultValues(parameterModel, currentGrantModel);
   const restoredParameters = (model: NonNullable<typeof parameterModel>): ParameterDraft => {
     if ((draft.model && draft.model !== model.id) || !draft.parameters) {
       const base = shotParameters(model, shotPreferences);
@@ -449,7 +435,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : undefined;
     const sourceContext = generationSource(draft.source, draft.prompt);
     try {
-      const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
+      const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected, currentGrantModel));
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
