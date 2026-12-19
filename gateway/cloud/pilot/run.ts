@@ -49,7 +49,7 @@ import {
   observePilotRequest,
   trackPilotSseStream,
   type PilotSseOutcome,
-} from '../../../src/observability/metrics.ts';
+} from '../../../src/observability/gateway-metrics.ts';
 import {
   buildPilotInput,
   conversationEntryMode,

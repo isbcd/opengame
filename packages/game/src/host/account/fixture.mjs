@@ -11,7 +11,7 @@ export const signedIn = (workspace = 'first') => ({
   workspace: { id: workspace, name: workspace, role: 'editor' },
 });
 
-export async function mount(t, initial = { state: 'signed-out' }, billingReturn = false) {
+export async function mount(t, initial = { state: 'signed-out' }, options = {}) {
   const controller = new AbortController();
   const listeners = new Map();
   function on(event, listener) {
@@ -38,7 +38,6 @@ export async function mount(t, initial = { state: 'signed-out' }, billingReturn 
     return ok(result);
   };
   const host = {
-    billingReturn,
     signal: controller.signal,
     basePath: '/studios/game',
     route: { current: () => new URL('https://app.invalid/studios/game/play?game=a#details') },
@@ -62,6 +61,7 @@ export async function mount(t, initial = { state: 'signed-out' }, billingReturn 
     },
   };
   t.after(() => controller.abort());
+  Object.assign(host, options);
   host.account = await createGameAccount(host);
   bindGameHost(host);
   return { host, state, account: host.account, abort: () => controller.abort() };

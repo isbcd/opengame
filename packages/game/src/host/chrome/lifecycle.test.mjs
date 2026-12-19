@@ -122,7 +122,7 @@ test("a preview releases the generated video URL on unmount", async (t) => {
   assert.equal(resolveObjectURL(href), undefined);
 });
 
-test("the first Toast creates a single stack in its own portal root and later notices reuse it", async (t) => {
+test("toasts reuse the mount stack and appear inside the active guest dialog", async (t) => {
   const dir = mkdtempSync(join(import.meta.dirname, "feedback-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = join(dir, "entry.ts");
@@ -138,7 +138,7 @@ test("the first Toast creates a single stack in its own portal root and later no
   const { StudioToastLayer, GameHostProvider } = await import(pathToFileURL(join(dir, "dist/entry.js")).href);
   const { container, render } = renderRoot(t);
   const portalRoot = container.parentNode.appendChild(document.createElement("div"));
-  const host = { portalRoot, signal: new AbortController().signal };
+  const host = { root: container.parentNode, portalRoot, signal: new AbortController().signal };
   const toast = h(GameHostProvider, { value: host }, h(StudioToastLayer, null, "Notice"));
   const unrelated = container.parentNode.appendChild(document.createElement("div"));
   unrelated.dataset.gameToasts = "";
@@ -156,6 +156,14 @@ test("the first Toast creates a single stack in its own portal root and later no
   assert.equal(container.textContent, "");
   await render(null);
   assert.equal(stack.textContent, "");
+  const dialog = container.appendChild(document.createElement("dialog"));
+  dialog.className = "om-epm-dialog";
+  dialog.showModal();
+  await render(toast);
+  assert.equal(dialog.querySelector("[data-game-toasts]")?.textContent, "Notice");
+  assert.equal(stack.textContent, "");
+  await render(null);
+  dialog.close();
   portalRoot.remove();
   assert.equal(stack.isConnected, false);
 });

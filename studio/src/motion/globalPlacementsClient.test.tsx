@@ -224,6 +224,20 @@ describe('opengame globalPlacementsClient', () => {
     expect(parsedPricing.searchParams.get('gclid')).toBe('g_1');
     expect(parsedPricing.searchParams.get('utm_medium')).toBe('cms_fallback');
 
+    // Allowed localized pricing paths (e.g. /ja/pricing/, /pt-br/pricing/) stay on /auth/upgrade-handoff
+    for (const [localePath, expectedTarget] of [
+      ['https://open-design.ai/ja/pricing/', '/ja/pricing/'],
+      ['https://open-design.ai/pt-br/pricing/', '/pt-br/pricing/'],
+    ] as const) {
+      const locOut = mergeAttributedPlacementHref(localePath, {
+        currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
+        fallbackAttributedUrl: handoff,
+      });
+      const parsedLoc = new URL(locOut);
+      expect(parsedLoc.pathname).toBe('/auth/upgrade-handoff');
+      expect(parsedLoc.searchParams.get('targetPath')).toBe(expectedTarget);
+    }
+
     // Allowed non-pricing upgrade path (e.g. /plans) stays on /auth/upgrade-handoff with forwarded targetPath
     const plansOut = mergeAttributedPlacementHref('https://open-design.ai/plans', {
       currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
