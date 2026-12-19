@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createRef } from 'react';
+import { act, createRef, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AssetDraft } from './AssetComposer';
@@ -7,7 +7,7 @@ import { CreativeWorkspace } from './CreativeWorkspace';
 import { mediaEditorDestination, studioDraftKey } from './creativeStudios';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { setPrivateSwrIdentity } from './swrCache';
-import { clearPersistedStudioDraft, readPersistedStudioDrafts } from './authRecoveryStore';
+import { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { readStudioUrlPrefill, applyStudioUrlPrefill } from './studioUrlPrefill';
 import type { StudioCreation } from './CreativeWorkspace';
 
@@ -15,10 +15,18 @@ vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, lo
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: undefined, failed: false, retry: vi.fn() }) }));
 vi.mock('../utils/cloudFeatures', () => ({ useCloudFeatureEnabled: () => false }));
 
+const submit = vi.fn();
 let lastStudioProp: StudioCreation | undefined;
 vi.mock('./AssetsPage', () => ({
   AssetsPage: ({ studio }: { studio?: StudioCreation }) => {
     lastStudioProp = studio;
+    // Match the child passive effect that resumes a guest submission after sign-in.
+    useEffect(() => {
+      if (studio?.draftKey && hasPendingGuestStudioAutoSubmit(studio.draftKey)) {
+        clearGuestStudioAutoSubmit(studio.draftKey);
+        submit(studio.initialDraft);
+      }
+    }, [studio]);
     return <div data-testid="assets-page" data-prompt={studio?.initialDraft?.prompt ?? ''} />;
   },
 }));
@@ -30,6 +38,7 @@ let originalState: unknown;
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  submit.mockClear();
   lastStudioProp = undefined;
   originalUrl = window.location.href;
   originalState = window.history.state;
@@ -42,6 +51,9 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  clearGuestStudioAutoSubmit();
+  clearPersistedStudioDraft('design/text-to-image');
+  setPrivateSwrIdentity(null);
   window.history.replaceState(originalState, '', originalUrl);
   clearPersistedStudioDraft('cinema/text-to-video');
   vi.restoreAllMocks();
@@ -176,4 +188,45 @@ it('does not consume URL prefill params when inactive or when remix is present',
   ));
   expect(lastStudioProp?.initialDraft).toBeUndefined();
   expect(window.location.pathname + window.location.search).toBe(remixUrl);
+});
+
+it.each(['', 'prompt=new-B', 'ratio=9:16', 'remix=sd26-hfl-532'])('resumes only an unchanged guest intent on return with %s', async query => {
+  const destination = mediaEditorDestination('text-to-image');
+  const key = studioDraftKey(destination, null);
+  savePersistedStudioDraft(key, { modality: 'image', prompt: 'intent-A', references: [] });
+  armGuestStudioAutoSubmit(key);
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  window.history.replaceState(null, '', '/studio/create/text-to-image?' + query);
+  await act(async () => root.render(
+    <CreativeWorkspace active visit={1} destination={destination} skill={null} hasProject={false}
+      drafts={{ current: new Map() }} onNavigate={vi.fn()} onOpenStudio={vi.fn()} onCollection={vi.fn()} onExplore={vi.fn()} />,
+  ));
+  expect(submit).toHaveBeenCalledTimes(query ? 0 : 1);
+  if (!query) expect(submit).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'intent-A' }));
+  if (query.startsWith('prompt')) expect(lastStudioProp?.initialDraft?.prompt).toBe('new-B');
+  expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+});
+
+it.each(['switch', 'logout', 'same-account return'])('retires unclaimed intent while unmounted on %s', async transition => {
+  const destination = mediaEditorDestination('text-to-video');
+  const key = studioDraftKey(destination, null);
+  function Panel() {
+    const { studioVisit, studioDrafts } = useStudioDraftBoundary();
+    return <CreativeWorkspace active visit={studioVisit} destination={destination} skill={null} hasProject={false}
+      drafts={studioDrafts} onNavigate={vi.fn()} onOpenStudio={vi.fn()} onCollection={vi.fn()} onExplore={vi.fn()} />;
+  }
+  setPrivateSwrIdentity({ userId: 'A', workspaceId: 'one' });
+  await act(async () => root.render(<Panel />));
+  lastStudioProp!.remember({ modality: 'video', prompt: 'private A', references: [] });
+  armGuestStudioAutoSubmit(key);
+  expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+  await act(async () => root.render(null));
+  if (transition === 'logout') setPrivateSwrIdentity(null);
+  else if (transition === 'switch') setPrivateSwrIdentity({ userId: 'B', workspaceId: 'two' });
+  else setPrivateSwrIdentity({ userId: 'A', workspaceId: 'one' });
+  expect(readPersistedStudioDrafts()[key]).toBeUndefined();
+  expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+  await act(async () => root.render(<Panel />));
+  expect(lastStudioProp?.initialDraft?.prompt).not.toBe('private A');
+  expect(submit).not.toHaveBeenCalled();
 });
