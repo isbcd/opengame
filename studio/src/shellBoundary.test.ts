@@ -10,6 +10,7 @@ import {
   resolveInitialI18nNamespaces,
   resolveInitialRoutePreloadKey,
 } from "./router/lazyPages";
+import { resolvePreloadLocaleNamespaces } from "../../src/entrypoints/route-preloads";
 import { readWorkspacePage } from "./motion/workspacePageRouting";
 import {
   isWorkspacePageOpen,
@@ -279,6 +280,7 @@ describe("Studio entry shell dependency boundary", () => {
       "motion/model-hubs/curatedCases.ts",
       nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
+      "motion/model-hubs/seedance26Cases.ts",
     ]) {
       expect(exploreGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
     }
@@ -293,6 +295,7 @@ describe("Studio entry shell dependency boundary", () => {
       "motion/model-hubs/curatedCases.ts",
       nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
+      "motion/model-hubs/seedance26Cases.ts",
     ]) {
       expect(homeGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeLanding must not statically import ${heavyModule}`).toBe(false);
     }
@@ -305,6 +308,7 @@ describe("Studio entry shell dependency boundary", () => {
       "motion/model-hubs/curatedCases.ts",
       nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
+      "motion/model-hubs/seedance26Cases.ts",
     ]) {
       expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
     }
@@ -316,6 +320,7 @@ describe("Studio entry shell dependency boundary", () => {
       "motion/model-hubs/curatedCases.ts",
       nanoBananaCatalog,
       "motion/model-hubs/happywanCases.ts",
+      "motion/model-hubs/seedance26Cases.ts",
     ]) {
       expect(galleryGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeTemplateGallery must not statically import ${heavyModule}`).toBe(false);
     }
@@ -533,5 +538,107 @@ describe("workspace route registry", () => {
     expect(resolveInitialI18nNamespaces("/studios/ads", "")).toEqual(["scenario"]);
     expect(resolveInitialI18nNamespaces("/model-hub/seedance-2-5", "")).toEqual(["model-hub", "game"]);
     expect(resolveInitialI18nNamespaces("/", "", "#project/p1")).toEqual(["editor", "settings", "super-agent", "mcp", "assets"]);
+  });
+
+  it("keeps server resolvePreloadLocaleNamespaces in exact parity with client resolveInitialI18nNamespaces", () => {
+    const urls: Array<[string, string]> = [
+      ["/", ""],
+      ["/", "?page=explore"],
+      ["/", "?page=agent"],
+      ["/", "?page=api"],
+      ["/", "?page=game"],
+      ["/", "?page=ads"],
+      ["/", "?page=editor"],
+      ["/", "?page=404"],
+      ["/", "?page=unknown-page"],
+      ["/", "?page=mcp"],
+      ["/", "?page=settings&section=mcp"],
+      ["/", "?page=cinema&model=seedance-2-5"],
+      ["/", "?page=design&scene=text-to-image"],
+      ["/", "?page=design&designProject=dp-1"],
+      ["/", "?project=proj-1"],
+      ["/", "?session=sess-1"],
+      ["/", "?templates=1"],
+      ["/", "?hostChrome=1"],
+      ["/", "?hostChrome=1&project=proj-1"],
+      ["/agent", ""],
+      ["/agent/chat-123", ""],
+      ["/explore", ""],
+      ["/explore", "?templates=1"],
+      ["/explore", "?hostChrome=1"],
+      ["/game", ""],
+      ["/game/explore", ""],
+      ["/game/app/explore", ""],
+      ["/game/templates", ""],
+      ["/game/projects", ""],
+      ["/game/projects/game-1", ""],
+      ["/game/editor/game-1", ""],
+      ["/game/play/game-1", ""],
+      ["/studios/game", ""],
+      ["/studios/game", "?game=g1&templates=1"],
+      ["/studios/game/explore", ""],
+      ["/studios/game/editor/game-1", ""],
+      ["/design", "?templates=1"],
+      ["/studios/shorts", ""],
+      ["/studios/marketing", ""],
+      ["/studios/explainer", ""],
+      ["/studios/3d", ""],
+      ["/studios/ads", ""],
+      ["/studios/image", ""],
+      ["/studios/video", ""],
+      ["/design", ""],
+      ["/design/prototype", ""],
+      ["/design/projects", ""],
+      ["/design/projects/proj-1", ""],
+      ["/design/text-to-image", ""],
+      ["/studios/design", ""],
+      ["/studios/design/prototype", ""],
+      ["/templates", ""],
+      ["/editor", ""],
+      ["/editor/proj-1", ""],
+      ["/editor/proj-1", "?hostChrome=1"],
+      ["/create/text-to-image", ""],
+      ["/create/unknown-scene", ""],
+      ["/sound", ""],
+      ["/sound/music", ""],
+      ["/audio", ""],
+      ["/audio/tts", ""],
+      ["/cinema", ""],
+      ["/cinema/text-to-video", ""],
+      ["/motion", ""],
+      ["/scenarios", ""],
+      ["/scenarios/product-launch", ""],
+      ["/scenarios/nonexistent", ""],
+      ["/assets", ""],
+      ["/skills", ""],
+      ["/plugins", ""],
+      ["/brand-kit", ""],
+      ["/settings", ""],
+      ["/settings/general", ""],
+      ["/settings/mcp", ""],
+      ["/mcp-setup", ""],
+      ["/mcp-setup/claude", ""],
+      ["/models/seedance-2-5", ""],
+      ["/models/hub/seedance-2-5", ""],
+      ["/model-hub", ""],
+      ["/model-hub/seedance-2-5", ""],
+      ["/model-hub/image", ""],
+      ["/model-hub/unknown-hub", ""],
+      ["/en/models/nano-banana-3", ""],
+      ["/zh-CN/models/nano-banana-3", ""],
+      ["/zh/models/nano-banana-3", ""],
+      ["/ja/models/nano-banana-3", ""],
+      ["/404", ""],
+      ["/nonexistent-route-404", ""],
+    ];
+
+    for (const [pathname, search] of urls) {
+      const query = search ? new URLSearchParams(search) : undefined;
+      const expected = ["core", ...resolveInitialI18nNamespaces(pathname, search)];
+      expect(
+        [...resolvePreloadLocaleNamespaces(pathname, query)],
+        `Server/client locale namespace drift for ${pathname}${search}`,
+      ).toEqual(expected);
+    }
   });
 });

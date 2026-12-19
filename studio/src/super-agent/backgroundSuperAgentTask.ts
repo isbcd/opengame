@@ -4,7 +4,7 @@ import { isHostedPackageTarget, type SuperAgentChat } from '../../../shared/supe
 import { gatewayRequest } from '../motion/gatewayClient';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { savedPermissionMode } from '../utils/superAgentPreferences';
-import { createSuperAgentChat, getSuperAgentChat } from './superAgentClient';
+import { createSuperAgentChat } from './superAgentClient';
 
 export type BackgroundSuperAgentTask =
   | { ok: true; chat: SuperAgentChat }
@@ -16,17 +16,34 @@ export type BackgroundSuperAgentTask =
  * Settings → Local Agents when it is installed, otherwise the most recently
  * verified installed Agent. Resolves no-agent when none can run.
  */
-export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPayload): Promise<BackgroundSuperAgentTask> {
+export async function startBackgroundSuperAgentTask(
+  payload: SuperAgentHandoffPayload,
+  options?: { cloudMode?: boolean },
+): Promise<BackgroundSuperAgentTask> {
   const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const repair = payload.attachments?.find(item => item.kind === 'game-project' && isHostedPackageTarget(item.publishTarget) && item.publishAction === 'fix');
-  if (repair && getCachedCloudDisklessMode()) {
-    const { conversation } = await createSuperAgentChat({
-      title: payload.title,
-      intent: 'game',
-      turn: { requestId, text: payload.prompt, mode: 'game', attachments: [repair] },
-    });
+  if (options?.cloudMode || getCachedCloudDisklessMode()) {
+    const { conversation } = await createSuperAgentChat(
+      repair
+        ? {
+            title: payload.title,
+            intent: 'game',
+            turn: { requestId, text: payload.prompt, mode: 'game', attachments: [repair] },
+          }
+        : {
+            ...(payload.title ? { title: payload.title } : {}),
+            turn: {
+              requestId,
+              text: payload.prompt,
+              ...(payload.hiddenInstructions?.trim() ? { hiddenInstructions: payload.hiddenInstructions.trim() } : {}),
+              ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+              ...(payload.mode ? { mode: payload.mode } : {}),
+              attachments: payload.attachments ?? [],
+            },
+          },
+    );
     return { ok: true, chat: conversation };
   }
   const directory = await gatewayRequest<AgentDirectory>('settings/agents');
@@ -57,20 +74,4 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
     },
   });
   return { ok: true, chat: conversation };
-}
-
-/**
- * Polls the current state of a background Super Agent chat.
- * Returns null when the chat permanently no longer exists (HTTP 404/410); transient errors throw so callers can back off.
- */
-export async function getBackgroundSuperAgentTaskState(chatId: string): Promise<{ state: SuperAgentChat['state'] } | null> {
-  try {
-    const { conversation } = await getSuperAgentChat(chatId, { fresh: true });
-    return { state: conversation.state };
-  } catch (error) {
-    const status = (error as { status?: unknown })?.status;
-    const code = (error as { code?: unknown })?.code;
-    if (status === 404 || status === 410 || code === 'NOT_FOUND') return null;
-    throw error;
-  }
 }

@@ -1,3 +1,4 @@
+import { appendScenarioCreativeContext } from '../../../../shared/scenario-prompts';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { blackFridaySkillIds, blackFridayTemplates } from '../../../../shared/black-friday-collection';
@@ -157,7 +158,8 @@ export function MotionPanel({
     const copyableTemplate = selectedTemplate && isEditableTemplate(selectedTemplate) ? selectedTemplate : null;
     const projectType = copyableTemplate ? 'template' : 'natural_language';
 
-    const requirementParts: string[] = [];
+    const creativeContext = appendScenarioCreativeContext('', scenario, run?.brief ?? {}, locale, 'video');
+    const requirementParts: string[] = creativeContext ? [creativeContext] : [];
     if (requirements.trim()) requirementParts.push(requirements.trim());
     if (selectedTemplate && !copyableTemplate) {
       requirementParts.push(`Reference style: ${selectedTemplate.title} (${selectedTemplate.id}). ${selectedTemplate.description}`);

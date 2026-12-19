@@ -59,12 +59,12 @@ import { handleMonetizationGateError } from '../motion/monetization/monetization
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
-  fetchExternalPlayableCatalog,
   getExternalPlayableGameById,
   isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { isTrialGameArtifact } from './gamePublish/gamePublishEntry';
 import { useGameFeedController } from '../motion/game/gameFeedEngine';
+import { useRequestedGameDeepLink } from './useRequestedGameDeepLink';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy, startAgentEdit } from '../motion/game/gameSkins';
 import type { GameRemixOverrides } from './GameRemixHost';
@@ -3536,42 +3536,18 @@ export function SuperAgentWorkspace({
     }
   }, [chatId, homeVisit]);
 
-  const playRequestedGame = useEffectEvent((game: GameCard | undefined, id: string, pin?: string) => {
-    handledRequestedGameRef.current = { id, pin };
-    if (!game || (pin && (game.id !== id || game.templatePublicationId !== pin))) {
-      showToast(t('Could not load games'), 'error', 'feedback');
-      return;
-    }
-    void handlePlayGame(game, { requestedPin: pin });
-  });
-  useEffect(() => {
-    if (!active || !requestedGameId) {
-      if (!requestedGameId) {
-        handledRequestedGameRef.current = null;
-        setRequestedMineGame(null);
+  useRequestedGameDeepLink({
+    active, gameId: requestedGameId, publicationId: requestedGamePublicationId, owner: chatOwner, guest: cloudGuest,
+    handled: handledRequestedGameRef, onClear: () => setRequestedMineGame(null),
+    onResolve: (game, id, pin) => {
+      handledRequestedGameRef.current = { id, pin };
+      if (!game || (pin && (game.id !== id || game.templatePublicationId !== pin))) {
+        showToast(t('Could not load games'), 'error', 'feedback');
+        return;
       }
-      return;
-    }
-    const pin = requestedGamePublicationId;
-    const handled = handledRequestedGameRef.current;
-    if (handled?.id === requestedGameId && handled.pin === pin) return;
-    let cancelled = false;
-    const open = (game: GameCard | undefined) => {
-      if (!cancelled) playRequestedGame(game, requestedGameId, pin);
-    };
-    const local = !pin && (getExternalPlayableGameById(requestedGameId) ?? communityGames.find(item => item.id === requestedGameId));
-    if (local) open(local);
-    else if (!pin && requestedGameId.startsWith('ext-')) {
-      void fetchExternalPlayableCatalog().then(() => open(getExternalPlayableGameById(requestedGameId)), () => open(undefined));
-    } else {
-      const fallback = () => !pin && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === requestedGameId) : undefined;
-      void gameApi.lookup(requestedGameId, pin, Boolean(pin)).then(
-        found => { if (!cancelled) open(found ?? fallback()); },
-        () => { if (!cancelled) open(fallback()); },
-      );
-    }
-    return () => { cancelled = true; };
-  }, [active, requestedGameId, requestedGamePublicationId]);
+      void handlePlayGame(game, { requestedPin: pin });
+    },
+  });
 
   const closeViewer = useCallback(() => {
     pendingViewerRestore.current = null;
