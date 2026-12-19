@@ -1671,12 +1671,7 @@ const clickFromSidebar = async (label: string) => {
   await click(label);
 };
 
-const visitOpenAds = async () => {
-  await act(async () => {
-    history.pushState(null, '', '/studios/ads');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-};
+const visitOpenAds = () => act(async () => { history.pushState(null, '', '/studios/ads'); window.dispatchEvent(new PopStateEvent('popstate')); });
 
 it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
   history.replaceState(null, '', '/explore');

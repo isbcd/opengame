@@ -154,15 +154,7 @@ const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
 };
 
 /** Same studios, same order as the cloud sidebar. Design Studio stays routable but is not listed yet. */
-const SIDEBAR_STUDIO_ORDER: readonly string[] = [
-  'game',
-  'ads',
-  'motion',
-  'cinema',
-  'shorts',
-  'marketing',
-  'explainer',
-];
+const SIDEBAR_STUDIO_ORDER: readonly string[] = ['game', 'ads', 'motion', 'cinema', 'shorts', 'marketing', 'explainer'];
 
 function readStudiosExpanded(): boolean {
   try {
