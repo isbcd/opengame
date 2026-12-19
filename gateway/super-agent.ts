@@ -317,7 +317,7 @@ import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
 export { setPilotTurnStore } from './super-agent-turns.ts';
 import { sha256Canonical } from '../shared/idempotency-key.ts';
-import { GameTaskStreams, displaySnapshot, isReplay } from './game-task-stream.ts';
+import { GameTaskStreams, displaySnapshot, isReplay, ownsPilotInput } from './game-task-stream.ts';
 import { conversationStoresFor } from './super-agent-stores.ts';
 export { setConversationStores } from './conversation-store-bindings.ts';
 import {
@@ -752,7 +752,9 @@ const PILOT_RESUME_RETRY_MS = 15_000;
 const PILOT_GRANT_ADOPT_GRACE_MS = 2 * 60_000;
 
 /** A cloud turn whose input Pilot may still be running: it is picked up again instead of being marked failed. */
-function pilotTurnResumable(chat: SuperAgentChat): boolean {
+function pilotTurnResumable(chat: SuperAgentChat, checkTask = false): boolean {
+  const receipt = checkTask && chat.intent === 'game' ? chat.requestReceipts?.at(-1) : undefined;
+  if (receipt && !ownsPilotInput(chat, receipt.requestId)) return false;
   return Boolean(chat.remote?.activeInput) && (chat.state === 'running'
     || (chat.state === 'waiting' && chat.approvals?.some(item => item.singleUse)));
 }
@@ -3773,7 +3775,7 @@ export class SuperAgentConversations {
       const ownedElsewhere = !this.starting.has(id) && !this.steering.has(id)
         ? await this.turns.heldElsewhere(id)
         : true;
-      if (!ownedElsewhere && !pilotTurnResumable(chat)) {
+      if (!ownedElsewhere && !pilotTurnResumable(chat, this.taskStreams.enabled)) {
         chat.state = 'failed';
         chat.error = 'Agent session was interrupted. Send a message to continue.';
         chat.errorCode = 'INTERRUPTED';
@@ -8842,7 +8844,7 @@ export class SuperAgentConversations {
       const record = chat?.remote?.activeInput;
       let stored = await this.readGrantHere(id);
       if (stored === undefined) return;
-      if (stored && (!chat || !record || !pilotTurnResumable(chat) || stored.requestId !== record.requestId)) {
+      if (stored && (!chat || !record || !pilotTurnResumable(chat, this.taskStreams.enabled) || stored.requestId !== record.requestId)) {
         // The grant's turn has ended or was never sent. One saved a moment ago may still be starting elsewhere. A
         // conversation missing here may be kept by another process when each keeps conversations on its own disk, and
         // deleting a conversation revokes its grant, so the grant of a missing one goes only once its turn would
@@ -8853,7 +8855,7 @@ export class SuperAgentConversations {
         await this.turns.removeGrant(id, stored.grant.id);
         stored = null;
       }
-      if (!chat || !record || !pilotTurnResumable(chat)) return;
+      if (!chat || !record || !pilotTurnResumable(chat, this.taskStreams.enabled)) return;
       // Another replica may be picking the same turn up: only the one that takes the hold goes on, and it reads the
       // conversation and grant again, since the turn may have ended before it took the hold.
       if (!(await this.turns.hold(id, holdToken))) return;
@@ -8862,7 +8864,7 @@ export class SuperAgentConversations {
       this.preparingHoldTokens.set(id, holdToken);
       releaseControl = await this.attachChatControl(id, holdToken);
       const current = await this.readChat(id, false).catch(() => null);
-      if (!current || current.remote?.activeInput?.requestId !== record.requestId || !pilotTurnResumable(current)) return;
+      if (!current || current.remote?.activeInput?.requestId !== record.requestId || !pilotTurnResumable(current, this.taskStreams.enabled)) return;
       chat = current;
       stored = await this.readGrantHere(id);
       if (stored === undefined || (stored && stored.requestId !== record.requestId)) return;

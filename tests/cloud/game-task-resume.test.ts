@@ -41,7 +41,7 @@ class ResponseStub extends EventEmitter {
 test('malformed Last-Event-ID is rejected before reading the journal', async () => {
   for (const cursor of ['-1', '01', '1e2', '1.2', '2,3', '9007199254740992', '']) {
     const res = new ResponseStub();
-    await serveGameTask({} as GameTaskStore, 'c', 't', cursor, res as unknown as ServerResponse, new Set());
+    await serveGameTask({} as GameTaskStore, 'c', 't', cursor, res as unknown as ServerResponse);
     assert.equal(res.status, 400);
     assert.equal(JSON.parse(res.body).code, 'INVALID_CURSOR');
   }
@@ -49,11 +49,11 @@ test('malformed Last-Event-ID is rejected before reading the journal', async () 
 
 test('a gap discovered after opening emits an unnumbered reset and releases the stream', async () => {
   const res = new ResponseStub();
-  const streams = new Set<ServerResponse>();
   const store = { page: async (_chat: string, _task: string, after: number) => after ? page(1, 3, 3) : page(1, 3, 1) };
-  await serveGameTask(store as GameTaskStore, 'c', 't', '0', res as unknown as ServerResponse, streams);
+  await serveGameTask(store as GameTaskStore, 'c', 't', '0', res as unknown as ServerResponse);
   assert.equal(res.status, 200);
   assert.match(res.body, /^id: 1\nevent: task\n/);
   assert.ok(res.body.endsWith('\n\nevent: reset\ndata: {"code":"CURSOR_GAP"}\n\n'));
-  assert.equal(streams.size, 0);
+  assert.equal(res.listenerCount('finish'), 0);
+  assert.equal(res.listenerCount('close'), 0);
 });
