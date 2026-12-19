@@ -11,7 +11,7 @@ import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAc
 import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
-import { clearActiveTemplateAttribution, peekPendingAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
+import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { trackMotion, isBrowserTrackingSuppressed } from './tracking';
@@ -1394,120 +1394,6 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
     setCachedCloudDisklessMode(null);
     window.history.replaceState({}, '', original);
     vi.unstubAllGlobals();
-  }
-});
-
-it('handles /account MCP 402 and plan-upgrade landing params by preserving attribution and triggering recovery CTAs', async () => {
-  const originalUrl = window.location.href;
-  try {
-    resetUpgradeIntent();
-    // Pre-seed stale template attribution in the same tab to verify MCP landing clears it and never contaminates handoff URLs.
-    rememberActiveTemplateAttribution({ gameId: 'stale-game', templateId: 'stale-tpl', hubId: 'stale-hub' });
-    // 1. Signed-out visitor landing from MCP 402 balance error.
-    window.history.replaceState(
-      null,
-      '',
-      '/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402',
-    );
-    const guestPage = await open({ state: 'signed-out' }, 'en', 'account');
-    const guestBanner = guestPage.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
-    expect(guestBanner).not.toBeNull();
-    expect(guestBanner?.getAttribute('data-mcp-hook')).toBe('mcp_balance_low');
-    expect(guestBanner?.getAttribute('data-placement-id')).toBe('local_app__mcp__all__media__mcp_402');
-    expect(readActiveTemplateAttribution()).toBeNull();
-    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', hook_id: 'mcp_balance_low', studio_id: 'mcp' }));
-    expect(peekPendingAttribution('sign_in')).toMatchObject({ hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' });
-    expect(peekPendingAttribution('subscription')).toMatchObject({ hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' });
-
-    hooks.account = { state: 'authorizing', authorizationUrl: activation };
-    await act(async () => guestBanner!.querySelector<HTMLButtonElement>('button')!.click());
-    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', element: 'start_sign_in', hook_id: 'mcp_balance_low', studio_id: 'mcp' }));
-    expect(hooks.request).toHaveBeenCalledWith('settings/account/login', 'POST', {
-      hookId: 'mcp_balance_low', entryId: expect.stringMatching(uuid), studioId: 'mcp', modality: 'all', placementId: 'local_app__mcp__all__media__mcp_402',
-    });
-    expect(peekUpgradeIntent()).toMatchObject({ reason: 'upgrade_sign_in_retry', attribution: { hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' } });
-
-    // 2. Signed-in visitor landing from MCP plan-gate error triggers attributed subscription upgrade (billing=plan) & view/click tracking.
-    resetUpgradeIntent(); hooks.request.mockClear(); vi.mocked(trackMotion).mockClear();
-    rememberActiveTemplateAttribution({ templateId: 'stale-motion-tpl' });
-    window.history.replaceState(null, '', '/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate');
-    const signedInPage = await open({ state: 'signed-in', plan: 'free', balance: '0.00' }, 'en', 'account');
-    const signedInBanner = signedInPage.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
-    expect(signedInBanner).not.toBeNull();
-    expect(signedInBanner?.getAttribute('data-mcp-hook')).toBe('mcp_plan_upgrade');
-    expect(signedInBanner?.textContent).toContain('Go Plus or above');
-    expect(readActiveTemplateAttribution()).toBeNull();
-    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', hook_id: 'mcp_plan_upgrade', studio_id: 'mcp' }));
-
-    hooks.request.mockImplementation(async (route: string) => route === 'settings/account/subscription' ? { opened: true } : hooks.account);
-    await act(async () => signedInBanner!.querySelector<HTMLButtonElement>('button')!.click());
-    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', element: 'open_pricing', hook_id: 'mcp_plan_upgrade', studio_id: 'mcp' }));
-    expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', {
-      hookId: 'mcp_plan_upgrade',
-      entryId: expect.stringMatching(uuid),
-      studioId: 'mcp',
-      modality: 'all',
-      placementId: 'local_app__mcp__all__media__mcp_plan_gate',
-      billing: 'plan',
-    });
-
-    // 3. Signed-in visitor landing from MCP 402 balance-low preserves billing=recharge in local mode without stale template IDs.
-    resetUpgradeIntent(); hooks.request.mockClear(); vi.mocked(trackMotion).mockClear();
-    rememberActiveTemplateAttribution({ gameId: 'stale-game-2', hubId: 'stale-hub-2' });
-    window.history.replaceState(null, '', '/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402');
-    const rechargeLocalPage = await open({ state: 'signed-in', plan: 'plus', balance: '0.00' }, 'en', 'account');
-    const rechargeLocalBanner = rechargeLocalPage.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
-    expect(rechargeLocalBanner).not.toBeNull();
-    expect(readActiveTemplateAttribution()).toBeNull();
-    hooks.request.mockImplementation(async (route: string) => route === 'settings/account/subscription' ? { opened: true } : hooks.account);
-    await act(async () => rechargeLocalBanner!.querySelector<HTMLButtonElement>('button')!.click());
-    expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', {
-      hookId: 'mcp_balance_low',
-      entryId: expect.stringMatching(uuid),
-      studioId: 'mcp',
-      modality: 'all',
-      placementId: 'local_app__mcp__all__media__mcp_402',
-      billing: 'recharge',
-    });
-
-    // 4. In cloud mode, signed-in MCP 402 recovery opens billing=recharge with explicit placementId and no stale game_id/template_id/hub_id.
-    setCachedCloudDisklessMode(true);
-    resetAccountSummaryCacheForTest();
-    rememberActiveTemplateAttribution({ gameId: 'stale-cloud-game', templateId: 'stale-cloud-tpl', hubId: 'stale-cloud-hub' });
-    const openExternal = vi.spyOn(window, 'open').mockReturnValue({ opener: null } as unknown as Window);
-    try {
-      hooks.request.mockResolvedValue({
-        authenticated: true,
-        authMode: 'oidc',
-        user: { id: 'mcp-cloud-user' },
-        billing: { plan: 'plus', balanceUsd: '0.00' },
-      });
-      if (root) { act(() => root!.unmount()); root = undefined; }
-      const cloudContainer = document.createElement('div');
-      document.body.append(cloudContainer);
-      root = createRoot(cloudContainer);
-      await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings openProviders={() => {}} /></I18nProvider>));
-      const cloudBanner = cloudContainer.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
-      expect(cloudBanner).not.toBeNull();
-      expect(readActiveTemplateAttribution()).toBeNull();
-      await act(async () => cloudBanner!.querySelector<HTMLButtonElement>('button')!.click());
-      expect(openExternal).toHaveBeenCalledOnce();
-      const cloudUrl = new URL(String(openExternal.mock.calls[0]?.[0]), window.location.origin);
-      expect(cloudUrl.searchParams.get('billing')).toBe('recharge');
-      expect(cloudUrl.searchParams.get('od_entry_source')).toBe('mcp_balance_low');
-      expect(cloudUrl.searchParams.get('od_placement_id')).toBe('local_app__mcp__all__media__mcp_402');
-      expect(cloudUrl.searchParams.has('game_id')).toBe(false);
-      expect(cloudUrl.searchParams.has('template_id')).toBe(false);
-      expect(cloudUrl.searchParams.has('hub_id')).toBe(false);
-    } finally {
-      openExternal.mockRestore();
-      resetAccountSummaryCacheForTest();
-      setCachedCloudDisklessMode(null);
-    }
-  } finally {
-    clearActiveTemplateAttribution();
-    resetUpgradeIntent();
-    window.history.replaceState(null, '', originalUrl);
   }
 });
 

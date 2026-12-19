@@ -1038,12 +1038,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   </section>;
 }
 
-export function AccountSettings({ subscription = false, openProviders, openFreeImages, onHome }: {
-  openFreeImages?: (modelId: string) => void;
-  subscription?: boolean;
-  openProviders: () => void;
-  onHome?: () => void;
-}) {
+export function AccountSettings({ subscription = false, openProviders, openFreeImages, onHome }: { openFreeImages?: (modelId: string) => void; subscription?: boolean; openProviders: () => void; onHome?: () => void }) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
   const cloud = useCloudDisklessMode(), modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);

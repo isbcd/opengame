@@ -82,8 +82,35 @@ export const validEntityId = (value: unknown): string | undefined =>
 export const validPlacementId = (value: unknown): string | undefined =>
   typeof value === 'string' && placementIdPattern.test(value) ? value : undefined;
 
-export const validBillingMode = (value: unknown): 'plan' | 'recharge' | undefined =>
+const validBillingMode = (value: unknown): 'plan' | 'recharge' | undefined =>
   value === 'plan' || value === 'recharge' ? value : undefined;
+
+export function pickAccountAttribution(raw: unknown): {
+  loginAttribution: AccountAttribution;
+  subscriptionAttribution: AccountAttribution;
+  trackingContext?: unknown;
+} {
+  const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const loginAttribution: AccountAttribution = {
+    hookId: body.hookId,
+    entryId: body.entryId,
+    studioId: body.studioId,
+    modality: body.modality,
+    entryFrom: body.entryFrom,
+    gameId: body.gameId,
+    templateId: body.templateId,
+    hubId: body.hubId,
+    skillId: body.skillId,
+    subGate: body.subGate,
+    placementId: body.placementId,
+    campaignId: body.campaignId,
+  };
+  return {
+    loginAttribution,
+    subscriptionAttribution: { ...loginAttribution, billing: body.billing },
+    trackingContext: body.trackingContext,
+  };
+}
 
 /**
  * Console billing attribution shared by Settings subscription links.
