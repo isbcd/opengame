@@ -54,7 +54,7 @@ function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** Returns the last known public (guest) cloud model list for the active Pilot configuration, or null if none was fetched yet. */
-export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
+function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
   const key = catalogCacheKey(env);
   if (!key || !cachedPublicCatalog || cachedPublicCatalog.key !== key) return null;
   return cachedPublicCatalog.models;
