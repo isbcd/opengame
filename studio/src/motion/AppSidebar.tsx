@@ -1,4 +1,3 @@
-import { SidebarHoverIcon, SidebarModelBadge } from './SidebarItemDecorations';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
@@ -679,6 +678,15 @@ export function useEffectiveStudioContext({
   if (direct) return direct;
   if (onExplicitNonStudio) return null;
   return remembered;
+}
+
+function SidebarHoverIcon({ name, filled = false }: { name: string; filled?: boolean }) {
+  return (
+    <span className="om-app-sidebar-item-icon om-app-sidebar-hover-icon" data-filled={filled || undefined} aria-hidden="true">
+      <RemixIcon name={name} size={16} data-variant="line" />
+      <RemixIcon name={name} size={16} weight="fill" data-variant="fill" />
+    </span>
+  );
 }
 
 export function AppSidebar({
@@ -1580,7 +1588,6 @@ export function AppSidebar({
                   >
                     <SidebarHoverIcon name={modalityIcons[kind]} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(mediaLabels[kind])}</span>
-                    <SidebarModelBadge kind={kind} />
                   </Button>
                 );
               })}
