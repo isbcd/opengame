@@ -1,4 +1,4 @@
-import { execFileSync, fork } from 'node:child_process';
+import { execFileSync, fork, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -15,6 +15,21 @@ export async function listen(server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return 'http://127.0.0.1:' + server.address().port;
+}
+
+// A rootless Docker daemon cannot see host listeners, and another process may claim the probe port.
+async function startPostgres(name) {
+  for (let attempt = 1; ; attempt++) {
+    const probe = createServer();
+    const port = new URL(await listen(probe)).port;
+    await new Promise(resolve => probe.close(resolve));
+    const result = spawnSync('docker', ['run', '--pull=never', '--rm', '-d', '--name', name, '-p',
+      '127.0.0.1:' + port + ':5432', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16'], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    if (result.status === 0) return port;
+    if (attempt >= 4 || !result.stderr.includes('address already in use')) throw new Error(result.stderr);
+    execFileSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
+  }
 }
 
 export async function local(t, client = globalThis.fetch) {
@@ -47,12 +62,7 @@ export async function local(t, client = globalThis.fetch) {
     docker('rm', '-f', name);
     await rm(dir, { recursive: true, force: true });
   });
-  // Rootless Docker's port allocator cannot see other listeners on the host.
-  const probe = createServer();
-  const port = new URL(await listen(probe)).port;
-  await new Promise(resolve => probe.close(resolve));
-  docker('run', '--pull=never', '--rm', '-d', '--name', name, '-p', '127.0.0.1:' + port + ':5432',
-    '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16');
+  const port = await startPostgres(name);
   execFileSync('waitfor', ['--timeout', '2m', '--', 'docker', 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']);
   const connectionString = 'postgres://postgres@127.0.0.1:' + port + '/postgres';
   await runMigrations({ connectionString });
