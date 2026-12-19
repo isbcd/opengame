@@ -1,4 +1,4 @@
-/* Three-corner apps chrome entries (top-right monetization, bottom-left utility, bottom-right help widget). */
+/* Three-corner apps chrome entries using OpenDesign design-system tokens only (zero colour literals). */
 
 .routerLink {
   display: inline-flex;
@@ -6,7 +6,7 @@
   gap: 5px;
   height: 30px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--motion-radius-full);
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
@@ -27,10 +27,10 @@
   gap: 5px;
   height: 30px;
   padding: 0 11px;
-  border: 1px solid light-dark(rgba(124, 58, 237, 0.28), rgba(167, 139, 250, 0.36));
-  border-radius: 999px;
-  background: light-dark(#f5f0ff, #271f3b);
-  color: light-dark(#6d28d9, #d8b4fe);
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid) 36%, transparent);
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, var(--motion-bg));
+  color: light-dark(var(--motion-yearend-arcade-violet), var(--motion-yearend-arcade-orchid));
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1;
@@ -40,17 +40,17 @@
 }
 
 .giftPill:hover {
-  background: light-dark(#ede4ff, #32274c);
-  border-color: light-dark(rgba(124, 58, 237, 0.45), rgba(167, 139, 250, 0.55));
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 32%, var(--motion-bg));
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 55%, transparent);
 }
 
 .balanceUpgradePill {
   display: inline-flex;
   align-items: center;
   height: 30px;
-  border-radius: 999px;
-  border: 1px solid light-dark(rgba(16, 185, 129, 0.32), rgba(52, 211, 153, 0.32));
-  background: light-dark(#ecfdf5, #142822);
+  border-radius: var(--motion-radius-full);
+  border: 1px solid color-mix(in srgb, var(--motion-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--motion-accent) 14%, var(--motion-bg));
   overflow: hidden;
   white-space: nowrap;
 }
@@ -72,18 +72,18 @@
 }
 
 .balanceBtn:hover {
-  background: light-dark(rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.2));
+  background: color-mix(in srgb, var(--motion-accent) 18%, transparent);
 }
 
 .balanceIcon {
-  color: light-dark(#059669, #34d399);
+  color: var(--motion-accent);
   display: inline-flex;
 }
 
 .pillDivider {
   width: 1px;
   height: 14px;
-  background: light-dark(rgba(16, 185, 129, 0.28), rgba(52, 211, 153, 0.28));
+  background: color-mix(in srgb, var(--motion-accent) 30%, transparent);
   flex: none;
 }
 
@@ -93,8 +93,8 @@
   gap: 4px;
   height: 100%;
   padding: 0 11px 0 9px;
-  background: light-dark(#059669, #10b981);
-  color: #ffffff;
+  background: var(--motion-accent);
+  color: var(--motion-yearend-arcade-white);
   font-size: 12.5px;
   font-weight: 600;
   text-decoration: none;
@@ -119,13 +119,14 @@
   z-index: 120;
   width: 300px;
   border-radius: 16px;
-  border: 1px solid light-dark(rgba(124, 58, 237, 0.22), rgba(167, 139, 250, 0.28));
-  background: light-dark(
-    linear-gradient(180deg, #faf7ff 0%, #ffffff 48%),
-    linear-gradient(180deg, #211a33 0%, #18191d 52%)
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid) 28%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 16%, var(--motion-bg)) 0%,
+    var(--motion-bg) 52%
   );
   color: var(--motion-strong);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--motion-shadow-lg, 0 14px 36px color-mix(in srgb, var(--motion-strong) 18%, transparent));
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -149,7 +150,7 @@
 }
 
 .promoZap {
-  color: light-dark(#059669, #34d399);
+  color: var(--motion-accent);
   display: inline-flex;
 }
 
@@ -158,8 +159,8 @@
   align-items: center;
   padding: 3px 8px;
   border-radius: 7px;
-  background: light-dark(rgba(124, 58, 237, 0.12), rgba(139, 92, 246, 0.24));
-  color: light-dark(#6d28d9, #d8b4fe);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 18%, transparent);
+  color: light-dark(var(--motion-yearend-arcade-violet), var(--motion-yearend-arcade-orchid));
   font-size: 12px;
   font-weight: 600;
 }
@@ -185,8 +186,8 @@
 .promoDot {
   width: 5px;
   height: 5px;
-  border-radius: 999px;
-  background: light-dark(#8b5cf6, #a78bfa);
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-yearend-arcade-orchid);
   margin-top: 7px;
   flex: none;
 }
@@ -203,8 +204,8 @@
   gap: 6px;
   height: 38px;
   border-radius: 10px;
-  background: light-dark(#111215, #ffffff);
-  color: light-dark(#ffffff, #111215);
+  background: var(--motion-strong);
+  color: var(--motion-bg);
   font-size: 13.5px;
   font-weight: 600;
   text-decoration: none;
@@ -225,7 +226,7 @@
   padding: 0 10px;
   border-radius: var(--motion-radius-md);
   border: 1px solid var(--motion-border);
-  background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+  background: color-mix(in srgb, var(--motion-text) 3%, transparent);
   color: var(--motion-text);
   font-size: 12.5px;
   font-weight: 500;
@@ -260,8 +261,8 @@
   padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--motion-border);
-  background: light-dark(#ffffff, #1b1c20);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  background: var(--design-surface, var(--motion-surface, var(--motion-bg)));
+  box-shadow: var(--motion-shadow-lg, 0 12px 32px color-mix(in srgb, var(--motion-strong) 18%, transparent));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -301,11 +302,11 @@
 .floatingHelpFab {
   width: 36px;
   height: 36px;
-  border-radius: 999px;
+  border-radius: var(--motion-radius-full);
   border: 1px solid var(--motion-border);
-  background: light-dark(#ffffff, #1b1c20);
+  background: var(--design-surface, var(--motion-surface, var(--motion-bg)));
   color: var(--motion-text);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--motion-shadow-md, 0 4px 14px color-mix(in srgb, var(--motion-strong) 14%, transparent));
   display: inline-flex;
   align-items: center;
   justify-content: center;

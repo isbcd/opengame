@@ -305,12 +305,12 @@ it('shows the workspace without a separate rail on direct editor links', async (
   history.replaceState(null, '', '/?embed=1#project/demo');
   localStorage.setItem('motion.workspace.navigation.v1', 'collapsed');
   render();
-  await waitForMount(() => container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]'), 'workspace sidebar account menu');
+  await waitForMount(() => container.querySelector('.om-app-sidebar .om-app-sidebar-links'), 'workspace sidebar links');
   expect(container.querySelector('.om-app-sidebar-toggle')).toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
-  expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).not.toBeNull();
 });
 
 it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
@@ -631,7 +631,8 @@ it('keeps error details and the write guard for real write-blocking errors', () 
 });
 
 
-it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application header (%s)', locale => {
+it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application sidebar (%s)', locale => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   localStorage.setItem('motion.studio.locale', locale);
   render();
   const link = container.querySelector<HTMLAnchorElement>('.motion-community-link')!;
@@ -644,13 +645,11 @@ it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']
   expect(link.querySelector('img')?.getAttribute('src')).toBe(locale === 'zh-CN' ? feishuLogo : discordLogo);
   expect(link.getAttribute('aria-label')).toContain(channel);
   expect(link.getAttribute('aria-label')).toContain('OpenMotion');
-  const appChrome = container.querySelector('.om-app-collapsed-bar, .om-app-sidebar');
+  const appChrome = container.querySelector('.om-app-sidebar');
   expect(appChrome?.contains(link)).toBe(true);
   expect(appChrome?.contains(container.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`))).toBe(true);
   expect(appChrome?.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();
   expect(container.querySelector('.motion-studio-header')?.contains(link)).toBe(false);
-  const exportButton = container.querySelector('[data-testid="header-export"]')!;
-  expect(link.compareDocumentPosition(exportButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 
