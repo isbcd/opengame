@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { apiPath, assetPath, fromPublic, toPublic } from '../../shared/public-base.ts';
 import { publicBillingReturn } from '../../src/auth/merged-site-auth.ts';
 import { legacyHandoffReturnTo } from '../../src/auth/legacy-host-handoff.ts';
+import { resolveApiCorsAllowedOrigins } from '../../src/entrypoints/api-origins.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase } from '../../src/infra/merged-site.ts';
@@ -158,4 +159,49 @@ it('keeps isolated previews frameable by merged Studio without rewriting legacy 
     headers: { 'x-od-public-origin': MERGED_ORIGIN },
   });
   assert.equal(legacy.headers.get('content-security-policy'), policy);
+});
+
+it('validates every exact origin and selects one for documents, login and billing', async t => {
+  const other = 'https://second.example.test';
+  const list = MERGED_ORIGIN + ', ' + other + '/';
+  const multi = { ...env, APP_MERGED_SITE_ORIGIN: list };
+  const settings = parseConfig({ ...MERGED_SITE_BASE_ENV, ...multi });
+  assert.equal(configuredMergedSiteBase(settings), null);
+  assert.deepEqual(resolveApiCorsAllowedOrigins(settings), [settings.APP_PUBLIC_ORIGIN, MERGED_ORIGIN, other]);
+  const preview = new Hono();
+  installMergedSite(preview, { ...settings, PREVIEW_PUBLIC_ORIGIN: 'https://isolated.example.test' });
+  const policy = 'frame-ancestors ' + settings.APP_PUBLIC_ORIGIN;
+  preview.get('/play', () => new Response('ok', { headers: { 'content-security-policy': policy } }));
+  const framed = await preview.request('https://isolated.example.test/play');
+  assert.equal(framed.headers.get('content-security-policy'), [policy, MERGED_ORIGIN, other].join(' '));
+  for (const invalid of ['', ' ', MERGED_ORIGIN, MERGED_ORIGIN + '/', 'https://*.example.test',
+    'https://user@host.example.test', other + '/path', other + '?q=x', other + '#test', config.APP_PUBLIC_ORIGIN]) {
+    assert.throws(() => parseConfig({ ...MERGED_SITE_BASE_ENV, ...env,
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + invalid }), /APP_MERGED_SITE_ORIGIN/);
+  }
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, multi);
+  for (const origin of [MERGED_ORIGIN, other]) {
+    const selected = { ...headers, 'x-od-public-origin': origin };
+    const page = await app.request('/studio/motion', { headers: selected });
+    assert.ok((await page.text()).includes('data-origin="' + origin + '"'));
+    const login = await app.request('/studio/auth/login?returnTo=' + encodeURIComponent(origin + '/studio/motion'),
+      { headers: selected });
+    const url = new URL(login.headers.get('location')!);
+    assert.equal(url.searchParams.get('redirect_uri'), origin + '/studio/auth/callback');
+    assert.equal(url.searchParams.get('return'), '/motion');
+    assert.doesNotMatch(login.headers.get('set-cookie')!, /domain=/i);
+    const req = new Request('https://gateway.example.test/auth/upgrade-handoff', { headers: selected });
+    assert.equal(publicBillingReturn(settings, req, origin + '/studio/motion?task=t'),
+      origin + '/studio/motion?task=t&billingReturn=1');
+    const foreign = origin === other ? MERGED_ORIGIN : other;
+    assert.equal(publicBillingReturn(settings, req, foreign + '/studio/motion'),
+      origin + '/studio/settings/subscription?billingReturn=1');
+  }
+  for (const value of [list, other + '/', other + '.invalid', 'https://outside.example.test']) {
+    assert.equal((await app.request('/studio/auth/login', {
+      headers: { ...headers, 'x-od-public-origin': value },
+    })).status, 403);
+  }
 });

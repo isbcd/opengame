@@ -817,3 +817,52 @@ describe('console logout account binding', () => {
     });
   }
 });
+
+it('binds the application-host hop, code, session cookie and logout to each initiating origin', async () => {
+  const origins = [SITE, 'https://second.example.test'];
+  const gateway = 'gateway.example.test';
+  const f = await fixture({ mountLikeApi: true, config: makeConfig({
+    APP_MERGED_SITE_ORIGIN: origins.join(', '), APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+  }) });
+  const user = await f.user();
+  for (const origin of origins) {
+    const other = origins.find(value => value !== origin)!;
+    const headers = { ...NAV, host: gateway, [MERGED_SITE_ORIGIN_HEADER]: origin };
+    const original = await createBrowserSession(f.store, user);
+    const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=%2Fstudio%2Fmotion', { headers });
+    const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+    assert.match(state.header, /Path=\/studio\/auth\/legacy-handoff/);
+    assert.doesNotMatch(state.header, /domain=/i);
+    const old = new URL(start.headers.get('location')!);
+    assert.equal(old.origin, APP);
+    const page = await f.app.request(old.href, {
+      headers: { ...NAV, cookie: SESSION_COOKIE_NAME + '=' + original.token },
+    });
+    const target = new URL(page.headers.get('location')!);
+    assert.equal(target.origin, origin);
+    assert.equal(target.pathname, '/studio/auth/legacy-handoff/complete');
+    assert.ok(target.searchParams.get('code'));
+    const complete = (site: string) => f.app.request(target.pathname + target.search, {
+      headers: { ...headers, [MERGED_SITE_ORIGIN_HEADER]: site,
+        cookie: LEGACY_HANDOFF_STATE_COOKIE + '=' + encodeURIComponent(state.value) },
+    });
+    // Even copying the state cookie and code together cannot redeem them at the other host.
+    assert.equal(cookieValue(await complete(other), SESSION_COOKIE_NAME), null);
+    const done = await complete(origin);
+    assert.equal(done.headers.get('location'), '/studio/motion#');
+    const session = cookieValue(done, SESSION_COOKIE_NAME)!;
+    assert.doesNotMatch(session.header, /domain=/i);
+    assert.match(session.header, /Path=\/studio;/);
+    assert.equal(await signedIn(f, session.value), user.userId);
+    const logout = (from: string) => f.app.request('/studio/auth/logout', {
+      method: 'POST', headers: { ...headers, origin: from, cookie: SESSION_COOKIE_NAME + '=' + session.value,
+        'x-expected-app-user-id': 'usr_app_1' },
+    });
+    assert.equal((await logout(other)).status, 403);
+    assert.equal(await signedIn(f, session.value), user.userId);
+    const response = await logout(origin);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(await signedIn(f, session.value), null);
+  }
+});

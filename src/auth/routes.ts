@@ -78,6 +78,7 @@ import {
   verifyCsrfOrigin,
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
+import { mergedSiteOrigins } from '../infra/merged-site.ts';
 import { internalReturnTo, mergedSiteCallbackUrl, publicBillingReturn, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
 
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
@@ -1057,6 +1058,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
     const callback = {
       state, txCookieValue, iss, attempt,
+      expectedCallbackUrl: mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
+        ? mergedSiteCallbackUrl(deps.config, c.req.raw) ?? null : undefined,
       onTransactionVerified: (meta: VerifiedOidcTransaction) => { verifiedPopupMeta = meta; },
     };
 

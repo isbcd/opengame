@@ -30,6 +30,7 @@ import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { createLogger } from '../infra/logger.ts';
 import {
   configuredMergedSiteBase,
+  mergedSiteOrigins,
   MERGED_SITE_KEEP_LOCATION_HEADER,
   resolveMergedSiteBase,
   type MergedSiteConfig,
@@ -219,15 +220,17 @@ export function renderLegacyHandoffPage(
 
 /** The three hand-off routes, or null while the merged site is off or the cache cannot consume codes atomically. */
 export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono | null {
-  const mergedBase = configuredMergedSiteBase(deps.config);
+  const origins = mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN);
   const cache = deps.cache;
-  if (!mergedBase || !cache?.getdel) return null;
+  if (!origins.length || deps.config.TRUST_PROXY_HOPS <= 0 || !cache?.getdel) return null;
   const getdel = cache.getdel.bind(cache);
   const now = deps.now ?? (() => Date.now());
   const log = createLogger({ bindings: { component: 'legacy-handoff' } });
   const appOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
-  const secureMergedCookie = isHttpsOrigin(mergedBase.origin);
-  const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
+  const multiple = origins.length > 1;
+  const stateKey = (hash: string) => `om:auth:legacy-handoff:origin:${hash}`;
+  const codeKey = (code: string, origin: string) =>
+    legacyHandoffCodeKey(sha256Hex(multiple ? origin + ':' + code : code));
   const sessionOptions = { authMode: deps.config.AUTH_MODE, cache };
 
   async function amrAccountActive(auth: AuthContext, bypassCache: boolean): Promise<boolean> {
@@ -243,7 +246,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
 
   const app = new Hono();
 
-  app.all(LEGACY_HANDOFF_START_PATH, (c) => {
+  app.all(LEGACY_HANDOFF_START_PATH, async (c) => {
     const base = resolveMergedSiteBase(deps.config, c.req.raw);
     if (!base) return c.notFound();
     if (c.req.method !== 'GET') return refusal(405);
@@ -251,12 +254,21 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), base) ?? base.pagePrefix;
     const state = randomBase64Url(32);
     const target = new URL(LEGACY_HANDOFF_PAGE_PATH, appOrigin);
-    target.searchParams.set('sh', sha256Hex(state));
+    const hash = sha256Hex(state);
+    if (multiple) {
+      try {
+        await cache.set(stateKey(hash), base.origin, STATE_TTL_SEC);
+      } catch {
+        // Fail closed when the application host cannot recover the initiating origin.
+        return refusal(403);
+      }
+    }
+    target.searchParams.set('sh', hash);
     target.searchParams.set('returnTo', returnTo);
     const headers = protectiveHeaders(new Headers({ Location: target.toString() }));
     headers.set(MERGED_SITE_KEEP_LOCATION_HEADER, '1');
     headers.append('Set-Cookie', serializeCookie(LEGACY_HANDOFF_STATE_COOKIE, encodeStateCookie(state, returnTo), {
-      httpOnly: true, secure: secureMergedCookie, sameSite: 'Lax', path: STATE_COOKIE_PATH, maxAgeSec: STATE_TTL_SEC,
+      httpOnly: true, secure: isHttpsOrigin(base.origin), sameSite: 'Lax', path: STATE_COOKIE_PATH, maxAgeSec: STATE_TTL_SEC,
     }));
     return new Response(null, { status: 302, headers });
   });
@@ -269,6 +281,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (navigation === 'rejected') return refusal(403);
     const stateHash = c.req.query('sh') ?? '';
     if (!SHA256_HEX.test(stateHash)) return refusal(403);
+    const selected = multiple ? await getdel(stateKey(stateHash)).catch(() => null) : origins[0];
+    const mergedBase = selected && configuredMergedSiteBase(deps.config, selected);
+    if (!mergedBase) return refusal(403);
+    const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
     const returnTo = legacyHandoffReturnTo(c.req.query('returnTo'), mergedBase) ?? mergedBase.pagePrefix;
     const noSession = (reason: string) => {
       log.info('Legacy sign-in hand-off found no session', { reason });
@@ -294,7 +310,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     };
     if (!record.sessionId) return noSession('no_session');
     try {
-      await cache.set(legacyHandoffCodeKey(sha256Hex(code)), JSON.stringify(record), LEGACY_HANDOFF_CODE_TTL_SEC);
+      await cache.set(codeKey(code, mergedBase.origin), JSON.stringify(record), LEGACY_HANDOFF_CODE_TTL_SEC);
     } catch {
       // fail-closed: without a stored code the merged host falls back to normal sign-in.
       return noSession('code_store_failed');
@@ -316,7 +332,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const cookies = parseCookies(c.req.header('cookie'));
     const pending = parseStateCookie(cookies[LEGACY_HANDOFF_STATE_COOKIE], base);
     const headers = protectiveHeaders(new Headers());
-    headers.append('Set-Cookie', clearCookie(LEGACY_HANDOFF_STATE_COOKIE, secureMergedCookie, STATE_COOKIE_PATH));
+    headers.append('Set-Cookie', clearCookie(LEGACY_HANDOFF_STATE_COOKIE, isHttpsOrigin(base.origin), STATE_COOKIE_PATH));
     // The page's local data rides in the URL fragment, which a redirect without one keeps. Only a hand-off that ends
     // with this person signed in keeps it; every other outcome replaces it with an empty fragment, so another account
     // signed in on the merged host never receives it.
@@ -329,7 +345,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const code = c.req.query('code') ?? '';
     // Consume first: a code works at most once, whatever happens next (including an `error` sent along with it).
     // fail-open: an unreadable code counts as invalid and ends in normal sign-in.
-    const raw = RANDOM_32_BYTES.test(code) ? await getdel(legacyHandoffCodeKey(sha256Hex(code))).catch(() => null) : null;
+    const raw = RANDOM_32_BYTES.test(code) ? await getdel(codeKey(code, base.origin)).catch(() => null) : null;
     if (c.req.query('error')) return finish(fallback, 'no_session');
     if (!RANDOM_32_BYTES.test(code)) return finish(fallback, 'missing_code');
     const record = parseCodeRecord(raw);
@@ -373,7 +389,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     }
     await copySessionCapabilities(cache, record.tokenHash, session.tokenHash, ttlSec, now());
     headers.append('Set-Cookie', serializeCookie(SESSION_COOKIE_NAME, session.token, {
-      httpOnly: true, secure: secureMergedCookie, sameSite: 'Lax', path: '/', maxAgeSec: ttlSec,
+      httpOnly: true, secure: isHttpsOrigin(base.origin), sameSite: 'Lax', path: '/', maxAgeSec: ttlSec,
     }));
     return finish(returnTo, 'signed_in', true);
   });
