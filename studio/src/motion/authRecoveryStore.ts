@@ -371,14 +371,16 @@ export function clearAuthPendingDraft(): void {
 }
 
 interface GuestStudioAutoSubmitEntry {
+  model?: string;
   draftKey: string;
   savedAt: number;
 }
 
-export function armGuestStudioAutoSubmit(draftKey: string): void {
+export function armGuestStudioAutoSubmit(draftKey: string, model?: string): void {
   if (typeof window === 'undefined' || !draftKey) return;
   try {
-    const entry: GuestStudioAutoSubmitEntry = { draftKey, savedAt: Date.now() };
+    const savedModel = model ?? readPersistedStudioDrafts<{ model?: string }>()[draftKey]?.model;
+    const entry: GuestStudioAutoSubmitEntry = { draftKey, model: savedModel, savedAt: Date.now() };
     studioSessionStorage()?.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
   } catch {
     // Ignore storage quota / private mode failures.
@@ -390,9 +392,10 @@ export function retireUnclaimedStudioIntent(): void {
   try {
     const raw = studioSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
     if (!raw) return;
-    const { draftKey } = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
+    const { draftKey, model } = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
     clearGuestStudioAutoSubmit();
-    if (draftKey) clearPersistedStudioDraft(draftKey);
+    // Legacy unbound intents have no trustworthy model. A bound draft survives a catalog miss.
+    if (draftKey && !model) clearPersistedStudioDraft(draftKey);
   } catch {
     clearGuestStudioAutoSubmit();
   }
@@ -415,7 +418,7 @@ export function clearGuestStudioAutoSubmit(draftKey?: string): void {
   }
 }
 
-export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now()): boolean {
+export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now(), selectedModel?: string): boolean {
   if (typeof window === 'undefined' || !draftKey) return false;
   try {
     const url = new URL(window.location.href);
@@ -427,6 +430,10 @@ export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.n
     if (!raw) return false;
     const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
     if (parsed.draftKey !== draftKey) return false;
+    if (selectedModel && parsed.model !== selectedModel) {
+      clearGuestStudioAutoSubmit(draftKey);
+      return false;
+    }
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
       studioSessionStorage()?.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
       return false;

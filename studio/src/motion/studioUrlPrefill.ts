@@ -72,3 +72,10 @@ function clearParams(url: URL, keys: string[]): boolean {
   window.history.replaceState(window.history.state, '', url);
   return true;
 }
+
+/** The gallery must be visible to resolve a remix, even when a previous draft exists. */
+export function initialStudioMobileView(tab: string | null | undefined, draft?: AssetDraft) {
+  if (!tab) return 'create';
+  const remix = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('remix');
+  return draft?.prompt?.trim() && !remix ? 'create' : 'library';
+}
