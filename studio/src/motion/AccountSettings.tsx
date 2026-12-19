@@ -53,6 +53,7 @@ import { activeAccountOffer, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHo
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
+import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
 import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
@@ -1095,20 +1096,14 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   </section>;
 }
 
-export function AccountSettings({ subscription = false, openProviders, onHome }: {
-  subscription?: boolean;
-  openProviders: () => void;
-  onHome?: () => void;
-}) {
+export function AccountSettings({ subscription = false, openProviders, onHome }: { subscription?: boolean; openProviders: () => void; onHome?: () => void }) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
-  const cloud = useCloudDisklessMode();
-  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const cloud = useCloudDisklessMode(), modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
   const [refreshing, setRefreshing] = useState(false);
   const signedIn = state.account?.state === 'signed-in';
   async function refreshUsage() {
-    tracking.reportSettingsClick('account', 'refresh_billing');
-    setRefreshing(true);
+    tracking.reportSettingsClick('account', 'refresh_billing'); setRefreshing(true);
     try { await refreshBilling(); } finally { setRefreshing(false); }
   }
   const account = state.account as CloudAccountSummary | null;
@@ -1130,6 +1125,9 @@ export function AccountSettings({ subscription = false, openProviders, onHome }:
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>
+      <McpAccountRecoveryBanner signedIn={signedIn} busy={busy} subscription={subscription} fallbackLink={subscriptionOpener.link}
+        onOpenBilling={(attr, billing) => { void subscriptionOpener.openSubscription('view_plans', attr, attr.entryId, { v2Area: 'entitlement_gate', billing }); }}
+        onStartSignIn={(attr, opts) => { void action('login', attr, attr.entryId, opts); }} />
       {plan && <SubscriptionGuide kind="upgrade" visit={visit}>
         <MultimodalUpgradeButton visit={visit} subscription={subscriptionOpener} label={t('Upgrade to Plus', undefined, 'subscription offer')} />
       </SubscriptionGuide>}

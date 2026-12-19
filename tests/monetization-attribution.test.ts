@@ -5,7 +5,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { designProjectsFor } from '../design-projects.ts';
 import { GameProjects } from '../game-projects.ts';
-import { OpenDesignAccount } from '../gateway/account.ts';
+import {
+  AccountRequestError,
+  MCP_BALANCE_LOW_UPGRADE_URL,
+  MCP_PLAN_UPGRADE_URL,
+  OpenDesignAccount,
+  accountTerminalTaskMessage,
+} from '../gateway/account.ts';
 import { resetBalanceLowRecords } from '../gateway/media-use.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -64,6 +70,84 @@ test('buildPlacementId sanitizes segments, collapses underscores, enforces lengt
   const parts = capped.split('__');
   assert.equal(parts.length, 4);
   for (const part of parts) assert.ok(part.length <= 31, part);
+});
+
+test('buildPlacementId appends 5th/6th context segments, collapses double underscores, and never drops tpl_/hub_/skl_ under the 128-char cap', () => {
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'game', 'all', { gameId: 'gold__miner', subGate: 'hero__cta' }),
+    'gui__studio__game__all__tpl_gold_miner__hero_cta',
+  );
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'model_hub', 'video', { hubId: 'fable__5_2', subGate: 'hero' }),
+    'gui__studio__model_hub__video__hub_fable_5_2__hero',
+  );
+  assert.equal(
+    buildPlacementId('mcp_http', 'claude_code', 'motion', 'image', { skillId: 'kinetic__type' }),
+    'mcp_http__claude_code__motion__image__skl_kinetic_type',
+  );
+
+  // Prefix segments are compressed before the 5th context segment when the combined length would exceed 128 chars.
+  const longChannel = 'very_long_channel_segment_name';
+  const longSurface = 'very_long_surface_host_segment';
+  const longStudio = 'very_long_studio_segment_name';
+  const tplId = 'template-alpha-1234567890-beta-9876543210';
+  const bounded = buildPlacementId(longChannel, longSurface, longStudio, 'video', {
+    templateId: tplId,
+    subGate: 'failure_topup',
+  });
+  assert.ok(bounded.length <= 128, `expected <= 128 chars, got ${bounded.length}: ${bounded}`);
+  assert.ok(bounded.includes(`__tpl_${tplId}`), `context segment must survive prefix compression: ${bounded}`);
+  assert.equal(bounded.includes('___'), false);
+
+  // Even an extreme template ID stays within 128 chars while keeping the tpl_ prefix intact.
+  const ultraLongTpl = `tpl_extreme_${'x'.repeat(160)}`;
+  const ultraBounded = buildPlacementId(longChannel, longSurface, longStudio, 'video', {
+    templateId: ultraLongTpl,
+    subGate: 'modal_cta',
+  });
+  assert.ok(ultraBounded.length <= 128, `expected <= 128 chars, got ${ultraBounded.length}`);
+  assert.ok(ultraBounded.split('__').some(segment => segment.startsWith('tpl_')), ultraBounded);
+
+  // directAttributedBillingUrl forwards 5th/6th placement segments into od_placement_id.
+  const billed = new URL(directAttributedBillingUrl({
+    target: 'r',
+    entryId: '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11',
+    product: 'opengame',
+    channel: 'gui',
+    host: 'studio',
+    touchpoint: 'failure_card_topup',
+    studioId: 'game',
+    modality: 'all',
+    templateId: 'gold-miner',
+    subGate: 'failure_topup',
+  }, '2026-12-19T00:00:00.000Z'));
+  assert.equal(billed.searchParams.get('od_entry_source'), 'failure_card_topup');
+  assert.equal(billed.searchParams.get('od_placement_id'), 'gui__studio__game__all__tpl_gold-miner__failure_topup');
+});
+
+test('gateway account 402 and plan-entitlement errors embed clickable MCP upgrade shortlinks', () => {
+  for (const code of ['insufficient_balance', 'quota_exceeded'] as const) {
+    const reqErr = new AccountRequestError(`Request failed (${code}, HTTP 402)`, { media: true });
+    assert.equal(reqErr.status, 402);
+    assert.equal(reqErr.code, code);
+    assert.ok(reqErr.message.includes(MCP_BALANCE_LOW_UPGRADE_URL), `${code} request message missing URL: ${reqErr.message}`);
+    assert.ok(
+      accountTerminalTaskMessage(code).includes(MCP_BALANCE_LOW_UPGRADE_URL),
+      `${code} terminal task message missing URL`,
+    );
+  }
+
+  for (const code of ['tier_model_not_entitled', 'tier_request_kind_not_entitled', 'model_access_denied'] as const) {
+    const reqErr = new AccountRequestError(`Request failed (${code}, HTTP 403)`, { media: true });
+    assert.equal(reqErr.status, 403);
+    assert.equal(reqErr.code, code);
+    assert.ok(reqErr.message.includes(MCP_PLAN_UPGRADE_URL), `${code} request message missing URL: ${reqErr.message}`);
+    assert.match(reqErr.message, /Go Plus or above/i);
+    assert.ok(
+      accountTerminalTaskMessage(code).includes(MCP_PLAN_UPGRADE_URL),
+      `${code} terminal task message missing URL`,
+    );
+  }
 });
 
 test('9-segment monetization shortlink codec matches RFC 4648 Base64URL byte-for-byte with zero query string', () => {

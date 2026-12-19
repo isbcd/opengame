@@ -113,9 +113,9 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'od_ref_work',
   'ref',
   'test_run_id',
-  'od_placement_id',
+  'od_placement_id', 'od_campaign_id',
   'game_id',
-  'template_id',
+  'template_id', 'hub_id',
   // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
   'plan',
   ...LANDING_ATTRIBUTION_KEYS,
