@@ -87,7 +87,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       ...(activeGameId ? { game_id: activeGameId } : {}),
       ...(activeTemplateId ? { template_id: activeTemplateId } : {}),
       ...(activeHubId ? { hub_id: activeHubId } : {}),
-      ...campaignFields,
+      ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
+      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
     });
     if (v2WorkId || v2TemplateId || resolvedStudio !== 'game') {
       reportAgentGateViewV2(hookId, entryId, {

@@ -1412,50 +1412,31 @@ it('handles /account MCP 402 and plan-upgrade landing params by preserving attri
     expect(guestBanner).not.toBeNull();
     expect(guestBanner?.getAttribute('data-mcp-hook')).toBe('mcp_balance_low');
     expect(guestBanner?.getAttribute('data-placement-id')).toBe('local_app__mcp__all__media__mcp_402');
-    expect(peekPendingAttribution('sign_in')).toMatchObject({
-      hookId: 'mcp_balance_low',
-      placementId: 'local_app__mcp__all__media__mcp_402',
-    });
-    expect(peekPendingAttribution('subscription')).toMatchObject({
-      hookId: 'mcp_balance_low',
-      placementId: 'local_app__mcp__all__media__mcp_402',
-    });
+    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', hook_id: 'mcp_balance_low', studio_id: 'mcp' }));
+    expect(peekPendingAttribution('sign_in')).toMatchObject({ hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' });
+    expect(peekPendingAttribution('subscription')).toMatchObject({ hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' });
 
     hooks.account = { state: 'authorizing', authorizationUrl: activation };
     await act(async () => guestBanner!.querySelector<HTMLButtonElement>('button')!.click());
+    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', element: 'start_sign_in', hook_id: 'mcp_balance_low', studio_id: 'mcp' }));
     expect(hooks.request).toHaveBeenCalledWith('settings/account/login', 'POST', {
-      hookId: 'mcp_balance_low',
-      entryId: expect.stringMatching(uuid),
-      studioId: 'mcp',
-      modality: 'all',
-      placementId: 'local_app__mcp__all__media__mcp_402',
+      hookId: 'mcp_balance_low', entryId: expect.stringMatching(uuid), studioId: 'mcp', modality: 'all', placementId: 'local_app__mcp__all__media__mcp_402',
     });
-    expect(peekUpgradeIntent()).toMatchObject({
-      reason: 'upgrade_sign_in_retry',
-      attribution: {
-        hookId: 'mcp_balance_low',
-        placementId: 'local_app__mcp__all__media__mcp_402',
-      },
-    });
+    expect(peekUpgradeIntent()).toMatchObject({ reason: 'upgrade_sign_in_retry', attribution: { hookId: 'mcp_balance_low', placementId: 'local_app__mcp__all__media__mcp_402' } });
 
-    // 2. Signed-in visitor landing from MCP plan-gate error triggers attributed subscription upgrade.
-    resetUpgradeIntent();
-    hooks.request.mockClear();
-    window.history.replaceState(
-      null,
-      '',
-      '/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate',
-    );
+    // 2. Signed-in visitor landing from MCP plan-gate error triggers attributed subscription upgrade & view/click tracking.
+    resetUpgradeIntent(); hooks.request.mockClear(); vi.mocked(trackMotion).mockClear();
+    window.history.replaceState(null, '', '/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate');
     const signedInPage = await open({ state: 'signed-in', plan: 'free', balance: '0.00' }, 'en', 'account');
     const signedInBanner = signedInPage.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
     expect(signedInBanner).not.toBeNull();
     expect(signedInBanner?.getAttribute('data-mcp-hook')).toBe('mcp_plan_upgrade');
     expect(signedInBanner?.textContent).toContain('Go Plus or above');
+    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', hook_id: 'mcp_plan_upgrade', studio_id: 'mcp' }));
 
-    hooks.request.mockImplementation(async (route: string) =>
-      route === 'settings/account/subscription' ? { opened: true } : hooks.account,
-    );
+    hooks.request.mockImplementation(async (route: string) => route === 'settings/account/subscription' ? { opened: true } : hooks.account);
     await act(async () => signedInBanner!.querySelector<HTMLButtonElement>('button')!.click());
+    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', element: 'open_pricing', hook_id: 'mcp_plan_upgrade', studio_id: 'mcp' }));
     expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', {
       hookId: 'mcp_plan_upgrade',
       entryId: expect.stringMatching(uuid),

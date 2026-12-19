@@ -116,8 +116,7 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'od_placement_id', 'od_campaign_id',
   'game_id',
   'template_id', 'hub_id',
-  // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
-  'plan',
+  'plan', 'billing_cycle',
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
@@ -281,10 +280,10 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
   }
 }
 
-const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']);
-
+const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']), BILLING_CYCLE_VALUES = new Set(['monthly', 'yearly']);
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
   if (key === 'plan') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'billing_cycle') return value && BILLING_CYCLE_VALUES.has(value.trim()) ? value.trim() : undefined;
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
   return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
 }

@@ -5,6 +5,8 @@ import { useI18n } from '../i18n/I18n';
 import * as tracking from './pageTracking';
 import { setPendingAttribution, type EntryAttribution } from './entitlementAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
+import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import type { V2Area } from '../../../tracking/v2/enums.ts';
 
 type McpAccountLanding = {
@@ -57,6 +59,7 @@ export function McpAccountRecoveryBanner({
 }) {
   const { t } = useI18n();
   const entryIdRef = useRef<string | undefined>(undefined);
+  const viewedEntryIdRef = useRef<string | undefined>(undefined);
   const locationSearch = typeof window !== 'undefined' ? window.location.search : '';
   const landing = useMemo(() => {
     entryIdRef.current ??= tracking.newTrackingId();
@@ -72,6 +75,23 @@ export function McpAccountRecoveryBanner({
     };
     setPendingAttribution('sign_in', landing.hookId, landing.entryId, context);
     setPendingAttribution('subscription', landing.hookId, landing.entryId, context);
+    if (viewedEntryIdRef.current === landing.entryId) return;
+    viewedEntryIdRef.current = landing.entryId;
+    const v2HookId = normalizeHookId(landing.hookId) ?? 'insufficient_balance_gate';
+    trackV2ElementViewedWithEntryId(
+      {
+        page: 'account',
+        area: 'entitlement_gate',
+        element: 'banner',
+        hook_id: v2HookId,
+        entry_id: landing.entryId,
+      },
+      { studio: 'none', viewKey: `mcp_recovery:${landing.entryId}` },
+    );
+    tracking.reportEntitlementGateView('settings', landing.hookId, {
+      studio_id: 'mcp',
+      entry_id: landing.entryId,
+    });
   }, [landing]);
 
   if (!landing) return null;
@@ -85,10 +105,43 @@ export function McpAccountRecoveryBanner({
   };
 
   const handleCta = () => {
+    const v2HookId = normalizeHookId(landing.hookId) ?? 'insufficient_balance_gate';
     if (signedIn) {
-      onOpenBilling(attribution, landing.hookId === 'mcp_balance_low' ? 'recharge' : 'plan');
+      const isRecharge = landing.hookId === 'mcp_balance_low';
+      trackV2ElementClicked(
+        {
+          page: 'account',
+          area: 'entitlement_gate',
+          element: isRecharge ? 'recharge' : 'upgrade',
+          option_value: landing.hookId,
+          ...(isRecharge ? {} : { nav_target: 'pricing' as const }),
+          hook_id: v2HookId,
+          entry_id: landing.entryId,
+        },
+        { studio: 'none' },
+      );
+      tracking.reportEntitlementGateClick('settings', 'open_pricing', landing.hookId, {
+        studio_id: 'mcp',
+        entry_id: landing.entryId,
+      });
+      onOpenBilling(attribution, isRecharge ? 'recharge' : 'plan');
       return;
     }
+    trackV2ElementClicked(
+      {
+        page: 'account',
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        option_value: landing.hookId,
+        hook_id: v2HookId,
+        entry_id: landing.entryId,
+      },
+      { studio: 'none' },
+    );
+    tracking.reportEntitlementGateClick('settings', 'start_sign_in', landing.hookId, {
+      studio_id: 'mcp',
+      entry_id: landing.entryId,
+    });
     saveUpgradeIntent(attribution, 'upgrade_sign_in_retry');
     onStartSignIn(attribution, { v2Area: 'entitlement_gate' });
   };
