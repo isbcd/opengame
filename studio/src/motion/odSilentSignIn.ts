@@ -1,10 +1,12 @@
 import { motionLaneEnabled } from '../utils/motionLane';
+import { dispatchPrivateAccountChanged } from './swrCache';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
+import { hashMessageKey } from '../../../shared/message-key';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { expectDraftCarry } from '../utils/draftCarry';
@@ -120,7 +122,7 @@ export const odSilentSignInFrame = {
  * from the application host. It carries the visitor's application-host session (and local drafts) over to the merged
  * host without asking for credentials; only when the application host has no session either does it end in the
  * normal sign-in. A per-tab record limits this to one navigation per {@link OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS},
- * so a miss leaves the visitor on the page. Single-prefix passthrough uses one attempt per tab and
+ * so a miss leaves the visitor on the page. Single-prefix passthrough limits each destination separately and
  * coordinates tabs during the round trip because the host-only state cookie is shared.
  */
 export const OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY = 'od.silentSignInPageFallback.v1' as const;
@@ -134,43 +136,97 @@ export const odSilentSignInPage = {
   },
 };
 
-/** Starts the page fallback when allowed; true when the page is navigating away. */
-async function startSilentSignInPageFallback(): Promise<void> {
+const handoffLeaseKey = OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY + '.inFlight';
+const handoffLeaseMs = 15_000;
+const targetsKey = OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY + '.targets';
+
+function isPassthrough(): boolean {
   const base = readPublicBase();
-  if (!base || base.pagePrefix !== base.authPrefix) {
+  return Boolean(base && base.pagePrefix === base.authPrefix);
+}
+
+// Only the tab returning from this round trip may release its shared state-cookie guard.
+function finishHandoff(signedIn: boolean): void {
+  if (!isPassthrough()) return;
+  const storage = safeSessionStorage();
+  try {
+    const lease = storage?.getItem(handoffLeaseKey);
+    if (lease && lease === readStorage(handoffLeaseKey)) writeStorage(handoffLeaseKey, null);
+    storage?.removeItem(handoffLeaseKey);
+    if (signedIn) storage?.removeItem(targetsKey);
+  } catch {
+    // fail-open: The shared guard expires even when browser storage becomes inaccessible.
+  }
+}
+
+// Another tab owns the navigation. Refresh the account once it returns, without starting another handoff.
+function watchHandoff(lease: string, remaining: number): void {
+  const stop = () => {
+    window.clearTimeout(timer);
+    window.removeEventListener('storage', onRelease);
+  };
+  const onRelease = (event: StorageEvent) => {
+    if (event.key !== handoffLeaseKey || event.oldValue !== lease) return;
+    stop();
+    if (!event.newValue && !isOdSilentSignInOptedOut()) {
+      dispatchPrivateAccountChanged(false, true);
+    }
+  };
+  const timer = window.setTimeout(stop, remaining);
+  window.addEventListener('storage', onRelease);
+}
+
+async function startSilentSignInPageFallback(): Promise<void> {
+  if (!isPassthrough()) {
     navigateToHandoff(false);
     return;
   }
   if (navigator.onLine === false) return;
-  const key = OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY + '.inFlight';
   const start = () => {
-    if (isOdSilentSignInOptedOut() || Number(readStorage(key)) > Date.now()) return;
-    // Match the server's state lifetime. A closed tab cannot permanently block another tab.
-    if (navigateToHandoff(true)) writeStorage(key, String(Date.now() + 120_000));
+    if (isOdSilentSignInOptedOut()) return;
+    const lease = readStorage(handoffLeaseKey);
+    const remaining = Number(lease?.split(':')[0]) - Date.now();
+    if (lease && remaining > 0 && remaining <= handoffLeaseMs) return watchHandoff(lease, remaining);
+    navigateToHandoff(true);
   };
   if (!navigator.locks) return start();
   // fail-open: If browser policy blocks locking, stay on the guest page instead of racing another tab.
-  await navigator.locks.request(key, start).catch(() => {});
+  await navigator.locks.request(handoffLeaseKey, start).catch(() => {});
 }
 
-function navigateToHandoff(passthrough: boolean): boolean {
+function navigateToHandoff(passthrough: boolean): void {
   const base = readPublicBase();
   const storage = safeSessionStorage();
-  if (!base || !storage) return false;
-  try {
-    const last = Number(storage.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY));
-    if (last > 0 && (passthrough || Date.now() - last < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS)) return false;
-    storage.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now()));
-  } catch {
-    // fail-open: without a per-tab record the fallback could repeat, so it does not run at all.
-    return false;
-  }
-  // The hand-off returns to this public page path; its URL fragment is reserved for the carried drafts.
+  if (!base || !storage) return;
   const returnTo = window.location.pathname + window.location.search;
+  const now = Date.now();
+  try {
+    if (passthrough) {
+      // Keep query values out of storage and remember A across an A → B → A redirect.
+      const target = String(hashMessageKey(returnTo));
+      const attempts: Record<string, number> = JSON.parse(storage.getItem(targetsKey) ?? '{}');
+      for (const [key, time] of Object.entries(attempts)) {
+        if (!(time <= now && now - time < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS)) delete attempts[key];
+      }
+      if (attempts[target] !== undefined) return;
+      attempts[target] = now;
+      storage.setItem(targetsKey, JSON.stringify(attempts));
+      // A normal return releases immediately. Bound the delay for abandoned navigations.
+      const lease = (now + handoffLeaseMs) + ':' + crypto.randomUUID();
+      storage.setItem(handoffLeaseKey, lease);
+      writeStorage(handoffLeaseKey, lease);
+    } else {
+      const last = Number(storage.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY));
+      if (last > 0 && now - last < OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS) return;
+      storage.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(now));
+    }
+  } catch {
+    // fail-open: Without a per-tab record the fallback could repeat, so it does not run at all.
+    return;
+  }
   // Only this tab accepts the drafts the hand-off brings back (`applyDraftCarry` consumes the marker).
   expectDraftCarry(storage);
   odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${new URLSearchParams({ returnTo })}`, base));
-  return true;
 }
 
 /**
@@ -183,6 +239,7 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
+  finishHandoff(false);
   inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
     if (!authenticated && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
@@ -205,6 +262,7 @@ export function resetOdSilentSignInAfterSignIn(pending?: ReturnType<typeof pendi
   if (typeof window === 'undefined') return;
   if (pending?.userId && userId && pending.userId !== userId) finishLaneLogout(pending.raw);
   if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
+  finishHandoff(true);
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
 

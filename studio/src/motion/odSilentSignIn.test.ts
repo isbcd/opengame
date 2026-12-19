@@ -25,6 +25,7 @@ import {
   silentSignInFrameUrl,
   startOdSilentSignInIfEligible,
 } from './odSilentSignIn';
+import { subscribePrivateAccountChanged } from './swrCache';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { DRAFT_CARRY_EXPECTED_KEY } from '../../../shared/draft-carry';
@@ -207,30 +208,94 @@ describe('merged host page fallback', () => {
     return await startOdSilentSignInIfEligible();
   }
 
-  it('keeps passthrough offline, serializes tabs and never retries the returning tab', async () => {
-    useMergedSite();
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="od-public-base"]')!;
-    meta.dataset.api = meta.dataset.auth = meta.dataset.assets = '/studio';
-    resetPublicBaseCache();
-    const online = vi.spyOn(navigator, 'onLine', 'get');
-    try {
-      online.mockReturnValue(false);
+  describe('single-prefix passthrough', () => {
+    let now = 1_800_000_000_000;
+    beforeEach(() => {
+      useMergedSite();
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="od-public-base"]')!;
+      meta.dataset.api = meta.dataset.auth = meta.dataset.assets = '/studio';
+      resetPublicBaseCache();
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('stays offline and retries the same destination at the ten-minute boundary', async () => {
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
       await signedOutVisit();
       expect(navigations).toHaveLength(0);
       online.mockReturnValue(true);
       await signedOutVisit();
-      const marker = safeSessionStorage()?.getItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY);
-      expect(marker).toBeTruthy();
+      now += 599999;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+      now++;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+    });
+
+    it('allows a new target immediately without looping back to a failed target', async () => {
+      const original = window.location.href;
+      await signedOutVisit();
+      window.history.replaceState(null, '', '/studio/motion?templates=1');
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+      window.history.replaceState(null, '', original);
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+      now += 660000;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(3);
+    });
+
+    it('keeps logout suppression until a confirmed sign-in resets the window', async () => {
+      await signedOutVisit();
+      optOutOfOdSilentSignIn();
+      expect(await signedOutVisit()).toBeNull();
+      resetOdSilentSignInAfterSignIn();
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+    });
+
+    it('releases the shared guard on return while retaining the failed tab cooldown', async () => {
+      await signedOutVisit();
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
       safeSessionStorage()?.clear();
       await signedOutVisit();
-      expect(navigations).toHaveLength(1);
-      safeLocalStorage()?.clear();
-      safeSessionStorage()?.setItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, String(Date.now() - 3600000));
+      expect(navigations).toHaveLength(2);
+    });
+
+    it('requests one account refresh when the competing tab returns', async () => {
+      await signedOutVisit();
+      const key = OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY + '.inFlight';
+      const lease = safeLocalStorage()!.getItem(key);
+      safeSessionStorage()?.clear();
+      const subscribe = vi.spyOn(window, 'addEventListener');
+      const refresh = vi.fn();
+      const unsubscribe = subscribePrivateAccountChanged(refresh);
+      try {
+        await signedOutVisit();
+        const listener = subscribe.mock.calls.find(([type]) => type === 'storage')?.[1] as EventListener;
+        listener(new StorageEvent('storage', { key, oldValue: 'other' }));
+        expect(refresh).not.toHaveBeenCalled();
+        listener(new StorageEvent('storage', { key, oldValue: lease }));
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(navigations).toHaveLength(1);
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('blocks overlapping tabs and bounds the wait after a closed tab', async () => {
+      await signedOutVisit();
+      safeSessionStorage()?.clear();
+      now += 14999;
       await signedOutVisit();
       expect(navigations).toHaveLength(1);
-    } finally {
-      online.mockRestore();
-    }
+      now++;
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+    });
   });
 
   it('hands off from the application host once per tab after the hidden frame misses', async () => {
