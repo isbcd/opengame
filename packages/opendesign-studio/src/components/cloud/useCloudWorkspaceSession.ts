@@ -69,6 +69,7 @@ function toCollabContext(
 ): WorkspaceCollabContext {
   const writable = ws.effectiveWriteAccess === 'writable' && ws.lifecycleState === 'active';
   return {
+    authFlow: 'browser_oidc',
     workspaceId: ws.workspaceId,
     workspaceName: ws.workspaceName,
     workspaceType: ws.workspaceType,
@@ -132,11 +133,24 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
       const activeWs =
         workspaces.find(w => w.workspaceId === payload.activeWorkspaceId) ?? workspaces[0] ?? null;
 
-      if (!activeWs) {
-        if (shouldHold.current?.()) {
-          setWorkspaceRevoked(true);
-          return;
-        }
+      // The server can recover to a personal workspace before the editor has discarded
+      // its draft. Keep the current ProjectSession key, but revoke access immediately.
+      const previous = current.current?.context;
+      const sameAccount = Boolean(previous?.appUserId && previous.appUserId === payload.user?.appUserId);
+      const changed = Boolean(
+        previous &&
+          (previous.workspaceId !== activeWs?.workspaceId ||
+            previous.workspaceMemberId !== activeWs?.workspaceMemberId),
+      );
+      if (sameAccount && changed && shouldHold.current?.()) {
+        const retained = workspaces.some(
+          ws =>
+            ws.workspaceId === previous!.workspaceId &&
+            ws.workspaceMemberId === previous!.workspaceMemberId &&
+            ws.lifecycleState === 'active',
+        );
+        setWorkspaceRevoked(!retained);
+        return;
       }
 
       const next: Runtime = {
@@ -166,8 +180,10 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
       void refresh();
     };
     window.addEventListener('motion:account-changed', onAccountChange);
+    window.addEventListener('focus', onAccountChange);
     return () => {
       window.removeEventListener('motion:account-changed', onAccountChange);
+      window.removeEventListener('focus', onAccountChange);
     };
   }, [refresh]);
 
