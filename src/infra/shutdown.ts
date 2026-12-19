@@ -1,3 +1,5 @@
+import { Server } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Logger } from './logger.ts';
 
 export interface ShutdownHook {
@@ -17,6 +19,25 @@ export interface HttpServerDrainOptions {
 }
 
 export const DEFAULT_HTTP_DRAIN_TIMEOUT_MS = 5_000;
+
+/**
+ * server.close() only reaps connections that are idle when it runs. Retire each
+ * HTTP/1 socket as its last in-flight response flushes, including raw bridge
+ * responses whose headers have already been sent. Preserve pipelined requests.
+ */
+export function retireDrainingSockets(server: ClosableHttpServer, shutdown: Pick<ShutdownCoordinator, 'isShuttingDown'>) {
+  if (!(server instanceof Server)) return;
+  const pending = new WeakMap<Socket, number>();
+  server.prependListener('request', (req, res) => {
+    const socket = req.socket;
+    pending.set(socket, (pending.get(socket) ?? 0) + 1);
+    res.once('finish', () => {
+      const remaining = (pending.get(socket) ?? 1) - 1;
+      pending.set(socket, remaining);
+      if (!remaining && shutdown.isShuttingDown() && socket.writable) socket.end();
+    });
+  });
+}
 
 /**
  * Stop accepting new connections, immediately close idle HTTP keep-alive sockets,

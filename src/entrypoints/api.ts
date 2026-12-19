@@ -385,7 +385,7 @@ import {
   cancelChannel,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
@@ -6690,7 +6690,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       if (!resolved) reject(error);
     });
   });
-
+  retireDrainingSockets(server, shutdown);
   registerHttpShutdown(
     shutdown,
     () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
