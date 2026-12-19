@@ -45,6 +45,7 @@ export function CloudWorkspace({
   workspaceRevoked = false,
   catalogOnly = false,
   activeScenario,
+  externalRevision,
   onAttachTemplate,
   onAttachSystem,
   onUnsavedDraftChange,
@@ -55,6 +56,7 @@ export function CloudWorkspace({
   workspaceRevoked?: boolean;
   catalogOnly?: boolean;
   activeScenario?: string;
+  externalRevision?: string;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
@@ -85,7 +87,8 @@ export function CloudWorkspace({
   const key = JSON.stringify([workspaceId, workspaceMemberId, route.projectId]);
   return <ProjectSession key={key} projectAuthorizationKey={key} client={client} context={actions.context}
     projectId={route.projectId} fileName={route.fileName} pilotEnabled={pilotEnabled && !companion}
-    workspaceRevoked={workspaceRevoked} onUnsavedDraftChange={onUnsavedDraftChange}
+    workspaceRevoked={workspaceRevoked} externalRevision={externalRevision}
+    onUnsavedDraftChange={onUnsavedDraftChange}
     refreshSession={actions.refreshSession} />;
 }
 
@@ -304,6 +307,7 @@ interface SessionProps {
   context: WorkspaceCollabContext;
   pilotEnabled: boolean;
   workspaceRevoked: boolean;
+  externalRevision?: string;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   client: DesignCloudClient;
   projectId: string;
@@ -337,7 +341,7 @@ function classifySessionError(cause: unknown): SessionError {
 
 function ProjectSession({
   client, context, projectId, projectAuthorizationKey, fileName, pilotEnabled,
-  workspaceRevoked, onUnsavedDraftChange, refreshSession,
+  workspaceRevoked, externalRevision, onUnsavedDraftChange, refreshSession,
 }: SessionProps) {
   const { t, locale } = useI18n();
   const [controller, setController] = useState<DesignCloudProjectController>();
@@ -347,11 +351,17 @@ function ProjectSession({
   const discard = useRef(editorCopy[locale][3]);
   discard.current = editorCopy[locale][3];
   const denialRechecked = useRef(false);
+  const lastExternalRevision = useRef(externalRevision);
   const [visibility, setVisibility] = useState<DesignProjectSummary['visibility']>();
   const [activeFile, setActiveFile] = useState(fileName);
   const [showSource, setShowSource] = useState(false);
   useEffect(() => { setActiveFile(fileName); }, [fileName]);
   useEffect(() => () => { onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
+  useEffect(() => {
+    if (!externalRevision || externalRevision === lastExternalRevision.current) return;
+    lastExternalRevision.current = externalRevision;
+    void controller?.pollNow();
+  }, [controller, externalRevision]);
   useEffect(() => {
     if (!state?.accessDenied) denialRechecked.current = false;
   }, [state?.accessDenied]);

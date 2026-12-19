@@ -5606,6 +5606,7 @@ export function ArtifactBrowserPane({
                 embedded
                 scene="projects"
                 projectId={activeArtifact.projectId}
+                externalRevision={activeArtifact.revision || String(activeArtifact.updatedAt ?? '')}
                 onNavigateDesign={({ projectId: nextProjectId }) => {
                   if (nextProjectId) {
                     onOpenInDesignStudio(nextProjectId);

@@ -291,7 +291,7 @@ import {
 } from '../services/super-agent-cluster.ts';
 import type { SuperAgentCluster } from '../contracts/super-agent-cluster.ts';
 import { createPgGameStores } from '../services/game-stores.ts';
-import { createPgDesignRecords } from '../services/design-stores.ts';
+import { createOpenDesignBackedDesignRecords } from '../services/opendesign-cloud-records.ts';
 import { createOpenDesignCloudMount } from '../services/opendesign-cloud-mount.ts';
 import type { DesignRecordsByOwner } from '../contracts/design-store.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
@@ -846,7 +846,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       ...(db && cloudDesignStudioEnabled(config, true)
         ? {
-            designs: createPgDesignRecords(db),
+            designs: createOpenDesignBackedDesignRecords(db),
             designPreviewBase: (owner: CloudDataOwner, projectId: string) => designPreviewBase(
               isolatedPreviewOrigin(config)!.origin,
               projectId,

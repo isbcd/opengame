@@ -10,6 +10,12 @@ import {
   listBundledTemplateSummaries,
   type OpenDesignHostIdentity,
 } from '../../packages/opendesign-cloud/src/index.ts';
+import { createDbHandle } from '../../src/db/client.ts';
+import {
+  backfillLegacyDesignProjects,
+  createOpenDesignBackedDesignRecords,
+  lookupOpenDesignShareProject,
+} from '../../src/services/opendesign-cloud-records.ts';
 
 function buildTestIdentity(overrides?: Partial<OpenDesignHostIdentity>): OpenDesignHostIdentity {
   const workspacePersonalId = overrides?.workspaces?.[0]?.workspaceId ?? `ws-personal-${randomUUID().slice(0, 8)}`;
@@ -314,6 +320,244 @@ describe('OpenDesign Cloud unified package', () => {
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`).catch(() => {});
       await pool.end();
+    }
+  });
+
+  it('bridges SuperAgent DesignRecordStore bi-directionally with opendesign schema and backfills legacy projects', async t => {
+    const databaseUrl = process.env.DATABASE_URL;
+    if (!databaseUrl) {
+      t.skip('DATABASE_URL not set; skipping SuperAgent bridge PostgreSQL test');
+      return;
+    }
+
+    const handle = createDbHandle({ connectionString: databaseUrl });
+    const db = handle.db;
+    const { rows: tableCheck } = await db.$client.query<{ has_legacy: boolean }>(
+      `SELECT (to_regclass('public.workspaces') IS NOT NULL
+           AND to_regclass('public.users') IS NOT NULL
+           AND to_regclass('public.design_projects') IS NOT NULL) AS has_legacy`,
+    );
+    if (!tableCheck[0]?.has_legacy) {
+      await handle.close();
+      t.skip('OpenGame public schema tables not migrated in DATABASE_URL');
+      return;
+    }
+
+    const userId = randomUUID();
+    const workspaceId = randomUUID();
+    const externalWorkspaceId = `ext-ws-${randomUUID().slice(0, 8)}`;
+    const appUserId = `app-usr-${randomUUID().slice(0, 8)}`;
+    const agentProjectId = randomUUID();
+    const agentShelfId = `shelf_agent_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const legacyProjectId = randomUUID();
+    const legacyShelfId = `shelf_legacy_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const legacyVersionId = randomUUID();
+    const legacyCommentId = randomUUID();
+
+    try {
+      await db.$client.query(
+        `INSERT INTO public.users (id, oidc_sub, app_user_id, email, display_name)
+         VALUES ($1, $2, $3, $4, 'Bridge Tester')`,
+        [userId, `sub-${userId}`, appUserId, `bridge-${userId.slice(0, 6)}@test.local`],
+      );
+      await db.$client.query(
+        `INSERT INTO public.workspaces (id, slug, external_workspace_id, workspace_type, name, owner_user_id)
+         VALUES ($1, $2, $3, 'personal', 'Bridge Personal', $4)`,
+        [workspaceId, `slug-${workspaceId.slice(0, 8)}`, externalWorkspaceId, userId],
+      );
+      await db.$client.query(
+        `INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
+        [workspaceId, userId],
+      );
+
+      // 1. Write via OpenGame SuperAgent's DesignRecordStore -> lands directly in opendesign schema
+      const records = createOpenDesignBackedDesignRecords(db).forOwner({ workspaceId, userId });
+      const now = Date.now();
+      await records.save({
+        id: agentProjectId,
+        title: 'SuperAgent Created Hero',
+        scenario: 'prototype',
+        entry: 'index.html',
+        designSystemId: null,
+        templateId: 'saas-landing',
+        source: 'template',
+        shelfProjectId: agentShelfId,
+        createdAt: now,
+        updatedAt: now,
+        trashedAt: null,
+      });
+      await records.addVersion(agentProjectId, {
+        id: randomUUID(),
+        label: 'v1',
+        number: 1,
+        createdAt: now,
+        source: 'create',
+        summary: 'Initial template',
+        prompt: null,
+        restoredFrom: null,
+        entry: 'index.html',
+        files: [{ path: 'index.html', sha256: 'abc123', size: 128 }],
+        revision: '1',
+      });
+      // Simulate Pilot committing revision 2 and recordAgentChange writing v2
+      await records.addVersion(agentProjectId, {
+        id: randomUUID(),
+        label: 'v2',
+        number: 2,
+        createdAt: now + 1000,
+        source: 'agent',
+        summary: 'Agent edit',
+        prompt: null,
+        restoredFrom: null,
+        entry: 'index.html',
+        files: [{ path: 'index.html', sha256: 'def456', size: 256 }],
+        revision: '2',
+      });
+
+      const listed = await records.list();
+      assert.ok(listed.some(item => item.id === agentProjectId && item.shelfProjectId === agentShelfId));
+      const versionLog = await records.versions(agentProjectId);
+      assert.equal(versionLog.versions.length, 2);
+      assert.equal(versionLog.versions[1]?.source, 'agent');
+      assert.equal(versionLog.versions[1]?.revision, '2');
+
+      // Verify OpenDesign Cloud table has canonical workspace_id, head_revision=2, and files_manifest
+      const { rows: odRows } = await db.$client.query<{
+        workspace_id: string;
+        owner_app_user_id: string;
+        owner_member_id: string;
+        head_revision: string;
+      }>(
+        `SELECT workspace_id, owner_app_user_id, owner_member_id, head_revision::text
+           FROM opendesign.design_projects WHERE project_id = $1`,
+        [agentProjectId],
+      );
+      assert.equal(odRows[0]?.workspace_id, externalWorkspaceId);
+      assert.equal(odRows[0]?.owner_app_user_id, appUserId);
+      assert.equal(odRows[0]?.owner_member_id, userId);
+      assert.equal(odRows[0]?.head_revision, '2');
+
+      // Verify comment creation & resolution syncs back to opendesign.design_project_comments
+      const commentId = randomUUID();
+      await db.$client.query(
+        `INSERT INTO opendesign.design_project_comments (
+           comment_id, project_id, author_app_user_id, author_member_id,
+           author_display_name, file_path, anchor, body, status, shelf_revision
+         ) VALUES ($1, $2, $3, $4, 'Tester', 'index.html', '{"selector":"h1"}'::jsonb, 'Make hero larger', 'open', 2)`,
+        [commentId, agentProjectId, appUserId, userId],
+      );
+      const loadedComments = await records.comments(agentProjectId);
+      assert.equal(loadedComments.length, 1);
+      assert.equal(loadedComments[0]?.status, 'open');
+      await records.setComments(agentProjectId, [{ ...loadedComments[0]!, status: 'resolved' }]);
+      const { rows: commentRows } = await db.$client.query<{ status: string }>(
+        `SELECT status FROM opendesign.design_project_comments WHERE comment_id = $1`,
+        [commentId],
+      );
+      assert.equal(commentRows[0]?.status, 'resolved');
+
+      // Verify web-publish share lookup resolves OpenDesign Cloud projects
+      const shareLookup = await lookupOpenDesignShareProject(
+        db,
+        {
+          authMode: 'oidc',
+          authMethod: 'session_cookie',
+          userId,
+          workspaceId,
+          externalWorkspaceId,
+          appUserId,
+          role: 'owner',
+          scopes: ['projects:read'],
+        },
+        agentProjectId,
+      );
+      assert.equal(shareLookup.status, 'ok');
+      if (shareLookup.status === 'ok') {
+        assert.equal(shareLookup.record.shelfProjectId, agentShelfId);
+      }
+
+      // 2. Legacy public.design_projects -> opendesign.design_projects idempotent backfill
+      await db.$client.query(
+        `INSERT INTO public.design_projects (workspace_id, user_id, project_id, current_version_id, data, comments)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
+        [
+          workspaceId,
+          userId,
+          legacyProjectId,
+          legacyVersionId,
+          JSON.stringify({
+            id: legacyProjectId,
+            title: 'Legacy Online Design',
+            scenario: 'deck',
+            entry: 'index.html',
+            templateId: 'html-ppt-executive',
+            shelfProjectId: legacyShelfId,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          JSON.stringify([
+            {
+              id: legacyCommentId,
+              projectId: legacyProjectId,
+              text: 'Fix slide 2 spacing',
+              status: 'open',
+              anchor: { filePath: 'index.html', viewport: { id: 'desktop', width: 1280, height: 800 } },
+              sourceRevision: '1',
+              author: 'user',
+              createdAt: now,
+              updatedAt: now,
+              commentRevision: 1,
+            },
+          ]),
+        ],
+      );
+      await db.$client.query(
+        `INSERT INTO public.design_project_versions (workspace_id, user_id, project_id, version_id, number, data)
+         VALUES ($1, $2, $3, $4, 1, $5::jsonb)`,
+        [
+          workspaceId,
+          userId,
+          legacyProjectId,
+          legacyVersionId,
+          JSON.stringify({
+            id: legacyVersionId,
+            label: 'v1',
+            number: 1,
+            source: 'create',
+            summary: 'Legacy initial',
+            revision: '1',
+            files: [{ path: 'index.html', sha256: 'legacysha', size: 512 }],
+          }),
+        ],
+      );
+
+      const firstPass = await backfillLegacyDesignProjects(db);
+      assert.equal(firstPass.projectsMigrated >= 1, true);
+      assert.equal(firstPass.versionsMigrated >= 1, true);
+      assert.equal(firstPass.commentsMigrated >= 1, true);
+
+      // Idempotency check: second backfill migrates 0 duplicates
+      const secondPass = await backfillLegacyDesignProjects(db);
+      assert.equal(secondPass.projectsMigrated, 0);
+
+      const migrated = await records.read(legacyProjectId);
+      assert.ok(migrated);
+      assert.equal(migrated.title, 'Legacy Online Design');
+      assert.equal(migrated.shelfProjectId, legacyShelfId);
+      const migratedVersions = await records.versions(legacyProjectId);
+      assert.equal(migratedVersions.versions.length, 1);
+      const migratedComments = await records.comments(legacyProjectId);
+      assert.equal(migratedComments.length, 1);
+      assert.equal(migratedComments[0]?.text, 'Fix slide 2 spacing');
+    } finally {
+      await db.$client.query('DELETE FROM opendesign.design_projects WHERE project_id = ANY($1::text[])', [
+        [agentProjectId, legacyProjectId],
+      ]).catch(() => {});
+      await db.$client.query('DELETE FROM public.design_projects WHERE project_id = $1', [legacyProjectId]).catch(() => {});
+      await db.$client.query('DELETE FROM public.workspace_members WHERE workspace_id = $1', [workspaceId]).catch(() => {});
+      await db.$client.query('DELETE FROM public.workspaces WHERE id = $1', [workspaceId]).catch(() => {});
+      await db.$client.query('DELETE FROM public.users WHERE id = $1', [userId]).catch(() => {});
+      await handle.close();
     }
   });
 });

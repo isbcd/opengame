@@ -13,6 +13,7 @@ import type { AuthEnv } from '../auth/middleware.ts';
 import type { Database } from '../db/client.ts';
 import { authSessions, workspaceMembers, workspaces } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
+import { backfillLegacyDesignProjects } from './opendesign-cloud-records.ts';
 
 type AuthMiddlewareFn = (c: Context<AuthEnv>, next: () => Promise<void>) => Promise<Response | void>;
 
@@ -68,7 +69,24 @@ export function createOpenDesignCloudMount(deps: {
     env: process.env,
   });
 
+  // Backfill any pre-existing legacy `public.design_projects` rows once per process right after
+  // schema migration (non-destructive, zero Shelf file copying, idempotent).
+  let legacyBackfillPromise: Promise<void> | null = null;
+  function ensureLegacyBackfill(): Promise<void> {
+    if (!legacyBackfillPromise) {
+      legacyBackfillPromise = runtime
+        .ensureMigrated()
+        .then(() => backfillLegacyDesignProjects(db))
+        .then(() => undefined)
+        .catch(() => {
+          legacyBackfillPromise = null;
+        });
+    }
+    return legacyBackfillPromise;
+  }
+
   async function resolveIdentity(c: Context): Promise<OpenDesignHostIdentity | null> {
+    await ensureLegacyBackfill();
     const authCtx = c as unknown as Context<AuthEnv>;
     let auth = authCtx.get('auth');
     if (!auth) {
@@ -119,7 +137,9 @@ export function createOpenDesignCloudMount(deps: {
         workspaceId: canonicalId,
         workspaceName: row.workspaceName || (row.workspaceType === 'team' ? 'Team' : 'Personal'),
         workspaceType: row.workspaceType === 'team' ? 'team' : 'personal',
-        workspaceMemberId: isActive ? (auth.amrWorkspaceMemberId || auth.userId) : auth.userId,
+        // Keep workspaceMemberId deterministic across active/inactive workspaces, SuperAgent Pilot
+        // turns, and legacy project backfills so ownership checks always align.
+        workspaceMemberId: auth.userId,
         role,
         lifecycleState,
         effectiveWriteAccess,
@@ -134,7 +154,7 @@ export function createOpenDesignCloudMount(deps: {
         workspaceId: activeCanonicalId,
         workspaceName: auth.workspaceType === 'team' ? 'Team' : 'Personal',
         workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
-        workspaceMemberId: auth.amrWorkspaceMemberId || auth.userId,
+        workspaceMemberId: auth.userId,
         role: mapRole(auth.amrWorkspaceRole, auth.role),
         lifecycleState: mapLifecycle(auth.amrWorkspaceLifecycleState, effectiveWriteAccess),
         effectiveWriteAccess,

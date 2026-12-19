@@ -21,6 +21,7 @@ import type { Database } from '../db/client.ts';
 import { designProjects } from '../db/schema/design-projects.ts';
 import type { AssetLibraryService } from './asset-library-service.ts';
 import { resolveSafeDiskFile } from './game-play-service.ts';
+import { lookupOpenDesignShareProject } from './opendesign-cloud-records.ts';
 
 export { isDesignPublishFilePath as isDesignShareFilePath };
 
@@ -147,18 +148,38 @@ export function createDesignSourceLoader(deps: {
     const ownedRow = rows.find(row => row.workspaceId === auth.workspaceId && row.userId === auth.userId);
     if (!ownedRow && rows.length > 0) throw forbidden();
 
+    let resolvedTitle: string | undefined;
+    let resolvedEntryPath: string | undefined;
+    let resolvedWorkType: V2WorkType | undefined;
+    let resolvedShelfProjectId: string | undefined;
+
     if (ownedRow) {
       const data = ownedRow.data ?? {};
       if (data.trashedAt) throw missing();
-      const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : projectId;
-      const entryPath = normalizeEntryPath(data.entry);
-      const workType = designScenarioToV2WorkType(typeof data.scenario === 'string' ? data.scenario : undefined);
-      const shelfProjectId =
+      resolvedTitle = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : projectId;
+      resolvedEntryPath = normalizeEntryPath(data.entry);
+      resolvedWorkType = designScenarioToV2WorkType(typeof data.scenario === 'string' ? data.scenario : undefined);
+      resolvedShelfProjectId =
         typeof data.shelfProjectId === 'string' && data.shelfProjectId.trim()
           ? data.shelfProjectId.trim()
           : undefined;
+    } else {
+      const openDesign = await lookupOpenDesignShareProject(deps.db, auth, projectId);
+      if (openDesign.status === 'forbidden') throw forbidden();
+      if (openDesign.status === 'ok') {
+        resolvedTitle = openDesign.record.title || projectId;
+        resolvedEntryPath = normalizeEntryPath(openDesign.record.entryPath);
+        resolvedWorkType = designScenarioToV2WorkType(undefined);
+        resolvedShelfProjectId = openDesign.record.shelfProjectId;
+      }
+    }
 
-      if (shelfProjectId) {
+    if (resolvedShelfProjectId) {
+      const title = resolvedTitle ?? projectId;
+      const entryPath = resolvedEntryPath ?? 'index.html';
+      const workType = resolvedWorkType ?? 'design';
+      const shelfProjectId = resolvedShelfProjectId;
+      {
         const shelf = deps.shelf;
         if (!shelf) throw storageUnavailable();
         return {
