@@ -683,8 +683,11 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
         )}
         {hasVideoBatch && (
           <div className="om-video-batch-row" role="group" aria-label={t('Batch size')}>
-            <span className="om-video-batch-label">{t('Batch size')}{modelLocked && <RemixIcon name="lock-line" size={12} />}</span>
-            <div className="om-video-batch-stepper">
+            <span className="om-video-batch-label inline-flex min-w-0 items-center gap-1">
+              <span className="truncate">{t('Batch size')}</span>
+              {modelLocked && <RemixIcon className="shrink-0" name="lock-line" size={12} />}
+            </span>
+            <div className="om-video-batch-stepper shrink-0">
               <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Previous')} disabled={videoBatchVal <= 1}
                 onClick={() => setVideoBatch(videoBatchVal - 1)} icon={<span aria-hidden="true">−</span>} />
               <span className="om-dock-stepper-val">{videoBatchVal}/{videoBatchMax}</span>
