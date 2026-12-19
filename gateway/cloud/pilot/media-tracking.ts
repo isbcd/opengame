@@ -12,6 +12,8 @@ import { createHash } from 'node:crypto';
 import {
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
+  type CloudTrackingBridgeHooks,
+  type CloudTrackingBridgeActor,
 } from '../../../shared/cloud-tracking-bridge.ts';
 import {
   sanitizeV2EntityId,
@@ -805,6 +807,52 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
   }
 }
 
+type GenerationGap = 'missing_id' | 'invalid_attempt';
+type Observation = Pick<CloudBridgeGenerationFinishedEvent,
+  'generationId' | 'attemptNo' | 'outcome' | 'failureCode' | 'failureCategory'> & { generationGap?: GenerationGap };
+
+export type PilotGenerationEvent = CloudBridgeGenerationFinishedEvent & {
+  generationGap?: GenerationGap;
+  generationObservations?: Observation[];
+};
+
+export type PilotTrackingHooks = CloudTrackingBridgeHooks & {
+  onGenerationReplay?: (actor: CloudTrackingBridgeActor, event: PilotGenerationEvent) => void | Promise<void>;
+};
+
+// Preserve the original per-turn analytics key. A replay can still carry the
+// first trusted identity, a distinct retry number or a diagnostic.
+export function dispatchPilotGenerationEvents(
+  hooks: PilotTrackingHooks, actor: CloudTrackingBridgeActor, events: PilotGenerationEvent[], emittedIds: Set<string>,
+) {
+  for (const event of events) {
+    const attemptKey = `${event.generationId}:${event.attemptNo}`;
+    if (emittedIds.has(attemptKey)) {
+      try {
+        void Promise.resolve(hooks.onGenerationReplay?.(actor, event)).catch(() => {});
+      } catch {
+        // Monitoring must never interrupt a turn.
+      }
+      continue;
+    }
+    emittedIds.add(attemptKey);
+    void Promise.resolve(hooks.onGenerationFinished?.(actor, event)).catch(() => {});
+  }
+}
+
+function observation(event: PilotGenerationEvent): Observation {
+  const { generationId, attemptNo, outcome, failureCode, failureCategory, generationGap } = event;
+  return { generationId, attemptNo, outcome, failureCode, failureCategory, generationGap };
+}
+
+function sourceGap(jobId: string | undefined, attempt: unknown): GenerationGap | undefined {
+  if (!jobId) return 'missing_id';
+  // Pilot omits attemptNo for the initial job.
+  if (attempt !== undefined && (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt < 1)) {
+    return 'invalid_attempt';
+  }
+}
+
 /**
  * Extracts zero or more strict OpenDesign Tracking v2 `generation_finished` payloads from a settled
  * Cloud Pilot built-in media tool result:
@@ -815,7 +863,7 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
  */
 export function extractPilotMediaGenerationEvents(
   input: PilotMediaGenerationInput,
-): CloudBridgeGenerationFinishedEvent[] {
+): PilotGenerationEvent[] {
   if (!PILOT_BUILTIN_MEDIA_TOOLS.has(input.tool)) return [];
   if (!input.callId || !input.callId.trim()) return [];
 
@@ -861,23 +909,27 @@ export function extractPilotMediaGenerationEvents(
     }
   }
 
-  const events: CloudBridgeGenerationFinishedEvent[] = [];
-  const seenKeys = new Set<string>();
+  const events: PilotGenerationEvent[] = [];
+  const seenKeys = new Map<string, number>();
   for (const job of jobRecords) {
     const terminalState = normalizeTerminalJobState(readString(job, 'state'));
     if (!terminalState) continue;
-    const rawJobId =
-      readString(job, 'id') ??
-      readString(job, 'jobId') ??
+    // Request and call IDs preserve legacy event identity but cannot identify an attempt.
+    const jobId = readString(job, 'id') ?? readString(job, 'jobId');
+    const legacyId =
+      jobId ??
       readString(job, 'requestId') ??
-      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined) ??
-      input.callId.trim();
-    const generationKey = `job:${rawJobId}`;
+      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined);
+    const generationKey = `job:${legacyId ?? input.callId.trim()}`;
     // Only AMR knows whether recovery actually advanced the job. Reads and replays keep its number.
     const attemptNo = typeof job.attemptNo === 'number' && Number.isSafeInteger(job.attemptNo) && job.attemptNo > 0
       ? job.attemptNo : 1;
+    const generationGap = sourceGap(jobId, job.attemptNo);
     const attemptKey = `${generationKey}:${attemptNo}`;
-    if (seenKeys.has(attemptKey)) continue;
+    const prior = seenKeys.get(attemptKey);
+    const first = prior === undefined ? undefined : events[prior];
+    // A single legacy key can have one trusted result and two distinct diagnostics.
+    if (first && (first.generationObservations ?? [first]).some(row => row.generationGap === generationGap)) continue;
 
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
     const outcomeInfo =
@@ -903,8 +955,15 @@ export function extractPilotMediaGenerationEvents(
       durationMs: jobDurationMs,
     });
     if (event) {
-      seenKeys.add(attemptKey);
-      events.push(event);
+      const row = generationGap ? { ...event, generationGap } : event;
+      if (first) {
+        const observations = first.generationObservations ??= [observation(first)];
+        observations.push(observation(row));
+        if (!generationGap) delete first.generationGap;
+      } else {
+        seenKeys.set(attemptKey, events.length);
+        events.push(row);
+      }
     }
   }
 
@@ -914,13 +973,10 @@ export function extractPilotMediaGenerationEvents(
       typeof input.output === 'string'
         ? input.output
         : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
-    const rawJobId =
-      readString(outputObj, 'jobId') ??
-      readString(outputObj, 'id') ??
-      readString(args, 'requestId') ??
-      input.callId.trim();
+    const jobId = readString(outputObj, 'jobId') ?? readString(outputObj, 'id');
+    const legacyId = jobId ?? readString(args, 'requestId') ?? input.callId.trim();
     const event = buildGenerationFinishedEvent(input, {
-      generationKey: `job:${rawJobId}`,
+      generationKey: `job:${legacyId}`,
       args,
       record: outputObj,
       // No job was created, so a content-policy refusal here rejected the input.
@@ -928,7 +984,14 @@ export function extractPilotMediaGenerationEvents(
       rawErrorText,
       durationMs: input.durationMs,
     });
-    if (event) events.push(event);
+    if (event) {
+      const attemptNo = outputObj?.attemptNo;
+      const generationGap = sourceGap(jobId, attemptNo);
+      if (generationGap) events.push({ ...event, generationGap });
+      else if (typeof attemptNo === 'number' && attemptNo !== event.attemptNo) {
+        events.push({ ...event, generationObservations: [{ ...observation(event), attemptNo }] });
+      } else events.push(event);
+    }
   }
 
   return events;

@@ -289,7 +289,7 @@ import {
   type PilotDeliveryEvidence,
 } from './cloud/pilot/saved-delivery.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
-import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
+import { dispatchPilotGenerationEvents, extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
@@ -9602,12 +9602,7 @@ export class SuperAgentConversations {
               knownModelsByJobId: pilotJobModels,
             });
             const emittedIds = (active.v2EmittedGenerationCallIds ??= new Set());
-            for (const genEvent of genEvents) {
-              const attemptKey = `${genEvent.generationId}:${genEvent.attemptNo}`;
-              if (emittedIds.has(attemptKey)) continue;
-              emittedIds.add(attemptKey);
-              void Promise.resolve(mediaBridge.hooks.onGenerationFinished(mediaActor, genEvent)).catch(() => {});
-            }
+            dispatchPilotGenerationEvents(mediaBridge.hooks, mediaActor, genEvents, emittedIds);
           }
         }
       } else if (ev.type === 'artifact.upsert' && ev.artifact?.kind && ALLOWED_ARTIFACT_KINDS.has(ev.artifact.kind)) {

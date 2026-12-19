@@ -716,6 +716,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         ...(chatId ? { chat_id: chatId } : {}),
         ...(turnId ? { turn_id: turnId } : {}),
       },
+      claimedJob?.inputPayload?.attemptNo === attemptNo ? undefined : { generationGap: 'invalid_attempt' },
     );
   };
 
