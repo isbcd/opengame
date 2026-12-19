@@ -25,6 +25,8 @@ import { createPgDatabase, type Queryable, type TransactionalDb } from './db/typ
 import { ShelfClient } from './shelf/client.js';
 import { createS3Client, s3Options } from './storage/s3.js';
 import type { CloudObservability } from './observability/lens.js';
+import { resolveShareShellOrigin } from './share/origin.js';
+import { createShareAuthService, resolveShareAuthConfigFromEnv } from './share-auth/service.js';
 
 export const createPgDesignDatabase = createPgDatabase;
 
@@ -380,6 +382,18 @@ export function createRuntimeFromEnv(
       await handle(event);
     };
   }
+  const sharePublicOrigin = resolveShareShellOrigin({
+    sharePublicOrigin: env.SHARE_PUBLIC_ORIGIN,
+    previewPublicOrigin: env.PREVIEW_PUBLIC_ORIGIN,
+    appPublicOrigin,
+  });
+  const shareAuth = sharePublicOrigin
+    ? createShareAuthService({
+        config: resolveShareAuthConfigFromEnv(env, sharePublicOrigin),
+        db,
+        ...(amrFetch && { fetcher: amrFetch }),
+      })
+    : undefined;
   return {
     ...(s3 && { s3 }),
     design: {
@@ -396,6 +410,9 @@ export function createRuntimeFromEnv(
       shelf,
       ...(archiveStorage && { archiveStorage }),
       appPublicOrigin,
+      ...(sharePublicOrigin && { sharePublicOrigin }),
+      ...(shareAuth && { shareAuth }),
+      ...(env.SHARE_WEB_DIST_DIR?.trim() && { shareWebDistDir: env.SHARE_WEB_DIST_DIR.trim() }),
     },
     async close() { presence.close(); await pilot?.close(); await pool.end(); },
   };

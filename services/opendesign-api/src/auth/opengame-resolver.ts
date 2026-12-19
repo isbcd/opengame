@@ -187,11 +187,17 @@ export function createOpenGameIdentityResolver(options: OpenGameResolverOptions)
     }
 
     const url = new URL(req.url ?? '/', expectedOrigin);
-    const bootstrap = req.method === 'GET' && url.pathname === '/api/design/session' &&
-      !workspaceId && !creds.authorization && Boolean(creds.cookie) &&
-      ['x-openmotion-workspace-id', 'x-od-workspace-id', 'x-od-workspace-member-id', 'x-workspace-id']
-        .every(name => req.headers[name] === undefined) &&
+    const bootstrap =
+      req.method === 'GET' &&
+      url.pathname === '/api/design/session' &&
+      !workspaceId &&
+      !creds.authorization &&
+      Boolean(creds.cookie) &&
+      ['x-openmotion-workspace-id', 'x-od-workspace-id', 'x-od-workspace-member-id', 'x-workspace-id'].every(
+        name => req.headers[name] === undefined,
+      ) &&
       ['workspaceId', 'workspaceMemberId'].every(name => !url.searchParams.has(name));
+
     const payload: OpenGameSessionResolveRequest = {
       ...(bootstrap && { allowPersonalRecovery: true }),
       ...creds,
@@ -258,9 +264,13 @@ export function createOpenGameIdentityResolver(options: OpenGameResolverOptions)
       let calls = 0;
       return async (workspaceId: string) => {
         calls += 1;
-        // First lookup uses the freshly verified session; subsequent lookups (e.g. after DB lock waits)
-        // re-check session liveness and current membership against opengame-api.
-        const current = calls === 1 ? initial : await resolveInternal(req, workspaceId, true);
+        // First lookup uses the freshly verified session only when targeting the session's active workspace;
+        // cross-workspace operations and subsequent rechecks (e.g. after DB lock waits) re-verify
+        // live membership, workspaceMemberId, and effectiveWriteAccess against opengame-api.
+        const current =
+          calls === 1 && workspaceId === initial.payload.activeWorkspaceId
+            ? initial
+            : await resolveInternal(req, workspaceId, true);
         if (!current || current.session.id !== initial.session.id ||
             current.session.appUserId !== initial.session.appUserId ||
             current.session.credentialRevision !== initial.session.credentialRevision) {

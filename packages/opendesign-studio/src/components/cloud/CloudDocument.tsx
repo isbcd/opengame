@@ -62,7 +62,8 @@ import {
   serializeExcalidrawSketchScene,
 } from '../sketch-model';
 import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisualEditPanel';
-import { projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
+import { buildStaticPreviewSrcDoc, projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
+import { focusPreviewSlide } from '../../runtime/speaker-notes';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
 import { editorCopy } from './editor-copy';
 import styles from './CloudEditor.module.css';
@@ -72,6 +73,12 @@ export interface CloudLocateRequest {
   filePath: string;
   selector: string;
   elementId?: string;
+  seq: number;
+}
+
+export interface CloudSlideRequest {
+  filePath: string;
+  slideIndex: number;
   seq: number;
 }
 
@@ -93,6 +100,7 @@ interface Props extends CloudEditorProps {
   annotate?: boolean;
   focusedCommentId?: string | null;
   locateRequest?: CloudLocateRequest | null;
+  slideRequest?: CloudSlideRequest | null;
   onPinClick?: (commentId: string) => void;
   onBrokenAnchorsChange?: (brokenIds: Set<string>) => void;
   capturePreview?: (
@@ -112,6 +120,7 @@ interface CloudPreviewHandle {
   ): { applied: boolean; element: CloudVisualSelectedElement | null };
   selectElement(selector: string, elementId?: string): CloudVisualSelectedElement | null;
   locateElement(request: CloudLocateRequest): boolean;
+  focusSlide(request: CloudSlideRequest): boolean;
   clearLocatedOutline(): void;
   getElementRect(selector: string, elementId?: string): CloudCommentBox | undefined;
   getScrollPosition(): { x: number; y: number };
@@ -134,7 +143,7 @@ function toCommentTarget(path: string, el: CloudVisualSelectedElement): PreviewC
 export function CloudDocument(props: Props) {
   const {
     controller, state, cloud, path, manifest, versionId, historical, source, inspect,
-    annotate = false, focusedCommentId = null, locateRequest = null,
+    annotate = false, focusedCommentId = null, locateRequest = null, slideRequest = null,
     onPinClick, onBrokenAnchorsChange, capturePreview = captureCloudPreviewPng,
     comments, onReload, agentBusy = false,
   } = props;
@@ -224,6 +233,11 @@ export function CloudDocument(props: Props) {
     if (!locateRequest || !previewReady) return;
     previewRef.current?.locateElement(locateRequest);
   }, [locateRequest, previewReady]);
+
+  useEffect(() => {
+    if (!slideRequest || !previewReady) return;
+    previewRef.current?.focusSlide(slideRequest);
+  }, [slideRequest, previewReady]);
 
   useEffect(() => {
     if (!focusedCommentId && !interactiveElementPick) {
@@ -1044,7 +1058,7 @@ function positionOutline(box: HTMLDivElement | null, target: Element | null) {
 const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function CloudPreview(
   {
     markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
-    path, inspect, selectedSelector, selectedElementId, restoreScrollY,
+    path, inspect, slideRequest, selectedSelector, selectedElementId, restoreScrollY,
     onSyncPreviewMarkup, onShortcut, onPinsLayout, onSelect,
   },
   ref,
@@ -1056,6 +1070,9 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   const selectedElRef = useRef<Element | null>(null);
   const locatedElRef = useRef<Element | null>(null);
   const pendingLocateRef = useRef<CloudLocateRequest | null>(null);
+  const pendingSlideRef = useRef<CloudSlideRequest | null>(null);
+  const activeSlideRequestRef = useRef<CloudSlideRequest | null>(slideRequest ?? null);
+  activeSlideRequestRef.current = slideRequest ?? null;
   const cleanupListenersRef = useRef<(() => void) | null>(null);
   const lastPinsSignatureRef = useRef('');
 
@@ -1243,6 +1260,17 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     return true;
   }, [ensureOutlines, recomputePins]);
 
+  const applySlideFocusInDoc = useCallback((doc: Document, request: CloudSlideRequest): boolean => {
+    if (doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) return false;
+    const focused = focusPreviewSlide(doc, request.slideIndex);
+    if (focused) {
+      const activeTarget = inspectRef.current ? selectedElRef.current : locatedElRef.current;
+      if (activeTarget) positionOutline(selectBoxRef.current, activeTarget);
+      recomputePins(doc);
+    }
+    return focused;
+  }, [recomputePins]);
+
   useImperativeHandle(ref, () => ({
     applyLivePatch(selector, elementId, patch) {
       const doc = iframeRef.current?.contentDocument;
@@ -1284,6 +1312,15 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       pendingLocateRef.current = null;
       return applyLocateInDoc(doc, request);
     },
+    focusSlide(request) {
+      const doc = iframeRef.current?.contentDocument;
+      if (!doc || doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) {
+        pendingSlideRef.current = request;
+        return false;
+      }
+      pendingSlideRef.current = null;
+      return applySlideFocusInDoc(doc, request);
+    },
     clearLocatedOutline() {
       locatedElRef.current = null;
       pendingLocateRef.current = null;
@@ -1315,7 +1352,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     getIframe() {
       return iframeRef.current;
     },
-  }), [resolveLiveImageSrc, ensureOutlines, recomputePins, applyLocateInDoc]);
+  }), [resolveLiveImageSrc, ensureOutlines, recomputePins, applyLocateInDoc, applySlideFocusInDoc]);
 
   // Hide outlines when leaving inspect/element-pick mode and restore when re-entering.
   useEffect(() => {
@@ -1343,6 +1380,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   [markup, sheets, loaded, path, effectivePaths, stagedAssets]);
   // The parent may inspect the DOM, but project scripts, forms and nested browsing contexts stay disabled.
   const policy = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+  const srcDoc = useMemo(() => buildStaticPreviewSrcDoc(body, policy), [body]);
 
   return (
     <iframe
@@ -1351,7 +1389,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       title={t('common.preview')}
       sandbox="allow-same-origin"
       referrerPolicy="no-referrer"
-      srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${body}`}
+      srcDoc={srcDoc}
       onLoad={event => {
         const iframe = event.currentTarget;
         const doc = iframe.contentDocument;
@@ -1381,6 +1419,11 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
           const deferred = pendingLocateRef.current;
           pendingLocateRef.current = null;
           applyLocateInDoc(doc, deferred);
+        }
+        const slideToFocus = pendingSlideRef.current ?? activeSlideRequestRef.current;
+        if (slideToFocus && slideToFocus.filePath === pathRef.current) {
+          pendingSlideRef.current = null;
+          applySlideFocusInDoc(doc, slideToFocus);
         }
         recomputePins(doc);
 

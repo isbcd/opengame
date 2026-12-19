@@ -688,3 +688,219 @@ function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
+
+const SLIDE_CLASS_TOKEN_RE = /(?:^|\s)(?:slide|deck-slide|ppt-slide)(?:\s|$)/i;
+const RAW_BLOCKS_RE = /<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi;
+const HTML_COMMENTS_RE = /<!--[\s\S]*?-->/g;
+const DECK_STAGE_TAG_RE = /<deck-stage\b/i;
+const DECK_STAGE_BLOCK_RE = /<deck-stage\b[^>]*>([\s\S]*?)<\/deck-stage\s*>/gi;
+const SLIDE_OPEN_TAG_RE = /<(section|div|article)\b([^>]*)>/gi;
+const CLASS_ATTR_RE = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+const DATA_SLIDE_ATTR_RE = /\bdata-slide(?:-(?:id|index))?(?:\s*=|(?=[\s/>]|$))/i;
+const DATA_SCREEN_LABEL_ATTR_RE = /\bdata-screen-label\s*=/i;
+
+function stripNonMarkupBlocks(html: string): string {
+  return html.replace(HTML_COMMENTS_RE, '').replace(RAW_BLOCKS_RE, '');
+}
+
+/**
+ * Determine whether raw HTML represents an exportable slide deck (PPT / Deck)
+ * rather than an ordinary scrollable page or prototype.
+ */
+export function sourceLooksLikeExportableDeck(html: string | null | undefined): boolean {
+  if (!html) return false;
+  const stripped = stripNonMarkupBlocks(html);
+  if (DECK_STAGE_TAG_RE.test(stripped)) return true;
+  if (/\bclass\s*=\s*['"](?:[^'"]*\s)?(?:deck-slide|ppt-slide)(?:\s|['"])/i.test(stripped)) return true;
+  if (/<[^>]*\bclass\s*=\s*['"](?:[^'"]*\s)?deck(?:\s|['"])[^>]*>\s*<[^>]*\bclass\s*=\s*['"](?:[^'"]*\s)?slide(?:\s|['"])/i.test(stripped)) {
+    return true;
+  }
+  return estimateHtmlSlideCount(stripped) >= 2;
+}
+
+/**
+ * Estimate slide count from raw HTML using whole class tokens (`slide`) rather
+ * than `\bslide\b`, so helper classes like `slide-inner` or `slide-chrome` do
+ * not inflate the count. Also supports `<deck-stage>` custom-element decks.
+ */
+export function estimateHtmlSlideCount(html: string): number {
+  const stripped = stripNonMarkupBlocks(html);
+  let stageSlideCount = 0;
+  DECK_STAGE_BLOCK_RE.lastIndex = 0;
+  let stageMatch: RegExpExecArray | null;
+  while ((stageMatch = DECK_STAGE_BLOCK_RE.exec(stripped)) !== null) {
+    const inner = stageMatch[1] ?? '';
+    const sections = inner.match(/<section\b[^>]*>/gi);
+    stageSlideCount += sections?.length ?? 0;
+  }
+  if (stageSlideCount > 0) return stageSlideCount;
+
+  let classSlideCount = 0;
+  let dataSlideCount = 0;
+  let screenLabelCount = 0;
+  let match: RegExpExecArray | null;
+  SLIDE_OPEN_TAG_RE.lastIndex = 0;
+  while ((match = SLIDE_OPEN_TAG_RE.exec(stripped)) !== null) {
+    const attrs = match[2] ?? '';
+    const classMatch = CLASS_ATTR_RE.exec(attrs);
+    const classValue = classMatch ? (classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? '') : '';
+    if (classValue && SLIDE_CLASS_TOKEN_RE.test(classValue)) {
+      classSlideCount += 1;
+    } else if (DATA_SLIDE_ATTR_RE.test(attrs)) {
+      dataSlideCount += 1;
+    } else if (DATA_SCREEN_LABEL_ATTR_RE.test(attrs)) {
+      screenLabelCount += 1;
+    }
+  }
+  if (classSlideCount > 0) return classSlideCount;
+  if (dataSlideCount > 0) return dataSlideCount;
+  if (screenLabelCount >= 2) return screenLabelCount;
+  return 1;
+}
+
+/**
+ * Collect top-level slide elements from a live preview document in DOM order,
+ * excluding nested `.slide` wrappers and editor overlay nodes.
+ */
+export function collectPreviewSlideElements(doc: Document): HTMLElement[] {
+  const filterTopLevel = (list: Iterable<Element>): HTMLElement[] => {
+    const matched = new Set<Element>();
+    const result: HTMLElement[] = [];
+    for (const el of list) {
+      if (el.hasAttribute('data-od-visual-outline') || el.hasAttribute('data-od-preview-static')) continue;
+      let ancestor = el.parentElement;
+      let nested = false;
+      while (ancestor) {
+        if (matched.has(ancestor)) {
+          nested = true;
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      if (!nested) {
+        matched.add(el);
+        result.push(el as HTMLElement);
+      }
+    }
+    return result;
+  };
+
+  const stageSlides = filterTopLevel(
+    doc.querySelectorAll('deck-stage > section, deck-stage > [data-screen-label], deck-stage > .slide'),
+  );
+  if (stageSlides.length > 0) return stageSlides;
+
+  const classSlides = filterTopLevel(
+    doc.querySelectorAll('section.slide, div.slide, article.slide, .deck-slide, .ppt-slide'),
+  );
+  if (classSlides.length > 0) return classSlides;
+
+  const dataSlides = filterTopLevel(
+    doc.querySelectorAll('section[data-slide], div[data-slide], article[data-slide], section[data-slide-id], div[data-slide-id], article[data-slide-id], section[data-slide-index], div[data-slide-index], article[data-slide-index]'),
+  );
+  if (dataSlides.length > 0) return dataSlides;
+
+  const screenLabels = filterTopLevel(doc.querySelectorAll('section[data-screen-label]'));
+  if (screenLabels.length >= 2) return screenLabels;
+  return [];
+}
+
+function findScrollableSlideContainer(target: HTMLElement, doc: Document): HTMLElement | null {
+  const win = doc.defaultView;
+  if (!win || typeof win.getComputedStyle !== 'function') return null;
+  let cur = target.parentElement;
+  while (cur && cur !== doc.body && cur !== doc.documentElement) {
+    const cs = win.getComputedStyle(cur);
+    const overflowY = cs.overflowY || cs.overflow || '';
+    if (/(?:auto|scroll|overlay)/i.test(overflowY) && cur.scrollHeight > cur.clientHeight + 1) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+const ACTIVE_SLIDE_CLASSES = ['is-active', 'active', 'current'] as const;
+
+/**
+ * Synchronize a scriptless preview document to the requested 0-based slide index.
+ * Supports both vertically stacked decks (scrolling inside the iframe without
+ * disturbing outer host scroll) and overlaid single-active-slide decks.
+ */
+export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
+  const slides = collectPreviewSlideElements(doc);
+  if (slideIndex < 0 || slideIndex >= slides.length) return false;
+  const target = slides[slideIndex]!;
+  const win = doc.defaultView;
+  const getStyle = win && typeof win.getComputedStyle === 'function'
+    ? (el: Element) => win.getComputedStyle(el)
+    : null;
+
+  const isOverlaidDeck = slides.length > 1 && getStyle !== null && slides.some((slide) => {
+    const cs = getStyle(slide);
+    return cs.position === 'absolute'
+      || cs.position === 'fixed'
+      || cs.display === 'none'
+      || cs.visibility === 'hidden';
+  });
+
+  if (isOverlaidDeck) {
+    const detectedActiveClass = ACTIVE_SLIDE_CLASSES.find((cls) =>
+      slides.some((slide) => slide.classList.contains(cls)),
+    );
+    for (const slide of slides) {
+      const isTarget = slide === target;
+      if (detectedActiveClass) {
+        slide.classList.toggle(detectedActiveClass, isTarget);
+      }
+      if (isTarget) {
+        slide.setAttribute('data-od-preview-active-slide', '1');
+      } else {
+        slide.removeAttribute('data-od-preview-active-slide');
+      }
+      slide.removeAttribute('data-od-preview-reveal-slide');
+    }
+    return true;
+  }
+
+  for (const slide of slides) {
+    slide.removeAttribute('data-od-preview-active-slide');
+    slide.removeAttribute('data-od-preview-reveal-slide');
+  }
+  if (getStyle && getStyle(target).opacity === '0') {
+    target.setAttribute('data-od-preview-reveal-slide', '1');
+  }
+
+  const innerScroller = findScrollableSlideContainer(target, doc);
+  if (innerScroller) {
+    const targetRect = target.getBoundingClientRect();
+    const scrollerRect = innerScroller.getBoundingClientRect();
+    const rawTop = targetRect.top - scrollerRect.top + innerScroller.scrollTop;
+    const nextTop = slideIndex === 0 && rawTop <= 48 ? 0 : Math.max(0, Math.round(rawTop));
+    if (typeof innerScroller.scrollTo === 'function') {
+      innerScroller.scrollTo({ top: nextTop, behavior: 'auto' });
+    } else {
+      innerScroller.scrollTop = nextTop;
+    }
+    return true;
+  }
+
+  const currentScrollY = win?.scrollY ?? doc.documentElement?.scrollTop ?? doc.body?.scrollTop ?? 0;
+  const currentScrollX = win?.scrollX ?? doc.documentElement?.scrollLeft ?? doc.body?.scrollLeft ?? 0;
+  const rect = typeof target.getBoundingClientRect === 'function'
+    ? target.getBoundingClientRect()
+    : { top: 0, height: 0 };
+  const rawTop = rect.top + currentScrollY;
+  const nextTop = slideIndex === 0 && rawTop <= 48 ? 0 : Math.max(0, Math.round(rawTop));
+
+  if (nextTop === 0 && slideIndex > 0 && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'auto', block: 'start', inline: 'nearest' });
+    return true;
+  }
+  if (win && typeof win.scrollTo === 'function') {
+    win.scrollTo(currentScrollX, nextTop);
+  } else if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'auto', block: 'start', inline: 'nearest' });
+  }
+  return true;
+}

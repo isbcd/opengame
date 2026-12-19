@@ -4,7 +4,11 @@ import { pipeline } from 'node:stream/promises';
 import type { DesignPublicationRecord, Queryable } from '../db/types.js';
 import { previewGuard } from '../preview-guard.js';
 import { ShelfError, type ShelfClient } from '../shelf/client.js';
-import { resolvePublicShareOrigin, type ShareOrigins } from './origin.js';
+import {
+  SHARE_VIEWER_BRIDGE_RUNTIME_REVISION,
+  shareViewerBridgeScript,
+} from './bridge/share-viewer-bridge.js';
+import { resolvePublicShareOrigin, resolveShareShellOrigin, type ShareOrigins } from './origin.js';
 
 interface VisitorDependencies extends ShareOrigins {
   db: Queryable;
@@ -19,6 +23,25 @@ const mime: Record<string, string> = {
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
 };
+
+const MAX_BRIDGED_HTML_BYTES = 16 * 1024 * 1024;
+let cachedBridgeScriptTag: string | undefined;
+
+function getBridgeScriptTag(): string {
+  if (!cachedBridgeScriptTag) {
+    // Prevent premature closing of the script tag if a literal sequence ever appears.
+    const scriptBody = shareViewerBridgeScript().replace(/<\/script/gi, '<\\/script');
+    cachedBridgeScriptTag = `<script data-share-viewer-bridge="${SHARE_VIEWER_BRIDGE_RUNTIME_REVISION}">${scriptBody}</script>`;
+  }
+  return cachedBridgeScriptTag;
+}
+
+function injectShareViewerBridge(sourceHtml: string): string {
+  const script = getBridgeScriptTag();
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(sourceHtml);
+  const offset = doctype?.[0].length ?? 0;
+  return sourceHtml.slice(0, offset) + script + sourceHtml.slice(offset);
+}
 
 function decodePath(raw: string) {
   try {
@@ -61,14 +84,97 @@ function byteRange(header: string, size: number) {
   return start <= end ? { start, end } : null;
 }
 
-async function asset(req: IncomingMessage, res: ServerResponse, shelf: VisitorDependencies['shelf'],
-  row: AssetRecord, raw: string, origin: string, signal: AbortSignal) {
+function artifactCsp(frameAncestors: string, allowPopups: boolean): string {
+  const sandbox = allowPopups
+    ? 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox'
+    : 'sandbox allow-scripts';
+  return (
+    `frame-ancestors ${frameAncestors}; object-src 'none'; base-uri 'none'; ` +
+    "form-action 'none'; default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' https: blob:; " +
+    "style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; font-src 'self' https: data:; " +
+    `media-src 'self' https: data: blob:; connect-src 'self' https:; ${sandbox}`
+  );
+}
+
+async function serveBridgedHtml(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shelf: VisitorDependencies['shelf'],
+  file: { projectId: string; revision: string; path: string; sizeBytes: number; contentType?: string },
+  frameAncestors: string,
+  signal: AbortSignal,
+) {
+  if (!/\.html?$/i.test(file.path)) {
+    return fail(res, 400, 'SHARE_BRIDGE_REQUIRES_HTML');
+  }
+  if (file.sizeBytes > MAX_BRIDGED_HTML_BYTES) {
+    return fail(res, 413, 'ARTIFACT_TOO_LARGE');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Security-Policy', artifactCsp(frameAncestors, true));
+  res.setHeader('Content-Type', mime['.html']!);
+  // Allow the dedicated share shell origin to issue credential-free HEAD probes.
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const result = await shelf.readFileStream({
+    projectId: file.projectId,
+    revision: file.revision,
+    path: file.path,
+    signal,
+  });
+  if (result.status !== 'ok') {
+    return fail(res, 502, 'INVALID_SNAPSHOT');
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of result.stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BRIDGED_HTML_BYTES) {
+      await result.stream.cancel();
+      return fail(res, 413, 'ARTIFACT_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+  const bridged = Buffer.from(injectShareViewerBridge(Buffer.concat(chunks).toString('utf8')), 'utf8');
+  res.setHeader('Content-Length', bridged.length);
+  res.end(bridged);
+}
+
+async function asset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shelf: VisitorDependencies['shelf'],
+  row: AssetRecord,
+  raw: string,
+  frameAncestors: string,
+  commentBridge: boolean,
+  signal: AbortSignal,
+) {
   const path = decodePath(raw);
   const file = row.files_manifest.find(item => item.path === path);
   if (!path || !file) return fail(res, 404, 'NOT_FOUND');
-  return serveSnapshotFile(req, res, shelf, {
-    ...file, projectId: row.snapshot_shelf_project_id, revision: '1',
-  }, origin, signal);
+  if (commentBridge) {
+    return serveBridgedHtml(
+      req,
+      res,
+      shelf,
+      { ...file, projectId: row.snapshot_shelf_project_id, revision: '1' },
+      frameAncestors,
+      signal,
+    );
+  }
+  return serveSnapshotFile(
+    req,
+    res,
+    shelf,
+    { ...file, projectId: row.snapshot_shelf_project_id, revision: '1' },
+    frameAncestors,
+    signal,
+  );
 }
 
 export async function serveSnapshotFile(req: IncomingMessage, res: ServerResponse, shelf: VisitorDependencies['shelf'],
@@ -78,10 +184,7 @@ export async function serveSnapshotFile(req: IncomingMessage, res: ServerRespons
   // Keep the edge representation consistent with Shelf's validator and byte ranges.
   res.setHeader('Cache-Control', 'private, no-store, no-transform');
   // Also sandbox direct navigations to user-authored HTML on the shared preview host.
-  res.setHeader('Content-Security-Policy', `frame-ancestors ${origin}; object-src 'none'; base-uri 'none'; ` +
-    "form-action 'none'; default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' https: blob:; " +
-    "style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; font-src 'self' https: data:; " +
-    "media-src 'self' https: data: blob:; connect-src 'self' https:; sandbox allow-scripts");
+  res.setHeader('Content-Security-Policy', artifactCsp(origin, false));
   // Module scripts and fonts are cross-origin from the opaque sandbox.
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Accept-Ranges', 'bytes');
@@ -129,18 +232,35 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableFinished) controller.abort(); });
   try {
-    const origin = resolvePublicShareOrigin(deps);
-    if (!previewGuard(origin)(req.headers.host ?? '')) return fail(res, 403, 'PREVIEW_ORIGIN_ISOLATED');
+    const previewOrigin = resolvePublicShareOrigin(deps);
+    if (!previewGuard(previewOrigin)(req.headers.host ?? '')) return fail(res, 403, 'PREVIEW_ORIGIN_ISOLATED');
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.setHeader('Allow', 'GET, HEAD');
       return fail(res, 405, 'METHOD_NOT_ALLOWED');
     }
+    const shareShellOrigin = resolveShareShellOrigin(deps);
+    const frameAncestors = shareShellOrigin ? `${shareShellOrigin} ${previewOrigin}` : previewOrigin;
     // Match the raw target before any URL parser can collapse traversal segments.
-    const path = req.url?.split('?', 1)[0] ?? '';
+    const rawUrl = req.url ?? '';
+    const qIdx = rawUrl.indexOf('?');
+    const path = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+    const query = qIdx >= 0 ? new URLSearchParams(rawUrl.slice(qIdx + 1)) : new URLSearchParams();
+    const commentBridge = query.get('commentBridge') === '1';
+
     const viewer = /^\/s\/([\w-]{32})(\/meta)?$/.exec(path);
     const content = /^\/p\/([\w-]{32})\/v(\d+)\/(.+)$/.exec(path);
     const token = viewer?.[1] ?? content?.[1];
     if (!token) return fail(res, 404, 'PUBLICATION_NOT_FOUND');
+
+    // When a dedicated interactive share shell host is configured, redirect preview-origin
+    // `/s/:token` visits to the share shell host (without setting cookies or touching assets).
+    if (viewer && !viewer[2] && shareShellOrigin) {
+      res.statusCode = 302;
+      res.setHeader('Location', `${shareShellOrigin}/s/${token}`);
+      res.end();
+      return;
+    }
+
     const [row] = (await deps.db.query<ViewerRecord | AssetRecord>(
       `SELECT public_token, status, generation, title, entry_path, published_at
        ${content ? ', snapshot_shelf_project_id, files_manifest' : ''}
@@ -150,10 +270,14 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
     if (!row) return fail(res, 404, 'PUBLICATION_NOT_FOUND');
     if (row.status === 'stopped') return fail(res, 410, 'PUBLICATION_STOPPED');
     if (content) {
-      if (content[2] !== String(row.generation) || !('files_manifest' in row)) {
+      const requestedGen = Number(content[2]);
+      if (requestedGen !== row.generation || !('files_manifest' in row)) {
+        if (commentBridge && Number.isInteger(requestedGen) && requestedGen > 0 && requestedGen < row.generation) {
+          return fail(res, 409, 'SHARE_GENERATION_MISMATCH');
+        }
         return fail(res, 404, 'PUBLICATION_NOT_FOUND');
       }
-      return await asset(req, res, deps.shelf, row, content[3]!, origin, controller.signal);
+      return await asset(req, res, deps.shelf, row, content[3]!, frameAncestors, commentBridge, controller.signal);
     }
     if (viewer?.[2]) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
