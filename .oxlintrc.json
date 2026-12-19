@@ -29,6 +29,59 @@
     {
       "files": ["gateway/**", "server.ts"],
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
+    },
+    {
+      "files": ["src/**", "gateway/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*services/opendesign-api*"],
+                "message": "opengame backend (src/, gateway/) must communicate with opendesign-api strictly via HTTP contracts, never direct imports."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["services/opendesign-api/**"],
+      "rules": {
+        "od/no-api-path-literal": "off",
+        "od/no-raw-fetch": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/src/**", "../../src/*", "../../../src/*", "**/gateway/**", "../../gateway/*", "**/studio/**", "../../studio/*"],
+                "message": "services/opendesign-api must remain physically isolated from opengame src/, gateway/, and studio/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/opendesign-studio/**"],
+      "rules": {
+        "od/no-api-path-literal": "off",
+        "od/no-raw-fetch": "off",
+        "od/no-raw-storage": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/studio/**", "../../studio/*", "../../../studio/*", "@/studio/*", "@/*"],
+                "message": "packages/opendesign-studio must not reverse-import host studio/ code; inject host capabilities via props Adapter."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

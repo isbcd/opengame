@@ -1181,6 +1181,10 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
   );
 });
 
+const LazyOpenDesignCatalogSurface = lazyWithChunkReload(
+  () => import('../opendesign/OpenDesignStudioSurface'),
+);
+
 export function ModeResourceShowcase({
   active = true,
   browseGameTemplates = false,
@@ -1205,6 +1209,7 @@ export function ModeResourceShowcase({
   onPickPrompt,
   onOpenAllResources,
   onOpenGameStudio,
+  onOpenInDesignStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
 }: {
@@ -1234,6 +1239,7 @@ export function ModeResourceShowcase({
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
+  onOpenInDesignStudio?: (projectId: string) => void;
   onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
 }) {
@@ -1262,6 +1268,8 @@ export function ModeResourceShowcase({
   const accountEpoch = useCloudAccountEpoch();
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
+  const useOpenDesignCloudCatalog = mode.id === 'design' && opendesignCloudEnabled && modeOptions?.designFormat !== 'image';
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
@@ -1711,7 +1719,7 @@ export function ModeResourceShowcase({
     };
 
     if (mode.id === 'design') {
-      if (modeOptions?.designFormat !== 'image') {
+      if (modeOptions?.designFormat !== 'image' && !useOpenDesignCloudCatalog) {
         void ensure('design-template');
         void ensure('design-project');
         void ensure('design-skill');
@@ -1737,7 +1745,7 @@ export function ModeResourceShowcase({
     return () => {
       cancelled = true;
     };
-  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloudGuest, cacheOwner, designStudioEnabled]);
+  }, [mode.id, modeOptions?.designFormat, useOpenDesignCloudCatalog, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloudGuest, cacheOwner, designStudioEnabled]);
 
   // Resolve active curated cards (Image / Cinema / Audio / AI Video).
   const curatedCards = useMemo<CuratedShowcaseCard[] | null>(() => {
@@ -2531,7 +2539,40 @@ export function ModeResourceShowcase({
       </div>
 
       {mode.id !== 'coding' && (
-      <section ref={showcaseSectionRef} className="om-sa-showcase-panel" aria-labelledby={templateHeadingId}>
+      <section
+        ref={showcaseSectionRef}
+        className="om-sa-showcase-panel"
+        aria-labelledby={useOpenDesignCloudCatalog ? undefined : templateHeadingId}
+      >
+        {useOpenDesignCloudCatalog ? (
+          <Suspense
+            fallback={
+              <div className="om-sa-showcase-grid" aria-busy="true">
+                {[0, 1, 2, 3, 4].map(slot => (
+                  <div key={slot} className="om-sa-showcase-skeleton">
+                    <Skeleton style={{ aspectRatio: '16 / 10' }} />
+                  </div>
+                ))}
+              </div>
+            }
+          >
+            <LazyOpenDesignCatalogSurface
+              scene="prototype"
+              projectId={null}
+              catalogOnly
+              activeScenario={modeOptions?.designScenario ?? 'prototype'}
+              onNavigateDesign={({ projectId: nextProjectId }) => {
+                if (nextProjectId) onOpenInDesignStudio?.(nextProjectId);
+              }}
+              onAttachResource={item => {
+                if (onToggleAttachment(item)) {
+                  onApplyTemplate();
+                  onFocusComposer?.();
+                }
+              }}
+            />
+          </Suspense>
+        ) : (<>
         <h3 id={templateHeadingId} className={mode.id === 'game' ? 'sr-only' : 'om-sa-showcase-heading'}>{t('Discover templates')}</h3>
         {renderShowcaseTabs(<>
         {mode.id === 'game' && (
@@ -2963,6 +3004,7 @@ export function ModeResourceShowcase({
             {[0, 1, 2, 3].map(slot => <div key={slot} className="om-sa-showcase-skeleton"><Skeleton style={{ aspectRatio: '16 / 9' }} /></div>)}
           </div>
         )}
+        </>)}
         </>)}
       </section>
       )}

@@ -3025,6 +3025,9 @@ export function ConversationStream({
   const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
     item => item.kind === 'motion-project' && Boolean(item.projectId),
   ) ?? null;
+  const activeDesignArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+    item => item.kind === 'design-project' && Boolean(item.projectId),
+  ) ?? null;
   const isMotionProjectReady = Boolean(
     chat
     && !chat.messages.length
@@ -3035,6 +3038,17 @@ export function ConversationStream({
     && !isExternalMirrorView
     && !isExternalHandoffReady,
   );
+  const isDesignProjectReady = Boolean(
+    chat
+    && !chat.messages.length
+    && !pendingSubmission
+    && activeDesignArtifact
+    && !loading
+    && !loadFailed
+    && !isExternalMirrorView
+    && !isExternalHandoffReady
+    && !isMotionProjectReady,
+  );
   const hasCreationLanding = Boolean(
     !chat?.messages.length
     && !pendingSubmission
@@ -3042,7 +3056,8 @@ export function ConversationStream({
     && !loadFailed
     && !isExternalMirrorView
     && !isExternalHandoffReady
-    && !isMotionProjectReady,
+    && !isMotionProjectReady
+    && !isDesignProjectReady,
   );
   const hasModeLanding = hasCreationLanding && Boolean(activeMode);
   const composerPlacement = <div className="om-sa-composer-placement" ref={mountComposer} />;
@@ -3495,6 +3510,23 @@ export function ConversationStream({
                     </Button>
                   )}
                 </div>
+              ) : isDesignProjectReady && activeDesignArtifact ? (
+                <div className="om-empty om-sa-viewer-empty">
+                  <RemixIcon name="layout-line" size={24} />
+                  <strong>{activeDesignArtifact.title}</strong>
+                  <p>{t('Describe what you want Super Agent to change…')}</p>
+                  {!viewerOpen && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onOpenArtifactId(activeDesignArtifact.id)}
+                    >
+                      <RemixIcon name="layout-line" size={14} />
+                      <span>{t('Design Studio')}</span>
+                    </Button>
+                  )}
+                </div>
               ) : activeMode ? (
             <ModeResourceShowcase
               active={active}
@@ -3539,6 +3571,7 @@ export function ConversationStream({
                 setMentionMenuOpen(true);
               }}
               onOpenGameStudio={onOpenGameStudio}
+              onOpenInDesignStudio={onOpenInDesignStudio}
               onOpenMotionEditor={onOpenMotionEditor}
               motionEditorDisabled={motionEditorDisabled}
             />

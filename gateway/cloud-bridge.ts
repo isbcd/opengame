@@ -33,7 +33,7 @@ import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts'
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
 import type { ScenarioStoresByOwner } from '../src/contracts/scenario-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
-import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
+import type { DesignExportStore, DesignFileStore, DesignRecordsByOwner, DesignRecordStore } from '../src/contracts/design-store.ts';
 import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
 import type { PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import type { RateLimitConsumer } from '../src/infra/request-rate-limit.ts';
@@ -141,6 +141,18 @@ export type CloudBridgeOptions = {
    * projects stay in each person's data directory and the api does not serve them.
    */
   designs?: DesignRecordsByOwner;
+  /**
+   * Contract 2 remote Design stores backed by the independent `opendesign-api` service over HTTP.
+   * When provided, SuperAgent Design operations communicate exclusively via HTTP and never query
+   * `public.design_*` or write Shelf directly.
+   */
+  remoteDesigns?: (owner: CloudDataOwner) => {
+    records: DesignRecordStore;
+    files: DesignFileStore;
+    exports: DesignExportStore;
+  };
+  /** When true, mutating legacy `/motion-api/design/*` routes return 410 GONE after cutover to `/api/design/*`. */
+  disableLegacyMotionDesignWrites?: boolean;
   /** The isolated preview origin path base of a person's design project, with a signed token (OPEND-6489). */
   designPreviewBase?: (owner: CloudDataOwner, projectId: string) => string;
   /** The workspace's asset library (OPEND-6234); the api binds it to its asset library service. */
@@ -331,11 +343,20 @@ export async function createCloudBridge(
     import('./cloud/pilot/run.ts'),
     import('./game-runtime-limiter.ts'),
   ]);
-  const designStores = shelf && options.designs && options.designPreviewBase
+  const remoteDesignStores = options.remoteDesigns
+    ? {
+        forOwner: options.remoteDesigns,
+        previewBase: options.designPreviewBase,
+        projects: await import('../design-projects.ts'),
+        files: shelf ? await import('./cloud/shelf/design-files.ts') : undefined,
+      }
+    : undefined;
+  const designStores = !remoteDesignStores && shelf && options.designs && options.designPreviewBase
     ? { records: options.designs, previewBase: options.designPreviewBase, ...await Promise.all([
         import('../design-projects.ts'), import('./cloud/shelf/design-files.ts'), import('./cloud/shelf/design-exports.ts'),
       ]).then(([projects, files, exports]) => ({ projects, files, exports })) }
     : undefined;
+  const designEnabled = Boolean(remoteDesignStores || designStores);
   pilotRun.setPilotTurnTokenIssuer(options.pilotTurnTokens);
   pilotRun.setPilotTurnLimitMs(options.pilotTurnLimitMs);
   if (options.trackingHooks) {
@@ -409,6 +430,25 @@ export async function createCloudBridge(
           throw new games.GameError('Shelf storage for template remixes is not configured', 503);
         });
       }
+      if (remoteDesignStores) {
+        const remote = remoteDesignStores.forOwner(owner);
+        const library = options.library;
+        remoteDesignStores.projects.designProjectsFor(store.directory).setStores({
+          records: remote.records,
+          files: remote.files,
+          exports: remote.exports,
+          previewBase: remoteDesignStores.previewBase
+            ? projectId => remoteDesignStores.previewBase!(owner, projectId)
+            : projectId => `/motion-api/design/raw/${encodeURIComponent(projectId)}/`,
+          readAsset: shelf && library && remoteDesignStores.files
+            ? remoteDesignStores.files.shelfDesignAssets({
+                client: shelf,
+                versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+              })
+            : undefined,
+          local: false,
+        });
+      }
       const motionProjects = options.motionProjects;
       if (motionProjects) {
         setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
@@ -429,7 +469,7 @@ export async function createCloudBridge(
       if (scenarios) {
         setScenarioAccess(store.directory, {
           records: scenarios.forOwner(owner),
-          designStudioEnabled: Boolean(designStores),
+          designStudioEnabled: designEnabled,
           publicOrigin: publicOrigin.origin,
           ...(library?.resolveAsset
             ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref) }
@@ -653,17 +693,18 @@ export async function createCloudBridge(
       }
     },
     async previewDesignFile(owner, projectId, filePath, params) {
-      if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
+      const designModule = remoteDesignStores?.projects ?? designStores?.projects;
+      if (!designModule) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
       const store = await storeFor(owner);
-      const { projects } = designStores;
-      const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
-      return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
+      const { body, mime } = await designModule.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
+      return { body: designModule.designPreviewBody(body, mime, params), headers: designModule.designPreviewHeaders(mime, 'no-store') };
     },
     async designProjectsFor(owner) {
-      if (!designStores || !isCloudDataOwner(owner)) return null;
+      const designModule = remoteDesignStores?.projects ?? designStores?.projects;
+      if (!designModule || !isCloudDataOwner(owner)) return null;
       const store = await storeFor(owner);
-      return designStores.projects.designProjectsFor(store.directory);
+      return designModule.designProjectsFor(store.directory);
     },
     async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {
@@ -674,9 +715,20 @@ export async function createCloudBridge(
         res.writeHead(400, { 'Content-Type': 'application/json' }).end('{"code":"INVALID_WORKSPACE"}');
         return;
       }
-      // Without its PostgreSQL and Shelf stores, design projects would land on this replica's own disk.
-      if (!designStores && /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')) {
+      // Without its PostgreSQL/Shelf or remote opendesign-api stores, design projects would land on this replica's own disk.
+      if (!designEnabled && /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')) {
         res.writeHead(501, { 'Content-Type': 'application/json' }).end('{"code":"FEATURE_DEFERRED_P2"}');
+        return;
+      }
+      if (
+        options.disableLegacyMotionDesignWrites &&
+        req.method &&
+        !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase()) &&
+        /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')
+      ) {
+        res.writeHead(410, { 'Content-Type': 'application/json' }).end(
+          '{"code":"LEGACY_DESIGN_API_RETIRED","error":"Legacy /motion-api/design writes are retired; use /api/design/*."}',
+        );
         return;
       }
       const store = await storeFor(owner);

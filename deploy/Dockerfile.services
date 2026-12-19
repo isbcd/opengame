@@ -105,6 +105,7 @@ COPY packages/opengame-sdk/ ./packages/opengame-sdk/
 COPY packages/edit-core/ ./packages/edit-core/
 COPY packages/motion-package/ ./packages/motion-package/
 COPY packages/observability/ ./packages/observability/
+COPY packages/opendesign-contracts/ ./packages/opendesign-contracts/
 COPY templates/compositions/ ./templates/compositions/
 COPY templates/index.html ./templates/index.html
 COPY web/ ./web/

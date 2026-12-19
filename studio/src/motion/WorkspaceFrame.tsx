@@ -157,6 +157,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const opendesignCloudEnabled = cloudDiskless && useCloudFeatureEnabled('opendesignCloud');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const routerLocation = useLocation();
@@ -916,10 +917,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current, ...(entry.id === 'game' ? { selectedAgentMode: 'game' } : {}) }, false, mode);
     // Motion Studio opens Super Agent in its motion mode directly (scenes + composer on top, templates below).
     else if (entry.surface === 'editor') navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', settings: null, templates: false }, false, mode);
-    // Design Studio opens Super Agent in its design mode (prompt box on top, templates below), falling back to image studio when disabled.
+    // Design Studio opens the integrated OpenDesign Cloud Studio in cloud mode (and falls back to SuperAgent/image studio otherwise).
     else if (entry.id === 'design' && !kind) {
-      if (designStudioEnabled) navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'design', selectedAgentMode: 'design', superAgentDesignModule: defaultDesignScene, settings: null, templates: false }, false, mode);
-      else openStudio(studioDestination(entry, 'text-to-image'), undefined, mode);
+      if (designStudioEnabled && opendesignCloudEnabled) {
+        navigatePage({ designScene: defaultDesignScene, designProject: null, settings: null, templates: false }, false, mode);
+      } else if (designStudioEnabled) {
+        navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'design', selectedAgentMode: 'design', superAgentDesignModule: defaultDesignScene, settings: null, templates: false }, false, mode);
+      } else {
+        openStudio(studioDestination(entry, 'text-to-image'), undefined, mode);
+      }
     }
     else if (entry.id === 'cinema' && !kind) navigatePage({ cinemaLanding: true, templates: false, ...lastExplore.current }, false, mode);
     else if (!kind && hasStudioHome(entry)) openStudio({ ...studioDestination(entry, page.studio?.studio.id === entry.id ? page.studio.scene.id : null), home: true }, undefined, mode);

@@ -58,6 +58,8 @@ import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, 
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { createDesignCloudClient, resolveDesignCloudRuntime } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
   getExternalPlayableGameById,
@@ -600,6 +602,8 @@ export function SuperAgentWorkspace({
   requestedMode = null,
   requestedModeExplicit = false,
   requestedDesignModule = null,
+  requestedDesignProjectId = null,
+  onCloseDesignProject,
   requestedGameId = null,
   requestedGamePublicationId,
   onRequestedGameIdChange,
@@ -633,6 +637,8 @@ export function SuperAgentWorkspace({
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
+  requestedDesignProjectId?: string | null;
+  onCloseDesignProject?: () => void;
   requestedGameId?: string | null;
   requestedGamePublicationId?: string;
   onActiveGameChange?: (id: string | null) => void;
@@ -673,6 +679,7 @@ export function SuperAgentWorkspace({
   syncsRequestedGameUrlRef.current = Boolean(isGameStudioRoute || requestedGameId);
   const handledRequestedGameRef = useRef<{ id: string; pin?: string } | null>(null);
   const cloud = useCloudDisklessMode();
+  const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloudGuest = useIsKnownCloudGuest();
   const cloudAccountEpoch = useCloudAccountEpoch();
@@ -1483,14 +1490,15 @@ export function SuperAgentWorkspace({
         } catch { /* Use the default when storage is unavailable. */ }
       }
       const newMotion = next.messages.length === 0 && initialArtifact?.kind === 'motion-project' && initialArtifact.projectId;
+      const newDesign = next.messages.length === 0 && initialArtifact?.kind === 'design-project' && initialArtifact.projectId;
       const openRunningGame = (next.state === 'running' || next.state === 'waiting')
         && initialArtifact?.kind === 'game-project'
         && (isCloudGameChat(next)
           ? initialArtifact.buildPhase === 'playable_preview' || initialArtifact.buildPhase === 'ready'
           : initialArtifact.buildPhase === 'building');
       if (newMotion && open !== false) setAutomaticallyOpenedMotionId(initialArtifact.id);
-      if (open !== undefined || switchedBetweenChats || newMotion || openRunningGame) {
-        setViewerOpen(open ?? Boolean(newMotion || openRunningGame));
+      if (open !== undefined || switchedBetweenChats || newMotion || newDesign || openRunningGame) {
+        setViewerOpen(open ?? Boolean(newMotion || newDesign || openRunningGame));
       }
       if (switchedBetweenChats) setViewerExpanded(false);
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
@@ -1854,7 +1862,7 @@ export function SuperAgentWorkspace({
     if (payload.newChat !== false && !payload.initialArtifact) {
       latestSnapshot.current = null;
       setActiveChat(null);
-      setViewerOpen(false);
+      if (!requestedDesignProjectId) setViewerOpen(false);
       handledRequestedGameRef.current = null;
     }
 
@@ -1882,7 +1890,7 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, attachments, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, attachments, requestedDesignProjectId, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.
@@ -2427,6 +2435,115 @@ export function SuperAgentWorkspace({
     setActiveTabId(artifact.id);
     setViewerOpen(true);
   }, [registerLocalPreviewArtifact]);
+
+  const openingDesignProjectRef = useRef<string | null>(null);
+  const openDesignProjectInAgent = useCallback(async (targetProjectId: string, replace = false) => {
+    const projectId = targetProjectId.trim();
+    if (!projectId) return;
+    if (openingDesignProjectRef.current === projectId) return;
+    openingDesignProjectRef.current = projectId;
+    void ArtifactBrowserPane.preload().catch(() => {});
+
+    try {
+      // Reuse an existing conversation already bound to this design project so sidebar tasks never duplicate.
+      const existing = await listSuperAgentChats(projectId).catch(() => ({ conversations: [], externalTasks: [] }));
+      const linked = existing.conversations[0];
+      if (linked) {
+        onChatIdChange(linked.id, replace);
+        return;
+      }
+
+      let resolvedTitle = t('Design Studio');
+      let resolvedEntry = 'index.html';
+      const runtime = await resolveDesignCloudRuntime().catch(() => null);
+      if (runtime?.workspaceId) {
+        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+        const detail = await client.getProject(projectId).catch(() => null);
+        if (detail?.title?.trim()) resolvedTitle = detail.title.trim();
+        if (detail?.entryPath?.trim()) resolvedEntry = detail.entryPath.trim();
+      }
+
+      const now = Date.now();
+      const artifactId = `design:${projectId}`;
+      const { conversation } = await createSuperAgentChat({
+        engine: selection.engine,
+        model: selection.model !== 'default' ? selection.model : undefined,
+        runtimeId: selection.runtimeId,
+        permissionMode,
+        title: resolvedTitle,
+        intent: 'design',
+        initialArtifact: {
+          id: artifactId,
+          kind: 'design-project',
+          projectId,
+          title: resolvedTitle,
+          entry: resolvedEntry,
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        },
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
+        requestId: `open-design:${projectId}`,
+      });
+      applyChatSnapshot(conversation, true);
+      setActiveTabId(artifactId);
+      setViewerWidth(prev => prev ?? 720);
+      setViewerOpen(true);
+      setAttachments([{
+        id: projectId,
+        kind: 'design-project',
+        title: resolvedTitle,
+      }]);
+      markMaterializedInPlace(conversation.id);
+      onChatIdChange(conversation.id, replace);
+    } catch {
+      // Fallback to local split preview when unauthenticated or chat creation is unavailable.
+      const now = Date.now();
+      setViewerWidth(prev => prev ?? 720);
+      openLocalPreviewArtifact({
+        id: `design:${projectId}`,
+        kind: 'design-project',
+        projectId,
+        title: t('Design Studio'),
+        entry: 'index.html',
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+    } finally {
+      if (openingDesignProjectRef.current === projectId) {
+        openingDesignProjectRef.current = null;
+      }
+    }
+  }, [
+    chatId,
+    selection.engine,
+    selection.model,
+    selection.runtimeId,
+    permissionMode,
+    applyChatSnapshot,
+    markMaterializedInPlace,
+    onChatIdChange,
+    openLocalPreviewArtifact,
+    t,
+  ]);
+
+  const openedDesignProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevId = openedDesignProjectRef.current;
+    if (!active || !requestedDesignProjectId) {
+      if (prevId && !requestedDesignProjectId) {
+        setViewerOpen(false);
+        setOpenTabIds(prev => prev.filter(id => id !== `design:${prevId}`));
+      }
+      openedDesignProjectRef.current = null;
+      return;
+    }
+    if (openedDesignProjectRef.current === requestedDesignProjectId) return;
+    openedDesignProjectRef.current = requestedDesignProjectId;
+    void openDesignProjectInAgent(requestedDesignProjectId, true);
+  }, [active, requestedDesignProjectId, openDesignProjectInAgent]);
 
   const openLibraryAssetByRef = useCallback(async (assetId: string, versionId: string, canonicalUrl: string) => {
     const seq = ++previewNavigationSeqRef.current;
@@ -3574,6 +3691,9 @@ export function SuperAgentWorkspace({
       setViewerOpen(false);
       handledRequestedGameRef.current = null;
       onRequestedGameIdChangeRef.current?.(null);
+      if (requestedDesignProjectId && tabId === `design:${requestedDesignProjectId}`) {
+        onCloseDesignProject?.();
+      }
     }
   };
 
@@ -4258,7 +4378,7 @@ export function SuperAgentWorkspace({
             onTriggerActionCard={card => void handleTriggerActionCard(card)}
             onResumeAfterAccount={handleResumeAfterAccount}
             onOpenActionCardSettings={handleOpenActionCardSettings}
-            onOpenInDesignStudio={onOpenDesignProject}
+            onOpenInDesignStudio={opendesignCloudEnabled ? (projectId => { void openDesignProjectInAgent(projectId, false); }) : onOpenDesignProject}
             onOpenInMotionStudio={onOpenMotionProject}
             onOpenMotionEditor={onOpenMotionEditor}
             motionEditorDisabled={motionEditorDisabled}
@@ -4392,6 +4512,9 @@ export function SuperAgentWorkspace({
               onClosePane={() => {
                 rememberViewerChoice(false);
                 closeViewer();
+                if (requestedDesignProjectId) {
+                  onCloseDesignProject?.();
+                }
               }}
               onAttachArtifact={handleAttachArtifact}
               onUseGameInAgent={handleUseGameInAgent}
@@ -4403,7 +4526,7 @@ export function SuperAgentWorkspace({
               onOpenActionCardSettings={handleOpenActionCardSettings}
               onAttachBrowserAnnotation={handleAttachBrowserAnnotation}
               onNotify={(msg, tone) => showToast(msg, tone === 'error' ? 'error' : 'info', 'feedback')}
-              onOpenInDesignStudio={onOpenDesignProject}
+              onOpenInDesignStudio={opendesignCloudEnabled ? (projectId => { void openDesignProjectInAgent(projectId, false); }) : onOpenDesignProject}
               onOpenInMotionStudio={onOpenMotionProject}
               onOpenInGameStudio={onOpenGameStudio}
               onOpenInAssets={onOpenAsset}

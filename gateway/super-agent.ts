@@ -3881,11 +3881,13 @@ export class SuperAgentConversations {
     const chats = await this.loadAllChats();
     if (gameId) {
       return chats.flatMap(chat => {
-        const artifact = chat.artifacts.find(item => item.kind === 'game-project' && item.projectId === gameId);
+        const artifact = chat.artifacts.find(
+          item => (item.kind === 'game-project' || item.kind === 'design-project') && item.projectId === gameId,
+        );
         if (!artifact) return [];
-        // Starting a game attaches it to the first prompt. Simply previewing it can add an artifact later.
+        // Starting a project attaches it to the first prompt. Simply previewing it can add an artifact later.
         const beganWithGame = Boolean(chat.messages.find(message => message.role === 'user')
-          ?.attachments?.some(item => item.kind === 'game-project' && item.id === gameId));
+          ?.attachments?.some(item => (item.kind === 'game-project' || item.kind === 'design-project') && item.id === gameId));
         return [{ chat, beganWithGame, linkedAt: artifact.createdAt }];
       }).sort((a, b) =>
         Number(b.beganWithGame) - Number(a.beganWithGame)

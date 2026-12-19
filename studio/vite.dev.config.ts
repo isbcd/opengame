@@ -284,10 +284,21 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           },
         };
 
+        const localDesignApiOrigin = runtimeEnv.get('devOpenDesignApiOrigin')?.trim() || '';
+        let designApiProxy: ProxyOptions | undefined;
+        if (localDesignApiOrigin) {
+          const designTarget = new URL(localDesignApiOrigin);
+          if (designTarget.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(designTarget.hostname) || !designTarget.port) {
+            throw new Error('APP_DEV_OPENDESIGN_API_ORIGIN must be an HTTP loopback origin with a port.');
+          }
+          designApiProxy = { target: designTarget.origin, changeOrigin: false };
+        }
+
         return {
           server: {
             host: '127.0.0.1',
             proxy: {
+              ...(designApiProxy ? { '^/api/design/': designApiProxy } : {}),
               '^/(?:api|motion-api|cloud-api|design-api|auth)/': backendProxy,
               '^/__hyperframes_config$': backendProxy,
               '^/connect/': backendProxy,
@@ -312,6 +323,16 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         throw new Error('APP_DEV_STUDIO_BACKEND must be an HTTP loopback origin with a port.');
       }
 
+      const localDesignApiOrigin = runtimeEnv.get('devOpenDesignApiOrigin')?.trim() || '';
+      let designApiProxy: ProxyOptions | undefined;
+      if (localDesignApiOrigin) {
+        const designTarget = new URL(localDesignApiOrigin);
+        if (designTarget.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(designTarget.hostname) || !designTarget.port) {
+          throw new Error('APP_DEV_OPENDESIGN_API_ORIGIN must be an HTTP loopback origin with a port.');
+        }
+        designApiProxy = { target: designTarget.origin, changeOrigin: false };
+      }
+
       // Preserve the browser Host so Studio can check it against Origin on writes.
       // ws: game rooms use a WebSocket on /motion-api/games/:id/rooms/:room.
       const backendProxy = { target: target.origin, changeOrigin: false, ws: true };
@@ -319,6 +340,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         server: {
           host: '127.0.0.1',
           proxy: {
+            ...(designApiProxy ? { '^/api/design/': designApiProxy } : {}),
             '^/(?:api|motion-api|cloud-api|design-api)/': backendProxy,
             '^/__hyperframes_config$': backendProxy,
             '^/connect/': backendProxy,

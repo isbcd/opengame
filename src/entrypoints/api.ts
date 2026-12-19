@@ -1,7 +1,7 @@
 import { accountPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import { serializeJob } from './media-job-response.ts';
 import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
-import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
+import { cloudDesignStudioEnabled, externalOpenDesignConfigured, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
@@ -295,7 +295,9 @@ import {
 import type { SuperAgentCluster } from '../contracts/super-agent-cluster.ts';
 import { createPgGameStores } from '../services/game-stores.ts';
 import { createPgDesignRecords } from '../services/design-stores.ts';
+import { OpenDesignHttpClient, type RemoteDesignStores } from '../services/opendesign-http-client.ts';
 import type { DesignRecordsByOwner } from '../contracts/design-store.ts';
+import { createInternalSessionRoutes } from '../routes/internal-session.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
 import type { ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
 import { DESIGN_PREVIEW_PATH_RE, designPreviewBase, signDesignPreviewToken, verifyDesignPreviewToken } from '../auth/design-preview-token.ts';
@@ -601,6 +603,8 @@ interface CloudBridgeModule {
     pilotWriteAccess?: (owner: CloudDataOwner) => Promise<boolean>;
     cluster?: SuperAgentCluster;
     designs?: DesignRecordsByOwner;
+    remoteDesigns?: (owner: CloudDataOwner) => RemoteDesignStores;
+    disableLegacyMotionDesignWrites?: boolean;
     designPreviewBase?: (owner: CloudDataOwner, projectId: string) => string;
     motionCatalog?: {
       skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
@@ -764,7 +768,10 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig,
+  | 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'
+  | 'OPENDESIGN_INTERNAL_BASE_URL' | 'OPENDESIGN_SUPERAGENT_SERVICE_TOKEN' | 'OPENDESIGN_DISABLE_LEGACY_MOTION_DESIGN_WRITES'
+>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -837,16 +844,42 @@ export function loadCloudBridge(config: Pick<AppConfig,
             },
           }
         : {}),
-      ...(db && cloudDesignStudioEnabled(config, true)
-        ? {
-            designs: createPgDesignRecords(db),
-            designPreviewBase: (owner: CloudDataOwner, projectId: string) => designPreviewBase(
-              isolatedPreviewOrigin(config)!.origin,
-              projectId,
-              signDesignPreviewToken({ projectId, workspaceId: owner.workspaceId, userId: owner.userId }, resolvePreviewTokenSecret(config)).token,
-            ),
-          }
-        : {}),
+      ...(externalOpenDesignConfigured(config)
+        ? (() => {
+            const remoteClient = new OpenDesignHttpClient({
+              baseUrl: config.OPENDESIGN_INTERNAL_BASE_URL!,
+              serviceToken: config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN!,
+              ...(authStore ? { authStore } : {}),
+              ...(activeCloudBridgeAmrIdentity ? { amrIdentity: activeCloudBridgeAmrIdentity } : {}),
+            });
+            const isolatedPreview = isolatedPreviewOrigin({
+              APP_PUBLIC_ORIGIN: config.APP_PUBLIC_ORIGIN,
+              PREVIEW_PUBLIC_ORIGIN: config.PREVIEW_PUBLIC_ORIGIN,
+            });
+            return {
+              remoteDesigns: (owner: CloudDataOwner) => remoteClient.createStoresForOwner(owner),
+              disableLegacyMotionDesignWrites: Boolean(config.OPENDESIGN_DISABLE_LEGACY_MOTION_DESIGN_WRITES),
+              ...(isolatedPreview
+                ? {
+                    designPreviewBase: (owner: CloudDataOwner, projectId: string) => designPreviewBase(
+                      isolatedPreview.origin,
+                      projectId,
+                      signDesignPreviewToken({ projectId, workspaceId: owner.workspaceId, userId: owner.userId }, resolvePreviewTokenSecret(config)).token,
+                    ),
+                  }
+                : {}),
+            };
+          })()
+        : db && cloudDesignStudioEnabled(config, true)
+          ? {
+              designs: createPgDesignRecords(db),
+              designPreviewBase: (owner: CloudDataOwner, projectId: string) => designPreviewBase(
+                isolatedPreviewOrigin(config)!.origin,
+                projectId,
+                signDesignPreviewToken({ projectId, workspaceId: owner.workspaceId, userId: owner.userId }, resolvePreviewTokenSecret(config)).token,
+              ),
+            }
+          : {}),
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
       scenarios: delegatedCloudScenarioStores,
       library: createCloudLibraryBridge(() => cloudLibraryIndexer, config.AUTH_MODE),
@@ -3891,9 +3924,24 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storage: shareSnapshotStorage,
     cloudTracking,
   });
+  const externalOpenDesignClient = externalOpenDesignConfigured(config)
+    ? new OpenDesignHttpClient({
+        baseUrl: config.OPENDESIGN_INTERNAL_BASE_URL!,
+        serviceToken: config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN!,
+        authStore,
+        getAmrIdentity: () => activeCloudBridgeAmrIdentity,
+      })
+    : undefined;
   const designPublication = new DesignWebPublishService({
     origin: shareOrigin.origin, store: pgGamePublications(db, 'design'),
-    source: createDesignSourceLoader({ db, shelf: shelfForGames, assets, dataDir: config.APP_DATA_DIR, appOrigin: appOriginUrl.origin }),
+    source: createDesignSourceLoader({
+      db,
+      shelf: shelfForGames,
+      assets,
+      dataDir: config.APP_DATA_DIR,
+      appOrigin: appOriginUrl.origin,
+      ...(externalOpenDesignClient ? { remoteDesignClient: externalOpenDesignClient } : {}),
+    }),
     storage: shareSnapshotStorage,
     cloudTracking,
   });
@@ -4739,6 +4787,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
       }
     },
   }));
+
+  if (config.OPENGAME_SESSION_RESOLVE_TOKEN) {
+    app.route('/', createInternalSessionRoutes({
+      config,
+      db,
+      store: authStore,
+      cache: authCache,
+      ...(amrIdentity ? { amrIdentity } : {}),
+    }));
+  }
 
   // -------------------------------------------------------------------------
   // 3. Streamable HTTP MCP (`/mcp` — Strict Bearer-Only Auth + 10 MiB Limit)
@@ -6392,8 +6450,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           : []),
       ].join('');
       // Features this server turns on beyond the compiled cloud defaults (shared/cloud-features.ts).
+      const enabledCloudFeatures = [
+        'gameStudio',
+        ...(designStudioEnabled ? ['designStudio'] : []),
+        ...(externalOpenDesignConfigured(config) ? ['opendesignCloud'] : []),
+      ].join(',');
       const cloudFeaturesMeta = cloudBridgeEnabled
-        ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio' : 'gameStudio'}">` : '';
+        ? `<meta name="cloud-features" content="${enabledCloudFeatures}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
         ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
         : '';
