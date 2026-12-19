@@ -424,7 +424,14 @@ import { AssetLibraryService } from '../services/asset-library-service.ts';
 import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
-import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import {
+  createPlatformModelGateway,
+  gatewayCallContextFromAuth,
+  type GatewayCallContext,
+  type GatewayMediaTaskEndpoint,
+  type GatewayObservedMediaTask,
+  type PlatformModelGateway,
+} from '../services/model-gateway.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -614,6 +621,7 @@ interface CloudBridgeModule {
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+    observeMediaTask?: CloudBridgeMediaObserver;
     trailerServices?: CloudTrailerServices;
     rateLimiter?: RateLimitConsumer;
   }): Promise<CloudBridge>;
@@ -739,8 +747,87 @@ export async function trailerRecordJobState(queue: Pick<ApiQueuesPort['renderExp
   const state = await job.getState();
   return state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : state === 'unknown' ? 'missing' : 'pending';
 }
+export type CloudBridgeMediaObserver = (
+  owner: CloudDataOwner,
+  input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string; signal?: AbortSignal },
+) => Promise<GatewayObservedMediaTask | null>;
+
+const CLOUD_MEDIA_OBSERVER_IDENTITY_TTL_MS = 60_000;
+const CLOUD_MEDIA_OBSERVER_CACHE_LIMIT = 500;
+
+/**
+ * Builds a fail-closed AMR media task observer bound to a verified workspace membership.
+ * Never falls back to a default AMR workspace when `externalWorkspaceId`, `oidcSub`, active user
+ * status, workspace match, or `workspaceMemberId` is missing or mismatched.
+ */
+export function createCloudBridgeMediaObserver(deps: {
+  authStore: Pick<AuthStore, 'findMembership'>;
+  amrIdentity: Pick<AmrIdentityClient, 'lookupIdentity'>;
+  observeMediaTask: NonNullable<PlatformModelGateway['observeMediaTask']>;
+  now?: () => number;
+}): CloudBridgeMediaObserver {
+  const now = deps.now ?? (() => Date.now());
+  const identityCache = new Map<string, { ctx: GatewayCallContext; expiresAt: number }>();
+
+  return async (owner, input) => {
+    const cacheKey = `${owner.workspaceId}:${owner.userId}`;
+    const currentNow = now();
+    const cached = identityCache.get(cacheKey);
+    let ctx: GatewayCallContext | undefined;
+
+    if (cached && currentNow < cached.expiresAt) {
+      ctx = cached.ctx;
+    } else {
+      identityCache.delete(cacheKey);
+      const membership = await deps.authStore.findMembership(owner.workspaceId, owner.userId).catch(() => null);
+      const expectedWsId = membership?.workspace.externalWorkspaceId?.trim();
+      const oidcSub = membership?.user.oidcSub?.trim();
+      if (!membership || !expectedWsId || !oidcSub) {
+        return null;
+      }
+
+      const lookup = await deps.amrIdentity
+        .lookupIdentity(oidcSub, { externalWorkspaceId: expectedWsId })
+        .catch(() => null);
+      if (
+        !lookup
+        || lookup.kind !== 'ok'
+        || lookup.data.active !== true
+        || lookup.data.workspace?.workspaceId !== expectedWsId
+        || !lookup.data.workspace.workspaceMemberId?.trim()
+        || !lookup.data.workspace.role
+      ) {
+        return null;
+      }
+
+      ctx = {
+        workspaceId: owner.workspaceId,
+        externalWorkspaceId: lookup.data.workspace.workspaceId,
+        externalUserId: lookup.data.authUserId,
+        appUserId: lookup.data.appUserId,
+        amrWorkspaceMemberId: lookup.data.workspace.workspaceMemberId,
+        amrWorkspaceRole: lookup.data.workspace.role,
+        amrWorkspaceLifecycleState: lookup.data.workspace.lifecycleState,
+      };
+      if (identityCache.size >= CLOUD_MEDIA_OBSERVER_CACHE_LIMIT) {
+        identityCache.clear();
+      }
+      identityCache.set(cacheKey, {
+        ctx,
+        expiresAt: currentNow + CLOUD_MEDIA_OBSERVER_IDENTITY_TTL_MS,
+      });
+    }
+
+    return deps.observeMediaTask(
+      { ...ctx, ...(input.signal ? { signal: input.signal } : {}) },
+      { endpoint: input.endpoint, remoteTaskId: input.remoteTaskId },
+    );
+  };
+}
+
 let activeCloudBridgeTrackingHooks: CloudTrackingBridgeHooks | undefined;
 let activeCloudBridgeAmrIdentity: Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
+let activeCloudBridgeMediaObserver: CloudBridgeMediaObserver | undefined;
 
 const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onWorkCreated: (actor, event) => activeCloudBridgeTrackingHooks?.onWorkCreated(actor, event),
@@ -800,6 +887,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
       trackingHooks: delegatedCloudBridgeTrackingHooks,
+      observeMediaTask: (owner, input) =>
+        activeCloudBridgeMediaObserver ? activeCloudBridgeMediaObserver(owner, input) : Promise.resolve(null),
       ...(authStore
         ? {
             resolveTrackingActor: (owner: CloudDataOwner) => resolveCloudTrackingActorForOwner(authStore, owner),
@@ -4070,6 +4159,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
         )
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
+  activeCloudBridgeMediaObserver =
+    config.MODEL_GATEWAY_MODE === 'opendesign'
+    && config.AUTH_MODE === 'oidc'
+    && amrIdentity
+    && gateway.observeMediaTask
+      ? createCloudBridgeMediaObserver({
+          authStore,
+          amrIdentity,
+          observeMediaTask: gateway.observeMediaTask.bind(gateway),
+        })
+      : undefined;
 
   const authDeps: AuthMiddlewareDeps = {
     config,

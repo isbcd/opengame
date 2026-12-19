@@ -42,6 +42,12 @@ export interface PilotMediaArtifactRef {
   readonly scenario?: string;
 }
 
+export interface PilotObservedRemoteCompletion {
+  readonly completedAtMs: number;
+  readonly observedAcceptedAtMs?: number;
+  readonly exactFromAmr?: boolean;
+}
+
 export interface PilotMediaGenerationInput {
   readonly callId: string;
   readonly tool: string;
@@ -60,6 +66,8 @@ export interface PilotMediaGenerationInput {
   readonly touchedDesignIds?: ReadonlySet<string>;
   /** Previously observed model IDs keyed by Pilot jobId / requestId so later poll reads preserve model identity. */
   readonly knownModelsByJobId?: ReadonlyMap<string, string>;
+  /** BFF-observed upstream AMR completion timestamps keyed strictly by `remoteTaskId` (OPEND-7941). */
+  readonly knownRemoteCompletedAtByTaskId?: ReadonlyMap<string, PilotObservedRemoteCompletion>;
 }
 
 const PILOT_BUILTIN_MEDIA_TOOLS = new Set([
@@ -93,6 +101,19 @@ function readString(obj: Record<string, unknown> | null, key: string): string | 
   const val = obj[key];
   return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
+
+function readTimestampMs(obj: Record<string, unknown> | null, key: string): number | null {
+  if (!obj) return null;
+  const val = obj[key];
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const parsed = Date.parse(val.trim());
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return null;
+}
+
+const MAX_NEGATIVE_CLOCK_SKEW_MS = 5_000;
 
 const THREE_D_CAPABILITY_IDS = new Set(['3d-asset', '3d-world']);
 const VIDEO_CAPABILITY_IDS = new Set([
@@ -886,12 +907,42 @@ export function extractPilotMediaGenerationEvents(
         : terminalState === 'cancelled'
           ? { outcome: 'cancelled' as const }
           : classifyPilotMediaFailure(job, rawErrorText);
-    const createdAt = typeof job.createdAt === 'number' && Number.isFinite(job.createdAt) ? job.createdAt : null;
-    const updatedAt = typeof job.updatedAt === 'number' && Number.isFinite(job.updatedAt) ? job.updatedAt : null;
-    const jobDurationMs =
+    const createdAt = readTimestampMs(job, 'createdAt');
+    const updatedAt = readTimestampMs(job, 'updatedAt');
+    const fallbackDurationMs =
       createdAt !== null && updatedAt !== null && updatedAt >= createdAt
         ? updatedAt - createdAt
         : input.durationMs;
+
+    const remoteTaskId =
+      readString(job, 'remoteTaskId') ??
+      readString(job, 'taskId') ??
+      (jobRecords.length === 1 ? readString(outputObj, 'taskId') : undefined);
+    const observedRemote = remoteTaskId ? input.knownRemoteCompletedAtByTaskId?.get(remoteTaskId) : undefined;
+    const directRemoteEndAt = readTimestampMs(job, 'remoteCompletedAt') ?? readTimestampMs(job, 'completedAt');
+    const remoteEndAt = directRemoteEndAt ?? (observedRemote ? observedRemote.completedAtMs : null);
+
+    let jobDurationMs = fallbackDurationMs;
+    if (createdAt !== null && outcomeInfo.failureStage !== 'save' && remoteEndAt !== null) {
+      let candidateDurationMs: number | null = null;
+      if (remoteEndAt >= createdAt) {
+        candidateDurationMs = remoteEndAt - createdAt;
+      } else if (createdAt - remoteEndAt <= MAX_NEGATIVE_CLOCK_SKEW_MS) {
+        // Bounded negative skew between BFF and Pilot clocks: fall back to same-clock BFF elapsed
+        // (or 0 when acceptance timestamp is unavailable) rather than wait_all latency.
+        candidateDurationMs =
+          observedRemote?.observedAcceptedAtMs !== undefined
+          && observedRemote.completedAtMs >= observedRemote.observedAcceptedAtMs
+            ? observedRemote.completedAtMs - observedRemote.observedAcceptedAtMs
+            : 0;
+      }
+      if (candidateDurationMs !== null) {
+        jobDurationMs =
+          updatedAt !== null && updatedAt >= createdAt
+            ? Math.min(candidateDurationMs, updatedAt - createdAt)
+            : candidateDurationMs;
+      }
+    }
 
     const event = buildGenerationFinishedEvent(input, {
       generationKey,

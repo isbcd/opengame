@@ -90,6 +90,23 @@ export interface GatewayTaskPollResult {
   readonly error?: GatewayTaskError;
 }
 
+export type GatewayMediaTaskEndpoint = 'audio' | 'images' | 'videos' | '3d' | 'worlds';
+
+export interface GatewayObservedMediaTask {
+  readonly remoteTaskId: string;
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  readonly stage?: string;
+  readonly progress?: number;
+  readonly queueReason?: 'concurrency_limit' | 'server_busy';
+  readonly retryAfterMs?: number;
+  readonly createdAtMs?: number;
+  readonly startedAtMs?: number;
+  readonly completedAtMs?: number;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+  readonly retryable?: boolean;
+}
+
 export interface GatewayBillingSummary {
   readonly plan: string;
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
@@ -128,6 +145,10 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     input: { modality: Modality; remoteTaskId: string },
   ): Promise<GatewayTaskPollResult>;
+  observeMediaTask?(
+    ctx: GatewayCallContext,
+    input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
+  ): Promise<GatewayObservedMediaTask>;
   downloadOutput(
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,

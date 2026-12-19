@@ -29,11 +29,14 @@ import {
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
+import { CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import {
   GatewayError,
   classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
+  type GatewayMediaTaskEndpoint,
+  type GatewayObservedMediaTask,
   type GatewaySubmitInput,
   type GatewayTaskOutput,
   type GatewayTaskPollResult,
@@ -44,6 +47,9 @@ import {
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
+export const MEDIA_TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~:-]{0,179}$/;
+const OBSERVE_MEDIA_ENDPOINTS = new Set<GatewayMediaTaskEndpoint>(['audio', 'images', 'videos', '3d', 'worlds']);
+const OBSERVE_MEDIA_TIMEOUT_MS = 5_000;
 const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
@@ -314,11 +320,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     return buildAmrUpstreamHeaders({ internalToken, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
   }
 
-  private async requestJson(
+  private async requestJsonWithHeaders(
     url: string,
     init: RequestInit,
     timeoutMs = this.requestTimeoutMs,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{ body: Record<string, unknown>; headers: Headers }> {
     const callerSignal = init.signal;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = callerSignal
@@ -352,18 +358,26 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw httpGatewayError(response.status, parseErrorBody(rawText), parseGatewayRetryAfterMs(retryAfterHeader));
     }
 
-    if (!rawText.trim()) return {};
+    if (!rawText.trim()) return { body: {}, headers: response.headers };
     try {
       const parsed = JSON.parse(rawText) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Expected JSON object');
       }
-      return parsed as Record<string, unknown>;
+      return { body: parsed as Record<string, unknown>, headers: response.headers };
     } catch {
       throw new GatewayError('provider_error', 'OpenDesign gateway returned invalid JSON', {
         status: response.status,
       });
     }
+  }
+
+  private async requestJson(
+    url: string,
+    init: RequestInit,
+    timeoutMs = this.requestTimeoutMs,
+  ): Promise<Record<string, unknown>> {
+    return (await this.requestJsonWithHeaders(url, init, timeoutMs)).body;
   }
 
   async listMediaModels(
@@ -950,6 +964,153 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     throw new GatewayError('provider_error', `Unknown OpenDesign task status: ${status || '<empty>'}`);
+  }
+
+  /**
+   * Single-shot read-only observation of an AMR media task across all 5 endpoints
+   * (`audio`, `images`, `videos`, `3d`, `worlds`) without internal retries.
+   */
+  async observeMediaTask(
+    ctx: GatewayCallContext,
+    input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
+  ): Promise<GatewayObservedMediaTask> {
+    if (!OBSERVE_MEDIA_ENDPOINTS.has(input.endpoint)) {
+      throw new GatewayError('invalid_request', 'Invalid OpenDesign media endpoint', { status: 400 });
+    }
+    if (!MEDIA_TASK_ID_PATTERN.test(input.remoteTaskId)) {
+      throw new GatewayError('invalid_request', 'Invalid OpenDesign media task ID', { status: 400 });
+    }
+
+    const taskUrl = `${this.apiUrl}/api/v1/media/${input.endpoint}/tasks/${encodeURIComponent(input.remoteTaskId)}`;
+    const timeoutMs = Math.min(this.requestTimeoutMs, OBSERVE_MEDIA_TIMEOUT_MS);
+    const { body, headers } = await this.requestJsonWithHeaders(
+      taskUrl,
+      {
+        method: 'GET',
+        headers: this.buildHeaders(ctx),
+        signal: ctx.signal,
+      },
+      timeoutMs,
+    );
+
+    const retryAfterHeader = typeof headers?.get === 'function' ? headers.get('retry-after') : null;
+    const retryAfterMs = parseGatewayRetryAfterMs(retryAfterHeader) ?? readBodyRetryAfterMs(body);
+
+    const rawStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+    let status: GatewayObservedMediaTask['status'];
+    if (rawStatus === 'queued' || rawStatus === 'pending' || rawStatus === 'submitted') {
+      status = 'queued';
+    } else if (rawStatus === 'running' || rawStatus === 'processing' || rawStatus === 'in_progress') {
+      status = 'running';
+    } else if (rawStatus === 'succeeded' || rawStatus === 'completed' || rawStatus === 'done') {
+      status = 'succeeded';
+    } else if (rawStatus === 'cancelled' || rawStatus === 'canceled') {
+      status = 'cancelled';
+    } else if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'timed_out') {
+      status = 'failed';
+    } else {
+      throw new GatewayError('provider_error', `Unknown OpenDesign media task status: ${rawStatus || '<empty>'}`);
+    }
+
+    const rawStage = typeof body.stage === 'string'
+      ? body.stage.trim().toLowerCase()
+      : typeof body.phase === 'string'
+        ? body.phase.trim().toLowerCase()
+        : '';
+    const normalizedStage =
+      rawStage === 'rigging'
+        ? 'rig'
+        : rawStage === 'retargeting'
+          ? 'retarget'
+          : rawStage === 'postprocessing'
+            ? 'postprocess'
+            : rawStage === 'queued'
+              || rawStage === 'queued_busy'
+              || rawStage === 'queued_concurrency'
+              || rawStage === 'submitting'
+              || rawStage === 'uploading'
+              || rawStage === 'generating'
+              || rawStage === 'downloading'
+              || rawStage === 'saving'
+              || rawStage === 'reconnecting'
+              || rawStage === 'base'
+              || rawStage === 'rig'
+              || rawStage === 'retarget'
+              || rawStage === 'postprocess'
+              || rawStage === 'world'
+              ? rawStage
+              : undefined;
+
+    const rawProgress = typeof body.progress === 'number' && Number.isFinite(body.progress)
+      ? Math.max(0, Math.min(100, Math.round(body.progress)))
+      : undefined;
+
+    const errorObj = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
+      ? body.error as Record<string, unknown>
+      : undefined;
+    const errorCode = [errorObj?.code, errorObj?.error_code, body.error_code, body.errorCode, body.code].find(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    )?.trim();
+    const errorMessage = [
+      errorObj?.message,
+      body.error_message,
+      body.errorMessage,
+      typeof body.error === 'string' ? body.error : undefined,
+      body.message,
+    ].find((item): item is string => typeof item === 'string' && item.trim().length > 0)?.trim();
+    const retryable = typeof errorObj?.retryable === 'boolean'
+      ? errorObj.retryable
+      : typeof body.retryable === 'boolean'
+        ? body.retryable
+        : undefined;
+
+    const rawQueueReason = typeof body.queue_reason === 'string'
+      ? body.queue_reason.trim().toLowerCase()
+      : typeof body.queueReason === 'string'
+        ? body.queueReason.trim().toLowerCase()
+        : '';
+    const queueReason: GatewayObservedMediaTask['queueReason'] =
+      rawQueueReason === 'concurrency_limit' || rawQueueReason === 'server_busy'
+        ? rawQueueReason
+        : status === 'queued' && (
+            normalizedStage === 'queued_concurrency'
+            || (errorCode !== undefined && CONCURRENCY_GATE_ERROR_CODES.has(errorCode.toLowerCase()))
+          )
+          ? 'concurrency_limit'
+          : status === 'queued' && normalizedStage === 'queued_busy'
+            ? 'server_busy'
+            : undefined;
+
+    const parseTs = (value: unknown): number | undefined => {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.round(value);
+      if (typeof value === 'string' && value.trim()) {
+        const ms = Date.parse(value.trim());
+        if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+      }
+      return undefined;
+    };
+    const createdAtMs = parseTs(body.created_at ?? body.createdAt);
+    const startedAtMs = parseTs(body.started_at ?? body.startedAt);
+    const completedAtMs = parseTs(body.completed_at ?? body.completedAt);
+
+    return {
+      remoteTaskId: input.remoteTaskId,
+      status,
+      ...(normalizedStage ? { stage: normalizedStage } : {}),
+      ...(rawProgress !== undefined ? { progress: rawProgress } : {}),
+      ...(queueReason ? { queueReason } : {}),
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+      ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+      ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+      ...(status === 'failed' || status === 'cancelled'
+        ? {
+            ...(errorCode ? { errorCode } : {}),
+            ...(errorMessage ? { errorMessage } : {}),
+            ...(retryable !== undefined ? { retryable } : {}),
+          }
+        : {}),
+    };
   }
 
   /**

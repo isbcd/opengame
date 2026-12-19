@@ -441,6 +441,7 @@ export type SuperAgentGameBuildPhase = 'building' | 'playable_preview' | 'ready'
 
 export type SuperAgentLiveMediaModality = 'image' | 'audio' | 'video' | '3d';
 export type SuperAgentLiveMediaState = 'queued' | 'running' | 'completed' | 'failed';
+export type SuperAgentLiveMediaRemoteEndpoint = 'audio' | 'images' | 'videos' | '3d' | 'worlds';
 
 export type SuperAgentLiveMediaJob = {
   id: string;
@@ -448,7 +449,7 @@ export type SuperAgentLiveMediaJob = {
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (e.g. submitting, queued, queued_busy, queued_concurrency, uploading, generating, base, rig, retarget, postprocess, world, reconnecting, remote_ready, downloading, saving, completed, failed, cancelled). */
   stage?: string;
   /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
   queueReason?: 'concurrency_limit' | 'server_busy';
@@ -456,6 +457,16 @@ export type SuperAgentLiveMediaJob = {
   concurrencyLimit?: number;
   /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
+  /** Non-secret upstream AMR media task ID for read-only status observation. */
+  remoteTaskId?: string;
+  /** AMR media task endpoint family matching `remoteTaskId`. */
+  remoteEndpoint?: SuperAgentLiveMediaRemoteEndpoint;
+  /** Idempotent caller request ID used to correlate submitted jobs before settlement. */
+  requestId?: string;
+  /** Timestamp (ms) when the media task was accepted upstream (for grace-window timing and skew fallback). */
+  acceptedAt?: number;
+  /** Timestamp (ms) when upstream generation finished (succeeded/failed/cancelled), prior to workspace save. */
+  remoteCompletedAt?: number;
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
