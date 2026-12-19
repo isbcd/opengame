@@ -1,7 +1,6 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { bindTvHostSync, readTvHostTheme, toTvLocale, tvCanvasEmbedPath } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
-import { readTvHostTheme, toTvLocale, tvCanvasEmbedPath, useTvHostSync } from '../motion/tvStudioHost';
-import '../motion/tvStudio.css';
 
 type TvCanvasArtifactViewProps = {
   url: string;
@@ -27,20 +26,21 @@ export function TvCanvasArtifactView({ url, title, reloadKey }: TvCanvasArtifact
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);
 
-  useTvHostSync(frameRef, locale);
+  useEffect(() => bindTvHostSync(() => frameRef.current, locale), [locale]);
 
   if (!iframeSrc) return null;
 
   return (
-    <div className="om-tv-studio-host">
-      <iframe
-        key={`${url}:${reloadKey}`}
-        ref={frameRef}
-        src={iframeSrc}
-        title={title || t('TV Studio')}
-        className="om-tv-studio-frame"
-        allow="clipboard-read; clipboard-write"
-      />
+    <div className="om-sa-iframe-stage" data-viewport="desktop">
+      <div className="om-sa-iframe-frame">
+        <iframe
+          key={`${url}:${reloadKey}`}
+          ref={frameRef}
+          src={iframeSrc}
+          title={title || t('TV Studio')}
+          allow="clipboard-read; clipboard-write"
+        />
+      </div>
     </div>
   );
 }

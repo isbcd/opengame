@@ -1,5 +1,4 @@
-import { useEffect, type RefObject } from 'react';
-import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
 const TV_LOCALE_MAP: Record<string, 'zh-CN' | 'en'> = {
@@ -16,26 +15,29 @@ export function readTvHostTheme(): 'light' | 'dark' {
   return attr === 'light' || attr === 'paper' ? 'light' : 'dark';
 }
 
-export function useTvHostSync(frameRef: RefObject<HTMLIFrameElement | null>, locale: string): void {
-  useEffect(() => {
-    const pushSync = () => {
-      const target = frameRef.current?.contentWindow;
-      if (!target || typeof window === 'undefined') return;
-      target.postMessage(
-        {
-          type: 'opentv:host-sync',
-          theme: readTvHostTheme(),
-          locale: toTvLocale(locale),
-        },
-        window.location.origin,
-      );
-    };
-    pushSync();
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(pushSync);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => observer.disconnect();
-  }, [frameRef, locale]);
+export function bindTvHostSync(
+  getFrame: () => HTMLIFrameElement | null,
+  locale: string,
+): () => void {
+  const pushSync = () => {
+    const target = getFrame()?.contentWindow;
+    if (!target || typeof window === 'undefined') return;
+    target.postMessage(
+      {
+        type: 'opentv:host-sync',
+        theme: readTvHostTheme(),
+        locale: toTvLocale(locale),
+      },
+      window.location.origin,
+    );
+  };
+  pushSync();
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+    return () => {};
+  }
+  const observer = new MutationObserver(pushSync);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  return () => observer.disconnect();
 }
 
 export function buildTvCanvasArtifactUrl(projectId: string, canvasId: string): string {

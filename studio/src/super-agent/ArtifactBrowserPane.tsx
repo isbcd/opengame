@@ -131,7 +131,7 @@ import {
 } from './superAgentClient';
 import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './MotionProjectArtifactView';
 import { TvCanvasArtifactView } from './TvCanvasArtifactView';
-import { isTvCanvasArtifact } from '../motion/tvStudioHost';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLinkContext } from './PreviewLink';
 
