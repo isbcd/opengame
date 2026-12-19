@@ -140,7 +140,8 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ signupOffer, models, providers, selected, imageDock, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ runnableModels, signupOffer, models, providers, selected, imageDock, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+  runnableModels?: readonly Model[];
   imageDock?: ImageDockSettings & {
     automatic?: Model;
     autoSelected: boolean;
@@ -201,6 +202,9 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
   };
 
   const modelTierState = (model?: Model): TierBadgeState => {
+    if (model && runnableModels && !runnableModels.includes(model)) {
+      return openDesignImageModelTier(model) === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };
+    }
     if (!model || grantBadgeLabel(model, signupOffer)) return { kind: 'none', locked: false };
     if (signupOffer && model.provider === 'opendesign' && model.source !== 'live' && !signupGrantImageModel(signupOffer, model.modelId)) {
       return openDesignImageModelTier(model) === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };

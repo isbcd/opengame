@@ -267,3 +267,69 @@ it.each([
     open.mockRestore();
   }
 });
+
+it.each([
+  ['free', 'text-to-image', 'image'],
+  ['go', 'image-edit', 'image'],
+  ['free', 'text-to-video', 'video'],
+  ['go', 'image-to-video', 'video'],
+] as const)('keeps %s previews locked in OpenGame %s before account hydration', async (plan, scene, modality) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const gate = await import('./monetization/monetizationGateBus');
+  const clicks = vi.spyOn(await import('./trackingV2'), 'trackV2ElementClicked').mockReturnValue('disabled');
+  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  const image = modality === 'image';
+  const preview: Model = {
+    id: 'opendesign:preview', provider: 'opendesign', modelId: 'preview', label: 'Preview model', source: 'builtin',
+    modality, mode: image ? 'text-to-image' : 'text-to-video', supportsImageReference: true, maxInputImages: 1,
+    generationOptions: { delivery: 'provider', fields: [{ key: image ? 'quality' : 'ratio', label: image ? 'Quality' : 'Aspect ratio',
+      kind: 'choice', choices: (image ? ['medium', 'high'] : ['16:9', '9:16']).map(value => ({ value, label: value })) }] },
+  };
+  const provider: ProviderState = { ...unifiedCloudProvider, available: false, plan, mediaEntitlement: 'not-included' };
+  const chooseModel = vi.fn();
+  const draft = { modality, prompt: 'Ocean sunset', references: scene.startsWith('image-') ? [reference('source')] : [] };
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      catalog: { catalog: { mode: 'opendesign', models: [preview], status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene),
+    }} />));
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    const trigger = container.querySelector<HTMLButtonElement>(image ? '.om-image-settings-trigger' : 'button[aria-label="Generation model"]')!;
+    expect(trigger).toBeTruthy();
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
+    await act(async () => trigger.click());
+    const row = document.querySelector<HTMLButtonElement>('[role="option"][data-locked="true"]')!;
+    expect(row).toBeTruthy();
+    await act(async () => row.click());
+    expect(balance).toHaveBeenCalledWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality }));
+    expect(clicks).toHaveBeenCalledWith(expect.objectContaining({
+      hook_id: 'model_switcher_gate', entry_id: balance.mock.calls[0][0]?.entryId,
+    }), expect.anything());
+    if (image) {
+      await openImageSettings();
+      const choice = imageOptions('Quality').find(option => option.dataset.locked === 'true')!;
+      expect(choice).toBeTruthy();
+      await act(async () => choice.click());
+    } else {
+      expect(container.querySelector('.om-video-param-strip')).toBeTruthy();
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-video-batch-stepper [aria-label="Next"]')!.click());
+    }
+    expect(balance).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
+    expect(props.setDraft).not.toHaveBeenCalled();
+    expect(chooseModel).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  } finally {
+    clicks.mockRestore();
+    balance.mockRestore();
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});

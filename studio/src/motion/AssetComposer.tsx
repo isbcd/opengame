@@ -1,3 +1,4 @@
+import { currentProductId } from '../../../shared/product-identity';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
@@ -11,7 +12,7 @@ import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
+import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -211,6 +212,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Model = (modelId ?? preferred?.id) === `opendesign:${NB3_LITE_MODEL}`
     || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
+  // The catalog can arrive before the account summary. Keep preview rows tied to
+  // the same executable set as submission, including live signup grants.
+  const catalogPlan = nb3Provider?.plan ?? account?.plan?.toLowerCase();
+  const previewCatalog = cloudWeb && !hostedGuest && unifiedCloudOnly && (imageWorkspace || videoWorkspace)
+    && currentProductId() === 'opengame' && (catalogPlan === 'free' || catalogPlan === 'go') && compatible.length > 0;
+  const lockedPreview = previewCatalog && !selected ? preferred : undefined;
   const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
@@ -323,7 +330,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       modelLimit: currentModelLimit,
     };
   }, [draft.references.length, featureMode, onInfo, scene?.id, selected, t]);
-  const parameterModel = selected ?? (nb3Blocked || studio?.guestPreview || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
+  const parameterModel = selected ?? lockedPreview ?? (nb3Blocked || studio?.guestPreview || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
   const videoSupportsEndFrame = Boolean(
     isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
   );
@@ -834,8 +841,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  // In locked Cinema sidebars the upgrade card replaces the picker, so hiding it leaves only the heading.
-  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded);
+  // Keep the fallback notice when there is no compatible catalog to browse.
+  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !previewCatalog);
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(
     !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,
@@ -997,57 +1004,59 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
+  const openLockedModel = (lockedModel: Model) => {
+    if (activeGrant) { openGrantPricing('plan_locked'); return; }
+    const entryId = newCampaignEntryId();
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        scene: v2Scene,
+        area: 'entitlement_gate',
+        element: hostedGuest ? 'sign_in' : 'upgrade',
+        hook_id: 'model_switcher_gate',
+        entry_id: entryId,
+      },
+      { studio: effectiveStudioId },
+    );
+    if (hostedGuest) {
+      const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
+      if (savedDraft && autoSubmitDraftKey) {
+        savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
+      }
+      saveUpgradeIntent(
+        { hookId: 'model_picker_upgrade', entryId, studioId: effectiveStudioId, modality: draft.modality },
+        'upgrade_sign_in_retry',
+      );
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'model_picker_upgrade',
+        entryId,
+        preferPopup: true,
+        draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
+        returnTo: currentReturnToPath(),
+        attribution: { studioId: effectiveStudioId, modality: draft.modality },
+      });
+      return;
+    }
+    openBalanceGate({
+      reason: 'plan_not_included',
+      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
+      pageName: trackingPage,
+      studioId: effectiveStudioId,
+      modality: draft.modality,
+      entryId,
+      hookId: 'model_picker_upgrade',
+    });
+  };
   const renderModelPicker = (imageDock?: ComponentProps<typeof CreationModelPicker>['imageDock']) => studio?.guestPreview && !imageDock
     ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
     : hostedGuest && cloudMediaLocked && !studio?.guestPreview ? null
-    : gateway && !failed && (!cloudModelsUnavailable || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
+    : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
-      onLockedModelClick={lockedModel => {
-        if (activeGrant) { openGrantPricing('plan_locked'); return; }
-        const entryId = newCampaignEntryId();
-        trackV2ElementClicked(
-          {
-            page: v2Page,
-            scene: v2Scene,
-            area: 'entitlement_gate',
-            element: hostedGuest ? 'sign_in' : 'upgrade',
-            hook_id: 'model_switcher_gate',
-            entry_id: entryId,
-          },
-          { studio: effectiveStudioId },
-        );
-        if (hostedGuest) {
-          const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
-          if (savedDraft && autoSubmitDraftKey) {
-            savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
-          }
-          saveUpgradeIntent(
-            { hookId: 'model_picker_upgrade', entryId, studioId: effectiveStudioId, modality: draft.modality },
-            'upgrade_sign_in_retry',
-          );
-          openEntitlementModal({
-            mode: 'guest',
-            hookId: 'model_picker_upgrade',
-            entryId,
-            preferPopup: true,
-            draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
-            returnTo: currentReturnToPath(),
-            attribution: { studioId: effectiveStudioId, modality: draft.modality },
-          });
-          return;
-        }
-        openBalanceGate({
-          reason: 'plan_not_included',
-          requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
-          pageName: trackingPage,
-          studioId: effectiveStudioId,
-          modality: draft.modality,
-          entryId,
-          hookId: 'model_picker_upgrade',
-        });
-      }}
+      runnableModels={previewCatalog ? available : undefined}
+      onLockedModelClick={openLockedModel}
       popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
@@ -1070,8 +1079,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
+    modelLocked={Boolean(lockedPreview)}
     isLockedParameter={isLockedGrantParameter}
-    onLockedParameterClick={() => openGrantPricing('plan_locked')}
+    onLockedParameterClick={() => lockedPreview ? openLockedModel(lockedPreview) : openGrantPricing('plan_locked')}
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     renderImagePicker={isDock && studio ? settings => renderModelPicker({

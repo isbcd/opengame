@@ -277,11 +277,12 @@ export function DurationControl({
 
 /** Pixel-aligned aspect-ratio glyph inside a uniform square box. */
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
-export function GenerationParameters({ isLockedParameter, onLockedParameterClick, model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, renderImagePicker, suppressCampaign = false, onChange }: {
+export function GenerationParameters({ modelLocked, isLockedParameter, onLockedParameterClick, model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, renderImagePicker, suppressCampaign = false, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
+  modelLocked?: boolean;
   isLockedParameter?: (field: string, value: string) => boolean;
   onLockedParameterClick?: () => void;
   isLockedResolution?: (value: string) => boolean;
@@ -330,8 +331,10 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
     }
     return raw;
   };
-  const lockedChoice = (field: GenerationOption, value: unknown) => typeof value === 'string'
-    && (isLockedParameter?.(field.key, value) || (field.key === 'resolution' && isLockedResolution?.(value)));
+  const planLocked = (field: GenerationOption, value: unknown) =>
+    modelLocked || (typeof value === 'string' && isLockedParameter?.(field.key, value));
+  const lockedChoice = (field: GenerationOption, value: unknown) => planLocked(field, value)
+    || (field.key === 'resolution' && typeof value === 'string' && isLockedResolution?.(value));
   const choicesFor = (field: GenerationOption) => {
     const choices = field.choices ?? [];
     if (field.key !== 'resolution' || !allowedResolutions) return choices;
@@ -347,8 +350,12 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
     const rawLabel = option?.label ?? String(v);
     return t(field.key === 'resolution' ? formatResolutionLabel(rawLabel) : rawLabel);
   };
+  const reset = () => {
+    if (modelLocked) return onLockedParameterClick?.();
+    onChange(emptyParameters);
+  };
   const set = (field: GenerationOption, value: unknown, closePopover = false) => {
-    if (typeof value === 'string' && isLockedParameter?.(field.key, value)) {
+    if (planLocked(field, value)) {
       setOpenPopover(null);
       onLockedParameterClick?.();
       return;
@@ -550,7 +557,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
             const locked = lockedChoice(field, choice.value);
             return {
               value: String(choice.value),
-              label: locked ? `${baseLabel} · ${typeof choice.value === 'string' && isLockedParameter?.(field.key, choice.value) ? t('View plans') : 'Pro'}` : baseLabel,
+              label: locked ? `${baseLabel} · ${planLocked(field, choice.value) ? t('View plans') : 'Pro'}` : baseLabel,
               allowReselect: locked || undefined,
               disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
             };
@@ -652,7 +659,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
     open={openPopover === 'settings'} onOpenChange={popoverOpenChange('settings')} trigger={settingsTrigger}>
     <div className="om-creation-row">
       <strong className={isVideoStrip ? 'om-subtitle' : undefined}>{settingsLabel}</strong>
-      <Button variant="plain" className="om-nav-item" onClick={() => onChange(emptyParameters)}>{t('Reset')}</Button>
+      <Button variant="plain" className="om-nav-item" onClick={reset}>{t('Reset')}</Button>
     </div>
     {!isVideoStrip && <p className="om-eyebrow">{model.label}</p>}
     {settingsFields}
@@ -663,6 +670,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
     const videoBatchMax = count?.max ?? 4;
     const videoBatchVal = count ? Number(value(count) ?? 1) : Math.max(1, Math.min(videoBatchMax, batchCount ?? 1));
     const setVideoBatch = (next: number) => {
+      if (modelLocked) return onLockedParameterClick?.();
       const clamped = Math.max(1, Math.min(videoBatchMax, next));
       if (count) set(count, clamped);
       else onBatchCountChange?.(clamped);
@@ -740,6 +748,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
         {combined && <div className="om-sa-mode-menu-head">
           <span className="om-sa-popover-label">{t('Parameters')}</span>
           {changed && <Button type="button" variant="plain" className="om-sa-param-clear-btn" onClick={() => {
+            if (modelLocked) return onLockedParameterClick?.();
             onChange(emptyParameters);
             if (!count) onBatchCountChange?.(countMin);
           }}>{t('Reset to defaults')}</Button>}
@@ -755,13 +764,18 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
             {Array.from({ length: countMax - countMin + 1 }, (_, i) => {
               const n = countMin + i;
               return <Button type="button" variant="plain" key={n} className={pillClass} aria-pressed={countVal === n}
-                onClick={() => count ? set(count, n) : onBatchCountChange?.(n)}>{n}</Button>;
+                data-locked={modelLocked || undefined}
+                onClick={() => {
+                  if (modelLocked) return onLockedParameterClick?.();
+                  if (count) set(count, n);
+                  else onBatchCountChange?.(n);
+                }}>{n}{modelLocked && <RemixIcon name="lock-line" size={12} />}</Button>;
             })}
           </div>)}
         {showSettingsPopover && <details className="om-image-settings-more">
           <summary>{t('More')}<SelectArrow /></summary>
           {settingsFields}
-          {!combined && <Button variant="plain" className="om-nav-item" onClick={() => onChange(emptyParameters)}>{t('Reset')}</Button>}
+          {!combined && <Button variant="plain" className="om-nav-item" onClick={reset}>{t('Reset')}</Button>}
         </details>}
       </div>
     );
