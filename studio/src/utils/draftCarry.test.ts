@@ -11,7 +11,7 @@ import {
 } from '../../../shared/draft-carry';
 import { applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
-import { matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
+import { savePersistedStudioDraft, matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
 
 const PENDING = 'openmotion.auth.pending-draft.v1';
 const GUEST = 'om:sa-guest-send-draft';
@@ -276,7 +276,8 @@ describe('draft carry write-back on the merged host', () => {
     addMeta();
     session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
     session().setItem(GUEST, JSON.stringify({ text: 'Typed on the new host', example: false, gameTemplate: null }));
-    session().setItem(STUDIO, JSON.stringify({ 'image:default': { modality: 'image', prompt: 'New host prompt', references: [] } }));
+    local().setItem(SCOPE, ACCOUNT);
+    savePersistedStudioDraft('image:default', { modality: 'image', prompt: 'New host prompt', references: [] });
     local().setItem(HOME, 'New host home draft');
     local().setItem(CONVERSATION_A, 'New host reply');
 
@@ -308,11 +309,14 @@ describe('draft carry write-back on the merged host', () => {
 
     local().clear();
     local().setItem(SCOPE, 'user-2:workspace-9');
+    session().removeItem(STUDIO);
     land(`/studio/explore#og_carry=${value}`);
     result = applyDraftCarry({ now: NOW });
     expect(result.skipped).toEqual(expect.arrayContaining([CONVERSATION_A, CONVERSATION_B]));
     expect(local().getItem(CONVERSATION_A)).toBeNull();
     expect(local().getItem(SCOPE)).toBe('user-2:workspace-9');
+    expect(session().getItem(STUDIO)).toBeNull();
+    expect(result.skipped).toContain(STUDIO);
     expect(local().getItem(HOME)).toBe('A short film about tea');
 
     local().clear();

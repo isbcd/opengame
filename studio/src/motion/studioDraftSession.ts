@@ -48,11 +48,19 @@ export function studioSessionStorage(): Storage | null {
   const scope = getPrivateSwrIdentity();
   const sharedScope = shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY);
   if (sharedScope && sharedScope !== scope) return null;
-  const binding = scope && JSON.stringify([scope, sharedScope, shared?.getItem(STUDIO_LOGOUT_REVISION)]);
-  const owner = storage.getItem(ownerKey);
-  if (owner && owner !== binding) discardSession(storage);
-  if (binding && owner !== binding) storage.setItem(ownerKey, binding);
+  bindStudioStorage(storage, shared, scope);
   return storage;
+}
+
+/** Only an explicitly marked guest session may pass through first sign-in. */
+export function bindStudioStorage(storage: Storage, shared: Storage | null, scope: string | null) {
+  const revision = shared?.getItem(STUDIO_LOGOUT_REVISION);
+  const guest = JSON.stringify([null, null, revision]);
+  const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
+  const owner = storage.getItem(ownerKey);
+  if (owner === binding) return;
+  if (owner !== guest) discardSession(storage);
+  storage.setItem(ownerKey, binding);
 }
 
 function retireStudioDrafts() {
@@ -74,9 +82,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', event => {
     if (event.key !== PRIVATE_SCOPE_STORAGE_KEY) return;
     if (event.storageArea && event.storageArea !== safeLocalStorage()) return;
-    // A queued logout can arrive after the same account has already signed back in.
-    // The cache reconciles the final scope, but draft consent cannot span that logout.
+    // Even if the final scope is unchanged, consent cannot span a queued logout or A → B → A.
     const scope = getPrivateSwrIdentity();
-    if (scope && !event.newValue && (!event.oldValue || event.oldValue === scope)) retireStudioDrafts();
+    if (scope && event.newValue !== scope && (!event.oldValue || event.oldValue === scope)) retireStudioDrafts();
   });
 }
