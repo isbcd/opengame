@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -974,8 +975,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     const personal = await store.projectAmrUserAndWorkspace({
       ...profile, externalWorkspaceId: 'ws_default', workspaceName: 'Default',
     });
+    const activeWorkspace = 'w'.repeat(24);
     const team = await store.projectAmrUserAndWorkspace({
-      ...profile, externalWorkspaceId: 'ws_active', workspaceName: 'Pro', workspaceType: 'team',
+      ...profile, externalWorkspaceId: activeWorkspace, workspaceName: 'Pro', workspaceType: 'team',
     });
     const session = await createBrowserSession(store, { userId: personal.user.id, workspaceId: personal.workspace.id });
     await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
@@ -1002,7 +1004,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           });
         }
         if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
-          tickets.push(JSON.parse(String(init?.body)));
+          const payload = JSON.parse(String(init?.body));
+          tickets.push(payload);
+          if (!z.string().trim().min(1).max(512).safeParse(payload.targetPath).success) {
+            return Response.json({ code: 'CHALLENGE_INVALID', message: 'Invalid target' }, { status: 400 });
+          }
           return Response.json({ ticket: 'pricing-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
         }
         return new Response(null, { status: 404 });
@@ -1026,7 +1032,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
       // A signed-in sidebar or account-menu click lands on Pricing with the session's AMR workspace, not AMR's current one.
       const before = tickets.length;
-      const bound = await app.request(link({ requireAuth: '1', expectedAppUserId: 'usr_pricing', expectedExternalWorkspaceId: 'ws_active' }), { headers });
+      const bound = await app.request(link({ requireAuth: '1', expectedAppUserId: 'usr_pricing', expectedExternalWorkspaceId: activeWorkspace }), { headers });
       assert.equal(bound.status, 302);
       assert.equal(bound.headers.get('location'), destination);
       assert.equal(tickets.length, before + 1);
@@ -1034,14 +1040,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const locale = locales.find(value => pathname === `/${value}/pricing`);
       assert.equal(target.pathname, locale ? '/pricing' : pathname);
       assert.equal(target.searchParams.get('od_locale'), locale ?? null);
-      assert.deepEqual(target.searchParams.getAll('workspaceId'), ['ws_active']);
+      assert.deepEqual(target.searchParams.getAll('workspaceId'), [activeWorkspace]);
       assert.equal(target.searchParams.get('od_entry_id'), 'entry-pricing');
       assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
       assert.equal(tickets.at(-1)!.billingReturnTo, undefined);
 
       // Links without a workspace expectation (older tabs, campaign banners) still bind the session's workspace.
       assert.equal((await app.request(link(), { headers })).status, 302);
-      assert.deepEqual(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.getAll('workspaceId'), ['ws_active']);
+      assert.deepEqual(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.getAll('workspaceId'), [activeWorkspace]);
 
       // A tab rendered for another workspace is stopped before AMR mints a ticket.
       const stale = tickets.length;
@@ -1082,9 +1088,50 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const plan = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
       assert.equal(plan.pathname, '/dashboard');
       assert.equal(plan.searchParams.get('billing'), 'plan');
-      assert.equal(plan.searchParams.get('workspaceId'), 'ws_active');
+      assert.equal(plan.searchParams.get('workspaceId'), activeWorkspace);
       assert.equal(plan.searchParams.has('od_locale'), false);
       assert.equal(new URL(tickets.at(-1)!.billingReturnTo!).pathname, '/explore');
+
+      if (!locale) continue;
+      const entry = '12345678-1234-4234-8234-123456789012';
+      const campaign = {
+        surface: 'cloud_web', device_id: '12345678-2345-4321-8765-0123456789ab',
+        hook_id: 'pricing_cta', entry_id: entry, od_origin: 'opengame',
+        od_entry_source: 'header_pricing', od_entry_id: 'opengame-' + entry,
+        od_entry_at: '2026-12-19T10:00:00.000Z', od_placement_id: 'gui__studio__header__all',
+        od_campaign_id: 'year_end_2026', utm_source: 'google', utm_medium: 'cpc',
+        utm_campaign: 'year_end_2026', tracking_context: entry,
+      };
+      for (const routes of [app, enabled]) {
+        const returning = routes === enabled;
+        const originalLength = returning ? 524 : locale === 'pt-br' ? 525 : 522;
+        for (const size of [511, 512, 513, originalLength]) {
+          const fields = size === originalLength ? campaign : {
+            ...campaign, utm_source: 'ad', utm_campaign: 'x'.repeat(size - originalLength + 17),
+          };
+          const response = await routes.request(link({ ...fields, studioReturnPage: '/explore' }), { headers });
+          assert.equal(response.status, 302);
+          assert.equal(response.headers.get('location'), destination);
+          const ticket = tickets.at(-1)!;
+          assert.equal(ticket.targetPath.length, size > 512 ? size - 46 : size);
+          const url = new URL(ticket.targetPath, 'https://example.invalid');
+          assert.equal(url.pathname, returning ? '/dashboard' : '/pricing');
+          assert.equal(url.searchParams.get('od_locale'), returning ? null : locale);
+          assert.equal(url.searchParams.get('billing'), returning ? 'plan' : null);
+          assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+          assert.equal(ticket.billingReturnTo && new URL(ticket.billingReturnTo).pathname, returning ? '/explore' : undefined);
+          for (const [key, value] of Object.entries(fields)) {
+            assert.equal(url.searchParams.get(key), key === 'entry_id' && size > 512 ? null : value);
+          }
+          if (size === 513) {
+            // Independent IDs cannot be combined. Leave AMR's rejection intact.
+            const distinct = { ...fields, entry_id: campaign.device_id };
+            const rejected = await routes.request(link({ ...distinct, studioReturnPage: '/explore' }), { headers: { ...headers, Accept: 'text/html' } });
+            assert.equal(tickets.at(-1)!.targetPath.length, 513);
+            assert.equal(rejected.status, returning ? 400 : 303);
+          }
+        }
+      }
     }
   });
 

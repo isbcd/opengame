@@ -2272,6 +2272,19 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           ticketTarget.searchParams.set('od_locale', prefix.split('/')[1]!);
         }
       }
+      // AMR caps the serialized path at 512 characters. Pricing and Dashboard both
+      // accept od_entry_id as the entry key and strip the product prefix for joins.
+      // Only elide an exact duplicate after all routing and workspace fields are set.
+      if (publicPricing && deps.config.APP_PRODUCT === 'opengame' &&
+          (ticketTarget.pathname + ticketTarget.search).length > 512) {
+        const params = ticketTarget.searchParams;
+        const entry = params.get('entry_id');
+        if (params.get('od_origin') === 'opengame' && entry &&
+            /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(entry) &&
+            params.get('od_entry_id') === `opengame-${entry}`) {
+          params.delete('entry_id');
+        }
+      }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;
