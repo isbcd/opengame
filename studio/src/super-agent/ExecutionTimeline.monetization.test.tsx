@@ -119,6 +119,32 @@ describe('monetization gate card tracking and studio attribution', () => {
       }),
       { studio: 'design' },
     );
+
+    // Switching directly to another failed chat remounts PilotFailureCard and reports a fresh exposure.
+    const firstEntryId = (viewSpy.mock.calls[0]?.[0] as { entry_id?: string } | undefined)?.entry_id;
+    const nextChat: SuperAgentChat = { ...chat, id: 'chat-pilot-quota-2', updatedAt: 300 };
+    await act(async () => {
+      root!.render(
+        <I18nProvider>
+          <V2RouteContext.Provider value={designRouteCtx}>
+            <ExecutionTimeline
+              chat={nextChat}
+              busy={false}
+              sending={false}
+              onContinue={vi.fn()}
+              onOpenArtifactId={vi.fn()}
+              onPreviewAttachment={vi.fn()}
+              onCopyText={vi.fn()}
+              onApprove={vi.fn()}
+            />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(viewSpy).toHaveBeenCalledTimes(2);
+    const secondEntryId = (viewSpy.mock.calls[1]?.[0] as { entry_id?: string } | undefined)?.entry_id;
+    expect(secondEntryId).toBeTruthy();
+    expect(secondEntryId).not.toBe(firstEntryId);
   });
 
   it('passes active V2RouteContext studio through GateActionCard instead of hardcoding game', async () => {

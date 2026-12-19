@@ -14,7 +14,6 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 export function PilotFailureCard({ failure, message, onChooseModel }: {
   failure: SuperAgentPilotFailure;
   message?: string;
-  handoffKey?: string;
   onChooseModel?: () => void;
 }) {
   const { t } = useI18n();

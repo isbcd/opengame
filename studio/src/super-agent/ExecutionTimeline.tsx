@@ -3202,9 +3202,9 @@ export function ExecutionTimeline({
 
       {pilotFailure && (
         <PilotFailureCard
+          key={`pilot-failure:${chat.id}:${chat.updatedAt}`}
           failure={pilotFailure}
           message={chat.error}
-          handoffKey={`pilot-failure:${chat.id}:${chat.updatedAt}`}
           onChooseModel={onChooseModel}
         />
       )}
