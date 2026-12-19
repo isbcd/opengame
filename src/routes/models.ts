@@ -36,6 +36,7 @@ export interface MediaJobPort {
 }
 
 export interface ModelRoutesDeps {
+  product?: 'openmotion' | 'opengame';
   gateway: PlatformModelGateway;
   authStore: AuthStore;
   mediaJobs?: MediaJobPort;
@@ -168,16 +169,22 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       ]);
       let models = liveModels;
       if (
-        liveModels.length === 0 &&
+        (liveModels.length === 0 || deps.product === 'opengame') &&
         deps.gateway.mode === 'opendesign' &&
         deps.gateway.getBillingSummary
       ) {
         const billing = await deps.gateway.getBillingSummary(ctx, { refresh }).catch(() => null);
         const plan = billing?.plan?.trim().toLowerCase();
-        const isNonEntitled =
-          billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go';
-        if (isNonEntitled) {
+        const previewPlan = plan === 'free' || plan === 'go';
+        const nonIncluded = billing?.mediaEntitlement === 'not-included';
+        if (!liveModels.length && (nonIncluded || previewPlan)) {
           models = buildOpenDesignPreviewModels();
+        } else if (previewPlan && nonIncluded) {
+          // Supplement discovery only. Never add previews to the adapter cache or entitlement input.
+          const liveIds = new Set(liveModels.map(model => model.id));
+          models = liveModels.concat(buildOpenDesignPreviewModels().filter(model =>
+            (model.modality === 'image' || model.modality === 'video') && !liveIds.has(model.id),
+          ));
         }
       }
       return c.json({
