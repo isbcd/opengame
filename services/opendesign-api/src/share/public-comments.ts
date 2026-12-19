@@ -462,7 +462,10 @@ export async function handlePublicShareApiRequest(
       }
 
       const nowMs = now().getTime();
-      const ipRetry = ipRateLimiter.retryAfterSeconds(extractClientIp(req.headers, req.socket.remoteAddress), nowMs);
+      const ipRetry = ipRateLimiter.retryAfterSeconds(
+        extractClientIp(req.headers, req.socket.remoteAddress, deps.shareAuth.config.trustProxyHops ?? 0),
+        nowMs,
+      );
       const userRetry = userRateLimiter.retryAfterSeconds(viewer.appUserId, nowMs);
       const retryAfter = Math.max(ipRetry, userRetry);
       if (retryAfter > 0) {

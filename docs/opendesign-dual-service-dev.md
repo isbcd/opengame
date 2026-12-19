@@ -246,10 +246,11 @@ When `SHARE_PUBLIC_ORIGIN` is configured (must be a distinct hostname from both 
 | `SHARE_PUBLIC_ORIGIN` | Yes (to enable 3-origin Share Shell) | Public share shell origin, e.g. `https://open-design.app` (or `https://test-share.open-design.app`) |
 | `SHARE_OIDC_ISSUER` | Production | OIDC issuer URL for isolated share-domain sign-in |
 | `SHARE_OIDC_CLIENT_ID` | Production | OIDC client ID registered for the share shell callback |
-| `SHARE_OIDC_CLIENT_SECRET` | Optional (confidential client) | OIDC client secret if the client requires token-endpoint authentication |
+| `SHARE_OIDC_CLIENT_SECRET` | Production | OIDC client secret for `client_secret_post` token exchange |
 | `SHARE_OIDC_CALLBACK_URL` | Optional (defaults to `<SHARE_PUBLIC_ORIGIN>/api/share-auth/callback`) | Explicit OIDC redirect URI |
-| `SHARE_OIDC_SCOPE` | Optional (defaults to `openid profile email`) | OIDC scopes |
-| `SHARE_AUTHOR_KEY_SECRET` | Recommended in production | HMAC-SHA256 secret (min 16 chars) for pseudonymous `authorKey` derivation (falls back to `DESIGN_PRIVATE_PREVIEW_SECRET` if omitted) |
+| `SHARE_OIDC_SCOPES` | Optional (defaults to `openid profile email`) | OIDC scopes |
+| `SHARE_AUTHOR_KEY_SECRET` | Production (or `SESSION_SECRET` fallback) | HMAC-SHA256 secret for pseudonymous `authorKey` derivation |
+| `SHARE_TRUST_PROXY_HOPS` | Optional (defaults to `TRUST_PROXY_HOPS`, else `0`) | Trusted reverse-proxy hop count specifically on `SHARE_PUBLIC_ORIGIN` (e.g. `3` when Share traffic traverses `Cloudflare -> ALB -> ingress-nginx -> opendesign-api` while direct-ALB routes stay on `TRUST_PROXY_HOPS=2`) |
 | `SHARE_AUTH_DEV_LOGIN` | Local / non-prod only (`true`) | Enables `/api/share-auth/dev-callback` without live OIDC; unconditionally blocked when `NODE_ENV=production` |
 
 #### Ingress / ALB Routing & Legacy Redirects
