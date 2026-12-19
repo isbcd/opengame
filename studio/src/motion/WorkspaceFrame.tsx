@@ -70,7 +70,7 @@ import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
-import { MonetizationGateModal } from './monetization/MonetizationGateModal';
+import { MonetizationOverlays } from './monetization/MonetizationOverlays';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
@@ -1571,7 +1571,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
     {cloudWeb && <EntitlementModalHost />}
-    <MonetizationGateModal />
+    <MonetizationOverlays showRecoveryBar={cloudWeb} />
     {magi2Activated && (
       <OptionalModalErrorBoundary>
         <Suspense fallback={null}>

@@ -3,13 +3,19 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
-import { I18nProvider } from '../i18n/I18n';
+import { I18nProvider, type Locale } from '../i18n/I18n';
+import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
+import * as gatewayClient from '../motion/gatewayClient';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { classifyBalanceGateAudience } from '../../../shared/plan-audience';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ExecutionTimeline, GateActionCard } from './ExecutionTimeline';
 
-vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
+vi.mock('../motion/gatewayClient', () => ({
+  gatewayRequest: vi.fn(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' })),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,20 +32,35 @@ afterEach(async () => {
   container?.remove();
   container = null;
   closeMonetizationGate();
+  setCachedCloudDisklessMode(false);
+  resetAccountSummaryCacheForTest();
+  vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' });
   vi.restoreAllMocks();
 });
 
-async function render(node: ReactElement) {
+async function render(node: ReactElement, locale: Locale = 'en') {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<I18nProvider>{node}</I18nProvider>);
+    root!.render(<I18nProvider initialLocale={locale}>{node}</I18nProvider>);
+  });
+  await act(async () => {
+    await Promise.resolve();
   });
 }
 
-describe('monetization gate card tracking and studio attribution', () => {
-  it('tracks PilotFailureCard view and manual top-up click with real studio without auto-opening the modal', async () => {
+describe('E07 monetization gate card full coverage, audience split, and studio attribution', () => {
+  it('classifies Free/Go vs Plus/Pro/Max/Ultra/Team plans accurately', () => {
+    for (const plan of [undefined, null, '', 'free', 'go', 'go-monthly', 'go_annual', 'team_basic', 'team_go']) {
+      expect(classifyBalanceGateAudience(plan), String(plan)).toBe('free_or_go');
+    }
+    for (const plan of ['plus', 'plus_monthly', 'go_plus', 'pro', 'pro-annual', 'max', 'ultra', 'team', 'team_plus', 'enterprise']) {
+      expect(classifyBalanceGateAudience(plan), String(plan)).toBe('paid');
+    }
+  });
+
+  it('routes pilotFailure quota_exceeded through unified GateActionCard with real studio, fresh exposure on chat switch, and no progress-saved copy', async () => {
     const viewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
     const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
     const chat: SuperAgentChat = {
@@ -56,16 +77,10 @@ describe('monetization gate card tracking and studio attribution', () => {
       updatedAt: 200,
       artifacts: [],
       approvals: [],
-      messages: [
-        { id: 'u1', role: 'user', text: 'Build a CRM prototype', createdAt: 100 },
-      ],
+      messages: [{ id: 'u1', role: 'user', text: 'Build a CRM prototype', createdAt: 100 }],
     };
     const designRouteCtx = {
-      arrival: {
-        page: 'chat' as const,
-        studio: 'design' as const,
-        workType: 'design' as const,
-      },
+      arrival: { page: 'chat' as const, studio: 'design' as const, workType: 'design' as const },
       suppressed: false,
     };
 
@@ -84,8 +99,14 @@ describe('monetization gate card tracking and studio attribution', () => {
       </V2RouteContext.Provider>,
     );
 
-    // Rendering the quota_exceeded card must NOT auto-open the balance gate modal.
+    // Must NOT auto-open modal and must render unified top_up GateActionCard without progress-saved copy.
     expect(getMonetizationGateSnapshot()).toBeNull();
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
+    expect(card).not.toBeNull();
+    expect(card?.dataset.audience).toBe('free_or_go');
+    expect(card?.textContent).not.toContain('Current progress');
+    expect(card?.textContent).not.toContain('Saved — continues automatically');
+
     expect(viewSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'chat',
@@ -96,17 +117,17 @@ describe('monetization gate card tracking and studio attribution', () => {
       { studio: 'design' },
     );
 
-    // Manual CTA click on PilotFailureCard tracks click with real studio and opens modal with the same entry_id.
-    const btn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
-      .find(b => b.textContent?.includes('Top up credits'));
-    expect(btn).toBeDefined();
+    // Clicking secondary one-time top-up CTA tracks recharge with real studio and opens recharge gate with same entry_id.
+    const oneTimeBtn = container!.querySelector<HTMLButtonElement>('[data-cta="one_time_topup"]');
+    expect(oneTimeBtn).not.toBeNull();
     await act(async () => {
-      btn!.click();
+      oneTimeBtn!.click();
     });
     const gate = getMonetizationGateSnapshot();
     expect(gate).not.toBeNull();
     expect(gate?.kind).toBe('balance');
     expect(gate?.reason).toBe('insufficient_balance');
+    expect(gate?.mediaFailure).toBe(true);
     expect(gate?.studioId).toBe('design');
     expect(gate?.hookId).toBe('failure_card_topup');
     expect(clickSpy).toHaveBeenCalledWith(
@@ -114,18 +135,19 @@ describe('monetization gate card tracking and studio attribution', () => {
         page: 'chat',
         area: 'entitlement_gate',
         element: 'recharge',
+        option_value: 'one_time_pack',
         hook_id: 'insufficient_balance_gate',
         entry_id: gate?.entryId,
       }),
       { studio: 'design' },
     );
 
-    // Switching directly to another failed chat remounts PilotFailureCard and reports a fresh exposure.
+    // Switching directly to another failed chat remounts GateActionCard and reports a fresh exposure.
     const firstEntryId = (viewSpy.mock.calls[0]?.[0] as { entry_id?: string } | undefined)?.entry_id;
     const nextChat: SuperAgentChat = { ...chat, id: 'chat-pilot-quota-2', updatedAt: 300 };
     await act(async () => {
       root!.render(
-        <I18nProvider>
+        <I18nProvider initialLocale="en">
           <V2RouteContext.Provider value={designRouteCtx}>
             <ExecutionTimeline
               chat={nextChat}
@@ -147,14 +169,128 @@ describe('monetization gate card tracking and studio attribution', () => {
     expect(secondEntryId).not.toBe(firstEntryId);
   });
 
+  it('routes rate_limited errors caused by depleted balance/quota to unified GateActionCard instead of generic error card', async () => {
+    const viewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
+    const chat: SuperAgentChat = {
+      id: 'chat-rl-balance',
+      title: 'Balance exhausted via rate_limited',
+      state: 'failed',
+      errorCode: 'RATE_LIMITED',
+      error: 'rate_limited: not enough credits remaining on your weekly quota',
+      createdAt: 1,
+      updatedAt: 2,
+      artifacts: [],
+      approvals: [],
+      messages: [{ id: 'u1', role: 'user', text: 'Generate assets', createdAt: 1 }],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={vi.fn()}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    expect(container!.querySelector('.om-sa-error-card')).toBeNull();
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
+    expect(card).not.toBeNull();
+    expect(viewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'insufficient_balance_gate',
+      }),
+      { studio: 'super_agent' },
+    );
+  });
+
+  it('shows Plus Monthly primary CTA + $10 one-time secondary CTA with monthly/Plus attribution for Free/Go in Cloud Web', async () => {
+    setCachedCloudDisklessMode(true);
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'go', balance: '0.04' });
+
+    const motionRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'motion' as const, workType: 'motion' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={motionRouteCtx}>
+        <GateActionCard
+          card={{ id: 'card-go-topup', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-motion:1:card-go-topup"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]')!;
+    expect(card.dataset.audience).toBe('free_or_go');
+    expect(card.textContent).not.toContain('Saved — continues automatically');
+
+    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="upgrade_plus_monthly"]')!;
+    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="one_time_topup"]')!;
+    expect(primary).not.toBeNull();
+    expect(primary.hasAttribute('data-primary')).toBe(true);
+    expect(primary.textContent).toContain('Upgrade to Plus Monthly');
+    const primaryUrl = new URL(primary.href);
+    expect(primaryUrl.searchParams.get('plan')).toBe('plus');
+    expect(primaryUrl.searchParams.get('billing_cycle')).toBe('monthly');
+    expect(primaryUrl.searchParams.get('od_placement_id')).toContain('motion');
+
+    expect(secondary).not.toBeNull();
+    expect(secondary.hasAttribute('data-primary')).toBe(false);
+    expect(secondary.textContent).toContain('Top up $10 once (no auto-renew)');
+    const secondaryUrl = new URL(secondary.href);
+    expect(secondaryUrl.searchParams.get('billing')).toBe('recharge');
+    expect(secondaryUrl.searchParams.get('od_placement_id')).toContain('motion');
+  });
+
+  it('swaps primary/secondary CTAs for paid Plus/Pro/Max/Ultra/Team subscribers: $10 top-up primary + View higher plans secondary', async () => {
+    setCachedCloudDisklessMode(true);
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '0.02' });
+
+    const gameRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'game' as const, workType: 'game' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={gameRouteCtx}>
+        <GateActionCard
+          card={{ id: 'card-plus-topup', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-game:1:card-plus-topup"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]')!;
+    expect(card.dataset.audience).toBe('paid');
+    expect(card.textContent).not.toContain('Current progress');
+    expect(card.textContent).not.toContain('Saved — continues automatically');
+
+    const primary = card.querySelector<HTMLAnchorElement>('[data-cta="topup_continue"]')!;
+    const secondary = card.querySelector<HTMLAnchorElement>('[data-cta="view_higher_plans"]')!;
+    expect(primary).not.toBeNull();
+    expect(primary.hasAttribute('data-primary')).toBe(true);
+    expect(primary.textContent).toContain('Top up $10 to continue');
+    expect(new URL(primary.href).searchParams.get('billing')).toBe('recharge');
+
+    expect(secondary).not.toBeNull();
+    expect(secondary.hasAttribute('data-primary')).toBe(false);
+    expect(secondary.textContent).toContain('View higher plans');
+    expect(new URL(secondary.href).searchParams.get('plan')).toBe('pro');
+  });
+
   it('passes active V2RouteContext studio through GateActionCard instead of hardcoding game', async () => {
     const viewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
     const motionRouteCtx = {
-      arrival: {
-        page: 'chat' as const,
-        studio: 'motion' as const,
-        workType: 'motion' as const,
-      },
+      arrival: { page: 'chat' as const, studio: 'motion' as const, workType: 'motion' as const },
       suppressed: false,
     };
 
@@ -177,23 +313,23 @@ describe('monetization gate card tracking and studio attribution', () => {
       { studio: 'motion' },
     );
 
-    const btn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
-      .find(b => b.textContent?.includes('Top up credits'));
-    expect(btn).toBeDefined();
+    const btn = container!.querySelector<HTMLButtonElement>('[data-cta="upgrade_plus_monthly"]');
+    expect(btn).not.toBeNull();
     await act(async () => {
       btn!.click();
     });
-    expect(getMonetizationGateSnapshot()?.studioId).toBe('motion');
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      studioId: 'motion',
+      reason: 'plan_not_included',
+      recommendedPlan: 'plus',
+      billingCycle: 'monthly',
+    });
   });
 
   it('threads active V2RouteContext studio through billing_attention handleViewBilling and detectMonetizationGateFromError', async () => {
     const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
     const designRouteCtx = {
-      arrival: {
-        page: 'chat' as const,
-        studio: 'design' as const,
-        workType: 'design' as const,
-      },
+      arrival: { page: 'chat' as const, studio: 'design' as const, workType: 'design' as const },
       suppressed: false,
     };
 

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { planMediaEntitlement } from '../../../../shared/account-plan';
 import { directAttributedBillingUrl } from '../../../../shared/product-identity';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
@@ -33,52 +32,14 @@ import {
   openMonetizationGate,
   readPreviewGateFromSearch,
   useMonetizationGate,
-  type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { notifyCheckoutAttemptStarted, notifyUpgradeModalAbandoned } from './checkoutAbandonBus';
+import { hasEntitlementImproved, parseBalanceNumber } from './monetizationGateRecovery';
 import './monetizationGate.css';
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_ATTEMPTS = 36; // 3 minutes
-
-function parseBalanceNumber(balance: string | null | undefined): number | null {
-  if (typeof balance !== 'string' || balance.trim() === '') return null;
-  const num = Number(balance);
-  return Number.isFinite(num) ? num : null;
-}
-
-function hasEntitlementImproved(
-  gateKind: MonetizationGateKind,
-  prevPlan: string | undefined,
-  prevBalance: number | null,
-  prevQuota: number | null,
-  updated: AccountSummary | null | undefined,
-  options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
-): boolean {
-  if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
-  const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
-  const nextPlan = readAccountPlan(updated);
-  const effectiveKind: MonetizationGateKind =
-    gateKind === 'balance' && options?.reason === 'plan_not_included' ? 'plan' : gateKind;
-  switch (effectiveKind) {
-    case 'plan':
-      if (options?.requiredPlan === 'pro') {
-        return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
-      }
-      return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
-    case 'resolution':
-      return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
-    case 'concurrency':
-      return planChanged;
-    case 'balance': {
-      if (planChanged) return true;
-      const nextBalance = parseBalanceNumber(updated.balance);
-      if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
-      const nextQuota = quotaShare(updated.quota);
-      return prevQuota !== null && nextQuota !== null && nextQuota > prevQuota;
-    }
-  }
-}
 
 type GatePresentation = {
   tone: 'accent' | 'warning' | 'danger';
@@ -439,7 +400,12 @@ export function MonetizationGateModal() {
         hookId,
         studioId: gate.studioId ?? 'unknown',
         modality: gate.modality ?? 'all',
-        ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+        ...(gate.recommendedPlan
+          ? { recommendedPlan: gate.recommendedPlan }
+          : isPlanNotIncluded
+            ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' }
+            : {}),
+        ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       });
   const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
   const primaryHref = useCloudNativeHandoff
@@ -450,7 +416,12 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       undefined,
-      { requireAuth: true, persistAuthContext: false },
+      {
+        requireAuth: true,
+        persistAuthContext: false,
+        ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}),
+        ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
+      },
     )
     : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
@@ -496,12 +467,27 @@ export function MonetizationGateModal() {
       { studio: gate?.studioId },
     );
     setPolling(false);
+    const abandonedStudioId = gate?.studioId;
+    const abandonedBaseline = baselineRef.current;
+    const wasRecovered = recovered;
     closeMonetizationGate();
+    if (!wasRecovered) {
+      notifyUpgradeModalAbandoned({
+        studioId: abandonedStudioId,
+        baselinePlan: abandonedBaseline.plan,
+        baselineBalance: abandonedBaseline.balance,
+      });
+    }
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
     const activeEntryId = resolvedEntryIdRef.current;
     const activeTpl = readActiveTemplateAttribution();
+    notifyCheckoutAttemptStarted({
+      studioId: gate?.studioId,
+      baselinePlan: baselineRef.current.plan,
+      baselineBalance: baselineRef.current.balance,
+    });
     trackV2ElementClicked(
       {
         page: routeCtx.page,
@@ -539,7 +525,11 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         undefined,
-        { requireAuth: true },
+        {
+          requireAuth: true,
+          ...(gate?.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}),
+          ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
+        },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
@@ -559,7 +549,12 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
-      ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      ...(gate?.recommendedPlan
+        ? { recommendedPlan: gate.recommendedPlan }
+        : isPlanNotIncluded
+          ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' }
+          : {}),
+      ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
     routeUpgradeClick(event, source, activeEntryId, {

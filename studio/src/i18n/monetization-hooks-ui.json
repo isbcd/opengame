@@ -106,7 +106,18 @@
     "Billing updated — continuing your request": "账单已更新，正在继续你的任务",
     "Available with Plus or higher": "Plus 及以上账户即可使用",
     "Upgrade to Pro": "升级到 Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "升级到 Pro 即可解锁 Seedream 5.5 等旗舰生图模型、更高分辨率与更大额度（Max 和 Ultra 同样包含）。"
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "升级到 Pro 即可解锁 Seedream 5.5 等旗舰生图模型、更高分辨率与更大额度（Max 和 Ultra 同样包含）。",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "当前余额不足。推荐升级 Plus 月付，低门槛畅用全部生图与视频多模态模型（Go 套餐不含多模态，也无需年付），或仅充本次额度。",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "当前可用额度已耗尽。立即充 $10 一次性积分即可继续，或查看更高套餐获取更大额度。",
+    "Upgrade to Plus Monthly": "升级 Plus 月付",
+    "Top up $10 once (no auto-renew)": "仅充本次（$10 一次性积分，不自动续费）",
+    "Top up $10 to continue": "立即充 $10 续跑",
+    "View higher plans": "查看更高套餐",
+    "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
+    "Not ready for a monthly subscription?": "不想办包月自动续费？",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "可先买 $10 一次性积分包（支持支付宝/微信/银行卡，无自动续费）。",
+    "Buy one-time credit pack": "买一次性积分包",
+    "View monthly plans": "看月付套餐"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -215,7 +226,18 @@
     "Billing updated — continuing your request": "お支払い情報を更新しました — リクエストを続行します",
     "Available with Plus or higher": "Plus 以上のアカウントで利用できます",
     "Upgrade to Pro": "Proにアップグレード",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Proにアップグレードすると、Seedream 5.5などのフラッグシップ画像モデル、高解像度、より大きな利用枠が解放されます（Max・Ultraにも含まれます）。"
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Proにアップグレードすると、Seedream 5.5などのフラッグシップ画像モデル、高解像度、より大きな利用枠が解放されます（Max・Ultraにも含まれます）。",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "残高不足のため続行できません。手頃な月額の Plus 月額プランで画像・動画の全マルチモーダルモデルを利用するか（Go プランには非対応）、今回分だけチャージできます。",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "利用可能なクレジットが不足しています。$10 の買い切りクレジットをチャージして続行するか、上位プランでより大きな利用枠を確認できます。",
+    "Upgrade to Plus Monthly": "Plus 月額にアップグレード",
+    "Top up $10 once (no auto-renew)": "今回分だけ $10 チャージ（自動更新なし）",
+    "Top up $10 to continue": "$10 チャージして続行",
+    "View higher plans": "上位プランを見る",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
+    "Not ready for a monthly subscription?": "月額サブスクリプションはまだ検討中ですか？",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "まずは $10 の買い切りクレジットパックからお試しいただけます（Alipay・WeChat Pay・カード対応、自動更新なし）。",
+    "Buy one-time credit pack": "買い切りクレジットを購入",
+    "View monthly plans": "月額プランを見る"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -324,7 +346,18 @@
     "Billing updated — continuing your request": "결제 정보가 업데이트되었습니다 — 요청을 계속합니다",
     "Available with Plus or higher": "Plus 이상 계정에서 사용할 수 있어요",
     "Upgrade to Pro": "Pro로 업그레이드",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Pro로 업그레이드하면 Seedream 5.5 등 플래그십 이미지 모델, 더 높은 해상도 및 더 큰 한도를 사용할 수 있습니다. Max와 Ultra에도 포함됩니다."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Pro로 업그레이드하면 Seedream 5.5 등 플래그십 이미지 모델, 더 높은 해상도 및 더 큰 한도를 사용할 수 있습니다. Max와 Ultra에도 포함됩니다.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "잔액이 부족해 계속할 수 없습니다. 부담 없는 Plus 월간 요금제로 모든 이미지·영상 멀티모달 모델을 이용하거나(Go 미포함), 1회 충전으로 이어서 진행하세요.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "사용 가능한 크레딧이 모두 소진되었습니다. $10 일회성 크레딧을 충전해 바로 이어가거나 상위 요금제에서 더 큰 한도를 확인하세요.",
+    "Upgrade to Plus Monthly": "Plus 월간으로 업그레이드",
+    "Top up $10 once (no auto-renew)": "이번만 $10 충전 (자동 갱신 없음)",
+    "Top up $10 to continue": "$10 충전하고 계속하기",
+    "View higher plans": "상위 요금제 보기",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
+    "Not ready for a monthly subscription?": "월간 정기 구독이 부담스러우신가요?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "$10 일회성 크레딧 팩으로 먼저 시작해 보세요(Alipay·WeChat Pay·카드 결제 지원, 자동 갱신 없음).",
+    "Buy one-time credit pack": "일회성 크레딧 팩 구매",
+    "View monthly plans": "월간 요금제 보기"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -433,7 +466,18 @@
     "Billing updated — continuing your request": "Abrechnung aktualisiert — deine Anfrage wird fortgesetzt",
     "Available with Plus or higher": "Verfügbar ab Plus",
     "Upgrade to Pro": "Auf Pro upgraden",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Upgrade auf Pro, um Flaggschiff-Bildmodelle wie Seedream 5.5, höhere Auflösungen und größere Kontingente freizuschalten. Auch in Max und Ultra enthalten."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Upgrade auf Pro, um Flaggschiff-Bildmodelle wie Seedream 5.5, höhere Auflösungen und größere Kontingente freizuschalten. Auch in Max und Ultra enthalten.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Dein Guthaben reicht nicht aus. Starte mit Plus Monatlich für einen niedrigen Monatspreis inklusive aller Bild- und Video-Multimodalmodelle (nicht in Go enthalten), oder lade einmalig auf.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Dein verfügbares Guthaben ist aufgebraucht. Lade einmalig $10 Credits auf, um weiterzumachen, oder sieh dir höhere Tarife für ein größeres Kontingent an.",
+    "Upgrade to Plus Monthly": "Auf Plus Monatlich upgraden",
+    "Top up $10 once (no auto-renew)": "Einmalig $10 aufladen (kein Abo)",
+    "Top up $10 to continue": "Jetzt $10 aufladen & fortfahren",
+    "View higher plans": "Höhere Tarife ansehen",
+    "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
+    "Not ready for a monthly subscription?": "Noch kein Monatsabo gewünscht?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Starte mit einem einmaligen $10-Credit-Paket — Zahlung per Alipay, WeChat Pay oder Karte, ohne automatische Verlängerung.",
+    "Buy one-time credit pack": "Einmaliges Credit-Paket kaufen",
+    "View monthly plans": "Monatstarife ansehen"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -542,7 +586,18 @@
     "Billing updated — continuing your request": "Facturation mise à jour — reprise de votre demande",
     "Available with Plus or higher": "Disponible à partir de Plus",
     "Upgrade to Pro": "Passer à Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passez à Pro pour débloquer les modèles d'image phares comme Seedream 5.5, de plus hautes résolutions et de plus grands quotas. Max et Ultra les incluent aussi."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passez à Pro pour débloquer les modèles d'image phares comme Seedream 5.5, de plus hautes résolutions et de plus grands quotas. Max et Ultra les incluent aussi.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Votre solde est insuffisant pour continuer. Passez à Plus Mensuel à petit prix avec tous les modèles multimodaux image et vidéo (non inclus dans Go), ou effectuez une recharge ponctuelle.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Vos crédits disponibles sont épuisés. Rechargez 10 $ de crédits ponctuels pour continuer, ou consultez les forfaits supérieurs pour un quota plus élevé.",
+    "Upgrade to Plus Monthly": "Passer à Plus Mensuel",
+    "Top up $10 once (no auto-renew)": "Recharger 10 $ une fois (sans renouvellement)",
+    "Top up $10 to continue": "Recharger 10 $ pour continuer",
+    "View higher plans": "Voir les forfaits supérieurs",
+    "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
+    "Not ready for a monthly subscription?": "Pas encore prêt pour un abonnement mensuel ?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Commencez avec un pack ponctuel de 10 $ de crédits — Alipay, WeChat Pay et cartes acceptés, sans renouvellement automatique.",
+    "Buy one-time credit pack": "Acheter un pack ponctuel",
+    "View monthly plans": "Voir les forfaits mensuels"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -651,7 +706,18 @@
     "Billing updated — continuing your request": "Платёжные данные обновлены — продолжаем выполнение запроса",
     "Available with Plus or higher": "Доступно на тарифе Plus и выше",
     "Upgrade to Pro": "Перейти на Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Перейдите на Pro, чтобы открыть флагманские модели изображений вроде Seedream 5.5, более высокое разрешение и увеличенные квоты. Включено также в Max и Ultra."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Перейдите на Pro, чтобы открыть флагманские модели изображений вроде Seedream 5.5, более высокое разрешение и увеличенные квоты. Включено также в Max и Ultra.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Недостаточно средств для продолжения. Оформите Plus на месяц с низким порогом входа и доступом ко всем мультимодальным моделям изображений и видео (не входят в Go) или пополните баланс разово.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Доступные кредиты исчерпаны. Пополните баланс разово на $10, чтобы продолжить, или выберите более высокий тариф с увеличенной квотой.",
+    "Upgrade to Plus Monthly": "Перейти на Plus (месяц)",
+    "Top up $10 once (no auto-renew)": "Разово пополнить на $10 (без автопродления)",
+    "Top up $10 to continue": "Пополнить на $10 и продолжить",
+    "View higher plans": "Выше тарифы",
+    "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
+    "Not ready for a monthly subscription?": "Не хотите оформлять ежемесячную подписку?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Начните с разового пакета кредитов на $10 — принимаются Alipay, WeChat Pay и банковские карты, без автопродления.",
+    "Buy one-time credit pack": "Купить разовый пакет",
+    "View monthly plans": "Смотреть месячные тарифы"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -760,7 +826,18 @@
     "Billing updated — continuing your request": "Facturación actualizada — continuando tu solicitud",
     "Available with Plus or higher": "Disponible con Plus o superior",
     "Upgrade to Pro": "Mejorar a Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Mejora a Pro para desbloquear modelos de imagen insignia como Seedream 5.5, mayores resoluciones y más cuota. Max y Ultra también los incluyen."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Mejora a Pro para desbloquear modelos de imagen insignia como Seedream 5.5, mayores resoluciones y más cuota. Max y Ultra también los incluyen.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Tu saldo es demasiado bajo para continuar. Empieza con Plus Mensual a un precio accesible con todos los modelos multimodales de imagen y video (no incluidos en Go), o recarga una sola vez.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Tus créditos disponibles se han agotado. Recarga $10 en créditos únicos para continuar o explora planes superiores con mayor cuota.",
+    "Upgrade to Plus Monthly": "Cambiar a Plus Mensual",
+    "Top up $10 once (no auto-renew)": "Recargar $10 una vez (sin renovación)",
+    "Top up $10 to continue": "Recargar $10 para continuar",
+    "View higher plans": "Ver planes superiores",
+    "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
+    "Not ready for a monthly subscription?": "¿Aún no quieres una suscripción mensual?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Empieza con un paquete único de $10 en créditos: acepta Alipay, WeChat Pay y tarjetas, sin renovación automática.",
+    "Buy one-time credit pack": "Comprar paquete único",
+    "View monthly plans": "Ver planes mensuales"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -869,7 +946,18 @@
     "Billing updated — continuing your request": "Faturamento atualizado — continuando sua solicitação",
     "Available with Plus or higher": "Disponível no plano Plus ou superior",
     "Upgrade to Pro": "Fazer upgrade para Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Faça upgrade para Pro para desbloquear modelos de imagem principais como o Seedream 5.5, resoluções mais altas e cotas maiores. Max e Ultra também incluem."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Faça upgrade para Pro para desbloquear modelos de imagem principais como o Seedream 5.5, resoluções mais altas e cotas maiores. Max e Ultra também incluem.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Seu saldo está baixo demais para continuar. Assine o Plus Mensal com entrada acessível e todos os modelos multimodais de imagem e vídeo (não incluídos no Go), ou faça uma recarga avulsa.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Seus créditos disponíveis acabaram. Recarregue $10 em créditos avulsos para continuar ou veja planos superiores com cota maior.",
+    "Upgrade to Plus Monthly": "Assinar Plus Mensal",
+    "Top up $10 once (no auto-renew)": "Recarregar $10 uma vez (sem renovação)",
+    "Top up $10 to continue": "Recarregar $10 para continuar",
+    "View higher plans": "Ver planos superiores",
+    "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
+    "Not ready for a monthly subscription?": "Não quer uma assinatura mensal agora?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Comece com um pacote avulso de $10 em créditos — aceita Alipay, WeChat Pay e cartões, sem renovação automática.",
+    "Buy one-time credit pack": "Comprar pacote avulso",
+    "View monthly plans": "Ver planos mensais"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -978,7 +1066,18 @@
     "Billing updated — continuing your request": "Fatturazione aggiornata — riprendo la richiesta",
     "Available with Plus or higher": "Disponibile con Plus o superiore",
     "Upgrade to Pro": "Passa a Pro",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passa a Pro per sbloccare modelli immagine di punta come Seedream 5.5, risoluzioni più alte e quote maggiori. Inclusi anche in Max e Ultra."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Passa a Pro per sbloccare modelli immagine di punta come Seedream 5.5, risoluzioni più alte e quote maggiori. Inclusi anche in Max e Ultra.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Il tuo saldo è troppo basso per continuare. Passa a Plus Mensile a un prezzo contenuto con tutti i modelli multimodali di immagini e video (non inclusi in Go), oppure ricarica una sola volta.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "I tuoi crediti disponibili sono esauriti. Ricarica $10 di crediti una tantum per continuare oppure esplora i piani superiori per una quota maggiore.",
+    "Upgrade to Plus Monthly": "Passa a Plus Mensile",
+    "Top up $10 once (no auto-renew)": "Ricarica $10 una volta (senza rinnovo)",
+    "Top up $10 to continue": "Ricarica $10 per continuare",
+    "View higher plans": "Vedi piani superiori",
+    "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
+    "Not ready for a monthly subscription?": "Non vuoi un abbonamento mensile?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "Inizia con un pacchetto una tantum da $10 di crediti: Alipay, WeChat Pay e carte accettati, senza rinnovo automatico.",
+    "Buy one-time credit pack": "Acquista pacchetto una tantum",
+    "View monthly plans": "Vedi piani mensili"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1087,6 +1186,17 @@
     "Billing updated — continuing your request": "Fatura güncellendi — isteğiniz devam ediyor",
     "Available with Plus or higher": "Plus veya üzeri planlarda kullanılabilir",
     "Upgrade to Pro": "Pro'ya yükselt",
-    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Seedream 5.5 gibi amiral gemisi görsel modellerini, daha yüksek çözünürlükleri ve daha yüksek kotaları açmak için Pro'ya yükseltin. Max ve Ultra planlarına da dahildir."
+    "Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.": "Seedream 5.5 gibi amiral gemisi görsel modellerini, daha yüksek çözünürlükleri ve daha yüksek kotaları açmak için Pro'ya yükseltin. Max ve Ultra planlarına da dahildir.",
+    "Your balance is too low to continue. Start Plus Monthly for a low monthly rate with all image & video multimodal models (not included in Go), or top up once.": "Devam etmek için bakiyeniz yetersiz. Tüm görsel ve video çok modlu modelleri içeren uygun aylık Plus planına geçin (Go planında bulunmaz) veya tek seferlik yükleme yapın.",
+    "Your available credits are depleted. Top up $10 in one-time credits to keep running, or view higher plans for a larger quota.": "Kullanılabilir krediniz tükendi. Devam etmek için $10 tek seferlik kredi yükleyin veya daha yüksek kota için üst planları inceleyin.",
+    "Upgrade to Plus Monthly": "Plus Aylık plana geç",
+    "Top up $10 once (no auto-renew)": "Tek seferlik $10 yükle (otomatik yenileme yok)",
+    "Top up $10 to continue": "Devam etmek için $10 yükle",
+    "View higher plans": "Üst planları gör",
+    "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
+    "Not ready for a monthly subscription?": "Aylık abonelik istemiyor musunuz?",
+    "Start with a $10 one-time credit pack — Alipay, WeChat Pay & cards accepted, no auto-renewal.": "$10 tek seferlik kredi paketiyle başlayın — Alipay, WeChat Pay ve kartlar geçerlidir, otomatik yenileme yoktur.",
+    "Buy one-time credit pack": "Tek seferlik kredi paketi al",
+    "View monthly plans": "Aylık planları gör"
   }
 }

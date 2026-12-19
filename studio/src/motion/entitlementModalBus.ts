@@ -1,6 +1,7 @@
 import { getCachedCloudDisklessMode, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { ENTITLEMENT_HOOK_IDS, type EntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AuthPendingDraft } from './authRecoveryStore';
+import { notifyCheckoutAttemptStarted } from './monetization/checkoutAbandonBus';
 
 export { ENTITLEMENT_HOOK_IDS, type EntitlementHookId };
 
@@ -149,6 +150,10 @@ export function markExternalCheckoutPending(
   attribution?: EntitlementAttributionContext,
 ): void {
   pendingCheckout = { hookId, entryId, attribution, at: Date.now() };
+  notifyCheckoutAttemptStarted({
+    studioId: attribution?.studioId,
+    baselinePlan: attribution?.userPlan,
+  });
 }
 
 export function consumeExternalCheckoutPending(): {

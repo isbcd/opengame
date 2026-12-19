@@ -20,6 +20,7 @@ import {
   type EntitlementHookId,
   type EntitlementModalMode,
 } from './entitlementModalBus';
+import { notifyUpgradeModalAbandoned } from './monetization/checkoutAbandonBus';
 import { resolveTemplateAttribution, templateTrackingIds } from './entitlementAttribution';
 import { PromoClip, usePromoPlayback } from './EntitlementPromoMedia';
 import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
@@ -238,6 +239,12 @@ function EntitlementMarketingModal({
     activePopupAbortRef.current?.abort();
     activePopupAbortRef.current = null;
     onClose();
+    if (!isGuest) {
+      notifyUpgradeModalAbandoned({
+        studioId: attribution?.studioId ?? routeCtx.studio,
+        baselinePlan: attribution?.userPlan,
+      });
+    }
   };
 
   const handlePrimaryCta = () => {
