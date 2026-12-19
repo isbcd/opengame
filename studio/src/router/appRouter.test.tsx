@@ -818,6 +818,31 @@ describe('Game shell navigation', () => {
     replace.mockClear();
   });
 
+  it.each([false, true])('routes /motion with matching Game and Motion markers (enabled=%s)', async enabled => {
+    if (enabled) meta.dataset.motionLane = '1';
+    else delete meta.dataset.gameShell;
+    vi.stubGlobal('location', Object.assign(new URL('/motion', location.origin), { assign, replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/motion']}>Workspace</StudioRouterProvider>,
+    ));
+    expect(container.textContent).toBe(enabled ? '' : 'Workspace');
+    if (enabled) expect(replace).toHaveBeenCalledWith('/motion?returnTo=%2Fexplore');
+    else expect(replace).not.toHaveBeenCalled();
+  });
+
+  it.each(['/motion', '/motion/assets', '/motion/pricing', '/studios/motion'])(
+    'renders the local Studio at %s without returnTo when only Game is mounted',
+    async path => {
+      vi.stubGlobal('location', Object.assign(new URL(path, location.origin), { assign, replace }));
+      await act(async () => root.render(
+        <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
+      ));
+      expect(container.textContent).toBe('Workspace');
+      expect(replace).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+
   function Workspace({ save, error = vi.fn() }: { save: () => Promise<void>; error?: (message: string | null) => void }) {
     useWorkspaceBlocker({ enabled: false, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
     return <Link to={mcp}>{useLocation().pathname}</Link>;

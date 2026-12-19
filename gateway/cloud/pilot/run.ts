@@ -28,7 +28,8 @@ import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, Model
 import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
 import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -199,14 +200,6 @@ export type PilotTurnInput = {
   approvalUiEnabled?: true;
 };
 
-type PilotTurnFailure = {
-  state: 'failed';
-  error: string;
-  pilotFailure?: SuperAgentPilotFailure;
-  /** Internal only. Several Pilot reasons share the same user-facing message. */
-  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR';
-};
-
 export type PilotTurnOutcome =
   /**
    * The turn completed; `game` is the game the turn worked on and `revisions` the Shelf revision Pilot committed
@@ -281,20 +274,20 @@ function isUncertain(error: unknown): boolean {
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
   switch (code) {
     case 'timeout':
-      return { state: 'failed', error, terminalCode: 'TIMEOUT' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
     case 'interrupted':
-      return { state: 'failed', error, terminalCode: 'INTERRUPTED' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
     case 'network':
-      return { state: 'failed', error, terminalCode: 'NETWORK_ERROR' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
     case 'insufficient_balance':
     case 'quota_exceeded':
-      return { state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } };
+      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
     case 'rate_limited':
-      return { state: 'failed', error: PILOT_MESSAGES.rateLimited };
+      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
     case 'model_not_entitled':
-      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } };
+      return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
     default:
-      return { state: 'failed', error };
+      return withPilotFailureReason({ state: 'failed', error }, code);
   }
 }
 
@@ -1080,7 +1073,7 @@ export async function runPilotTurn(
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
       checkStopped();
-      if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
+      if (settled.kind === 'unreachable') return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.unavailable }, 'pilot_unavailable');
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
       deps.onEarlierInputSettled?.(settled.kind === 'failed'
         ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
@@ -1332,7 +1325,7 @@ export async function runPilotTurn(
       checkStopped();
       result = await deliver(client, session, built, requestId, mediaPolicy, control);
       if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
-      if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
+      if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true, 'session_missing');
     }
     switch (result.kind) {
       case 'stopped':
@@ -1363,7 +1356,7 @@ export async function runPilotTurn(
       }
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
-        return fail(PILOT_MESSAGES.rejected, false);
+        return fail(PILOT_MESSAGES.rejected, false, errorCode(result.error));
       case 'rejected':
         log('Pilot rejected the input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(rejectionMessage(result.error), true, errorCode(result.error));
