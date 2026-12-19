@@ -7,6 +7,7 @@ export const SIGN_IN_TIMEOUT_MS = 16 * 60_000;
 
 type Attempt = {
   started: boolean;
+  signal?: AbortSignal;
   confirmation?: SessionAccount;
   entryId: string;
   intent?: PendingIntent;
@@ -14,7 +15,7 @@ type Attempt = {
   onAuthCancel?: () => void;
 };
 type Login = Pick<SignInRequest, 'hookId' | 'mode' | 'returnTo' | 'intent' | 'entryId'> &
-  Pick<Attempt, 'onAuthSuccess' | 'onAuthCancel'>;
+  Pick<Attempt, 'signal' | 'onAuthSuccess' | 'onAuthCancel'>;
 
 interface Callbacks {
   changed(): void;
@@ -22,7 +23,9 @@ interface Callbacks {
 }
 
 export function createSignIn(
-  { session, chrome, signal, basePath }: Pick<GameHost, 'session' | 'chrome' | 'signal' | 'basePath'>,
+  { session, chrome, signal, basePath, signInChrome }: Pick<GameHost, 'session' | 'chrome' | 'signal' | 'basePath'> & {
+    signInChrome?: (signal: AbortSignal) => GameHost['chrome'];
+  },
   callbacks: Callbacks,
 ) {
   let attempt: Attempt | undefined;
@@ -46,7 +49,8 @@ export function createSignIn(
     return previous;
   }
 
-  async function cancel() {
+  async function cancel(scope?: AbortSignal) {
+    if (scope && scope !== attempt?.signal) return;
     const previous = takeAttempt();
     if (!previous) return;
     callbacks.changed();
@@ -63,6 +67,7 @@ export function createSignIn(
 
   async function login(request: Login) {
     signal.throwIfAborted();
+    request.signal?.throwIfAborted();
     if (attempt) {
       request.onAuthCancel?.();
       throw new Error('Sign-in is already in progress');
@@ -86,7 +91,8 @@ export function createSignIn(
         if (saved.ok && attempt !== pending) await clearIntent(intent);
         if (!saved.ok || !isCurrentGameHost(mount) || attempt !== pending) throw new Error('Could not save sign-in intent');
       }
-      const result = await chrome.requestSignIn({
+      const client = request.signal && signInChrome ? signInChrome(request.signal) : chrome;
+      const result = await client.requestSignIn({
         hookId: request.hookId, entryId, mode: request.mode ?? 'account',
         returnTo: request.returnTo ?? basePath,
       });

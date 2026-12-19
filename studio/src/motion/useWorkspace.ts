@@ -85,6 +85,8 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isMutating = method !== 'GET' && method !== 'HEAD';
 
+  // The public catalog can finish while the initial account identity is binding.
+  const publicCatalog = method === 'GET' && !projectId && /^\/template-catalog(?:\?|$)/.test(path);
   let response = await diagnosticFetch(url, fetchInit);
   let body = await readJsonObject(response);
   if (
@@ -93,7 +95,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     && method === 'GET'
     && fetchInit.cache !== 'no-store'
     && !fetchInit.signal?.aborted
-    && accountEpoch === getPrivateCacheEpoch()
+    && (publicCatalog || accountEpoch === getPrivateCacheEpoch())
   ) {
     // Bypass a potentially desynced browser HTTP cache entry (for example a 304 revalidation
     // hydrated with an empty or truncated body) before failing the request.
@@ -106,7 +108,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   // the guest's cache. They still need to report their typed auth error to the
   // route's sign-in gate; they must not retire the current account again.
   const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
-  if (!currentAccount && !(response.status === 401 && alreadyGuest)) {
+  if (!publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
     throw new DOMException('The active workspace changed.', 'AbortError');
   }
   if (!response.ok) {
