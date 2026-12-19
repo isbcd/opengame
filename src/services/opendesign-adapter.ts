@@ -1,3 +1,4 @@
+import { normalizePlanTier } from './billing-plan.ts';
 import { Readable } from 'node:stream';
 import {
   ProviderError,
@@ -16,6 +17,11 @@ import { currentProductId, type ProductId } from '../../shared/product-identity.
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
+import {
+  parseSignupGrantOffer,
+  parseSignupGrantUsage,
+  type SignupGrantOffer,
+} from '../../shared/signup-grant.ts';
 import {
   generationOptions,
   resolveGenerationParameters,
@@ -202,49 +208,6 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
   return new GatewayError(error.code, error.message, { ...error, status });
-}
-
-// AMR billing summaries report a tier only while paid coverage lasts. Inside that
-// window the entitlement can already be canceled (auto-renew turned off) or
-// past_due (payment retry grace), and both keep the paid tier until it expires.
-const ENTITLING_SUBSCRIPTION_STATUSES = new Set(['active', 'past_due', 'canceled']);
-
-function normalizePlanTier(
-  raw: unknown,
-  options?: {
-    hasKnownBalance?: boolean;
-    subscriptionEntitlementStatus?: unknown;
-  },
-): {
-  plan: string;
-  mediaEntitlement: 'included' | 'not-included' | 'unknown';
-} {
-  const entitlementStatus =
-    typeof options?.subscriptionEntitlementStatus === 'string'
-      ? options.subscriptionEntitlementStatus.trim().toLowerCase()
-      : null;
-  if (entitlementStatus && !ENTITLING_SUBSCRIPTION_STATUSES.has(entitlementStatus)) {
-    return { plan: 'free', mediaEntitlement: 'not-included' };
-  }
-  if (typeof raw !== 'string' || !raw.trim()) {
-    // AMR `/api/internal/billing/summary/:appUserId` returns `membershipTier: null`
-    // for accounts on the Free tier without an active paid subscription.
-    if (options?.hasKnownBalance) {
-      return { plan: 'free', mediaEntitlement: 'not-included' };
-    }
-    return { plan: 'unknown', mediaEntitlement: 'unknown' };
-  }
-  const tier = raw.trim().toLowerCase();
-  if (
-    ['plus', 'pro', 'max', 'team', 'enterprise'].includes(tier) ||
-    tier.startsWith('team_')
-  ) {
-    return { plan: tier, mediaEntitlement: 'included' };
-  }
-  if (['free', 'go'].includes(tier)) {
-    return { plan: tier, mediaEntitlement: 'not-included' };
-  }
-  return { plan: tier, mediaEntitlement: 'unknown' };
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {
@@ -825,6 +788,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       headers: this.buildHeaders(ctx, {
         'Content-Type': 'application/json',
         'Idempotency-Key': ctx.idempotencyKey ?? input.jobId,
+        ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
         ...(this.apiUrl === 'https://amr-api.open-design.ai' && {
           'X-Source-Product': 'openmotion',
           'X-OpenMotion-Job-Id': input.jobId,
@@ -1040,6 +1004,27 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     throw new GatewayError('provider_error', 'Output contains no downloadable source');
   }
 
+  async getSignupGrantOffer(signal?: AbortSignal): Promise<SignupGrantOffer | undefined> {
+    try {
+      const body = await this.requestJson(`${this.apiUrl}/api/v1/media/signup-grant-usage`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      const offer = parseSignupGrantOffer(body);
+      if (!offer?.enabled) return;
+      const models = offer.models.filter((model) => model.requestKind === 'image_generations');
+      if (models.length === 0) return;
+      const defaultImageModelId = models.some((model) => model.publicModelId === offer.defaultImageModelId)
+        ? offer.defaultImageModelId
+        : null;
+      return { enabled: true, defaultImageModelId, models };
+    } catch (error) {
+      if (!signal?.aborted) console.warn('Signup offer unavailable', error instanceof Error ? error.name : 'unknown');
+      return undefined;
+    }
+  }
+
   async getBillingSummary(
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
@@ -1063,7 +1048,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const billingKey = `${modelCatalogCacheKey(ctx)}:${path}`;
     const fetchBilling = async (upstreamSignal: AbortSignal): Promise<GatewayBillingSummary> => {
       try {
-        const body = await this.requestJson(`${this.apiUrl}${path}`, {
+        const url = new URL(`${this.apiUrl}${path}`);
+        if (ctx.appUserId && ctx.externalWorkspaceId) url.searchParams.set('workspaceId', ctx.externalWorkspaceId);
+        const body = await this.requestJson(url.toString(), {
           method: 'GET',
           headers: this.buildHeaders(ctx),
           signal: upstreamSignal,
@@ -1100,6 +1087,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'month'
               : undefined;
         const signupGrant = parseSignupGrant(body.signupGrant);
+        const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? parseSignupGrantUsage(body.signupGrantUsage) : undefined;
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
@@ -1107,6 +1095,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           balanceUsd: balanceStr,
           ...(billingInterval ? { billingInterval } : {}),
           ...(signupGrant !== undefined ? { signupGrant } : {}),
+          ...(signupGrantUsage ? { signupGrantUsage } : {}),
         };
         return summary;
       } catch (error) {

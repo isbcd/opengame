@@ -1,3 +1,4 @@
+import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import { readProjectZip } from '../../shared/project-zip.ts';
@@ -62,7 +63,9 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
+import { modelsGeneratePath } from '../../gateway/account-paths.ts';
 import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstrap.ts';
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
@@ -643,7 +646,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-function createApiFixture(overrides: {
+export function createApiFixture(overrides: {
   config?: Record<string, string | undefined>;
   deps?: Partial<CreateApiAppDeps>;
 } = {}) {
@@ -738,37 +741,9 @@ it('returns an uncacheable 413 for oversized user feedback without an unhandled 
   assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
-describe('Cloud read ownership', () => {
-  async function connectMcp(app: ReturnType<typeof createApiFixture>['app'], headers: Record<string, string>) {
-    let id = 0;
-    let sessionId: string | null = null;
-    const request = (method: string, params: Record<string, unknown>) => app.request('/mcp', {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
-    });
-    const initialized = await request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'read-ownership-test', version: '1.0.0' },
-    });
-    assert.equal(initialized.status, 200);
-    sessionId = initialized.headers.get('mcp-session-id');
-    assert.ok(sessionId);
-    return async (name: string, args: Record<string, unknown>) => {
-      const response = await request('tools/call', { name, arguments: args });
-      assert.equal(response.status, 200, name);
-      const payload = await response.json();
-      assert.ok(payload.result, name);
-      return payload.result;
-    };
-  }
+registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
 
+describe('Cloud read ownership', () => {
   it('isolates project reads across OpenGame workspaces', async (t) => {
     const { app, authStore, config, eventBus, gateway, library, pgClient, services, storage } = createApiFixture({
       config: { AUTH_MODE: 'oidc', APP_PRODUCT: 'opengame' },
@@ -2488,6 +2463,110 @@ describe('Cloud media generation and library save', () => {
       }),
     });
     assert.equal(retry2.status, 200);
+  });
+
+  it('derives text-to-speech from matched catalog audio_speech model when mode is omitted and modelId is opaque (OPEND-7848)', async (t) => {
+    const { app, gateway, pgClient } = createApiFixture();
+    t.mock.method(gateway, 'listMediaModels', async () => [
+      {
+        id: 'opendesign:acme/narrator-v2',
+        provider: 'opendesign',
+        modelId: 'acme/narrator-v2',
+        label: 'Acme Narrator',
+        modality: 'audio',
+        mode: 'text-to-speech',
+        audioKind: 'speech',
+        source: 'live',
+      },
+      {
+        id: 'opendesign:acme/voice-music-box',
+        provider: 'opendesign',
+        modelId: 'acme/voice-music-box',
+        label: 'Voice Music Box',
+        modality: 'audio',
+        mode: 'text-to-audio',
+        audioKind: 'music',
+        source: 'live',
+      },
+    ]);
+
+    const speechRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/narrator-v2',
+        prompt: 'Welcome to the stage.',
+        parameters: { voice: 'voice_narrator_1' },
+        requestId: 'opaque-speech-omitted-mode-1',
+      }),
+    });
+    assert.equal(speechRes.status, 202, await speechRes.clone().text());
+    const speechBody = (await speechRes.json()) as {
+      job: { mode: string; model: { mode: string } };
+    };
+    assert.equal(speechBody.job.mode, 'text-to-speech');
+    assert.equal(speechBody.job.model.mode, 'text-to-speech');
+
+    const persistedSpeechJob = pgClient
+      .rows('jobs')
+      .find((row) => row.request_id === 'opaque-speech-omitted-mode-1');
+    assert.ok(persistedSpeechJob);
+    const speechPayload = persistedSpeechJob.input_payload as Record<string, unknown>;
+    assert.equal(speechPayload.mode, 'text-to-speech');
+
+    // Verify OpenDesignModelGateway fallback path routes persisted job to /audio/speech even when catalog hydration fails.
+    const submitCalls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const adapter = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-internal-token',
+      fetcher: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (method === 'GET' && url.includes('/media/models')) {
+          return new Response('catalog unavailable', { status: 503 });
+        }
+        submitCalls.push({
+          url,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        });
+        return Response.json({ task_id: 'task-opaque-speech-1' });
+      },
+    });
+    const submitted = await adapter.submitTask(
+      { workspaceId: 'ws-test' },
+      {
+        jobId: String(persistedSpeechJob.id),
+        modality: 'audio',
+        mode: speechPayload.mode as 'text-to-speech' | 'text-to-audio',
+        modelId: String(speechPayload.modelId),
+        prompt: String(speechPayload.prompt),
+        parameters: (speechPayload.parameters ?? {}) as Record<string, unknown>,
+        inputs: [],
+      },
+    );
+    assert.equal(submitted.remoteTaskId, 'task-opaque-speech-1');
+    assert.equal(submitCalls.length, 1);
+    assert.ok(new URL(submitCalls[0].url).pathname.endsWith('/media/audio/speech'));
+    assert.equal(submitCalls[0].body?.model, 'acme/narrator-v2');
+    assert.equal(submitCalls[0].body?.voice, 'voice_narrator_1');
+
+    // Also verify catalog audioKind: 'music' overrides ID heuristic containing 'voice' when mode is omitted.
+    const musicRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/voice-music-box',
+        prompt: 'Warm acoustic melody',
+        parameters: {},
+        requestId: 'catalog-music-overrides-heuristic-1',
+      }),
+    });
+    assert.equal(musicRes.status, 202, await musicRes.clone().text());
+    const musicBody = (await musicRes.json()) as { job: { mode: string } };
+    assert.equal(musicBody.job.mode, 'text-to-audio');
   });
 });
 

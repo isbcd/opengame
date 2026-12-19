@@ -156,7 +156,7 @@ export function WebPageStep({
   const [creatingMode, setCreatingMode] = useState<string | null>(null);
 
   const defaultPagePrompt = useMemo(
-    () => appendScenarioCreativeContext(buildDefaultPagePrompt(pageConfig?.recipe, run?.brief, locale), scenario, run?.brief ?? {}, locale),
+    () => appendScenarioCreativeContext(buildDefaultPagePrompt(pageConfig?.recipe, run?.brief, locale), scenario, run?.brief ?? {}, locale, 'web-page'),
     [pageConfig?.recipe, run?.brief, locale, scenario],
   );
   const savedDraftPrompt = typeof state.draft.prompt === 'string' && state.draft.prompt.trim()

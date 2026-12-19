@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { Hono } from 'hono';
 import sharp from 'sharp';
-import { mediaType } from '../../gateway/network.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
+import { mediaType } from '../../gateway/network.ts';
 import {
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
@@ -14,7 +14,7 @@ import {
   type AuthEnv,
 } from '../../src/auth/index.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
-import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import { makeGatewayConfig } from './gateway-config.fixture.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
 import { createModelRoutes } from '../../src/routes/models.ts';
 import {
@@ -38,24 +38,6 @@ async function streamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffe
     if (value) chunks.push(value);
   }
   return Buffer.concat(chunks);
-}
-
-function makeGatewayConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
-  return parseConfig({
-    NODE_ENV: 'test',
-    WORKER_ROLE: 'api',
-    APP_PRODUCT: 'openmotion',
-    APP_PUBLIC_ORIGIN: 'https://motion.example.test',
-    AUTH_MODE: 'oidc',
-    PAT_AUTH_ENABLED: 'true',
-    OIDC_ISSUER: 'https://idp.example.test',
-    OIDC_CLIENT_ID: 'openmotion-cloud',
-    SESSION_SECRET: '0'.repeat(32),
-    MODEL_GATEWAY_MODE: 'mock',
-    DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
-    REDIS_URL: 'redis://127.0.0.1:6379',
-    ...overrides,
-  });
 }
 
 describe('MockModelGateway Deterministic Valid PNG/MP4/WAV Generation', () => {
@@ -1609,6 +1591,7 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     const app = new Hono<AuthEnv>();
     app.use('/motion-api/*', createAuthMiddleware({ config, store: authStore }));
     app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
+
     const path = apiUrl('account/resolution-cap');
     assert.equal((await app.request(path)).status, 401);
     for (const [plan, modelId, cap, unavailable] of [

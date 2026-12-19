@@ -1,3 +1,4 @@
+import { parseLocation } from './media-location.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -95,6 +96,7 @@ export interface GatewayUploadedInput {
 }
 
 export interface GatewaySubmitInput {
+  readonly requireSignupGrant?: boolean;
   readonly jobId: string;
   readonly modality: AssetModality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -197,6 +199,7 @@ function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileSt
 }
 
 interface ParsedGenerationInput {
+  requireSignupGrant?: boolean;
   modality: AssetModality;
   mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
   modelId: string;
@@ -242,20 +245,6 @@ interface ParsedGenerationInput {
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
 const MAX_TRANSIENT_POLL_ERRORS = 5;
-
-function parseLocation(raw: unknown): LibraryFileLocation | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const value = raw as Record<string, unknown>;
-  if (typeof value.projectId !== 'string' || typeof value.path !== 'string' || typeof value.revision !== 'string') return undefined;
-  if (typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0) return undefined;
-  return {
-    projectId: value.projectId,
-    path: value.path,
-    revision: value.revision,
-    ...(typeof value.etag === 'string' ? { etag: value.etag } : {}),
-    size: value.size,
-  };
-}
 
 function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInput {
   const modalityRaw = raw.modality;
@@ -312,6 +301,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     }));
 
   return {
+    ...(raw.requireSignupGrant === true ? { requireSignupGrant: true } : {}),
     modality: modalityRaw,
     mode,
     modelId,
@@ -684,8 +674,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
       const maxWindowMs =
         deps.maxBusyQueueWindowMs ?? defaultMaxBusyQueueWindowMs(spec.modality, undefined, deps.videoBusyQueueWindowMs);
-      const busyWindowStartedAt = spec.busyWindowStartedAt ?? startedRunMs;
-      const elapsedInBusyWindowMs = Math.max(0, Date.now() - busyWindowStartedAt);
+      const nowMs = Date.now();
+      const busyWindowStartedAt = spec.busyWindowStartedAt ?? nowMs;
+      const elapsedInBusyWindowMs = Math.max(0, nowMs - busyWindowStartedAt);
       if (maxWindowMs <= 0 || elapsedInBusyWindowMs + delayMs > maxWindowMs) return null;
 
       const nextSubmitKey =
@@ -878,6 +869,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             modelId: spec.modelId,
             prompt: spec.prompt,
             parameters: spec.parameters,
+            ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
             inputs: uploadedInputs,
           })
           .catch((error: unknown) => {

@@ -228,6 +228,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         },
         async submitTask(ctx, input) {
           submittedKeys.push(ctx.idempotencyKey ?? '');
+          assert.equal(input.requireSignupGrant, true, 'both attempts must use signup grant funding only');
           assert.equal(input.inputs[0]?.remoteAssetId, 'amr_uploaded_ref_1');
           if (shouldThrottleSubmit) {
             throw new GatewayError('tier_limit_exceeded', 'Concurrent plan slots full', {
@@ -256,6 +257,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
           mode: 'text-to-image',
           modelId: 'nano-banana-3-lite',
           prompt: 'Hero frame edit',
+          requireSignupGrant: true,
           parameters: {},
           assetName: 'Hero Frame',
           references: [
@@ -413,9 +415,10 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         providerId: 'opendesign',
         async listMediaModels() { return []; },
         async uploadReference() { throw new Error('no references'); },
-        async submitTask(ctx) {
+        async submitTask(ctx, input) {
           attempt += 1;
           submittedKeys.push(ctx.idempotencyKey ?? '');
+          assert.equal(input.requireSignupGrant, true, 'both attempts must use signup grant funding only');
           return { remoteTaskId: `amr_async_task_${attempt}` };
         },
         async pollTask(_ctx, { remoteTaskId }) {
@@ -441,6 +444,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       };
 
       const row = makeJobRow();
+      row.inputPayload.requireSignupGrant = true;
       const db = createStatefulJobDb({ row });
       const delayCalls: number[] = [];
       const tracked: Array<Record<string, unknown>> = [];
@@ -1408,6 +1412,75 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       );
       assert.equal(wakeRes.state, 'completed');
     } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('starts busy window at first busy yield rather than attempt start when pre-busy upload/polling exceeds window', async (t) => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-busy-window-start-'));
+    const t0 = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ['Date'], now: t0 });
+    try {
+      const pngBytes = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } }).png().toBuffer();
+      const library = new FakeLibraryFileStore();
+      const refLoc = await library.put({ workspaceId: WID, assetId: AID, versionId: VID, filename: 'ref.png', contentType: 'image/png', body: pngBytes });
+      const refSha = createHash('sha256').update(pngBytes).digest('hex');
+      const row = makeJobRow({
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'happywan-lite',
+          prompt: 'Long upload and poll before busy error',
+          parameters: {},
+          assetName: 'Long Video',
+          references: [{ assetId: AID, versionId: VID, sha256: refSha, mimeType: 'image/png', role: 'reference', location: refLoc }],
+        },
+      });
+      const db = createStatefulJobDb({
+        row,
+        refRows: [{ assetId: AID, versionId: VID, modality: 'image', mimeType: 'image/png', shelfProjectId: refLoc.projectId, shelfPath: refLoc.path, shelfEtag: refLoc.etag, s3Key: null }],
+      });
+      const delays: number[] = [];
+      const res = await processMediaGenerateJob(
+        {
+          db,
+          storage: { putObject: async () => {}, getObjectBuffer: async () => pngBytes } as never,
+          library,
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-busy-window-start',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { t.mock.timers.tick(25 * 60_000); return { remoteAssetId: 'amr_ref_slow' }; },
+            async submitTask() { return { remoteTaskId: 'amr_video_slow_busy' }; },
+            async pollTask() {
+              t.mock.timers.tick(6 * 60_000);
+              return { remoteTaskId: 'amr_video_slow_busy', status: 'failed', error: { code: 'tier_limit_exceeded', message: 'Upstream slot busy after polling', retryable: true, retryAfterMs: 30_000 } };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxBusyQueueWindowMs: 30 * 60_000,
+          delayJob: async (ms) => { delays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: JID, workspaceId: WID },
+      );
+      const firstYieldAt = t0 + 31 * 60_000;
+      assert.equal(res.state, 'requeued');
+      assert.equal(res.stage, 'queued_busy');
+      assert.equal(delays.length, 1);
+      assert.ok(delays[0] >= 30_000);
+      assert.equal(row.state, 'queued');
+      assert.equal(row.stage, 'queued_busy');
+      assert.equal(row.inputPayload.__busyWindowStartedAt, firstYieldAt);
+      assert.notEqual(row.inputPayload.__busyWindowStartedAt, t0);
+    } finally {
+      t.mock.timers.reset();
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
