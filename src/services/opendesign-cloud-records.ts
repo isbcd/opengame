@@ -553,25 +553,48 @@ export function createOpenDesignBackedDesignRecords(
           }));
         },
 
-        async setComments(id: string, comments: DesignComment[]): Promise<void> {
+        async setComments(id, comments, change): Promise<void> {
           await ensureOpenDesignSchema(pool);
           const scope = await getScope();
+          // The shared snapshot projects pending_review as open. Never replay it
+          // over unrelated rows or infer a status change from a text edit.
+          if (change?.kind === 'update') {
+            await pool.$client.query(
+              `UPDATE opendesign.design_project_comments
+                  SET body = COALESCE($3, body), status = COALESCE($4, status), updated_at = NOW()
+                WHERE project_id = $1 AND comment_id = $2`,
+              [id, change.id, change.text, change.status],
+            );
+            return;
+          }
+          if (change?.kind === 'delete') {
+            await pool.$client.query(
+              'DELETE FROM opendesign.design_project_comments WHERE project_id = $1 AND comment_id = $2',
+              [id, change.id],
+            );
+            return;
+          }
           const client = await pool.$client.connect();
           try {
             await client.query('BEGIN');
-            const existingRows = await client.query<{ comment_id: string }>(
-              'SELECT comment_id FROM opendesign.design_project_comments WHERE project_id = $1',
-              [id],
-            );
-            const existingIds = new Set(existingRows.rows.map(row => row.comment_id));
+            const existingIds = new Set<string>();
+            if (!change) {
+              const { rows } = await client.query<{ comment_id: string }>(
+                'SELECT comment_id FROM opendesign.design_project_comments WHERE project_id = $1',
+                [id],
+              );
+              for (const row of rows) existingIds.add(row.comment_id);
+            }
             const incomingIds = new Set<string>();
             for (const comment of comments) {
+              if (change && comment.id !== change.id) continue;
               incomingIds.add(comment.id);
               const rev = parsePositiveRevision(comment.sourceRevision);
               if (existingIds.has(comment.id)) {
                 await client.query(
                   `UPDATE opendesign.design_project_comments
-                      SET body = $2, status = $3, updated_at = NOW()
+                      SET body = $2, updated_at = NOW(),
+                          status = CASE WHEN status = 'pending_review' AND $3 = 'open' THEN status ELSE $3 END
                     WHERE project_id = $1 AND comment_id = $4`,
                   [id, comment.text, comment.status === 'resolved' ? 'resolved' : 'open', comment.id],
                 );

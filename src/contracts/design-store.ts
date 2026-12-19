@@ -35,8 +35,11 @@ export interface DesignRecordStore {
   comments(id: string): Promise<DesignComment[]>;
   /** Only the cloud adapter has a pending-review state. */
   reviewSavedComments?(projectId: string, versionId: string, commentIds: readonly string[]): Promise<void>;
-  /** Replaces the project's review comments; callers hold the lock. */
-  setComments(id: string, comments: DesignComment[]): Promise<void>;
+  /** Snapshot stores replace the list. Row stores can apply only the requested change. */
+  setComments(id: string, comments: DesignComment[], change?:
+    | { kind: 'create' | 'delete'; id: string }
+    | { kind: 'update'; id: string; text?: string; status?: DesignComment['status'] }
+  ): Promise<void>;
   readReceipt(key: string): Promise<DesignReceipt | null>;
   writeReceipt(key: string, receipt: DesignReceipt): Promise<void>;
   /** Runs `work` while no other request changes this person's design projects. */
