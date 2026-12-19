@@ -369,7 +369,7 @@
 @media (max-width: 600px) {
   .om-app-header { gap: var(--motion-space-8); padding-inline: var(--motion-space-8); }
   .om-app-header-actions { margin-left: 0; }
-  .om-app-header-links a span { display: none; }
+  .om-app-header-links a.motion-github-link span { display: none; }
 }
 @container app-stage (max-width: 600px) {
   .om-provider-list { flex: 1; }

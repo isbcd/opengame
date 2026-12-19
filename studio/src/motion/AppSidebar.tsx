@@ -726,6 +726,7 @@ export function AppSidebar({
   onPricingCheckout,
   inDrawer = false,
   workspaceOnly = false,
+  showFooterAccount = false,
   visible = true,
 }: AppNavigationProps & {
   searchNavigation?: Partial<WorkspaceSearchProps>;
@@ -734,6 +735,7 @@ export function AppSidebar({
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
   workspaceOnly?: boolean;
+  showFooterAccount?: boolean;
   /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
   visible?: boolean;
 }) {
@@ -1934,6 +1936,16 @@ export function AppSidebar({
         <SidebarDownloadDesktopLink trackingPage={trackingPage} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
+        {showFooterAccount && (
+          <div className="om-app-sidebar-foot-account">
+            <ApplicationAccountMenu
+              variant="sidebar"
+              settings={settings}
+              openSettings={section => navigateAndClose(() => openSettings(section))}
+              trackingPage={trackingPage}
+            />
+          </div>
+        )}
         <div className="om-app-sidebar-links">
           <CommunityLink />
           <GitHubLink />

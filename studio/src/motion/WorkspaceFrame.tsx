@@ -1431,6 +1431,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 {...appNavProps}
                 searchNavigation={sidebarSearchNavigation}
                 workspaceOnly
+                showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}

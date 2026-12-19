@@ -1831,9 +1831,6 @@
   "Download for Windows": "下载 Windows 版",
   "Download Desktop": "下载桌面端",
   "Up to 60% Off": "低至 4 折",
-  "Limited-time Year-End Sale": "限时活动中 · 年终狂欢转年付",
-  "Switch to an annual plan to lock in up to 60% off across OpenDesign Cloud, Motion, Game, and flagship multimodal models.": "升级年付套餐即享低至 4 折优惠，畅享 OpenDesign 云端、Motion、Game 与旗舰多模态模型。",
-  "Upgrade to unlock": "升级即可解锁",
   "Help Center": "帮助中心",
   "Join Feishu group": "加入飞书群",
   "Join Discord": "加入 Discord",
@@ -1843,5 +1840,11 @@
   "unlimited up to 365 days": "最高 365 天无限用",
   "Priority queue on Pro+": "Pro 以上享高速队列",
   "Faster generation & builds": "更快出图与构建",
-  "Contact Support": "联系客服"
+  "Contact Support": "联系客服",
+  "Router": "Router",
+  "Year-End Sale": "年终特惠",
+  "Upgrade your plan": "升级套餐",
+  "View plans": "查看套餐",
+  "Save up to 60% on annual plans": "年付套餐享低至 4 折优惠",
+  "Send feedback": "问题反馈"
 }
