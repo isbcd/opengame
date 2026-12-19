@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pilotInputRequestId } from './cloud/pilot/turn-identity.ts';
 import type { PilotTurnStore } from '../src/contracts/pilot-turns.ts';
 import type { GameTaskPage, GameTaskStore } from '../src/contracts/agent-conversations.ts';
 import { hasStreamingChoiceCardFence, isSuperAgentId, stripStreamingChoiceCardFence, type SuperAgentChat } from '../shared/super-agent.ts';
@@ -39,6 +40,11 @@ export function isReplay(chat: SuperAgentChat, requestId: string, inputHash: str
   return true;
 }
 
+export function ownsPilotInput(chat: SuperAgentChat, task: string) {
+  const input = chat.remote?.activeInput;
+  return (input?.originalRequestId ?? input?.requestId) === pilotInputRequestId(chat.id, task);
+}
+
 interface TaskContext {
   store(): GameTaskStore | undefined;
   read(id: string): Promise<SuperAgentChat>;
@@ -47,6 +53,7 @@ interface TaskContext {
 }
 
 export class GameTaskStreams {
+  private closed = false;
   private readonly streams = new Set<ServerResponse>();
   private readonly context: TaskContext;
 
@@ -68,21 +75,41 @@ export class GameTaskStreams {
     const tasks = this.context.store();
     if (!tasks) return false;
     if (!isSuperAgentId(id) || !/^[a-zA-Z0-9:._-]{1,200}$/.test(task)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (cursor === undefined) return this.readTask(tasks, id, task, cursor, res, resume);
+    if (this.closed) {
+      endSubscription(res);
+      return true;
+    }
+    // Register before the first await so drain also covers the initial lookup and lease check.
+    this.streams.add(res);
+    try {
+      return await this.readTask(tasks, id, task, cursor, res, resume);
+    } finally {
+      this.streams.delete(res);
+    }
+  }
+
+  private async readTask(
+    tasks: GameTaskStore, id: string, task: string, cursor: string | undefined, res: ServerResponse, resume: () => Promise<void>,
+  ) {
     const head = await tasks.snapshot(id, task);
+    if (res.destroyed || res.writableEnded) return true;
     if (head === 'legacy') return false;
     if (!head) {
       // An older writer or a receipt just before its first commit. Never downgrade an unknown ID.
-      if ((await this.context.read(id)).requestReceipts?.at(-1)?.requestId === task) return false;
+      const current = await this.context.read(id);
+      if (res.destroyed || res.writableEnded) return true;
+      if (current.requestReceipts?.at(-1)?.requestId === task) return false;
       json(res, 404, { code: 'TASK_NOT_FOUND' });
       return true;
     }
-    const inputRecorded = Boolean((head.conversation.remote as SuperAgentChat['remote'])?.activeInput);
     const reconcile = async () => {
-      // A subscriber may have reconnected before the dead process's lease expired.
-      await resume();
-      if (inputRecorded) return;
+      // The first snapshot may still contain a previous input. Recheck the current receipt
+      // on each heartbeat because the writer may have recorded the new input since then.
       const chat = await this.context.read(id);
-      if (chat.requestReceipts?.at(-1)?.requestId !== task || chat.errorCode !== 'INTERRUPTED' || chat.state !== 'failed') return;
+      if (res.destroyed || res.writableEnded || chat.requestReceipts?.at(-1)?.requestId !== task) return;
+      if (ownsPilotInput(chat, task)) return resume();
+      if (chat.errorCode !== 'INTERRUPTED' || chat.state !== 'failed') return;
       // The process died before recording a Pilot input. Persist the existing interruption state
       // under a fresh fence and the version read above. Never submit a replacement input.
       const turns = this.context.turns();
@@ -95,11 +122,13 @@ export class GameTaskStreams {
       }
     };
     if (!head.terminal) await reconcile();
-    return serveGameTask(tasks, id, task, cursor, res, this.streams, reconcile);
+    if (res.destroyed || res.writableEnded) return true;
+    return serveGameTask(tasks, id, task, cursor, res, reconcile);
   }
 
   close() {
-    for (const res of this.streams) res.end();
+    this.closed = true;
+    for (const res of this.streams) endSubscription(res);
     this.streams.clear();
   }
 }
@@ -110,6 +139,12 @@ const json = (res: ServerResponse, status: number, data: unknown) => {
   res.end(JSON.stringify(data));
 };
 
+function endSubscription(res: ServerResponse) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) res.end();
+  else json(res, 503, { code: 'TASK_UNAVAILABLE' });
+}
+
 export function cursorError(page: GameTaskPage, after: number) {
   if (after < page.first - 1) return 'CURSOR_EXPIRED';
   if (after > page.seq || (after < page.seq && !page.events.length)
@@ -119,7 +154,7 @@ export function cursorError(page: GameTaskPage, after: number) {
 /** Returns false only for a chat written by a legacy replica, before any headers were sent. */
 export async function serveGameTask(
   store: GameTaskStore, chat: string, task: string, cursor: string | undefined, res: ServerResponse,
-  streams: Set<ServerResponse>, reconcile?: () => Promise<void>,
+  reconcile?: () => Promise<void>,
 ): Promise<boolean> {
   if (cursor === undefined) {
     const snapshot = await store.snapshot(chat, task);
@@ -136,7 +171,6 @@ export async function serveGameTask(
   const close = () => abort.abort();
   res.once('close', close);
   res.once('finish', close);
-  streams.add(res);
   try {
     let heartbeat = Date.now();
     while (!res.destroyed && !res.writableEnded) {
@@ -187,7 +221,6 @@ export async function serveGameTask(
     if (!res.headersSent && !abort.signal.aborted) throw error;
     if (!res.destroyed && !res.writableEnded) res.end();
   } finally {
-    streams.delete(res);
     res.off('close', close);
     res.off('finish', close);
   }

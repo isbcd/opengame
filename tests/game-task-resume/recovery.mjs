@@ -210,6 +210,18 @@ test('a failed journal write rolls back the chat, and trimming preserves an inte
   assert.equal(end.conversation.errorCode, 'INTERRUPTED');
   assert.equal(end.seq, 258);
   assert.equal(pilot.charges.length, 0);
+  // A crash before replacing a previous turn's Pilot input must never adopt that input.
+  const next = 'after-cancel';
+  chat.requestReceipts.push({ requestId: next, inputHash });
+  chat.remote = { activeInput: { sessionId: 'previous', requestId: 'og-turn:' + id + ':previous', startedAt: 1 } };
+  await chats.save(chat, { version: (await chats.read(id)).version, task: { taskId: next, inputHash, display: chat } });
+  const interrupted = await ok(await send('/' + id + '?taskId=' + next));
+  assert.equal(interrupted.terminal, true);
+  assert.equal(interrupted.conversation.errorCode, 'INTERRUPTED');
+  assert.equal(interrupted.seq, 2);
+  assert.equal(pilot.submitted.length, 0);
+  assert.equal(pilot.charges.length, 0);
+  t.diagnostic('retained previous input: INTERRUPTED, submissions=0 charges=0');
   await query('ALTER TABLE game_tasks RENAME TO unavailable');
   const outage = await send('/' + id + '?taskId=presend');
   assert.equal(outage.status, 503);
