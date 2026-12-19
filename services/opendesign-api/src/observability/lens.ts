@@ -55,6 +55,7 @@ const STATIC_EXACT_ROUTES = new Set([
   '/api/workspace/billing/request-concurrency',
   '/api/workspace/members',
   '/api/workspace/members/console',
+  '/api/design/workspace/members/console',
   '/api/workspace/invite',
   '/api/workspace/invite/check',
   '/api/workspace/invite/resend',

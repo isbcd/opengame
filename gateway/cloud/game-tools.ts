@@ -179,7 +179,7 @@ export type CloudGameTools = {
     call: { gameId: string; revisions: PilotShelfRevisions },
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Indexes mounted game assets or a single conversation output in the workspace library. */
@@ -616,7 +616,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       };
     },
 
-    async getDesign(claims, projectId) {
+    async getDesign(claims, projectId, options) {
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
@@ -624,7 +624,19 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const mounted = mountedList.find(project => project.studio === 'design' && project.projectId === projectId);
       if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', projectId, mountedList);
       const store = await storeFor(owner);
-      const detail = await designProjectsFor(store.directory).get(projectId);
+      const designs = designProjectsFor(store.directory);
+      let detail;
+      if (options?.syncAgentChange && mounted.access === 'rw') {
+        try {
+          detail = (await designs.recordAgentChange(projectId, '', {
+            chatId: claims.chatId, pilotRequestId: claims.turnId,
+          })).project;
+        } catch {
+          detail = await designs.get(projectId);
+        }
+      } else {
+        detail = await designs.get(projectId);
+      }
       return {
         studio: 'design',
         projectId: detail.id,

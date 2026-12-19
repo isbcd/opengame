@@ -3,12 +3,23 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PresenceBar } from '../../../packages/opendesign-studio/src/collab/PresenceBar';
+import {
+  canOpenBrowserConsole,
+  openBrowserMembersConsole,
+} from '../../../packages/opendesign-studio/src/collab/browser-workspace';
 import { isBrowserWorkspace } from '../../../packages/opendesign-studio/src/collab/workspace-identity';
 import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comments/CloudCommentStream';
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
+import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
+import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
+import {
+  applyVisualPatchToHtml,
+  canDeleteVisualElement,
+  describeVisualElement,
+} from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
 import type {
@@ -455,6 +466,151 @@ describe('OPEND-7964 PresenceBar zh-CN localization & complete i18n keys', () =>
         expect(table[key], `Missing ${key} in ${locale}`).toBeTruthy();
         expect(table[key]).not.toBe(key);
       }
+    }
+  });
+});
+
+describe('OPEND-7910 last visible element delete guard in visual edit mode', () => {
+  it('allows deleting earlier elements but blocks deleting the last visible element in flat or nested markup', () => {
+    const startHtml = [
+      '<!DOCTYPE html><html><head><title>Guard</title></head><body>',
+      '<h1 id="title">Hello</h1>',
+      '<a id="link" href="https://example.com">Test Link</a>',
+      '<img id="hero" src="assets/a.png" alt="Hero">',
+      '<script>console.log("ignored")</script>',
+      '<style>.x { color: red; }</style>',
+      '<div hidden>hidden node</div>',
+      '<div data-od-visual-outline="1"></div>',
+      '</body></html>',
+    ].join('');
+
+    const step1 = applyVisualPatchToHtml(startHtml, '#title', { delete: true }, 'title');
+    expect(step1.applied).toBe(true);
+    expect(step1.html).not.toContain('id="title"');
+
+    const step2 = applyVisualPatchToHtml(step1.html, '#hero', { delete: true }, 'hero');
+    expect(step2.applied).toBe(true);
+    expect(step2.html).not.toContain('id="hero"');
+
+    // Only #link remains visible (ignoring script/style/hidden/outline) -> delete MUST be blocked.
+    const doc = new DOMParser().parseFromString(step2.html, 'text/html');
+    const lastLink = doc.querySelector('#link')!;
+    expect(canDeleteVisualElement(lastLink, doc)).toBe(false);
+    expect(describeVisualElement(lastLink, doc)?.canDelete).toBe(false);
+
+    const step3 = applyVisualPatchToHtml(step2.html, '#link', { delete: true }, 'link');
+    expect(step3.applied).toBe(false);
+    expect(step3.html).toBe(step2.html);
+
+    // Single content element inside nested empty wrappers is also protected.
+    const nestedHtml = '<!DOCTYPE html><html><body><main id="m"><section><h1 id="only">Only</h1></section></main></body></html>';
+    expect(applyVisualPatchToHtml(nestedHtml, '#only', { delete: true }, 'only').applied).toBe(false);
+    expect(applyVisualPatchToHtml(nestedHtml, '#m', { delete: true }, 'm').applied).toBe(false);
+
+    // Removing a child inside a wrapper that keeps sibling text remains allowed.
+    const mixedHtml = '<!DOCTYPE html><html><body><main>Keep text <span id="drop">gone</span></main></body></html>';
+    const mixedRes = applyVisualPatchToHtml(mixedHtml, '#drop', { delete: true }, 'drop');
+    expect(mixedRes.applied).toBe(true);
+    expect(mixedRes.html).not.toContain('id="drop"');
+  });
+
+  it('disables the delete button and displays a clear Chinese floor-guard notice for the last element', async () => {
+    const doc = new DOMParser().parseFromString('<html><body><h1 id="sole">Sole Heading</h1></body></html>', 'text/html');
+    const selected = describeVisualElement(doc.querySelector('#sole')!, doc)!;
+    expect(selected.canDelete).toBe(false);
+
+    const onApplyPatch = vi.fn();
+    const { container } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <CloudVisualEditPanel
+          selected={selected}
+          syncVersion={1}
+          writable
+          dirty={false}
+          canUndo={false}
+          canRedo={false}
+          saving={false}
+          conflict={false}
+          busy={false}
+          onApplyPatch={onApplyPatch}
+          onSelectAncestor={() => {}}
+          onUploadImage={async () => null}
+          onUndo={() => {}}
+          onRedo={() => {}}
+          onSave={() => {}}
+          onDiscard={() => {}}
+        />
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+
+    const deleteBtn = container.querySelector('[data-testid="cloud-visual-delete-button"]') as HTMLButtonElement | null;
+    expect(deleteBtn).not.toBeNull();
+    expect(deleteBtn?.disabled).toBe(true);
+    await act(async () => {
+      deleteBtn?.click();
+    });
+    expect(onApplyPatch).not.toHaveBeenCalled();
+
+    const notice = container.querySelector('[data-testid="cloud-visual-last-element-notice"]');
+    expect(notice?.textContent).toContain('无法删除最后一个元素');
+  });
+});
+
+describe('OPEND-7722 invite teammates & members console handoff in dual-service mode', () => {
+  it('formats workspaceSettingsUrl with /settings?workspaceId=... and calls /api/design/workspace/members/console', async () => {
+    const requests: Array<{ url: string; headers: HeadersInit | undefined }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requests.push({ url, headers: init?.headers });
+      if (url.includes('/api/design/session')) {
+        return new Response(JSON.stringify(makeDualSessionResponse('ws_personal', true, 'writable')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/design/workspace/members/console')) {
+        return new Response(
+          JSON.stringify({ url: 'https://open-design.ai/cloud/team?workspaceId=ws_personal&invite=auto' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let capturedContext: WorkspaceCollabContext | null = null;
+    function Probe() {
+      const { runtime } = useCloudWorkspaceSession();
+      useEffect(() => {
+        capturedContext = runtime?.context ?? null;
+      }, [runtime]);
+      return null;
+    }
+
+    mount(<Probe />);
+    await flushUi();
+
+    expect(capturedContext?.workspaceSettingsUrl).toBe('https://open-design.ai/cloud/settings?workspaceId=ws_personal');
+    expect(teamConsoleUrl(capturedContext?.workspaceSettingsUrl, 'create-team')).toBe('https://open-design.ai/cloud/create-team');
+    expect(canOpenBrowserConsole(capturedContext!, 'invite')).toBe(true);
+
+    const assignSpy = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, assign: assignSpy },
+    });
+    try {
+      const opened = await openBrowserMembersConsole(capturedContext!, 'invite');
+      expect(opened).toBe(true);
+      const consoleReq = requests.find(r => r.url.includes('/api/design/workspace/members/console'));
+      expect(consoleReq).toBeDefined();
+      expect(assignSpy).toHaveBeenCalledWith(
+        'https://open-design.ai/cloud/team?workspaceId=ws_personal&invite=auto&workspaceScope=invite',
+      );
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
     }
   });
 });

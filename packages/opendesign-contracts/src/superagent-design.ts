@@ -190,6 +190,8 @@ export interface InternalDesignAddVersionRequest {
   actor: SuperAgentDesignActor;
   projectId: string;
   version: InternalDesignVersionDto;
+  /** Reject a late save instead of recording a historical version. */
+  requireCurrent?: boolean;
 }
 
 export interface InternalDesignSetCurrentVersionRequest {

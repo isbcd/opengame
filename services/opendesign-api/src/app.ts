@@ -528,6 +528,44 @@ export function createApp(
               items: resolved.payload.workspaces,
             });
           }
+          if (resolver && get && (path === '/api/design/workspace/members/console' || path === '/api/workspace/members/console')) {
+            const workspaceId = typeof req.headers['x-od-workspace-id'] === 'string'
+              ? req.headers['x-od-workspace-id'].trim()
+              : '';
+            const expectedMemberId = typeof req.headers['x-od-workspace-member-id'] === 'string'
+              ? req.headers['x-od-workspace-member-id'].trim()
+              : '';
+            const intent = req.headers['x-od-console-intent'];
+            if (!validId(workspaceId) || !validId(expectedMemberId)) {
+              throw new CloudError('INVALID_ARGUMENT', 'Workspace and member headers are required');
+            }
+            if (intent !== undefined && intent !== 'invite' && intent !== 'members') {
+              throw new CloudError('INVALID_ARGUMENT', 'Invalid console intent');
+            }
+            const resolved = await resolver.resolve(req, workspaceId);
+            if (!resolved) return send(401, { code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const ws = resolved.payload.workspaces.find(row => row.workspaceId === workspaceId);
+            if (!ws || ws.workspaceMemberId !== expectedMemberId || ws.lifecycleState === 'deleted') {
+              throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable');
+            }
+            const isAdminOrOwner = ws.role === 'owner' || ws.role === 'admin';
+            const canManage = ws.workspaceType === 'team' && isAdminOrOwner
+              && (ws.lifecycleState === 'active' || ws.lifecycleState === 'billing_past_due');
+            const canInvite = ws.lifecycleState === 'active' && isAdminOrOwner;
+            if ((!canManage && !canInvite) || (intent === 'members' && !canManage) || (intent === 'invite' && !canInvite)) {
+              throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace console action unavailable');
+            }
+            const rawConsoleBase = resolved.payload.amrConsoleUrl || process.env.OPENDESIGN_CONSOLE_URL || '';
+            if (!rawConsoleBase.trim()) {
+              throw new CloudError('SERVICE_UNAVAILABLE', 'AMR console unavailable');
+            }
+            const target = new URL(rawConsoleBase.trim());
+            target.pathname = target.pathname.replace(/\/settings\/?$/, '').replace(/\/?$/, '/team');
+            target.search = new URLSearchParams({ workspaceId }).toString();
+            target.hash = '';
+            if (intent === 'invite') target.searchParams.set('invite', 'auto');
+            return send(200, { url: target.href });
+          }
           if (resolver && req.method === 'POST' && path === '/api/design/workspaces/select') {
             const body = await readJsonBody(req, 8192) as Record<string, unknown> | null;
             const targetWorkspaceId = typeof body?.workspaceId === 'string' ? body.workspaceId.trim() : '';

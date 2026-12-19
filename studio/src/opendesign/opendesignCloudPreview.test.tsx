@@ -7,7 +7,9 @@ import {
   STATIC_PREVIEW_STYLE_ATTR,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
 import { CloudSpeakerNotes } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { createDesignCloudClient, type DesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import type { DesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
 import {
@@ -322,5 +324,260 @@ describe('OPEND-7958 cloud client archive endpoints use /api/design/* prefix', (
       'POST /api/design/workspaces/ws_team_1/archives/finalize',
       'DELETE /api/design/workspaces/ws_team_1/archives/projects/proj_99',
     ]);
+  });
+});
+
+describe('OPEND-7989 source edit, externalRevision sync, reload, and version history consistency', () => {
+  const fullCapabilities = {
+    canWrite: true,
+    canComment: true,
+    canFork: true,
+    canRestoreVersion: true,
+    canExport: true,
+    canPublish: true,
+    canStopShare: true,
+    canManageProject: true,
+  };
+
+  function createCloudBackendMock() {
+    const projectId = 'proj_7989_ui';
+    const workspaceId = 'ws_personal_7989';
+    const versions: Array<{
+      version_id: string;
+      project_id: string;
+      shelf_revision: string;
+      source: 'init' | 'manual' | 'agent';
+      label: string;
+      summary: string;
+      restored_from_version_id: null;
+      request_id: string;
+      created_by_app_user_id: string;
+      created_by_member_id: string;
+      files_manifest: Array<{ path: string; sizeBytes: number; blobSha256: string; contentType: string }>;
+      created_at: string;
+      html: string;
+    }> = [];
+
+    function pushVersion(source: 'init' | 'manual' | 'agent', html: string) {
+      const rev = String(versions.length + 1);
+      const versionId = `ver_${rev}`;
+      const manifest = [
+        { path: 'index.html', sizeBytes: html.length, blobSha256: rev.repeat(64).slice(0, 64), contentType: 'text/html; charset=utf-8' },
+        { path: 'styles.css', sizeBytes: 18, blobSha256: 'b'.repeat(64), contentType: 'text/css; charset=utf-8' },
+      ];
+      versions.push({
+        version_id: versionId,
+        project_id: projectId,
+        shelf_revision: rev,
+        source,
+        label: `v${rev}`,
+        summary: source,
+        restored_from_version_id: null,
+        request_id: `req_${rev}`,
+        created_by_app_user_id: 'usr_1',
+        created_by_member_id: 'mem_1',
+        files_manifest: manifest,
+        created_at: new Date().toISOString(),
+        html,
+      });
+      return versions.at(-1)!;
+    }
+
+    pushVersion('init', '<!doctype html><html><body><h1>Initial Title</h1></body></html>');
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(rawUrl, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const current = versions.at(-1)!;
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId,
+          workspaceId,
+          ownerMemberId: 'mem_1',
+          visibility: 'private',
+          projectMode: 'editable',
+          isOwner: true,
+          capabilities: fullCapabilities,
+          title: 'Fixture Project',
+          description: '',
+          templateId: null,
+          entryPath: 'index.html',
+          headRevision: current.shelf_revision,
+          currentVersionId: current.version_id,
+          createdAt: current.created_at,
+          updatedAt: current.created_at,
+          filesManifest: current.files_manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId,
+          headRevision: current.shelf_revision,
+          currentVersionId: current.version_id,
+          updatedAt: current.created_at,
+          versionCount: versions.length,
+          openCommentCount: 0,
+          capabilities: fullCapabilities,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/versions`) {
+        const ordered = [...versions].reverse().map(({ html: _html, ...row }) => row);
+        return new Response(JSON.stringify(ordered), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const reqVersionId = url.searchParams.get('versionId');
+        const reqPath = url.searchParams.get('filePath');
+        const ver = (reqVersionId ? versions.find(v => v.version_id === reqVersionId) : current) ?? current;
+        const body = reqPath === 'styles.css' ? 'h1 { color: #222; }' : ver.html;
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE', message: 'Fallback to /file' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/snapshot`) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { puts?: Array<{ path: string; content: string }>; source?: 'manual' | 'visual' };
+        const putHtml = body.puts?.find(p => p.path === 'index.html')?.content ?? current.html;
+        const next = pushVersion(body.source === 'visual' ? 'manual' : 'manual', putHtml);
+        const { html: _html, ...versionRow } = next;
+        return new Response(JSON.stringify({
+          applied: true,
+          idempotentReplay: false,
+          versionId: next.version_id,
+          revision: next.shelf_revision,
+          version: versionRow,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: url.pathname } }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    return { projectId, workspaceId, versions, pushVersion, mockFetch };
+  }
+
+  it('keeps preview, reload, reopen, and version history aligned across manual source edits and agent externalRevision updates', async () => {
+    const backend = createCloudBackendMock();
+    vi.stubGlobal('fetch', backend.mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId: backend.workspaceId,
+      workspaceName: 'Personal',
+      workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1',
+      role: 'owner' as const,
+      memberStatus: 'active' as const,
+      lifecycleState: 'active' as const,
+      effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    const renderWorkspace = async (externalRevision: string, externalReloadKey: number) => {
+      await act(async () => {
+        root.render(
+          <OpenDesignLocaleProvider locale="en">
+            <OpenDesignRouterProvider
+              route={{ kind: 'project', projectId: backend.projectId, fileName: 'index.html' }}
+              onNavigate={() => {}}
+            >
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                externalRevision={externalRevision}
+                externalReloadKey={externalReloadKey}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignLocaleProvider>,
+        );
+      });
+      await flushUi();
+      await flushUi();
+    };
+
+    // Initial render shows v1 in preview iframe.
+    await renderWorkspace('1:100', 0);
+    const initialIframe = container.querySelector('iframe');
+    expect(initialIframe?.getAttribute('srcdoc')).toContain('Initial Title');
+
+    // Switch to Source tab, edit h1, and Save.
+    const sourceTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('Code') || btn.textContent?.includes('Source'));
+    expect(sourceTab).toBeTruthy();
+    await act(async () => {
+      sourceTab!.click();
+    });
+    await flushUi();
+
+    const textarea = container.querySelector('textarea');
+    expect(textarea?.value).toContain('Initial Title');
+    await act(async () => {
+      setTextareaValue(textarea!, '<!doctype html><html><body><h1>Edited H1 Manual</h1></body></html>');
+    });
+    await flushUi();
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Save');
+    expect(saveBtn).toBeTruthy();
+    await act(async () => {
+      saveBtn!.click();
+    });
+    await flushUi();
+    await flushUi();
+
+    // Switch back to Preview tab -> must show Edited H1 Manual (not Initial Title).
+    const previewTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('Preview'));
+    expect(previewTab).toBeTruthy();
+    await act(async () => {
+      previewTab!.click();
+    });
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Edited H1 Manual');
+
+    // Simulate agent committing v3 remotely and updating externalRevision -> preview immediately updates.
+    backend.pushVersion('agent', '<!doctype html><html><body><h1>Agent H1 Update</h1></body></html>');
+    await renderWorkspace('3:300', 0);
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+
+    // Simulate outer ArtifactBrowserPane Reload button incrementing externalReloadKey -> still shows v3.
+    await renderWorkspace('3:300', 1);
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+
+    // Open Version History panel -> all 3 versions (v3, v2, v1) are listed and readable.
+    const historyBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+      (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase().includes('version'),
+    );
+    expect(historyBtn).toBeTruthy();
+    await act(async () => {
+      historyBtn!.click();
+    });
+    await flushUi();
+    await flushUi();
+    expect(container.textContent).toContain('v3');
+    expect(container.textContent).toContain('v2');
+    expect(container.textContent).toContain('v1');
   });
 });

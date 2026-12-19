@@ -546,7 +546,7 @@ interface CloudBridge extends CloudBridgeRequestHandler {
     call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in the turn's conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(
     claims: PilotTurnClaims,
@@ -4012,8 +4012,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
             ) => (await loadCloudBridge(config, authStore)).getGameVersions(claims, call),
-            getDesign: async (claims: PilotTurnClaims, projectId: string) =>
-              (await loadCloudBridge(config, authStore)).getDesign(claims, projectId),
+            getDesign: async (claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }) =>
+              (await loadCloudBridge(config, authStore)).getDesign(claims, projectId, options),
             applyDesignSystem: async (
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['applyDesignSystem']>>[1],
