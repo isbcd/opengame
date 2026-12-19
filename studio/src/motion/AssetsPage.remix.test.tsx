@@ -2,6 +2,7 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { readStudioUrlPrefill } from './studioUrlPrefill';
 import { AssetsPage } from './AssetsPage';
 import type { AssetComposer } from './AssetComposer';
 
@@ -37,7 +38,7 @@ it.each([false, true])('applies delayed Remix only before the user edits the pro
     await act(async () => { await vi.dynamicImportSettled(); });
   };
   try {
-    window.history.replaceState(null, '', url + '&remix=sd26-hfl-532');
+    window.history.replaceState(null, '', url + '&remix=sd26-hfl-532&prompt=Ignored&ratio=9%3A16&aspect=4%3A3&duration=7s');
     await renderCatalog(false);
     if (edited) {
       const input = container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]')!;
@@ -50,6 +51,11 @@ it.each([false, true])('applies delayed Remix only before the user edits the pro
     await renderCatalog(true);
     if (edited) expect(remember.mock.lastCall?.[0].prompt).toBe('my edit');
     else expect(remember.mock.lastCall?.[0].source?.templateId).toBe('sd26-hfl-532');
+    window.history.pushState(null, '', '/assets');
+    const returned = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
+    window.history.back();
+    await returned;
+    expect(readStudioUrlPrefill(new URLSearchParams(window.location.search), 'video')).toBeNull();
     expect(window.location.pathname + window.location.search).toBe(url);
   } finally {
     await act(async () => root.unmount());

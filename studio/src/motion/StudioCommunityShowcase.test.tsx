@@ -194,7 +194,7 @@ it.each([
   const original = window.location.href;
   const state = window.history.state;
   const path = '/cinema/text-to-video?tab=community&hub=seedance-2-6&model=opendesign%3Adoubao-seedance-2-6';
-  window.history.replaceState({ idx: 2 }, '', path + '&remix=' + remix + '#keep');
+  window.history.replaceState({ idx: 2 }, '', path + '&remix=' + remix + '&prompt=Ignored&ratio=9%3A16&duration=5s&aspect=3%3A4#keep');
   try {
     account = { state: 'signed-out', authMode: 'oidc' };
     const onRemix = vi.fn();

@@ -61,7 +61,7 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
-import { cancelPendingRemix } from './studioUrlPrefill';
+import { clearStudioRemixParams } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
 
 const LazyStudioCommunityShowcase = lazy(() => Promise.all([
@@ -186,7 +186,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
-      if (active && draft.prompt !== lastStudioDraft.current.prompt) cancelPendingRemix();
+      if (active && draft.prompt !== lastStudioDraft.current.prompt) clearStudioRemixParams();
       lastStudioDraft.current = draft;
       studioForm.remember(draft);
     }
