@@ -45,7 +45,7 @@ export async function mount(t, initial = { state: 'signed-out' }, options = {}) 
     onUnavailable: kind => state.problems.push(kind),
     session: {
       on,
-      getAccount: async () => ok(state.account),
+      getAccount: t.mock.fn(async () => ok(state.account)),
       savePendingIntent: async ({ intent }) => { state.intent = intent; return ok(null); },
       readPendingIntent: async () => ok({ intent: state.intent }),
       clearPendingIntent: async () => { state.intent = null; return ok(null); },
@@ -54,7 +54,7 @@ export async function mount(t, initial = { state: 'signed-out' }, options = {}) 
     chrome: { requestSignIn: record('login', { started: true }) },
     billing: {
       on,
-      getSummary: async () => ok(state.summary),
+      getSummary: t.mock.fn(async () => ok(state.summary)),
       getResolutionCap: record('cap', { cap: '2K' }),
       openUpgrade: record('upgrade', { opened: true }),
       openCheckout: record('checkout', { opened: true }),

@@ -4,6 +4,9 @@ import { getGameHost } from '../binding.ts';
 import { draftKey, hasWorkspaceIntent, readDraft } from './draft.ts';
 import type { GameAccount } from './session.ts';
 
+// The mounted gateway does not serve model catalog requests.
+export const modelCatalogAvailable = false;
+
 function hint(account: GameAccount) {
   const { state } = account.read();
   if (state === 'signed-in') return 'authenticated';

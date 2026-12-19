@@ -19,6 +19,7 @@ type AccountHost = Pick<GameHost, 'session' | 'billing' | 'chrome' | 'basePath' 
   signInChrome?: (signal: AbortSignal) => GameHost['chrome'];
   /** Present only when the shell offers window sign-in. */
   popupSignIn?: PopupSignIn;
+  billingReturn?: boolean;
   onUnavailable: (problem: Problem) => void;
 };
 
@@ -116,7 +117,7 @@ export async function createGameAccount(host: AccountHost) {
         lifetime = new AbortController();
       }
       epoch++;
-      billing.reset(account.state === 'signed-in');
+      billing.reset(account.state === 'signed-in', forceBilling);
     }
     const completed = source === 'event' || (switched && nextOwner) ? signIn.takeAttempt() : undefined;
     if (switched || (completed && account.state === 'signed-in')) {
@@ -202,9 +203,9 @@ export async function createGameAccount(host: AccountHost) {
 
   try {
     const initial = ++revision;
-    const next = await readSession();
+    const next = await readSession(host.billingReturn ? { refresh: true } : undefined);
     signal.throwIfAborted();
-    if (initial === revision) await apply(next, false);
+    if (initial === revision) await apply(next, !!host.billingReturn);
     signal.throwIfAborted();
   } catch (error) {
     if (!signal.aborted) dispose();
