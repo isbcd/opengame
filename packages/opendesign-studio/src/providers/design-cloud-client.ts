@@ -420,7 +420,7 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     if (workspaceMemberId) params.set('workspaceMemberId', workspaceMemberId);
     return params;
   }
-  const archives = `/api/workspaces/${segment(workspaceId)}/archives`;
+  const archives = `/api/design/workspaces/${segment(workspaceId)}/archives`;
   function headers(token?: string, type?: string) {
     return {
       ...(dev && { 'x-dev-user-id': dev.userId, 'x-dev-workspace-id': workspaceId,

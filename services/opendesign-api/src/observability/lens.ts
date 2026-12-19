@@ -151,15 +151,16 @@ export function normalizeHttpRoute(rawPath: string): string {
     return '/api/design/projects/:projectId/:unmatched';
   }
 
-  const archiveMatch = /^\/api\/workspaces\/[^/]+\/archives\/(.+)$/.exec(path);
+  const archiveMatch = /^(\/api(?:\/design)?)\/workspaces\/[^/]+\/archives\/(.+)$/.exec(path);
   if (archiveMatch) {
-    const sub = archiveMatch[1]!;
+    const prefix = archiveMatch[1]!;
+    const sub = archiveMatch[2]!;
     if (sub === 'negotiate' || sub === 'finalize' || sub === 'tokens' || sub === 'tokens/revoke') {
-      return `/api/workspaces/:workspaceId/archives/${sub}`;
+      return `${prefix}/workspaces/:workspaceId/archives/${sub}`;
     }
-    if (/^blobs\/[^/]+$/.test(sub)) return '/api/workspaces/:workspaceId/archives/blobs/:sha256';
-    if (/^projects\/[^/]+$/.test(sub)) return '/api/workspaces/:workspaceId/archives/projects/:projectId';
-    return '/api/workspaces/:workspaceId/archives/:unmatched';
+    if (/^blobs\/[^/]+$/.test(sub)) return `${prefix}/workspaces/:workspaceId/archives/blobs/:sha256`;
+    if (/^projects\/[^/]+$/.test(sub)) return `${prefix}/workspaces/:workspaceId/archives/projects/:projectId`;
+    return `${prefix}/workspaces/:workspaceId/archives/:unmatched`;
   }
 
   if (/^\/api\/workspace\/members\/[^/]+\/role$/.test(path)) {

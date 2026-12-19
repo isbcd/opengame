@@ -36,8 +36,10 @@ function segment(value: string) {
 }
 
 // The host supplies request-scoped authorization. Desktop tokens are separate from the session.
+// Support both the canonical dual-service `/api/design/workspaces/:ws/archives/*` prefix
+// (matching ALB/Ingress `/api/design/*` routing) and the legacy `/api/workspaces/:ws/archives/*` prefix.
 export async function handleArchiveRequest(req: IncomingMessage, res: ServerResponse, deps: ArchiveDependencies) {
-  const match = /^\/api\/workspaces\/([^/]+)\/archives\/(negotiate|finalize|tokens|tokens\/revoke|blobs\/[^/]+|projects\/[^/]+)$/
+  const match = /^\/api(?:\/design)?\/workspaces\/([^/]+)\/archives\/(negotiate|finalize|tokens|tokens\/revoke|blobs\/[^/]+|projects\/[^/]+)$/
     .exec(req.url?.split('?')[0] ?? '');
   if (!match) return false;
   const route = match[2]!;

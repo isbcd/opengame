@@ -40,14 +40,17 @@ export function CloudSpeakerNotes({
   const [notes, setNotes] = useState<string[]>([]);
   const [slideCount, setSlideCount] = useState(1);
   const [slideIndex, setSlideIndex] = useState(0);
-  const [draft, setDraft] = useState('');
+  // Retain unsaved edits per slide across slide switches until saved or the file changes.
+  const [dirtyDrafts, setDirtyDrafts] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<'saved' | 'error' | null>(null);
 
   useEffect(() => {
+    setSlideCount(1);
     setSlideIndex(0);
-  }, [projectId, filePath]);
+    setDirtyDrafts({});
+  }, [projectId, filePath, versionId]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -60,12 +63,8 @@ export function CloudSpeakerNotes({
       const total = Math.max(estimated, parsed.length, 1);
       setSourceHtml(html);
       setNotes(parsed);
-      setSlideCount(total);
-      setSlideIndex(prev => {
-        const clamped = Math.min(prev, total - 1);
-        setDraft(parsed[clamped] ?? '');
-        return clamped;
-      });
+      setSlideCount(prev => Math.max(total, prev));
+      setSlideIndex(prev => Math.min(prev, Math.max(total, 1) - 1));
       setLoading(false);
     }).catch(() => {
       if (abort.signal.aborted) return;
@@ -79,7 +78,6 @@ export function CloudSpeakerNotes({
   function selectSlide(nextIndex: number) {
     const clamped = Math.max(0, Math.min(nextIndex, slideCount - 1));
     setSlideIndex(clamped);
-    setDraft(notes[clamped] ?? '');
     setStatus(null);
     onSlideChange?.(clamped);
   }
@@ -88,8 +86,8 @@ export function CloudSpeakerNotes({
     const nextCount = slideCount + 1;
     setSlideCount(nextCount);
     setSlideIndex(nextCount - 1);
-    setDraft('');
     setStatus(null);
+    onSlideChange?.(nextCount - 1);
   }
 
   async function save() {
@@ -97,9 +95,13 @@ export function CloudSpeakerNotes({
     setSaving(true);
     setStatus(null);
     try {
-      const next = normalizeSpeakerNotes(notes, Math.max(slideCount, slideIndex + 1));
-      while (next.length <= slideIndex) next.push('');
-      next[slideIndex] = draft;
+      const dirtyIndices = Object.keys(dirtyDrafts).map(Number).filter(Number.isFinite);
+      const maxIndex = dirtyIndices.length > 0 ? Math.max(...dirtyIndices, slideIndex) : slideIndex;
+      const next = normalizeSpeakerNotes(notes, Math.max(slideCount, maxIndex + 1));
+      while (next.length <= maxIndex) next.push('');
+      for (const idx of dirtyIndices) {
+        next[idx] = dirtyDrafts[idx] ?? '';
+      }
       const updatedHtml = upsertSpeakerNotesInHtml(sourceHtml, next);
       await controller.saveSnapshot({
         source: 'manual',
@@ -108,6 +110,7 @@ export function CloudSpeakerNotes({
       });
       setSourceHtml(updatedHtml);
       setNotes(next);
+      setDirtyDrafts({});
       setStatus('saved');
     } catch {
       setStatus('error');
@@ -117,7 +120,10 @@ export function CloudSpeakerNotes({
   }
 
   const currentSaved = notes[slideIndex] ?? '';
-  const hasChanges = draft !== currentSaved;
+  const draft = Object.prototype.hasOwnProperty.call(dirtyDrafts, slideIndex)
+    ? dirtyDrafts[slideIndex]!
+    : currentSaved;
+  const hasChanges = Object.keys(dirtyDrafts).length > 0;
 
   return (
     <div className={styles.visualBody} data-testid="cloud-speaker-notes-panel">
@@ -164,7 +170,16 @@ export function CloudSpeakerNotes({
             placeholder={readOnly ? t('fileViewer.speakerNotesEmpty') : t('fileViewer.speakerNotesPlaceholder')}
             aria-label={t('fileViewer.speakerNotes')}
             onChange={event => {
-              setDraft(event.target.value);
+              const nextValue = event.target.value;
+              setDirtyDrafts(prev => {
+                if (nextValue === currentSaved) {
+                  if (!Object.prototype.hasOwnProperty.call(prev, slideIndex)) return prev;
+                  const copy = { ...prev };
+                  delete copy[slideIndex];
+                  return copy;
+                }
+                return { ...prev, [slideIndex]: nextValue };
+              });
               if (status === 'saved') setStatus(null);
             }}
           />

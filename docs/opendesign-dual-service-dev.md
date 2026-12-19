@@ -4,10 +4,12 @@ OpenDesign Cloud runs inside this monorepo as an **isolated dual-service archite
 
 | Host | Path Prefix | Target Service |
 | --- | --- | --- |
-| App origin (`APP_PUBLIC_ORIGIN`) | `/api/design/*` | `opendesign-api` (`services/opendesign-api/`) |
+| App origin (`APP_PUBLIC_ORIGIN`) | `/api/design/*` (including `/api/design/workspaces/:id/archives/*`) | `opendesign-api` (`services/opendesign-api/`) |
 | App origin (`APP_PUBLIC_ORIGIN`) | All other paths (`/`, `/auth/*`, `/api/*`, `/motion-api/*`) | `opengame-api` (`src/` + `gateway/`) |
 | Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | `/s/*`, `/p/*`, `/private/*` | `opendesign-api` (returns `403 PREVIEW_ORIGIN_ISOLATED` with zero `Set-Cookie` on non-allowlisted paths) |
 | Preview origin (`PREVIEW_PUBLIC_ORIGIN`) | All other preview paths | `opengame-api` |
+
+> Legacy `/api/workspaces/:id/archives/*` paths are also accepted by `opendesign-api` and forwarded by the local Studio Vite dev proxy (`APP_DEV_OPENDESIGN_API_ORIGIN`) for backwards compatibility.
 
 > Never commit internal hostnames, session cookies, or tokens. `.env.local` is already ignored by `.gitignore`.
 
