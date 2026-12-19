@@ -1070,6 +1070,40 @@ describe('L17 passthrough top-level silent sign-in', () => {
       assert.equal(retry.searchParams.get('prompt'), 'none');
     });
 
+    for (const outcome of ['success', 'denied', 'delayed', 'closed']) {
+      it(`preserves a new target when a stale completion arrives first (dual=${dual}, ${outcome})`, async t => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        const { start, step, request, jar, f } = await sharedBrowser(dual);
+        const a = await start('/studio/game', attempt);
+        t.mock.timers.tick(16000);
+        const b = await step((await start('/studio/sound', 'b'.repeat(32))).href);
+        await step('/studio/auth/callback?error=login_required&state=' + b.searchParams.get('state'));
+        t.mock.timers.tick(16000);
+        const c = await start(returnTo, 'c'.repeat(32));
+        const stale = await request(a.href);
+        if (outcome !== 'delayed') assert.equal(stale().pathname, '/studio/game');
+        const deliver = await request(c.href);
+        if (outcome === 'closed') {
+          t.mock.timers.tick(121000);
+          const retry = await step((await start(returnTo, 'd'.repeat(32))).href);
+          assert.equal(retry.searchParams.get('prompt'), 'none');
+          return;
+        }
+        if (outcome === 'delayed') {
+          t.mock.timers.tick(16000);
+          assert.equal(stale().pathname, '/studio/game');
+        }
+        const auth = deliver();
+        assert.equal(auth.searchParams.get('prompt'), 'none');
+        f.nonce = auth.searchParams.get('nonce')!;
+        const result = outcome === 'denied' ? 'error=login_required' : 'code=test';
+        const back = await step('/studio/auth/callback?' + result + '&state=' + auth.searchParams.get('state'));
+        assert.equal(back.pathname + back.search, returnTo);
+        assert.equal(jar.has('om_sso_session'), outcome !== 'denied');
+        assert.equal(jar.has('om_handoff_failed_' + 'c'.repeat(32)), outcome === 'denied');
+      });
+    }
+
     it(`ignores an abandoned state after another tab consumed its claim (dual=${dual})`, async t => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
       const { start, step } = await sharedBrowser(dual);

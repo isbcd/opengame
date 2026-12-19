@@ -250,7 +250,9 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   // A later tab must not replace the earlier tab's target or clear its pending cookie.
   const passthrough = deps.config.APP_MERGED_SITE_PASSTHROUGH;
   const stateName = (hash: string) => passthrough ? LEGACY_HANDOFF_STATE_COOKIE + '_' + hash : LEGACY_HANDOFF_STATE_COOKIE;
-  const authorizationKey = (hash: string) => `om:auth:legacy-handoff:authorization:${hash}`;
+  // Co-locate an origin's claims for atomic consumption on Redis Cluster.
+  const authorizationKey = (origin: string, group: string) =>
+    `om:auth:legacy-handoff:authorization:{${sha256Hex(origin)}}:${group}`;
   const readGroup = cache.get.bind(cache);
   async function pendingGroups(cookies: Record<string, string>, base: PublicBase): Promise<string[]> {
     const groups: string[] = [];
@@ -265,7 +267,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       if (seen.has(group)) continue;
       seen.add(group);
       // A closed tab can leave a valid target cookie after its sibling consumed the claim.
-      // This read only selects a group. Completion must still win the atomic GETDEL.
+      // Discovery grants no authorization. Completion must still claim the target group.
       try {
         if (await readGroup(handoffGroupKey(group)) === base.origin) groups.push(group);
       } catch {
@@ -321,7 +323,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       const binding = silentSessionBinding(cookies);
       try {
         if (!group) {
-          await cache.set(authorizationKey(hash), base.origin, STATE_TTL_SEC);
+          await cache.set(authorizationKey(base.origin, hash), base.origin, STATE_TTL_SEC);
           await cache.set(handoffGroupKey(hash), base.origin, STATE_TTL_SEC);
         }
         await cache.set(attemptKey(hash, base.origin, returnTo), binding, STATE_TTL_SEC);
@@ -454,15 +456,16 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
         if (token && await resolveBrowserSession(deps.store, token, sessionOptions)) {
           return finish(fallback, 'already_signed_in');
         }
-        // Two starts can be in flight before either cookie arrives. Reconcile at completion,
-        // taking shared claims in a stable order so racing requests cannot split the set.
-        const groups = new Set([pending.group ?? hash, ...await pendingGroups(cookies, base)]);
-        for (const group of [...groups].sort()) {
-          if (await getdel(authorizationKey(group)) !== base.origin) {
-            return finish(fallback, 'silent_already_claimed');
-          }
-          claimed.push(group);
-        }
+        // The verified state binds this target to its original group, even after that group closes.
+        // Independent starts can overlap. A stale target must never consume a live sibling's claim.
+        const targetGroup = pending.group ?? hash;
+        const groups = [...new Set([targetGroup, ...await pendingGroups(cookies, base)])];
+        const keys = groups.map(group => authorizationKey(base.origin, group));
+        const won = keys.length === 1
+          ? await getdel(keys[0]!) === base.origin
+          : await cache.consumeMatching?.(keys, base.origin);
+        if (!won) return finish(fallback, 'silent_already_claimed');
+        claimed.push(...groups);
         const attempt = pending.attempt;
         const login = await silent.startLogin(fallback, {
           callbackUrl: base.origin + base.authPrefix + '/auth/callback',
