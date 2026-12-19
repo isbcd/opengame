@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
 import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
+import { clearStudioRemixParams } from './studioUrlPrefill';
 import { useAccountSummary } from './AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { studioDestination } from './creativeStudios';
@@ -309,8 +310,7 @@ export function StudioCommunityShowcase({
     const id = remix.toLowerCase().replace(/-{2,}/g, '-');
     const item = cases.find(entry => entry.id === id);
     if (!item) return;
-    url.searchParams.delete('remix');
-    window.history.replaceState(window.history.state, '', url);
+    clearStudioRemixParams();
     onRemix(item, t(item.prompt).trim(), selectedHub.id, aspectRatioLabel(item.aspectRatio));
   }, [visible, catalog, selectedHub, cases, onRemix, t]);
 

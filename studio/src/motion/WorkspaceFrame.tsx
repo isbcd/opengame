@@ -187,7 +187,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     lastAgentChat.current = null;
   }
   const skillBriefs = useRef(new Map<string, SkillParameters>());
-  const { studioDrafts, studioVisit, setStudioVisit } = useStudioDraftBoundary();
+  const { setStudioVisit, ...draftBoundary } = useStudioDraftBoundary();
   const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
@@ -881,13 +881,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     const skill = typeof seed === 'object' && (studio?.studio.surface === 'techniques' || (studio?.landing && page.specialty)) ? page.skill : null;
     if (studio && seed) {
       const key = studioDraftKey(studio, skill);
-      const existing = studioDrafts.current.get(key);
+      const existing = draftBoundary.studioDrafts.current.get(key);
       const nextDraft: AssetDraft = typeof seed === 'string'
         ? { modality: studio.scene.modality, prompt: seed, references: [] }
         : (!seed.prompt && !seed.guideExample && !seed.references.length && existing?.prompt
           ? { ...existing, model: undefined, source: undefined, preferredModel: seed.preferredModel ?? existing.preferredModel }
           : seed);
-      studioDrafts.current.set(key, nextDraft);
+      draftBoundary.studioDrafts.current.set(key, nextDraft);
       setStudioVisit(number => number + 1);
     }
     navigatePage({ studio, skill, studioTab: null, communityHub: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
@@ -1518,11 +1518,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         visibleSettings={visibleSettings}
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
-        studioVisit={studioVisit}
+        {...draftBoundary}
         communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         selectedAgentMode={selectedAgentMode}
-        studioDrafts={studioDrafts}
         skillBriefs={skillBriefs}
         libraryTrigger={libraryTrigger}
         openLibrary={value.openLibrary}
