@@ -117,7 +117,7 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
-    if (!mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
+    if ((!base && config.APP_MERGED_SITE_PASSTHROUGH) || !mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
     const framing = CSP_HEADERS.some(name => /\bframe-ancestors\b/i.test(c.res.headers.get(name) ?? ''));
     if (!base && !framing) return;
     if (base) await rewriteSignInPage(c, base);
@@ -132,12 +132,31 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     const cookies = headers.getSetCookie();
     if (cookies.length > 0) {
       headers.delete('Set-Cookie');
-      for (const cookie of cookies) headers.append('Set-Cookie', publicSetCookie(cookie, base, config.APP_MERGED_SITE_SESSION_PATH));
+      for (const cookie of cookies) headers.append('Set-Cookie', publicSetCookie(cookie, base, config.APP_MERGED_SITE_PASSTHROUGH ? base.pagePrefix : config.APP_MERGED_SITE_SESSION_PATH));
     }
   };
 }
 
 /** Registers the translation ahead of every other middleware so it sees each final response; nothing when unset. */
 export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSiteConfig): void {
-  if (config.APP_MERGED_SITE_ORIGIN) app.use('*', mergedSiteMiddleware(config));
+  if (!config.APP_MERGED_SITE_ORIGIN) return;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
+    const dispatch = app.fetch;
+    app.fetch = (request, ...args) => {
+      const base = resolveMergedSiteBase(config, request);
+      if (!base) return dispatch(request, ...args);
+      const url = new URL(request.url);
+      const prefix = base.pagePrefix;
+      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
+      const path = url.pathname.slice(prefix.length) || '/';
+      if (path.startsWith('//')) return new Response(null, { status: 400 });
+      url.pathname = path;
+      // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
+      const { method, headers, body, signal } = request;
+      const init = { method, headers, body, signal, duplex: 'half' as const };
+      return dispatch(new Request(url, init), ...args);
+    };
+  }
+  app.use('*', mergedSiteMiddleware(config));
 }

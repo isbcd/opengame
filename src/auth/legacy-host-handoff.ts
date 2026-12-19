@@ -25,7 +25,7 @@ import {
   type LegacyHandoffProductCollector,
 } from './legacy-handoff-carry.ts';
 import { DRAFT_CARRY_COLLECTOR_SOURCE } from '../../shared/draft-carry.ts';
-import type { PublicBase } from '../../shared/public-base.ts';
+import { fromPublic, type PublicBase } from '../../shared/public-base.ts';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { createLogger } from '../infra/logger.ts';
 import {
@@ -128,8 +128,8 @@ export function legacyHandoffReturnTo(value: string | null | undefined, base: Pu
     return null;
   }
   if (url.origin !== 'http://return.invalid' || url.pathname + url.search !== value) return null;
-  const underPrefix = (prefix: string) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
-  if (!underPrefix(base.pagePrefix) || underPrefix(base.apiPrefix) || underPrefix(base.authPrefix)) return null;
+  const internal = fromPublic(url.pathname, base);
+  if (internal === url.pathname || /^\/(oauth|\.well-known)(?:\/|$)/.test(internal)) return null;
   return value;
 }
 
@@ -299,6 +299,11 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // fail-closed: without a stored code the merged host falls back to normal sign-in.
       return noSession('code_store_failed');
     }
+    if (deps.config.APP_MERGED_SITE_PASSTHROUGH) {
+      // Transfer the session without rendering collectors or inheriting a caller's fragment.
+      const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?code=${code}#` }));
+      return new Response(null, { status: 302, headers });
+    }
     return renderLegacyHandoffPage(`${completeUrl}?code=${code}`, deps, `${record.userId}:${record.workspaceId}`);
   });
 
@@ -317,7 +322,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     // signed in on the merged host never receives it.
     const finish = (location: string, outcome: string, keepCarry = false) => {
       log.info('Legacy sign-in hand-off finished', { outcome });
-      headers.set('Location', keepCarry ? location : `${location}#`);
+      headers.set('Location', keepCarry && !deps.config.APP_MERGED_SITE_PASSTHROUGH ? location : `${location}#`);
       return new Response(null, { status: 302, headers });
     };
     const fallback = pending?.returnTo ?? base.pagePrefix;

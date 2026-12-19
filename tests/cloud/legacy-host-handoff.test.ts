@@ -197,13 +197,15 @@ function cookieValue(response: Response, name: string): { value: string; header:
 
 /** Runs start → application-host page → complete like a browser; each step can be altered. */
 async function handOff(f: Fixture, oldToken: string | null, options: {
+  passthrough?: boolean;
   returnTo?: string;
   mergedCookies?: string[];
   alterCode?: (code: string) => string;
   alterStateCookie?: (value: string) => string | null;
   beforeComplete?: () => Promise<void>;
 } = {}) {
-  const start = await f.app.request(`/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
+  const prefix = options.passthrough ? '/studio' : '';
+  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
     headers: { ...GATEWAY, ...NAV },
   });
   assert.equal(start.status, 302);
@@ -226,8 +228,8 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   await options.beforeComplete?.();
   const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
   const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(stateValue)}`] : [])];
-  assert.equal(completeUrl.origin + completeUrl.pathname, COMPLETE);
-  const complete = await f.app.request(`/auth/legacy-handoff/complete${completeUrl.search}`, {
+  assert.equal(completeUrl.origin + completeUrl.pathname, options.passthrough ? SITE + prefix + '/auth/legacy-handoff/complete' : COMPLETE);
+  const complete = await f.app.request(`${prefix}/auth/legacy-handoff/complete${completeUrl.search}`, {
     headers: { ...GATEWAY, ...NAV, ...(cookies.length ? { cookie: cookies.join('; ') } : {}) },
   });
   return { start, state, pageUrl, page, html, code, completeUrl, complete, session: cookieValue(complete, SESSION_COOKIE_NAME) };
@@ -649,6 +651,16 @@ function runPage(html: string, storage: Record<string, string>): string {
 }
 
 describe('legacy host hand-off page hooks', () => {
+  it('transfers only the session without reading browser storage in passthrough mode', async () => {
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({ APP_MERGED_SITE_PASSTHROUGH: 'true' }) });
+    const original = await createBrowserSession(f.store, await f.user());
+    const result = await handOff(f, original.token, { passthrough: true });
+    assert.equal(result.page.status, 302);
+    assert.equal(await result.page.text(), '');
+    assert.ok(result.session);
+    assert.equal(result.complete.headers.get('location'), '/studio/editor/p1?tab=2#');
+  });
+
   it('carries the drafts when mounted like the API entrypoint', async () => {
     const f = await fixture({ mountLikeApi: true });
     const { userId, workspaceId } = await f.user();

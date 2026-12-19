@@ -199,8 +199,14 @@ export function fromPublic(input: string, base: PublicBase | null = readPublicBa
   const split = splitPath(input, base);
   if (!split || !hasPrefix(split.pathname, base.pagePrefix)) return input;
   // API, sign-in and asset prefixes may sit under the page prefix (the defaults do); they are not page paths.
-  if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => hasPrefix(split.pathname, prefix))) return input;
-  return join(split, split.pathname.slice(base.pagePrefix.length) || '/');
+  if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix =>
+    prefix !== base.pagePrefix && hasPrefix(split.pathname, prefix))) return input;
+  const internal = split.pathname.slice(base.pagePrefix.length);
+  if (base.pagePrefix === base.apiPrefix && (internal.startsWith('//') || internal.startsWith('/\\'))) return input;
+  if (base.apiPrefix === base.pagePrefix && isSiteApiPath(internal)) return input;
+  if (base.authPrefix === base.pagePrefix && isAuthPath(internal)) return input;
+  if (base.assetPrefix === base.pagePrefix && isAssetPath(internal)) return input;
+  return join(split, internal || '/');
 }
 
 /** Whether a path is a sign-in route (`/auth` and below), which the gateway serves under the auth prefix. */

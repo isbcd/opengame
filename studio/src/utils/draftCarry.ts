@@ -87,9 +87,14 @@ function parseRecord(raw: string | null): JsonRecord | null {
   }
 }
 
+function carryDisabled(): boolean {
+  return Boolean(globalThis.document?.head?.querySelector('meta[name="od-disable-draft-carry"]'));
+}
+
 /** Records that this tab is about to start the legacy handoff, so the carry it brings back is accepted once. */
 export function expectDraftCarry(storage: Storage | null = safeSessionStorage(), now = Date.now()): void {
   try {
+    if (carryDisabled()) return;
     storage?.setItem(DRAFT_CARRY_EXPECTED_KEY, String(now));
   } catch {
     // fail-open: without the marker the carried drafts are discarded; sign-in itself is unaffected.
@@ -221,6 +226,7 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
   if (value === null) return { status: 'absent', written: [], skipped: [] };
   const history = options.history ?? globalThis.history;
   try {
+    if (carryDisabled()) return { status: 'disabled', written: [], skipped: [] };
     const areas: Record<DraftCarryArea, Storage | null> = {
       sessionStorage: options.sessionStorage !== undefined ? options.sessionStorage : safeSessionStorage(),
       localStorage: options.localStorage !== undefined ? options.localStorage : safeLocalStorage(),

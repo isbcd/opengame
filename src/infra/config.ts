@@ -198,6 +198,7 @@ const rawConfigSchema = z.object({
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
   ...mergedSiteEnvSchema,
+  APP_MERGED_SITE_PASSTHROUGH: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC

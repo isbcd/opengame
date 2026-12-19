@@ -1,6 +1,5 @@
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
-import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -79,7 +78,7 @@ import {
   verifyCsrfOrigin,
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
-import { internalReturnTo, mergedSiteCallbackUrl, publicAppUrl, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
+import { internalReturnTo, mergedSiteCallbackUrl, publicBillingReturn, publicPageFor, requestAppOrigin } from './merged-site-auth.ts';
 
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
@@ -2252,7 +2251,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
-        ? publicAppUrl(deps.config, c.req.raw, billingReturnUrl(deps.config.APP_PUBLIC_ORIGIN, internalReturnTo(deps.config, c.req.raw, returnPage)))
+        ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;
       try {
         const ticket = await amrIdentity.createOneTapHandoffTicket({

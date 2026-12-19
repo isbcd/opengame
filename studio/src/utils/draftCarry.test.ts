@@ -117,7 +117,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  document.head.querySelectorAll('meta[name="od-public-base"]').forEach(node => node.remove());
+  document.head.querySelectorAll('meta[name="od-public-base"], meta[name="od-disable-draft-carry"]').forEach(node => node.remove());
   resetPublicBaseCache();
   window.history.replaceState(null, '', originalUrl);
   session().clear();
@@ -196,6 +196,20 @@ describe('draft carry collector', () => {
 });
 
 describe('draft carry write-back on the merged host', () => {
+  it('discards carry fragments without collecting a marker or changing saved data in passthrough mode', () => {
+    addMeta();
+    document.head.insertAdjacentHTML('beforeend', '<meta name="od-disable-draft-carry">');
+    local().setItem(HOME, 'saved');
+    land('/studio/motion#og_carry=' + collectDraftCarry(fillOldHost()).value);
+    expect(session().getItem(EXPECTED)).toBeNull();
+    session().setItem(EXPECTED, String(NOW));
+    expect(applyDraftCarry({ now: NOW }).status).toBe('disabled');
+    expect(local().getItem(HOME)).toBe('saved');
+    expect(session().getItem(PENDING)).toBeNull();
+    expect(takeCarriedProducts()).toBeNull();
+    expect(window.location.hash).toBe('');
+  });
+
   it('writes every carried key back and lets the existing sign-in recovery pick it up', () => {
     addMeta();
     const value = collectDraftCarry(fillOldHost()).value;

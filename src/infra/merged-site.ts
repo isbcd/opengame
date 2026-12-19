@@ -1,6 +1,6 @@
 /**
  * Merged-site switches: serving this application under another host's path prefix (for example
- * `https://open-design.ai/studio/`). The gateway on that host translates the prefixed paths back to the internal ones
+ * `https://open-design.ai/studio/`). The gateway on that host forwards the full path in passthrough mode (otherwise it strips prefixes)
  * and marks each request it forwards with a trusted header; only those requests get the public base. Unset, or for any
  * other request, nothing changes.
  *
@@ -48,6 +48,7 @@ export const mergedSiteEnvSchema = {
 };
 
 export interface MergedSiteConfig {
+  readonly APP_MERGED_SITE_PASSTHROUGH?: boolean;
   readonly APP_PUBLIC_ORIGIN: string;
   readonly APP_COMMIT?: string;
   readonly TRUST_PROXY_HOPS: number;
@@ -99,6 +100,13 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
  */
 export function configuredMergedSiteBase(config: MergedSiteConfig): PublicBase | null {
   if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    const prefix = config.APP_MERGED_SITE_PAGE_PREFIX;
+    return createPublicBase({
+      origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
+      pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+    });
+  }
   return createPublicBase({
     origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
     pagePrefix: config.APP_MERGED_SITE_PAGE_PREFIX,
@@ -191,5 +199,9 @@ export function rewriteMergedSitePage(html: string, base: PublicBase): string {
 /** The Studio document for a request: rewritten for the merged host, otherwise returned as is. */
 export function renderMergedSiteDocument(html: string, config: MergedSiteConfig, request: Request): string {
   const base = resolveMergedSiteBase(config, request);
-  return base ? rewriteMergedSiteDocument(html, base) : html;
+  if (!base) return html;
+  const document = config.APP_MERGED_SITE_PASSTHROUGH
+    ? html.replace('</head>', '<meta name="od-disable-draft-carry"></head>')
+    : html;
+  return rewriteMergedSiteDocument(document, base);
 }
