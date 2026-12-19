@@ -2284,6 +2284,16 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             params.get('od_entry_id') === `opengame-${entry}`) {
           params.delete('entry_id');
         }
+        // Prefer the explicit locale. Only defer to the landing page's saved or
+        // browser preference when that alone restores a valid Pricing ticket.
+        if (params.has('od_locale') && (ticketTarget.pathname + ticketTarget.search).length > 512) {
+          const fallback = new URL(ticketTarget);
+          fallback.searchParams.delete('od_locale');
+          if ((fallback.pathname + fallback.search).length <= 512) {
+            ticketTarget.search = fallback.search;
+            oauthLog.warn('Pricing handoff deferred locale selection to the landing page due to ticket length');
+          }
+        }
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)

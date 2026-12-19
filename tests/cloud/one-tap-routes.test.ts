@@ -1124,12 +1124,49 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
             assert.equal(url.searchParams.get(key), key === 'entry_id' && size > 512 ? null : value);
           }
           if (size === 513) {
-            // Independent IDs cannot be combined. Leave AMR's rejection intact.
-            const distinct = { ...fields, entry_id: campaign.device_id };
-            const rejected = await routes.request(link({ ...distinct, studioReturnPage: '/explore' }), { headers: { ...headers, Accept: 'text/html' } });
-            assert.equal(tickets.at(-1)!.targetPath.length, 513);
-            assert.equal(rejected.status, returning ? 400 : 303);
+            // Independent IDs must both survive the fallback.
+            const distinct = { ...fields, entry_id: campaign.device_id, studioReturnPage: '/explore' };
+            const result = await routes.request(link(distinct), { headers: { ...headers, Accept: 'text/html' } });
+            const sent = tickets.at(-1)!.targetPath;
+            assert.equal(sent.length, returning ? 513 : locale === 'pt-br' ? 497 : 500);
+            assert.equal(result.status, returning ? 400 : 302);
+            assert.equal(new URL(sent, destination).searchParams.get('entry_id'), campaign.device_id);
           }
+        }
+
+        // At 559 characters the shared UUID saves 46, leaving a 513-character ticket.
+        const cost: number = locale === 'pt-br' ? 16 : 13;
+        const large = { ...campaign, utm_campaign: 'x'.repeat(559 - originalLength + 13) };
+        const edge = await routes.request(link({ ...large, studioReturnPage: '/explore' }),
+          { headers: { ...headers, Accept: 'text/html' } });
+        assert.equal(edge.status, returning ? 400 : 302);
+        assert.equal(tickets.at(-1)!.targetPath.length, returning ? 513 : 513 - cost);
+
+        // DNT disables V2. CMS placements may supply a separate V2 entry.
+        const { surface, device_id, hook_id, entry_id, tracking_context, utm_medium, utm_campaign, ...base } = campaign;
+        const cms = { ...campaign, hook_id: 'campaign_cta', od_entry_source: 'bf_banner' };
+        const samples: [number, Record<string, string>][] = [
+          [508, { ...base, tracking_context, utm_medium, utm_campaign, utm_content: '中'.repeat(13) }],
+          [505, { ...cms, entry_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],
+          [505, { ...cms, entry_id: 'x'.repeat(36) }],
+        ];
+        // Sweep 25 encoded sizes, including OD's 25-character source at 501.
+        for (let baseline = 489; baseline <= 513; baseline++) {
+          const bytes = baseline - 276;
+          samples.push([baseline, { ...base, utm_source: '中'.repeat(Math.floor(bytes / 9)) + 'x'.repeat(bytes % 9) }]);
+        }
+        for (const [baseline, sample] of samples) {
+          const result = await routes.request(link({ hook_id: '', ...sample, studioReturnPage: '/explore' }),
+            { headers: { ...headers, Accept: 'text/html' } });
+          const sent = tickets.at(-1)!.targetPath;
+          const url = new URL(sent, destination);
+          const explicit: boolean = !returning && (baseline + cost <= 512 || baseline > 512);
+          assert.equal(sent.length, baseline + (returning ? 15 : explicit ? cost : 0));
+          assert.equal(result.status, sent.length <= 512 ? 302 : returning ? 400 : 303);
+          assert.equal(url.pathname, returning ? '/dashboard' : '/pricing');
+          assert.equal(url.searchParams.get('od_locale'), explicit ? locale : null);
+          assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+          for (const [key, value] of Object.entries(sample)) assert.equal(url.searchParams.get(key), value);
         }
       }
     }
