@@ -76,10 +76,8 @@ import {
   readBrandCatalog,
 } from '../../gateway/brand-catalog.ts';
 import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/design-system/index.js';
-import {
-  buildBrowserObservabilityConfig,
-  injectRuntimeConfigIntoHtml,
-} from '../../packages/observability/config.ts';
+import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
+import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
@@ -3312,6 +3310,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   cloudTracking: CloudTrackingHandle;
   cloudTrackingHooks: CloudTrackingBridgeHooks;
   lens: NodeLensClient;
+  sentryWebEnabled: boolean;
   unregisterShelfBridge: () => void;
 } {
   const { config, db, storage, queues, eventBus } = deps;
@@ -4837,14 +4836,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // -------------------------------------------------------------------------
 
   const allowSourcemaps = config.NODE_ENV !== 'production';
-  const browserObservabilityConfig = buildBrowserObservabilityConfig({
-    dsn: config.SENTRY_WEB_DSN,
-    environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
-    release: config.SENTRY_RELEASE ?? `${runtimeProductId}@${VERSION}`,
-    tracesSampleRate: config.SENTRY_TRACES_SAMPLE_RATE,
+  const browserObservabilityConfig = studioWebObservability(config, runtimeRoot, {
+    isGame,
+    origin: appOriginUrl,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
-    appVersion: VERSION,
-    deploymentMode: 'cloud-container',
   });
 
   const handleStaticPath = async (c: Context) => {
@@ -6572,6 +6567,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     cloudTracking,
     cloudTrackingHooks: activeCloudBridgeTrackingHooks,
     lens,
+    sentryWebEnabled: Boolean(browserObservabilityConfig),
     unregisterShelfBridge,
   };
 }
@@ -6698,7 +6694,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const { app, services, cloudTracking, unregisterShelfBridge } = createApiApp({
+  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
@@ -6803,7 +6799,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     s3PresignCacheWindowSec: config.S3_PRESIGN_CACHE_WINDOW_SEC,
     authMode: config.AUTH_MODE,
     modelGatewayMode: config.MODEL_GATEWAY_MODE,
-    sentryWebEnabled: Boolean(config.SENTRY_WEB_DSN),
+    sentryWebEnabled,
     tracertEnabled: cloudTracking.isTracertEnabled(),
     version: VERSION,
     designSystemFiles: publicDesignFiles.length,

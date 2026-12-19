@@ -53,9 +53,8 @@ import type {
   V2Studio,
   V2WorkType,
 } from '../tracking/v2/enums.ts';
-import { classifySuperAgentTurnFailure } from './super-agent-turn-failure.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
-import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
+import { recordSuperAgentTurn } from '../src/observability/gateway-metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpRawToolNames, mcpToolNames } from '../tracking/events.ts';
 import { superAgentHostContext } from '../tracking/host.ts';
@@ -254,6 +253,7 @@ import type {
   SuperAgentStreamPacket,
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
+import { pilotFailureReason } from './cloud/pilot/failure-reason.ts';
 import {
   cancelPilotInput,
   PILOT_MESSAGES,
@@ -268,6 +268,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
+import { pilotFailureWithCode, resolveSuperAgentTurnFailureTelemetry } from './super-agent-failure-attribution.ts';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   createPilotApprovalSdk,
@@ -409,6 +410,7 @@ type StopOptions = {
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
+  pilotReason?: string;
   pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
 };
 type ApprovalDecision =
@@ -616,9 +618,8 @@ function settledPilotResult(outcome: SettledPilotTurn): string {
   if (outcome.state === 'idle') return 'COMPLETED';
   if (outcome.state === 'cancelled') return 'CANCELLED';
   if (outcome.terminalCode) return outcome.terminalCode;
-  return turnFailureMetric(superAgentErrorAttribution(outcome.pilotFailure
-    ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
-    : outcome.error));
+  const failureCode = outcome.pilotFailure?.code ?? pilotFailureReason(outcome);
+  return turnFailureMetric(superAgentErrorAttribution(pilotFailureWithCode(outcome.error, failureCode)));
 }
 
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
@@ -8573,10 +8574,14 @@ export class SuperAgentConversations {
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
+    const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
-    const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
+    const failureCode = pilotFailure?.code ?? pilotReason;
+    const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
-    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
+    await this.stop(active.chat.id, failure, outcome.state, {
+      ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
+    });
     await this.indexPilotOutputs(active, outcome);
   }
 
@@ -13251,6 +13256,7 @@ export class SuperAgentConversations {
     active.chat.intent = inferSuperAgentIntent(active.chat);
     this.syncProjectDir(active.chat);
     let turnToolCallCount = 0;
+    let turnToolFailureCount = 0;
     let turnChangedFileCount = 0;
     let capturedTurnMessages: SuperAgentMessage[] = [];
     if (!active.deleted && active.turnUserMessageId) {
@@ -13267,7 +13273,9 @@ export class SuperAgentConversations {
         ? active.chat.messages.slice(turnStartIdx + 1)
         : active.chat.messages;
       capturedTurnMessages = turnMessages;
-      turnToolCallCount = turnMessages.filter(m => m.role === 'tool').length;
+      const toolMessagesInTurn = turnMessages.filter(m => m.role === 'tool');
+      turnToolCallCount = toolMessagesInTurn.length;
+      turnToolFailureCount = toolMessagesInTurn.filter(m => m.toolEvent?.status === 'failed').length;
       const toolFiles = collectToolChangedFiles(turnMessages);
       const merged = mergeTurnChangedFiles(snapshotFiles, toolFiles);
       turnChangedFileCount = merged.length;
@@ -13307,13 +13315,17 @@ export class SuperAgentConversations {
     const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
     const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
-    const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
-      ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
-        ? (active.stage === 'resolve' || active.stage === 'spawn' ? 'resolve' : active.stage)
-        : errorAttribution?.error_code === 'SPAWN_FAILED'
-          ? (active.stage === 'resolve' || active.stage === 'spawn' || active.stage === 'initialize' ? 'spawn' : active.stage)
-          : active.stage)
-      : undefined;
+    const { failedStage, v2Outcome, v2FailureStage, v2FailureCode, v2FailureCategory } =
+      resolveSuperAgentTurnFailureTelemetry({
+        turnOutcome, activeStage: active.stage, turnToolCallCount, turnToolFailureCount, turnChangedFileCount,
+        capturedTurnMessages, errorAttribution, isTimeout,
+        pilotFailure: options?.pilotFailure, pilotReason: options?.pilotReason,
+        pilotTerminalCode: options?.pilotTerminalCode,
+        chatId: active.chat.id, turnId: active.v2TurnId ?? active.turnUserMessageId ?? null,
+        engine: safeEngine, runtimeId: active.runtimeId ?? active.chat.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID,
+        modelId: safeModelId ?? (typeof rawTurnModel === 'string' ? rawTurnModel : null),
+        pilotRequestId: active.pilotRequestId, error, rawError,
+      });
     const turnArtifactCount = active.turnArtifactIds?.size ?? 0;
     const turnIndex = Math.max(1, active.turnIndex);
     const turnHost = superAgentHostContext(active.chat.engine);
@@ -13387,23 +13399,6 @@ export class SuperAgentConversations {
         (active.deliveredDesignIds?.size ?? 0) > 0 ||
         isWorkUsableBeforeTurn,
       );
-
-      const v2Outcome =
-        turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
-      const v2Failure = v2Outcome === 'failure'
-        ? classifySuperAgentTurnFailure({
-          errorCode: errorAttribution?.error_code,
-          errorDetail: errorAttribution?.error_detail,
-          pilotFailureCode: options?.pilotFailure?.code,
-          failedStage,
-          isTimeout,
-          toolFailureCount,
-          rawError,
-        })
-        : undefined;
-      const v2FailureStage = v2Failure?.stage;
-      const v2FailureCode = v2Failure?.code;
-      const v2FailureCategory = v2Failure?.category;
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
       const assistantReplyText = capturedTurnMessages
