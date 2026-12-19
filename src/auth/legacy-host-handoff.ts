@@ -134,7 +134,7 @@ export function legacyHandoffReturnTo(value: string | null | undefined, base: Pu
   // Encoded separators in a business query are data. Still validate the raw path before URL normalization.
   const singlePrefix = [base.authPrefix, base.apiPrefix, base.assetPrefix].every(prefix => prefix === base.pagePrefix);
   const path = singlePrefix ? value.split('?', 1)[0]! : value;
-  if (value.includes('#') || /%5c/i.test(value) || /%(?:2e|2f)/i.test(path)) return null;
+  if (value.includes('#') || /%(?:2e|2f|5c)/i.test(path)) return null;
   let url: URL;
   try {
     url = new URL(value, 'http://return.invalid');
@@ -252,7 +252,8 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
   const stateName = (hash: string) => passthrough ? LEGACY_HANDOFF_STATE_COOKIE + '_' + hash : LEGACY_HANDOFF_STATE_COOKIE;
   const authorizationKey = (hash: string) => `om:auth:legacy-handoff:authorization:${hash}`;
   const readGroup = cache.get.bind(cache);
-  async function pendingGroup(cookies: Record<string, string>, base: PublicBase): Promise<string | undefined> {
+  async function pendingGroups(cookies: Record<string, string>, base: PublicBase): Promise<string[]> {
+    const groups: string[] = [];
     const seen = new Set<string>();
     for (const [name, value] of Object.entries(cookies)) {
       if (!name.startsWith(LEGACY_HANDOFF_STATE_COOKIE + '_')) continue;
@@ -266,12 +267,13 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // A closed tab can leave a valid target cookie after its sibling consumed the claim.
       // This read only selects a group. Completion must still win the atomic GETDEL.
       try {
-        if (await readGroup(handoffGroupKey(group)) === base.origin) return group;
+        if (await readGroup(handoffGroupKey(group)) === base.origin) groups.push(group);
       } catch {
         // On an uncertain read, keep the existing group rather than issuing a competing claim.
-        return group;
+        groups.push(group);
       }
     }
+    return groups;
   }
   const attemptKey = (hash: string, origin: string, target: string) =>
     `om:auth:legacy-handoff:attempt:${hash}:${sha256Hex(origin + target)}`;
@@ -301,7 +303,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     const cookies = parseCookies(c.req.header('cookie'));
     // Two completions can already be on the wire before either browser response sets an OIDC cookie.
     // Link overlapping starts to one atomic authorization claim, but keep their return targets independent.
-    const group = silent && await pendingGroup(cookies, base);
+    const group = silent && (await pendingGroups(cookies, base))[0];
     const state = randomBase64Url(32) + (silent && CLIENT_ATTEMPT.test(clientAttempt) ? '.' + clientAttempt : '')
       + (group ? '~' + group : '');
     const target = new URL(LEGACY_HANDOFF_PAGE_PATH, appOrigin);
@@ -446,31 +448,39 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
           Object.keys(cookies).some(name => name.startsWith(HANDOFF_COOKIE_PREFIX))) {
         return finish(fallback, 'silent_skipped');
       }
-      const group = pending.group ?? hash;
-      let claimed = false;
+      const claimed: string[] = [];
       try {
         const token = readBrowserSessionToken(cookies);
         if (token && await resolveBrowserSession(deps.store, token, sessionOptions)) {
           return finish(fallback, 'already_signed_in');
         }
-        if (await getdel(authorizationKey(group)) !== base.origin) {
-          return finish(fallback, 'silent_already_claimed');
+        // Two starts can be in flight before either cookie arrives. Reconcile at completion,
+        // taking shared claims in a stable order so racing requests cannot split the set.
+        const groups = new Set([pending.group ?? hash, ...await pendingGroups(cookies, base)]);
+        for (const group of [...groups].sort()) {
+          if (await getdel(authorizationKey(group)) !== base.origin) {
+            return finish(fallback, 'silent_already_claimed');
+          }
+          claimed.push(group);
         }
-        claimed = true;
         const attempt = pending.attempt;
         const login = await silent.startLogin(fallback, {
           callbackUrl: base.origin + base.authPrefix + '/auth/callback',
           prompt: 'none', statePrefix: HANDOFF_SILENT_PREFIX + (attempt ? attempt + '.' : ''), trackingSuppressed: true,
         });
-        await cache.set(handoffTransactionKey(login.txCookieValue), group, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
+        await cache.set(handoffTransactionKey(login.txCookieValue), claimed.join(','), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
         await silent.prepareSilentSession(login.txCookieValue, silentSessionBinding(cookies), SILENT_SIGNIN_COOKIE_MAX_AGE_SEC);
         headers.append('Set-Cookie', silentSignInCookie(login.state, login.txCookieValue, isHttpsOrigin(base.origin)));
+        claimed.length = 0; // The verified callback or cancellation now owns cleanup.
         return finish(login.authorizationUrl, 'silent_started');
       } catch {
-        if (claimed) await cache.del(handoffGroupKey(group)).catch(() => {
-          log.warn('Unable to release a failed silent sign-in group');
-        });
         return finish(fallback, 'silent_unavailable');
+      } finally {
+        for (const group of claimed) {
+          await cache.del(handoffGroupKey(group)).catch(() => {
+            log.warn('Unable to release a failed silent sign-in group');
+          });
+        }
       }
     }
     if (c.req.query('error')) return finish(fallback, 'no_session');

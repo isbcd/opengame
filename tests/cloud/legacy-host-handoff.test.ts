@@ -1012,6 +1012,29 @@ describe('L17 passthrough top-level silent sign-in', () => {
   }
 
   for (const dual of [false, true]) {
+    it(`reconciles independent starts before overlapping completions (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { request, step, start } = await sharedBrowser(dual);
+      const launch = (target: string, id: string) => request('/studio/auth/legacy-handoff/start?' +
+        new URLSearchParams({ returnTo: target, attempt: id }));
+      const deliverA = await launch(returnTo, attempt);
+      t.mock.timers.tick(16000);
+      const deliverB = await launch('/studio/game', 'b'.repeat(32));
+      const b = await step(deliverB().href);
+      const a = await step(deliverA().href);
+      const responses = await Promise.all([request(a.href), request(b.href)]);
+      const destinations = responses.map(deliver => deliver());
+      assert.equal(destinations.filter(url => url.searchParams.get('prompt') === 'none').length, 1);
+      for (const [index, url] of destinations.entries()) {
+        const back = url.searchParams.has('prompt')
+          ? await step('/studio/auth/callback?error=login_required&state=' + url.searchParams.get('state'))
+          : url;
+        assert.equal(back.pathname + back.search, index === 0 ? returnTo : '/studio/game');
+      }
+      const retry = await step((await start('/studio/sound', 'c'.repeat(32))).href);
+      assert.equal(retry.searchParams.get('prompt'), 'none');
+    });
+
     for (const delay of [14000, 16000]) {
       for (const success of [true, false]) {
         it(`keeps one authorization while complete is in transit (dual=${dual}, delay=${delay}, success=${success})`, async t => {
@@ -1156,14 +1179,14 @@ describe('L17 passthrough top-level silent sign-in', () => {
 
   it('preserves encoded query data on both outcomes without accepting traversal or foreign targets', async () => {
     const f = await fresh();
-    for (const query of ['file=a%2Fb', 'name=a%2Eb', 'od_entry_id=q%2Fr', 'next=%2Fstudio%2Fgame', 'utm_source=a%2Fb&tag=a&tag=b']) {
+    for (const query of ['file=a%2Fb', 'path=C%3A%5Cwork', 'file=C%3A%5cwork', 'name=a%2Eb', 'od_entry_id=q%2Fr', 'next=%2Fstudio%2Fgame', 'utm_source=a%2Fb&tag=a&tag=b']) {
       const target = '/studio/editor/p1?' + query;
       const { result, callback } = await begin(f, target);
       assert.equal(result.pageUrl.searchParams.get('returnTo'), target);
       const response = await callback(query.startsWith('file') ? 'code=test' : 'error=login_required');
       assert.equal(response.headers.get('location'), target);
     }
-    for (const bad of ['/studio/a%2Fb', '/studio/a%2Eb', '/studio/a/../b', '/studio/%2e%2e/x',
+    for (const bad of ['/studio/a%2Fb', '/studio/a%5Cb', '/studio/a%2Eb', '/studio/a/../b', '/studio/%2e%2e/x',
       '/studio/auth/logout', '/studio/api/x', '//elsewhere.test/studio', 'https://elsewhere.test/studio']) {
       const { pageUrl } = await handOff(f, null, { passthrough: true, returnTo: bad });
       assert.equal(pageUrl.searchParams.get('returnTo'), '/studio');

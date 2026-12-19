@@ -40,8 +40,8 @@ export const handoffTransactionKey = (tx: string) => 'om:auth:legacy-handoff:tx:
 export async function releaseHandoffGroup(cache: AuthKeyValueCache | undefined, tx: string): Promise<void> {
   if (!cache) return;
   try {
-    const group = await cache.getdel?.(handoffTransactionKey(tx));
-    if (group) await cache.del(handoffGroupKey(group));
+    const groups = await cache.getdel?.(handoffTransactionKey(tx));
+    if (groups) await Promise.all(groups.split(',').map(group => cache.del(handoffGroupKey(group))));
   } catch {
     // The lease expires independently if cleanup is unavailable.
     createLogger({ bindings: { component: 'legacy-handoff' } }).warn('Unable to release the silent sign-in group');
