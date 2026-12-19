@@ -2262,6 +2262,16 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
+      // AMR only accepts bare and Chinese Pricing paths. The landing page consumes
+      // od_locale before browser preferences. Keep guest redirects and dashboard tickets intact.
+      if (publicPricing && !campaign) {
+        const prefix = LOCALIZED_PRICING_PREFIXES.find(path =>
+          ticketTarget.pathname === path || ticketTarget.pathname.startsWith(path + '/'));
+        if (prefix && prefix !== '/zh/pricing') {
+          ticketTarget.pathname = '/pricing' + ticketTarget.pathname.slice(prefix.length);
+          ticketTarget.searchParams.set('od_locale', prefix.split('/')[1]!);
+        }
+      }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;

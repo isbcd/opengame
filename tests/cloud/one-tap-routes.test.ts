@@ -651,7 +651,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       );
       assert.equal(okLocalePricing.status, 302);
       assert.equal(okLocalePricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
-      assert.ok(String(capturedTicketBodies.at(-1)?.targetPath).startsWith(`${localePath}?`));
+      const ticket = new URL(String(capturedTicketBodies.at(-1)?.targetPath), 'https://example.invalid');
+      assert.equal(ticket.pathname, '/pricing');
+      assert.equal(ticket.searchParams.get('od_locale'), localePath.split('/')[1]);
     }
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
@@ -1008,7 +1010,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     });
     const app = createAuthRoutes({ config, store, cache, amrIdentity });
 
-    for (const pathname of ['/pricing', '/zh/pricing']) {
+    const expired = await createBrowserSession(store, { userId: personal.user.id, workspaceId: team.workspace.id, ttlSec: -60 });
+    const staleHeaders = { Cookie: `${SESSION_COOKIE_NAME}=${expired.token}` };
+    const enabled = createAuthRoutes({ config: { ...config, OPENDESIGN_BILLING_RETURN_ENABLED: true }, store, cache, amrIdentity });
+    const locales = ['ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr'];
+    for (const pathname of ['/pricing', '/zh/pricing', ...locales.map(locale => `/${locale}/pricing`)]) {
       const link = (extra: Record<string, string> = {}) => '/auth/upgrade-handoff?' + new URLSearchParams({
         targetPath: pathname,
         od_entry_source: 'header_pricing',
@@ -1025,7 +1031,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(bound.headers.get('location'), destination);
       assert.equal(tickets.length, before + 1);
       const target = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
-      assert.equal(target.pathname, pathname);
+      const locale = locales.find(value => pathname === `/${value}/pricing`);
+      assert.equal(target.pathname, locale ? '/pricing' : pathname);
+      assert.equal(target.searchParams.get('od_locale'), locale ?? null);
       assert.deepEqual(target.searchParams.getAll('workspaceId'), ['ws_active']);
       assert.equal(target.searchParams.get('od_entry_id'), 'entry-pricing');
       assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
@@ -1061,7 +1069,22 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(guestUrl.searchParams.has('workspaceId'), false);
       assert.equal(guestUrl.searchParams.get('od_entry_id'), 'entry-pricing');
       assert.equal(new URL((await app.request(link({ plan: 'plus' }))).headers.get('location')!).searchParams.get('plan'), 'plus');
+      for (const routes of [app, enabled]) {
+        const staleClick = await routes.request(link({ requireAuth: '1' }), { headers: staleHeaders });
+        assert.equal(staleClick.status, 401);
+      }
+      const guestEnabled = await enabled.request(link());
+      assert.equal(guestEnabled.status, 302);
+      assert.equal(new URL(guestEnabled.headers.get('location')!).pathname, pathname);
       assert.equal(tickets.length, minted);
+      const dashboard = await enabled.request(link({ requireAuth: '1', studioReturnPage: '/explore' }), { headers });
+      assert.equal(dashboard.status, 302);
+      const plan = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
+      assert.equal(plan.pathname, '/dashboard');
+      assert.equal(plan.searchParams.get('billing'), 'plan');
+      assert.equal(plan.searchParams.get('workspaceId'), 'ws_active');
+      assert.equal(plan.searchParams.has('od_locale'), false);
+      assert.equal(new URL(tickets.at(-1)!.billingReturnTo!).pathname, '/explore');
     }
   });
 
