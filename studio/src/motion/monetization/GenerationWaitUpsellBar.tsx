@@ -15,16 +15,16 @@ const SESSION_DISMISSED_KEY = 'opendesign.e21-wait-upsell.dismissed.v1';
 
 const WAIT_COPY_BY_TIER: Record<UpgradeTargetTier, { title: string; cta: string }> = {
   plus: {
-    title: 'Upgrade to Plus to unlock Nano Banana 3, Seedream & cloud flagship multimodal models',
-    cta: 'Upgrade to Plus',
+    title: 'Upgrade Plus to unlock cloud AI image, video & audio',
+    cta: 'Upgrade Plus',
   },
   pro: {
-    title: 'Upgrade to Pro for 2K HD images, Seedream 5.5 & faster priority queue',
-    cta: 'Upgrade to Pro',
+    title: 'Upgrade Pro for 2K HD images, flagship models & priority queue',
+    cta: 'Upgrade Pro',
   },
   max: {
-    title: 'Upgrade to Max for 4K ultra-HD images & higher creation allowance',
-    cta: 'Upgrade to Max',
+    title: 'Upgrade Max for 4K ultra-HD images & larger quota',
+    cta: 'Upgrade Max',
   },
 };
 

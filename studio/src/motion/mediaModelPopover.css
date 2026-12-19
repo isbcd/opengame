@@ -408,10 +408,17 @@
   color: var(--motion-strong);
 }
 
+.om-sa-creation-settings > .om-sa-mode-menu:first-child {
+  overflow: hidden;
+  min-height: 0;
+}
+
 .om-sa-creation-settings .om-sa-mode-model-list {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: none;
-  overflow: visible;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* In the light theme the inset and hover surfaces coincide. Give the current
@@ -427,8 +434,9 @@
 }
 
 .om-sa-creation-settings .om-picker-yearend-footer {
+  flex-shrink: 0;
   padding: var(--motion-space-8) 0 0;
-  margin-top: auto;
+  margin-top: 0;
 }
 
 .om-sa-creation-settings .om-sa-mode-model-row > svg {
@@ -536,6 +544,11 @@
   .om-sa-creation-settings > .om-sa-mode-menu:first-child {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    overflow: visible;
+  }
+
+  .om-sa-creation-settings .om-picker-yearend-footer {
+    grid-column: 1 / -1;
   }
 
   .om-sa-creation-settings .om-sa-mode-menu > .om-sa-model-menu-foot {

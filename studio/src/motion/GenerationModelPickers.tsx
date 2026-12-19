@@ -464,9 +464,9 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
       <div className="om-picker-list" role="listbox" aria-label={t('Generation model')}>
         {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
         {visibleModels.map(model => {
-          const chosen = model.id === selected?.id;
-          const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
           const tierState = modelTierState(model);
+          const chosen = model.id === selected?.id && !tierState.locked;
+          const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
           const rowBadge = renderTierBadge(tierState, 'picker-option');
           return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
             onClick={() => {

@@ -149,9 +149,9 @@ export function MediaModelPopover({
           </Button>}
 
           {list.map(model => {
-            const isSelected = modelsActive && selectedModel?.id === model.id;
-            const ready = isModelRunnableOnProvider(model, providers);
             const tier = dock?.tier(model);
+            const isSelected = modelsActive && selectedModel?.id === model.id && !tier?.locked;
+            const ready = isModelRunnableOnProvider(model, providers);
             return (
               <Button
                 key={model.id}

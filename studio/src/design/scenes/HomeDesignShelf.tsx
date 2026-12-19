@@ -215,11 +215,11 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
           <Button variant="plain" type="button" className="om-home-design-open" aria-label={template.title}
             onClick={event => openPreview(index, event.currentTarget, template)} />
         </div>
-        <strong className="om-home-design-title">{template.title}</strong>
-        <div className="om-motion-template-tags">
-          {scene && <span className="om-badge">{t(scene.label)}</span>}
+        <div className="om-template-card-meta">
+          <strong className="om-home-design-title om-template-card-meta-title" title={template.title}>{template.title}</strong>
           <TemplateUsageBadge templateId={template.id} heatWeight={0.4} />
         </div>
+        {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
       </article>;
     })}
     {previewIdx !== null && <DesignTemplateDetailModal templates={items} index={previewIdx} remixing={remixing}

@@ -145,7 +145,7 @@ export function LockedResolutionYearEndHint({
       )}
       <RemixIcon name="flashlight-fill" size={11} />
       <span className="om-resolution-yearend-hint-text">
-        {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+        {t('Year-End up to 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
       </span>
       <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
     </Button>

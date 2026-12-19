@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
-import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstExportUpsellBar';
+import {
+  FIRST_EXPORT_UPSELL_COOLDOWN_MS,
+  FirstExportUpsellBar,
+  isFirstExportUpsellInCooldown,
+  resetFirstExportUpsellDismissal,
+} from './FirstExportUpsellBar';
 
 const mocks = vi.hoisted(() => ({
   account: { state: 'signed-in', plan: 'free', billingUnavailable: false } as Record<string, unknown>,
@@ -84,8 +89,9 @@ describe('FirstExportUpsellBar', () => {
       { studio: 'motion', viewKey: 'first_export_upsell_bar:motion' },
     );
 
-    const upgradeBtn = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
+    const upgradeBtn = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade Plus/i.test(b.textContent ?? ''));
     expect(upgradeBtn).toBeTruthy();
+    expect(bar!.querySelector('.om-first-export-upsell-subtitle')).toBeNull();
     await act(async () => { upgradeBtn!.click(); });
 
     expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
@@ -118,8 +124,9 @@ describe('FirstExportUpsellBar', () => {
     const plusBar = host.querySelector('[data-testid="first-export-upsell-bar"]');
     expect(plusBar).not.toBeNull();
     expect(plusBar!.getAttribute('data-target-plan')).toBe('pro');
-    expect(plusBar!.textContent).toContain('Seedream 5.5');
-    const proBtn = Array.from(plusBar!.querySelectorAll('button')).find(b => /Upgrade to Pro/i.test(b.textContent ?? ''))!;
+    expect(plusBar!.textContent).toContain('2K HD');
+    expect(plusBar!.textContent).not.toMatch(/Seedream|Nano Banana|HappyWan|GPT Image/i);
+    const proBtn = Array.from(plusBar!.querySelectorAll('button')).find(b => /Upgrade Pro/i.test(b.textContent ?? ''))!;
     await act(async () => { proBtn.click(); });
     expect(mocks.openBalanceGate).toHaveBeenCalledWith(expect.objectContaining({ requiredPlan: 'pro' }));
 
@@ -135,7 +142,7 @@ describe('FirstExportUpsellBar', () => {
     const proBar = host.querySelector('[data-testid="first-export-upsell-bar"]');
     expect(proBar).not.toBeNull();
     expect(proBar!.getAttribute('data-target-plan')).toBe('max');
-    const maxBtn = Array.from(proBar!.querySelectorAll('button')).find(b => /Upgrade to Max/i.test(b.textContent ?? ''))!;
+    const maxBtn = Array.from(proBar!.querySelectorAll('button')).find(b => /Upgrade Max/i.test(b.textContent ?? ''))!;
     await act(async () => { maxBtn.click(); });
     expect(mocks.openBalanceGate).toHaveBeenCalledWith(expect.objectContaining({ requiredPlan: 'max' }));
 
@@ -223,6 +230,52 @@ describe('FirstExportUpsellBar', () => {
     expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
   });
 
+  it('enforces a 7-day exposure cooldown across remounts even without dismissal', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 11, 19, 10, 0, 0);
+    vi.setSystemTime(t0);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+          </I18nProvider>,
+        );
+      });
+      // First exposure stays visible in the current mount and writes lastShownAt.
+      expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+      expect(isFirstExportUpsellInCooldown('user-a', t0 + 2 * 24 * 60 * 60 * 1000)).toBe(true);
+
+      // Remounting 3 days later (without clicking Dismiss) stays quiet inside 7-day cooldown.
+      vi.setSystemTime(t0 + 3 * 24 * 60 * 60 * 1000);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+
+      // After 7 days, the bar is eligible to appear again.
+      vi.setSystemTime(t0 + FIRST_EXPORT_UPSELL_COOLDOWN_MS + 1000);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('adopts duplicate entry_id on remount, preserves entry_id across repeat clicks under v2, and suppresses views when route is suppressed', async () => {
     const adoptedId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     mocks.trackV2ElementViewedWithEntryId.mockReturnValueOnce({
@@ -245,7 +298,7 @@ describe('FirstExportUpsellBar', () => {
       );
     });
 
-    const upgradeBtn = Array.from(host.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''))!;
+    const upgradeBtn = Array.from(host.querySelectorAll('button')).find(b => /Upgrade Plus/i.test(b.textContent ?? ''))!;
     await act(async () => { upgradeBtn.click(); });
     await act(async () => { upgradeBtn.click(); });
 

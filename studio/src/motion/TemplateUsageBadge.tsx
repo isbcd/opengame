@@ -15,6 +15,7 @@ export function TemplateUsageBadge({
   const { t, locale } = useI18n();
   const count = useTemplateUsageCount(templateId, heatWeight);
   const formatted = formatTemplateUsageCount(count, locale);
+  const fullLabel = t('{count} used', { count: formatted });
   const classes = className ? `om-template-usage-badge ${className}` : 'om-template-usage-badge';
 
   return (
@@ -23,9 +24,11 @@ export function TemplateUsageBadge({
       data-testid="template-usage-count"
       data-template-usage-id={templateId}
       data-usage-count={count}
+      title={fullLabel}
+      aria-label={fullLabel}
     >
       <RemixIcon name="fire-line" size={11} aria-hidden="true" />
-      <span>{t('{count} used', { count: formatted })}</span>
+      <span>{formatted}</span>
     </span>
   );
 }

@@ -98,8 +98,7 @@
   color: var(--motion-success);
 }
 
-.om-wave2-upsell-copy,
-.om-first-export-upsell-copy {
+.om-wave2-upsell-copy {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -138,20 +137,17 @@
   color: var(--motion-strong);
 }
 
-.om-wave2-upsell-subtitle,
-.om-first-export-upsell-subtitle {
+.om-wave2-upsell-subtitle {
   font-size: var(--motion-text-xs);
   line-height: 1.4;
   color: var(--motion-muted);
 }
 
-.om-wave2-upsell-strip[data-campaign="year-end"] .om-wave2-upsell-subtitle,
-.om-first-export-upsell-bar[data-campaign="year-end"] .om-first-export-upsell-subtitle {
+.om-wave2-upsell-strip[data-campaign="year-end"] .om-wave2-upsell-subtitle {
   color: color-mix(in srgb, var(--motion-yearend-arcade-white) 76%, transparent);
 }
 
-:where([data-theme="paper"]) .om-wave2-upsell-strip[data-campaign="year-end"] .om-wave2-upsell-subtitle,
-:where([data-theme="paper"]) .om-first-export-upsell-bar[data-campaign="year-end"] .om-first-export-upsell-subtitle {
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-campaign="year-end"] .om-wave2-upsell-subtitle {
   color: var(--motion-muted);
 }
 
@@ -261,8 +257,14 @@
 }
 
 .om-first-export-upsell-bar {
+  flex-wrap: nowrap;
   margin-top: var(--motion-space-8);
   padding: var(--motion-space-8) var(--motion-space-12);
+}
+
+.om-first-export-upsell-bar .om-first-export-upsell-title {
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
 }
 
 .om-sa-deliverable-upsell {
@@ -316,6 +318,22 @@
   line-height: 1.35;
   color: var(--motion-text);
   text-align: left;
+}
+
+.om-template-card-meta .om-home-design-title {
+  margin-top: 0;
+  font-size: var(--motion-text-sm);
+}
+
+.om-motion-template-meta {
+  padding: 0;
+  margin-bottom: 14px;
+}
+
+.om-motion-template-meta > h3.om-template-card-meta-title {
+  margin: 0;
+  font-size: var(--motion-text-body);
+  color: var(--motion-strong);
 }
 
 .om-home-template-grid .om-home-template-card.om-hub-showcase-card {

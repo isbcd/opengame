@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
+import { safeLocalStorage } from '../../utils/safeStorage';
 import { useAccountSummary } from '../AccountSettings';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
 import { newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
@@ -18,10 +19,15 @@ import { openBalanceGate } from './monetizationGateBus';
 import './wave2Upsell.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
+const LAST_SHOWN_AT_KEY_PREFIX = 'opendesign.first-export-upsell.last-shown-at.v1:';
+export const FIRST_EXPORT_UPSELL_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
 const dismissedAccountsInMemory = new Set<string>();
+const lastShownAtInMemory = new Map<string, number>();
 const dismissalListeners = new Set<() => void>();
 subscribePrivateStorageInvalidation(() => {
   dismissedAccountsInMemory.clear();
+  lastShownAtInMemory.clear();
   for (const listener of dismissalListeners) listener();
 });
 
@@ -35,7 +41,7 @@ function accountDismissalKey(account?: AccountSummary | null): string {
 function readDismissed(accountKey: string): boolean {
   if (dismissedAccountsInMemory.has(accountKey)) return true;
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(`${DISMISSED_KEY_PREFIX}${accountKey}`) === '1';
+    return safeLocalStorage()?.getItem(`${DISMISSED_KEY_PREFIX}${accountKey}`) === '1';
   } catch {
     return false;
   }
@@ -44,24 +50,56 @@ function readDismissed(accountKey: string): boolean {
 function writeDismissed(accountKey: string): void {
   dismissedAccountsInMemory.add(accountKey);
   try {
-    if (typeof window !== 'undefined') window.localStorage.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
+    safeLocalStorage()?.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
   } catch {
     // Keep in-memory dismissal when storage is unavailable.
   }
   for (const listener of dismissalListeners) listener();
 }
 
-/** Test hook: reset all per-account dismissal state. */
+function readLastShownAt(accountKey: string): number | null {
+  const inMemory = lastShownAtInMemory.get(accountKey);
+  if (inMemory !== undefined) return inMemory;
+  try {
+    const raw = safeLocalStorage()?.getItem(`${LAST_SHOWN_AT_KEY_PREFIX}${accountKey}`);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    // fail-open: localStorage reads may fail in restricted environments.
+    return null;
+  }
+}
+
+function writeLastShownAt(accountKey: string, now = Date.now()): void {
+  lastShownAtInMemory.set(accountKey, now);
+  try {
+    safeLocalStorage()?.setItem(`${LAST_SHOWN_AT_KEY_PREFIX}${accountKey}`, String(now));
+  } catch {
+    // fail-open: keep in-memory exposure timestamp when storage is unavailable.
+  }
+}
+
+export function isFirstExportUpsellInCooldown(accountKey: string, now = Date.now()): boolean {
+  const lastShownAt = readLastShownAt(accountKey);
+  return lastShownAt !== null && now - lastShownAt < FIRST_EXPORT_UPSELL_COOLDOWN_MS;
+}
+
+/** Test hook: reset all per-account dismissal and 7-day exposure cooldown state. */
 export function resetFirstExportUpsellDismissal(): void {
   dismissedAccountsInMemory.clear();
+  lastShownAtInMemory.clear();
   try {
-    if (typeof window !== 'undefined') {
+    const storage = safeLocalStorage();
+    if (storage) {
       const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i += 1) {
-        const key = window.localStorage.key(i);
-        if (key && key.startsWith(DISMISSED_KEY_PREFIX)) keysToRemove.push(key);
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && (key.startsWith(DISMISSED_KEY_PREFIX) || key.startsWith(LAST_SHOWN_AT_KEY_PREFIX))) {
+          keysToRemove.push(key);
+        }
       }
-      for (const key of keysToRemove) window.localStorage.removeItem(key);
+      for (const key of keysToRemove) storage.removeItem(key);
     }
   } catch {
     // Ignore storage failures in restricted environments.
@@ -69,31 +107,20 @@ export function resetFirstExportUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
-  motion: {
-    title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
-    subtitle: 'Includes OpenDesign cloud flagship multimodal models with zero API key setup.',
-  },
-  game: {
-    title: 'Upgrade to Plus to unlock AI game art, SFX & music',
-    subtitle: 'Includes OpenDesign cloud image, video & audio flagship models with zero API key setup.',
-  },
-  design: {
-    title: 'Upgrade to Plus to unlock hosted image & multimodal models',
-    subtitle: 'Includes OpenDesign cloud image, video & audio flagship models with zero API key setup.',
-  },
+const PLUS_COPY_BY_STUDIO: Record<'motion' | 'game' | 'design', string> = {
+  game: 'Upgrade to Plus to unlock AI game art, SFX & music',
+  design: 'Upgrade to Plus for cloud AI image, video & audio',
+  motion: 'Upgrade to Plus for cloud AI image, video & audio',
 };
 
-const HIGHER_TIER_COPY: Record<Exclude<UpgradeTargetTier, 'plus'>, { title: string; subtitle: string; cta: string }> = {
+const HIGHER_TIER_SINGLE_LINE_COPY: Record<Exclude<UpgradeTargetTier, 'plus'>, { title: string; cta: string }> = {
   pro: {
-    title: 'Upgrade to Pro for 2K HD images & Seedream 5.5',
-    subtitle: 'Unlock 2K image output, Seedream 5.5 flagship model & faster priority queue.',
-    cta: 'Upgrade to Pro',
+    title: 'Upgrade to Pro for 2K HD images, flagship models & priority queue',
+    cta: 'Upgrade Pro',
   },
   max: {
     title: 'Upgrade to Max for 4K ultra-HD images & larger quota',
-    subtitle: 'Unlock 4K image output and higher monthly creation allowance across studios.',
-    cta: 'Upgrade to Max',
+    cta: 'Upgrade Max',
   },
 };
 
@@ -112,8 +139,8 @@ export interface FirstExportUpsellBarProps {
 }
 
 /**
- * Lightweight inline bar shown once per account after a Free/Go user's first export or deliverable.
- * Never blocks download/play actions, stays silent for Plus+ accounts, and syncs dismissal across mounted bars.
+ * Lightweight single-line bar shown at most once per 7 days per account after an export or deliverable,
+ * permanently silent after dismissal, hidden for Max/Ultra/Team, and never blocking download/play actions.
  */
 export function FirstExportUpsellBar({
   studioId,
@@ -127,28 +154,42 @@ export function FirstExportUpsellBar({
   const accountKey = accountDismissalKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
+  const [cooldownState, setCooldownState] = useState(() => ({
+    accountKey,
+    blocked: isFirstExportUpsellInCooldown(accountKey),
+  }));
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
   const viewedAccountRef = useRef<string | null>(null);
 
+  const cooldownBlocked = cooldownState.accountKey === accountKey
+    ? cooldownState.blocked
+    : isFirstExportUpsellInCooldown(accountKey);
+
   useEffect(() => {
     const sync = () => setDismissed(readDismissed(accountKey));
     sync();
+    if (cooldownState.accountKey !== accountKey) {
+      setCooldownState({ accountKey, blocked: isFirstExportUpsellInCooldown(accountKey) });
+    }
     dismissalListeners.add(sync);
     return () => {
       dismissalListeners.delete(sync);
     };
-  }, [accountKey]);
+  }, [accountKey, cooldownState.accountKey]);
 
-  const tierOffer = !dismissed ? resolveTieredUpsellAudience(account, { allowGuest: false }) : null;
+  const tierOffer = !dismissed && !cooldownBlocked ? resolveTieredUpsellAudience(account, { allowGuest: false }) : null;
   const eligible = Boolean(tierOffer);
   const targetTier: UpgradeTargetTier = tierOffer?.targetTier ?? 'plus';
 
   useEffect(() => {
     if (!eligible || routeCtx.suppressed || viewedAccountRef.current === accountKey) return;
     viewedAccountRef.current = accountKey;
+    if (isCurrentPrivateStorageEpoch(storageEpoch)) {
+      writeLastShownAt(accountKey);
+    }
     const v2Result = trackV2ElementViewedWithEntryId(
       {
         page: routeCtx.page,
@@ -171,13 +212,13 @@ export function FirstExportUpsellBar({
       studio_id: studioId,
       entry_id: effectiveEntryId,
     });
-  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId]);
+  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, storageEpoch]);
 
   if (!eligible) return null;
 
   const copy = targetTier === 'plus'
-    ? { ...STUDIO_COPY[studioId], cta: 'Upgrade to Plus' }
-    : HIGHER_TIER_COPY[targetTier];
+    ? { title: PLUS_COPY_BY_STUDIO[studioId], cta: 'Upgrade Plus' }
+    : HIGHER_TIER_SINGLE_LINE_COPY[targetTier];
 
   function handleUpgrade() {
     const clickedId = entryIdRef.current;
@@ -244,20 +285,15 @@ export function FirstExportUpsellBar({
         <span className="om-wave2-upsell-icon" aria-hidden="true">
           <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={14} />
         </span>
-        <div className="om-first-export-upsell-copy">
-          <div className="om-wave2-upsell-title-row">
-            <strong className="om-first-export-upsell-title">
-              {t(copy.title)}
-            </strong>
-            {campaign && (
-              <span className="om-wave2-upsell-discount" aria-hidden="true" lang="en">
-                -60%
-              </span>
-            )}
-          </div>
-          <span className="om-first-export-upsell-subtitle">
-            {t(copy.subtitle)}
-          </span>
+        <div className="om-wave2-upsell-title-row">
+          <strong className="om-first-export-upsell-title">
+            {t(copy.title)}
+          </strong>
+          {campaign && (
+            <span className="om-wave2-upsell-discount" aria-hidden="true" lang="en">
+              -60%
+            </span>
+          )}
         </div>
       </div>
       <div className="om-first-export-upsell-actions">

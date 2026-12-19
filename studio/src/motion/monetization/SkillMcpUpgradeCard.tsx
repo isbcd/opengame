@@ -45,9 +45,8 @@ export function SkillMcpUpgradeCard({
       surface={surface}
       compact={compact}
       audience={audience}
-      title={t('Upgrade to Plus for cloud Skill & MCP generation')}
-      subtitle={t('Unlock cloud image, video, and audio flagship models with zero multi-platform API keys.')}
-      ctaLabel={t(audience === 'guest' ? 'Sign in to upgrade' : 'Upgrade to Plus')}
+      title={t('Upgrade Plus to unlock cloud AI image, video & audio')}
+      ctaLabel={t(audience === 'guest' ? 'Sign in to upgrade' : 'Upgrade Plus')}
       pageName="skills"
       v2Page="template_detail"
       v2Scene="skills"

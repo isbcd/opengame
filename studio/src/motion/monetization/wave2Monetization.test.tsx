@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GenerationJob, Model } from '../../../../shared/gateway';
 import { I18nProvider } from '../../i18n/I18n';
 import { AssetGenerationCard } from '../AssetCreationVisuals';
+import { BLACK_FRIDAY_STARTS_AT } from '../campaignAttribution';
 import { GenerationParameters, emptyParameters } from '../GenerationParameters';
+import { MediaModelPopover } from '../MediaModelPopover';
 import { TemplateUsageBadge } from '../TemplateUsageBadge';
 import {
   getTemplateUsageCount,
@@ -181,6 +183,37 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
         draftPreserved: true,
       }));
     });
+
+    it('does not render a selected checkmark on locked rows in MediaModelPopover', async () => {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <MediaModelPopover
+              open
+              onOpenChange={vi.fn()}
+              title="Image model"
+              modality="image"
+              list={[flagshipModel]}
+              providers={[]}
+              selectedModel={flagshipModel}
+              onSelect={vi.fn()}
+              dock={{
+                label: m => m.label,
+                total: 1,
+                filtering: false,
+                tier: () => ({ locked: true, badge: <span data-testid="lock-pill">Plus</span> }),
+              }}
+            />
+          </I18nProvider>,
+        );
+      });
+      const option = document.querySelector<HTMLButtonElement>('.om-sa-mode-model-row[role="option"]')!;
+      expect(option.getAttribute('data-locked')).toBe('true');
+      expect(option.getAttribute('aria-selected')).toBe('false');
+      expect(option.getAttribute('data-active')).toBeNull();
+      expect(option.querySelector('[data-testid="lock-pill"]')).not.toBeNull();
+      expect(option.querySelectorAll(':scope > svg')).toHaveLength(0);
+    });
   });
 
   describe('E19 · Skill detail high-intent upgrade card', () => {
@@ -242,8 +275,8 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       });
 
       const bar = host.querySelector('[data-testid="first-export-upsell-bar"]')!;
-      expect(bar.textContent).not.toMatch(/20 concurrent|30\+|3 cloud deploys/i);
-      expect(bar.textContent).toMatch(/multimodal/i);
+      expect(bar.textContent).not.toMatch(/20 concurrent|30\+|3 cloud deploys|Seedream|Nano Banana|HappyWan|GPT Image/i);
+      expect(bar.textContent).toMatch(/image, video & audio/i);
       expect(bar.getAttribute('data-target-plan')).toBe('plus');
       expect(bar.getAttribute('data-placement-id')).toBe('cloud_web__artifact_ready__design__all__e15_deliverable');
       expect(deliverableUpsellStudioId('game-project')).toBe('game');
@@ -263,7 +296,8 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       const proBar = host.querySelector('[data-testid="first-export-upsell-bar"]')!;
       expect(proBar.getAttribute('data-target-plan')).toBe('pro');
       expect(proBar.textContent).toMatch(/2K/i);
-      expect(proBar.textContent).toMatch(/Seedream 5\.5/i);
+      expect(proBar.textContent).toMatch(/flagship models/i);
+      expect(proBar.textContent).not.toMatch(/Seedream|Nano Banana|HappyWan|GPT Image/i);
       await act(async () => { proBar.querySelector<HTMLButtonElement>('button')!.click(); });
       const proCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
       expect(new URL(proCta.href).searchParams.get('plan')).toBe('pro');
@@ -359,7 +393,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
 
       await act(async () => {
         root.render(
-          <I18nProvider initialLocale="en">
+          <I18nProvider key="en-e20" initialLocale="en">
             <GenerationParameters
               model={model}
               draft={{ ...emptyParameters, values: { resolution: '1K' } }}
@@ -377,6 +411,32 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
 
       expect(host.querySelector('[data-testid="resolution-lock-pro"]')?.textContent).toBe('Pro');
       expect(host.querySelector('[data-testid="resolution-lock-max"]')?.textContent).toBe('Max');
+
+      // Verify zh-CN resolution Year-End hint uses "低至 4 折".
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+      try {
+        await act(async () => {
+          root.render(
+            <I18nProvider key="zh-e20" initialLocale="zh-CN">
+              <GenerationParameters
+                model={model}
+                draft={{ ...emptyParameters, values: { resolution: '1K' } }}
+                layout="image-dock"
+                renderImagePicker={({ panel }) => <div data-testid="dock-panel">{panel}</div>}
+                isLockedResolution={val => Boolean(getImageResolutionLock({ model, value: val, account: { state: 'signed-in', plan: 'plus' } }))}
+                lockedResolutionTier={val => getImageResolutionLock({ model, value: val, account: { state: 'signed-in', plan: 'plus' } })?.tierLabel}
+                onLockedResolutionClick={onLocked}
+                onChange={onChange}
+              />
+              <MonetizationGateModal />
+            </I18nProvider>,
+          );
+        });
+        expect(host.querySelector('.om-resolution-yearend-hint')?.textContent).toContain('年终低至 4 折解锁 2K / 4K');
+      } finally {
+        vi.useRealTimers();
+      }
 
       const fourKBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="dock-panel"] button')].find(b => b.textContent?.includes('4K'))!;
       await act(async () => { fourKBtn.click(); });
@@ -443,7 +503,8 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       const proWait = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
       expect(proWait).not.toBeNull();
       expect(proWait!.getAttribute('data-target-plan')).toBe('pro');
-      expect(proWait!.textContent).toMatch(/2K|Seedream 5\.5/i);
+      expect(proWait!.textContent).toMatch(/2K/i);
+      expect(proWait!.textContent).not.toMatch(/Seedream|Nano Banana|HappyWan|GPT Image/i);
 
       // Pro -> Max
       resetGenerationWaitUpsellDismissal();
@@ -487,8 +548,13 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       await act(async () => {
         root.render(<I18nProvider initialLocale="zh-CN"><TemplateUsageBadge templateId="plants-vs-zombies" heatWeight={0.5} /></I18nProvider>);
       });
-      const before = Number(host.querySelector('[data-testid="template-usage-count"]')!.getAttribute('data-usage-count'));
+      const badge = host.querySelector('[data-testid="template-usage-count"]')!;
+      const before = Number(badge.getAttribute('data-usage-count'));
       expect(before).toBe(seedA);
+      // Compact number only in visible text; full localized label preserved in title & aria-label.
+      expect(badge.textContent?.trim()).not.toContain('人用过');
+      expect(badge.getAttribute('title')).toContain('人用过');
+      expect(badge.getAttribute('aria-label')).toContain('人用过');
 
       await act(async () => { recordTemplateUsage('plants-vs-zombies'); });
       const after = Number(host.querySelector('[data-testid="template-usage-count"]')!.getAttribute('data-usage-count'));

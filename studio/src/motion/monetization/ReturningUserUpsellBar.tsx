@@ -116,9 +116,8 @@ export function ReturningUserUpsellBar({
         }
       }}
       audience="free"
-      title={t('Welcome back — unlock cloud multimodal creation with Plus')}
-      subtitle={t('Unlock cloud image, video, and audio flagship models across every project with zero API keys.')}
-      ctaLabel={t('Upgrade to Plus')}
+      title={t('Welcome back — unlock cloud AI image, video & audio with Plus')}
+      ctaLabel={t('Upgrade Plus')}
       pageName="home"
       v2Page="home"
       v2Area="entitlement_gate"
