@@ -198,7 +198,10 @@ export default function OpenDesignStudioSurface({
       openSettings: () => {},
       signIn: () => {
         if (onRequestSignIn) onRequestSignIn();
-        else window.location.assign('/api/auth/login?next=' + encodeURIComponent(window.location.pathname));
+        else {
+          const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}` || '/design/prototype';
+          window.location.assign(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
+        }
       },
       onCompanionEvent: handleCompanionEvent,
       onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),

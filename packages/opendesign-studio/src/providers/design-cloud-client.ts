@@ -341,7 +341,8 @@ export function designLoginUrl(returnTo?: string) {
 }
 
 export function logoutDesignSession() {
-  return json<{ ok?: boolean }>('/api/auth/logout', 'POST');
+  const logout = (workbenchHost()?.apiPrefix ?? '') + '/auth/logout';
+  return json<{ ok?: boolean }>(logout, 'POST');
 }
 
 export async function getDesignAuthSession(): Promise<DesignAuthSession | null> {
