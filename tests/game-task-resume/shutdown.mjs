@@ -37,6 +37,8 @@ async function fullApi(t, fixture, redis, label, resume, timeline) {
 }
 
 for (const mode of ['control', 'SIGTERM', 'legacy']) test('full API ' + mode, { timeout: 170000 }, async t => {
+  const browser = globalThis.fetch;
+  t.after(() => { globalThis.fetch = browser; });
   const drain = mode !== 'control';
   const resume = mode !== 'legacy';
   // One logical upstream pool. Switching replicas affects only new TCP connections.
@@ -130,8 +132,6 @@ for (const mode of ['control', 'SIGTERM', 'legacy']) test('full API ' + mode, { 
   const outfile = join(f.dir, 'transport.mjs');
   await build({ entryPoints: ['studio/src/super-agent/gameTaskStream.ts'], bundle: true, format: 'esm', platform: 'node', outfile });
   const { followGameTask } = await import(outfile);
-  const browser = globalThis.fetch;
-  t.after(() => { globalThis.fetch = browser; });
   const calls = [];
   const raw = [];
   globalThis.fetch = async (path, options) => {
