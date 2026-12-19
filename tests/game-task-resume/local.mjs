@@ -32,7 +32,7 @@ export async function startContainer(name, inner, options) {
   }
 }
 
-export async function local(t, client = globalThis.fetch) {
+export async function local(t, client = globalThis.fetch, agent) {
   const dir = await mkdtemp(join(tmpdir(), 'game-task-'));
   const name = 'game-task-' + randomUUID();
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -41,7 +41,7 @@ export async function local(t, client = globalThis.fetch) {
   const pilotUrl = await listen(pilot.server);
   let target;
   const proxy = createServer((req, res) => {
-    const upstream = request(target + req.url, { method: req.method, headers: req.headers }, response => {
+    const upstream = request(target + req.url, { method: req.method, headers: req.headers, agent }, response => {
       res.writeHead(response.statusCode, response.headers);
       res.flushHeaders();
       response.on('aborted', () => res.destroy()).pipe(res);
