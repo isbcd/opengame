@@ -170,8 +170,9 @@ export function evalW(row: Row, raw: string, params: unknown[], rowsFn?: (table:
   const term = stripP(terms[0]);
   let m: RegExpExecArray | null;
   if ((m = /^\(\s*select\s+count\s*\(\s*\*\s*\)\s+from\s+"([^"]+)"(?:\s+(?:as\s+)?[a-z_][a-z0-9_]*)?\s+where\s+([\s\S]+?)\s*\)\s*<\s*([\s\S]+)$/i.exec(term))) {
-    const subRows = (rowsFn?.(m[1]) ?? []).filter((r) => evalW(r, m[2], params, rowsFn));
-    return subRows.length < Number(evalSc(m[3], params));
+    const [, subTable, subWhere, limitExpr] = m;
+    const subRows = (rowsFn?.(subTable) ?? []).filter((r) => evalW(r, subWhere, params, rowsFn));
+    return subRows.length < Number(evalSc(limitExpr, params));
   }
   if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return row[colName(m[1])] == null;
   if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return row[colName(m[1])] != null;
