@@ -371,7 +371,11 @@ describe('OpenDesign Cloud unified package', () => {
       );
 
       // 1. Write via OpenGame SuperAgent's DesignRecordStore -> lands directly in opendesign schema
-      const records = createOpenDesignBackedDesignRecords(db).forOwner({ workspaceId, userId });
+      let permitted = false;
+      const records = createOpenDesignBackedDesignRecords(db, async owner => {
+        assert.deepEqual(owner, { workspaceId, userId });
+        return permitted;
+      }).forOwner({ workspaceId, userId });
       const now = Date.now();
       await records.save({
         id: agentProjectId,
@@ -446,10 +450,51 @@ describe('OpenDesign Cloud unified package', () => {
          ) VALUES ($1, $2, $3, $4, 'Tester', 'index.html', '{"selector":"h1"}'::jsonb, 'Make hero larger', 'open', 2)`,
         [commentId, agentProjectId, appUserId, userId],
       );
+      const versionId = versionLog.versions[1]!.id;
+      const status = async () => (await db.$client.query(
+        'SELECT status FROM opendesign.design_project_comments WHERE comment_id = $1', [commentId],
+      )).rows[0].status;
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId]);
+      assert.equal(await status(), 'open', 'revoked membership');
+      permitted = true;
+      await records.reviewSavedComments!(agentProjectId, versionLog.versions[0]!.id, [commentId]);
+      assert.equal(await status(), 'open', 'an unrelated version cannot mark the comment');
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId, commentId]);
+      assert.equal(await status(), 'pending_review', 'server delivery requires no active browser');
       const loadedComments = await records.comments(agentProjectId);
       assert.equal(loadedComments.length, 1);
       assert.equal(loadedComments[0]?.status, 'open');
-      await records.setComments(agentProjectId, [{ ...loadedComments[0]!, status: 'resolved' }]);
+      await records.setComments(agentProjectId, loadedComments);
+      assert.equal(await status(), 'pending_review', 'snapshot rewrites preserve pending review');
+      // Load the runtime adapter at the same boundary as the cloud scenario tests.
+      const { DesignProjects } = await import(new URL('../../design-projects.ts', import.meta.url).href);
+      const projects = new DesignProjects('.');
+      projects.setStores({
+        records,
+        files: {
+          snapshot: async () => ({ revision: '2', files: versionLog.versions[1]!.files }),
+          directory: () => undefined,
+        },
+        exports: {},
+        local: false,
+      });
+      const { comment: other } = await projects.createComment(agentProjectId, {
+        requestId: randomUUID(), text: 'Second note', expectedRevision: '2',
+        anchor: { filePath: 'index.html', viewport: { id: 'desktop', width: 1024, height: 768 } },
+      });
+      assert.equal(await status(), 'pending_review', 'creating another comment preserves review');
+      await projects.updateComment(agentProjectId, other.id, { text: 'Updated note', status: 'resolved' });
+      assert.equal(await status(), 'pending_review', 'updating another comment preserves review');
+      await projects.deleteComment(agentProjectId, other.id);
+      assert.equal(await status(), 'pending_review', 'deleting another comment preserves review');
+      await projects.updateComment(agentProjectId, commentId, { text: 'Make hero larger please' });
+      assert.equal(await status(), 'pending_review', 'text edits leave status alone');
+      await projects.updateComment(agentProjectId, commentId, { status: 'open' });
+      assert.equal(await status(), 'open', 'explicit reopen still works');
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId]);
+      await projects.updateComment(agentProjectId, commentId, { status: 'resolved' });
+      await records.reviewSavedComments!(agentProjectId, versionId, [commentId]);
+      assert.equal(await status(), 'resolved', 'late delivery preserves manual resolution');
       const { rows: commentRows } = await db.$client.query<{ status: string }>(
         `SELECT status FROM opendesign.design_project_comments WHERE comment_id = $1`,
         [commentId],

@@ -2472,6 +2472,11 @@ export class DesignProjects {
     return { ...result, changed: result.changed ?? true };
   }
 
+  async reviewSavedComments(id: string, versionId: string, commentIds: readonly string[]): Promise<void> {
+    if (!commentIds.length || !this.records.reviewSavedComments) return;
+    await this.records.reviewSavedComments(id, versionId, commentIds);
+  }
+
   async listComments(id: string): Promise<{ comments: DesignComment[]; sourceRevision: string }> {
     const detail = await this.get(id);
     return { comments: await this.records.comments(detail.id), sourceRevision: detail.revision };
@@ -2527,7 +2532,7 @@ export class DesignProjects {
         createdAt: now, updatedAt: now, commentRevision: 1,
       };
       comments.push(comment);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'create', id: comment.id });
       return { comment, comments };
     }));
   }
@@ -2552,7 +2557,10 @@ export class DesignProjects {
       }
       comment.commentRevision += 1;
       comment.updatedAt = Date.now();
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, {
+        kind: 'update', id: commentId,
+        text: input.text === undefined ? undefined : comment.text, status: input.status,
+      });
       return { comment };
     });
   }
@@ -2564,7 +2572,7 @@ export class DesignProjects {
       const idx = comments.findIndex(c => c.id === commentId);
       if (idx === -1) throw new DesignError('NOT_FOUND', `Comment ${commentId} not found`);
       comments.splice(idx, 1);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'delete', id: commentId });
       return { deletedId: commentId };
     });
   }
