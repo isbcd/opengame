@@ -192,12 +192,21 @@ function Plans({ view, period, contact }: { view: View; period: Interval; contac
   </div>;
 }
 
-export function MembershipView({ children, busy, contact }: { children: ReactNode; busy: boolean; contact: ReactNode }) {
+export function MembershipView({
+  children, busy, walletFocusSeq = 0, onTabChange, contact,
+}: {
+  children: ReactNode; busy?: boolean; walletFocusSeq?: number; onTabChange?: (tab: 'plans' | 'wallet') => void; contact: ReactNode;
+}) {
   const view = useMembership();
   const { data, campaign, text: t, error, reload } = view;
   const [chosenPeriod, setPeriod] = useState<Interval>();
   const period = chosenPeriod ?? view.current?.interval ?? 'year';
-  const [tab, setTab] = useState<string>();
+  const [tab, setTab] = useState<'plans' | 'wallet'>();
+  const [lastWalletSeq, setLastWalletSeq] = useState(walletFocusSeq);
+  if (walletFocusSeq !== lastWalletSeq) {
+    setLastWalletSeq(walletFocusSeq);
+    if (tab !== 'wallet') setTab('wallet');
+  }
   const walletOnly = !data?.config && !error && (!view.current || view.current.tier === 'free');
   const selected = walletOnly || busy ? 'wallet' : tab ?? (campaign ? 'plans' : 'wallet');
   const surface = view.resolving ? null : selected === 'plans' ? 'plans' : 'wallet';
@@ -214,6 +223,7 @@ export function MembershipView({ children, busy, contact }: { children: ReactNod
           if (busy || next === selected || (next !== 'plans' && next !== 'wallet')) return;
           if (!preview) trackUiClick('pricing', 'switch_tab', { ...context, option_value: next });
           setTab(next);
+          onTabChange?.(next);
         }} />
       </div>
       {selected === 'plans' && data?.config && <div className="tm-period">

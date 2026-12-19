@@ -301,9 +301,6 @@ export const UI_CLICK_REGISTRY = {
     insert_asset: { tier: 'core', navTarget: 'none' },
   },
   remake: {
-    create_session: { tier: 'core', navTarget: 'none' },
-    generate_cast: { tier: 'core', navTarget: 'none' },
-    start_job: { tier: 'core', navTarget: 'none' },
     analyze_reference: { tier: 'core', navTarget: 'none' },
     draft_script: { tier: 'core', navTarget: 'none' },
     build_workflow: { tier: 'core', navTarget: 'canvas' },

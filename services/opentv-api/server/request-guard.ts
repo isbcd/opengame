@@ -24,7 +24,7 @@ export function loopbackPort(host: string) {
   return port > 0 && port <= 65535 ? port : undefined;
 }
 
-function httpOrigin(value: string): string | undefined {
+export function httpOrigin(value: string): string | undefined {
   // Check the raw authority too, before URL parsing can discard dot segments.
   if (!/^https?:\/\/[^\s,/@?#\\]+$/i.test(value)) return;
   const parsed = URL.parse(value);
@@ -84,8 +84,7 @@ const optionalBodies = new Set([
 ]);
 
 export const multipartRoutes: ReadonlySet<string> = new Set([
-  'POST /remake/sessions', 'PATCH /remake/sessions/:projectId/roles/:roleId',
-  'POST /remake/sessions/:projectId/swap-actor', 'POST /remake/adapt/analyze',
+  'POST /remake/adapt/analyze',
   'POST /remake/adapt/:analysisId/upload-cast',
 ]);
 
@@ -120,16 +119,31 @@ function acceptsBody(c: Context, route: string) {
   return type === 'application/json';
 }
 
+function isBillingPath(reqPath: string) {
+  return reqPath === standaloneApiPrefix + '/billing' ||
+    reqPath.startsWith(standaloneApiPrefix + '/billing/') ||
+    reqPath === hostedApiPrefix + '/billing' ||
+    reqPath.startsWith(hostedApiPrefix + '/billing/');
+}
+
+function rejectSource(c: Context) {
+  if (isBillingPath(c.req.path)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'cross_origin_forbidden' }, 403);
+  }
+  return c.json({ error: 'Forbidden request source' }, 403);
+}
+
 export function guardApiRequests(hosted: boolean, trustedOrigins?: readonly string[]): MiddlewareHandler {
   const origins = trustedOrigins && new Set(trustedOrigins.map(httpOrigin).filter(origin => origin !== undefined));
   return async (c, next) => {
     if (c.req.method === 'OPTIONS') return next();
     if (c.req.method === 'GET' || c.req.method === 'HEAD') {
       if (hosted || localRequestPort(c.req.raw, peerSocket(c))) return next();
-      return c.json({ error: 'Forbidden request source' }, 403);
+      return rejectSource(c);
     }
     if (!trustedSource(c.req.raw, peerSocket(c), hosted, origins)) {
-      return c.json({ error: 'Forbidden request source' }, 403);
+      return rejectSource(c);
     }
     const pattern = routePath(c, -1);
     const prefix = pattern.startsWith(hostedApiPrefix + '/') ? hostedApiPrefix : standaloneApiPrefix;
@@ -137,7 +151,13 @@ export function guardApiRequests(hosted: boolean, trustedOrigins?: readonly stri
     if (hosted && route.startsWith('/skills/')) {
       return c.json({ error: 'Forbidden in hosted mode' }, 403);
     }
-    if (!acceptsBody(c, route)) return c.json({ error: 'Unsupported Content-Type' }, 415);
+    if (!acceptsBody(c, route)) {
+      if (isBillingPath(c.req.path)) {
+        c.header('Cache-Control', 'no-store');
+        return c.json({ error: 'unsupported_media_type' }, 415);
+      }
+      return c.json({ error: 'Unsupported Content-Type' }, 415);
+    }
     return next();
   };
 }
