@@ -245,7 +245,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const remember = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-signed-in-fallback"
+        key={1}
         active
         studio={{
           draftKey: 'cinema/text-to-video',
@@ -278,7 +278,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberGuest = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-guest-fallback"
+        key={2}
         active
         studio={{
           draftKey: 'cinema/text-to-video-guest',
@@ -316,7 +316,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberFallback = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-clear-other-invalid-draft"
+        key={3}
         active
         studio={{
           draftKey: 'cinema/text-to-video-stale-other',
@@ -350,7 +350,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberFamily = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-same-family-clears-params"
+        key={4}
         active
         studio={{
           draftKey: 'cinema/text-to-video-same-family',
@@ -387,7 +387,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const remember = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="nb3-banner-beats-stale-gpt-draft"
+        key={5}
         active
         studio={{
           draftKey: 'design/text-to-image',
@@ -420,7 +420,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const remember = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-unsettled-cache"
+        key={6}
         active
         studio={{
           draftKey: 'cinema/text-to-video-cache',
@@ -450,7 +450,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberRemix = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-remix-clears-unavailable"
+        key={7}
         active
         studio={{
           draftKey: 'cinema/text-to-video-remix',
@@ -543,7 +543,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberDisabled = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-clears-disabled-provider-draft"
+        key={8}
         active
         studio={{
           draftKey: 'cinema/text-to-video-disabled-provider',
@@ -585,7 +585,7 @@ describe('AssetsPage unavailable hub model fallback integration', () => {
     const rememberBanner = vi.fn();
     await act(async () => root.render(
       <AssetsPage
-        key="sd26-banner-not-hijacked-by-stale-25"
+        key={9}
         active
         studio={{
           draftKey: 'cinema/text-to-video-banner-priority',
