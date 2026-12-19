@@ -944,6 +944,14 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
   }
 });
 
+test("the guest redirect ships scoped loading styles without Studio shell resets", () => {
+  const css = builtStyle("GuestSignInModal.css");
+  assert.match(css, /:where\(\[data-od-product=game\]\) \.motion-loading\{[^}]*display:grid/);
+  assert.match(css, /\.motion-loading\[data-full-page\]\{background:var\(--motion-shell\)/);
+  assert.match(css, /\.motion-loading-label\{[^}]*color:var\(--motion-muted\)/);
+  assert.doesNotMatch(css, /#root/);
+});
+
 test("the cold composer defers workspace controls and no bundle resets the shell", () => {
   const mount = builtStyle("App.css");
   const home = builtStyle("GameHome.css");

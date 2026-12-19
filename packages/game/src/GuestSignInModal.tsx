@@ -1,3 +1,4 @@
+import "../../design-system/loading.css";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EntitlementPromoView, type EntitlementPromoDismissMethod } from "../../../studio/src/motion/EntitlementPromoView";
