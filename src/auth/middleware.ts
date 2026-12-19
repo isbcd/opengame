@@ -294,11 +294,7 @@ async function resolveDesignSession(
             (!missingTeam && identity.workspaces?.some(row => row.workspaceId === local.externalWorkspaceId)))) {
           throw denied();
         }
-        if (identity.workspaces) {
-          c.set('designWorkspaceIds', new Set([ws.workspaceId, ...identity.workspaces.map(row => row.workspaceId)]));
-        } else if (recovering) {
-          c.set('designWorkspaceIds', new Set([ws.workspaceId]));
-        }
+        c.set('designWorkspaceIds', new Set([ws.workspaceId, ...(identity.workspaces ?? []).map(row => row.workspaceId)]));
       },
     });
   let personal = local.externalWorkspaceId;
@@ -319,7 +315,12 @@ async function resolveDesignSession(
     local.sessionId, verified.workspaceId, missingTeam ?? local.workspaceId,
   );
   await deps.cache?.del(sessionCacheKey(session.tokenHash));
-  if (!changed) throw denied();
+  if (!changed) {
+    // Another tab may already have repaired this exact session. Do not accept a switch or sign-out.
+    const latest = await deps.store.findActiveSessionByTokenHash(session.tokenHash);
+    if (!latest || latest.id !== local.sessionId || latest.userId !== local.userId ||
+        latest.workspaceId !== verified.workspaceId) throw denied();
+  }
   return verified;
 }
 
@@ -331,9 +332,9 @@ async function finalizeAuthContext(
 ): Promise<AuthContext> {
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
     const verified = await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, auth, {
-      ...(design && { validateIdentity(identity) {
-        if (identity.workspaces && identity.workspace) {
-          design.set('designWorkspaceIds', new Set([identity.workspace.workspaceId, ...identity.workspaces.map(row => row.workspaceId)]));
+      ...(design && { bypassCache: design.req.path === '/api/design/session', validateIdentity(identity) {
+        if (identity.workspace) {
+          design.set('designWorkspaceIds', new Set([identity.workspace.workspaceId, ...(identity.workspaces ?? []).map(row => row.workspaceId)]));
         }
       } }),
     });
@@ -391,6 +392,8 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
   return async (c, next) => {
     const requestedWorkspaceId = c.req.header('x-openmotion-workspace-id') ?? null;
 
+    const design = c.req.path.startsWith('/api/design/') ? c : undefined;
+
     // Branch A: Explicit Authorization header (always validated strictly; never falls back on invalid token).
     const authHeader = c.req.header('authorization');
     if (authHeader !== undefined) {
@@ -417,7 +420,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             401,
           );
         }
-        const auth = await finalizeAuthContext(deps, rawAuth, 'api');
+        const auth = await finalizeAuthContext(deps, rawAuth, 'api', design);
         c.set('auth', auth);
         await next();
         return;
@@ -471,7 +474,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         }
         const auth = designRead && deps.amrIdentity
           ? await resolveDesignSession(c, deps, deps.amrIdentity, resolved, missingTeam)
-          : await finalizeAuthContext(deps, resolved.auth, 'web', c.req.path.startsWith('/api/design/') ? c : undefined);
+          : await finalizeAuthContext(deps, resolved.auth, 'web', design);
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);

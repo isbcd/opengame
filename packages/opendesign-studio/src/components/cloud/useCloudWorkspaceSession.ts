@@ -132,11 +132,17 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
       const activeWs =
         workspaces.find(w => w.workspaceId === payload.activeWorkspaceId) ?? workspaces[0] ?? null;
 
-      if (!activeWs) {
-        if (shouldHold.current?.()) {
-          setWorkspaceRevoked(true);
-          return;
-        }
+      // The server can recover to a personal workspace before the editor has discarded
+      // its draft. Keep the current ProjectSession key, but revoke access immediately.
+      const previous = current.current?.context;
+      const sameAccount = previous?.appUserId && previous.appUserId === payload.user?.appUserId;
+      const changed = previous && (previous.workspaceId !== activeWs?.workspaceId ||
+        previous.workspaceMemberId !== activeWs?.workspaceMemberId);
+      if (sameAccount && changed && shouldHold.current?.()) {
+        const retained = workspaces.some(ws => ws.workspaceId === previous.workspaceId &&
+          ws.workspaceMemberId === previous.workspaceMemberId && ws.lifecycleState === 'active');
+        setWorkspaceRevoked(!retained);
+        return;
       }
 
       const next: Runtime = {

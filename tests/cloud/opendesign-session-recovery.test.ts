@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { createDbHandle } from '../../src/db/client.ts';
+import { createPgAuthStore } from '../../src/auth/store.ts';
+import { createPat } from '../../src/auth/pat.ts';
+import { createOpenDesignCloudMount } from '../../src/services/opendesign-cloud-mount.ts';
 import { Hono } from 'hono';
 import {
   AmrIdentityClient, InMemoryAuthCache, InMemoryAuthStore, createAuthMiddleware,
@@ -108,4 +113,88 @@ it('does not overwrite another tab or revive a signed-out session', async () => 
   assert.equal(await f.selected(), f.other.workspace.id);
   await f.store.revokeSessionById(f.session.sessionId);
   assert.equal((await f.read()).status, 401);
+});
+
+it('accepts two tabs repairing the same session to the same personal workspace', { timeout: 5000 }, async () => {
+  const f = await setup();
+  const update = f.store.updateSessionWorkspace.bind(f.store);
+  const both = Promise.withResolvers<void>();
+  let arrivals = 0;
+  f.store.updateSessionWorkspace = async (...args) => {
+    if (++arrivals === 2) both.resolve();
+    await both.promise;
+    return update(...args);
+  };
+  const responses = await Promise.all([f.read(), f.read()]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).id, 'home');
+  }
+  assert.equal(await f.selected(), f.personal.workspace.id);
+});
+
+it('rejects a session revoked between verification and the guarded repair', async () => {
+  const f = await setup();
+  f.store.updateSessionWorkspace = async id => {
+    await f.store.revokeSessionById(id);
+    return false;
+  };
+  assert.equal((await f.read()).status, 403);
+  assert.equal(await f.selected(), undefined);
+});
+
+it('filters stale local team memberships on the Design mount for personal bearer requests', async t => {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return t.skip('requires PostgreSQL');
+  const handle = createDbHandle({ connectionString: databaseUrl });
+  const db = handle.db;
+  const store = createPgAuthStore(db);
+  const subject = randomUUID();
+  const home = randomUUID();
+  const team = randomUUID();
+  const project = (id: string, workspaceType: 'personal' | 'team') => store.projectAmrUserAndWorkspace({
+    oidcSub: subject, appUserId: subject, displayName: 'Fixture', externalWorkspaceId: id,
+    workspaceName: id, role: 'owner', workspaceType,
+  });
+  try {
+    const personal = await project(home, 'personal');
+    await project(team, 'team');
+    const pat = await createPat(store, {
+      workspaceId: personal.workspace.id, userId: personal.user.id, role: 'owner',
+      scopes: ['projects:read'], authMode: 'oidc', authMethod: 'session_cookie',
+    }, { name: 'session fixture', scopes: ['projects:read'] });
+    const config = oidcConfig({ PAT_AUTH_ENABLED: 'true' });
+    const amrIdentity = new AmrIdentityClient({
+      apiUrl: 'https://identity.example.test', internalToken: 'fixture',
+      fetcher: async () => Response.json({
+        active: true, status: 'active', authUserId: subject, appUserId: subject,
+        workspace: { workspaceId: home, workspaceName: home, workspaceType: 'personal',
+          workspaceMemberId: personal.user.id, role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
+        workspaces: [{ workspaceId: home }],
+      }),
+    });
+    const mount = createOpenDesignCloudMount({
+      db, config, authMiddleware: createAuthMiddleware({ config, store, amrIdentity }), previewTokenSecret: 'z'.repeat(48),
+    });
+    const app = new Hono().route('/api/design', mount.apiRouter);
+    const headers = { authorization: 'Bearer ' + pat.token, 'content-type': 'application/json' };
+    const session = await app.request('/api/design/session', { headers });
+    assert.equal(session.status, 200);
+    const payload = await session.json();
+    assert.equal(payload.authenticated, true);
+    assert.deepEqual(payload.workspaces.map((w: { workspaceId: string }) => w.workspaceId), [home]);
+    const denied = await app.request('/api/design/workspaces/select', {
+      method: 'POST', headers, body: JSON.stringify({ workspaceId: team }),
+    });
+    assert.equal(denied.status, 403);
+    const projects = (workspaceId: string) => app.request('/api/design/workspaces/' + workspaceId + '/projects', {
+      headers: { ...headers, 'x-od-workspace-id': workspaceId },
+    });
+    assert.equal((await projects(home)).status, 200);
+    assert.equal((await projects(team)).status, 403);
+  } finally {
+    await db.$client.query('DELETE FROM public.workspaces WHERE external_workspace_id IN ($1, $2)', [home, team]);
+    await db.$client.query('DELETE FROM public.users WHERE oidc_sub = $1', [subject]);
+    await handle.close();
+  }
 });

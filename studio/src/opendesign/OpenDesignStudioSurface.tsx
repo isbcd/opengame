@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
@@ -110,9 +110,10 @@ export default function OpenDesignStudioSurface({
   onRequestSignIn,
 }: OpenDesignStudioSurfaceProps) {
   const { locale, t } = useHostI18n();
-  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const unsavedRef = useRef(false);
-  unsavedRef.current = hasUnsavedDraft;
+  const setHasUnsavedDraft = useCallback((dirty: boolean) => {
+    unsavedRef.current = dirty;
+  }, []);
 
   const { runtime, failed, workspaceRevoked, refresh, select, logout } = useCloudWorkspaceSession({
     shouldHoldRevokedWorkspace: () => unsavedRef.current,
