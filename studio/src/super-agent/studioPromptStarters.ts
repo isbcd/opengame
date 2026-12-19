@@ -568,7 +568,7 @@ export function getMotionSceneTabs(locale: string) {
   const resolved = resolveStarterLocale(locale);
   const t = (key: string) => translate(resolved, key);
   return [
-    { scene: 'explain' as const, icon: 'slideshow-line', label: translate(resolved, 'Explainer', {}, 'Motion scene'),
+    { scene: 'explain' as const, icon: 'slideshow-line', label: t('Product explainer'),
       prompt: t('Show the core feature in three steps. Zoom in on each action and caption the result.') },
     { scene: 'launch' as const, icon: 'film-line', label: t('Product launch'),
       prompt: t('Pull back from a material detail to reveal the product, highlight three benefits, then show its name and launch date.') },
