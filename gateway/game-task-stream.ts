@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { ServerResponse } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { PilotTurnStore } from '../src/contracts/pilot-turns.ts';
+import type { GameTaskPage, GameTaskStore } from '../src/contracts/agent-conversations.ts';
+import { hasStreamingChoiceCardFence, isSuperAgentId, stripStreamingChoiceCardFence, type SuperAgentChat } from '../shared/super-agent.ts';
+
+export function displaySnapshot(sanitize: (text: string) => string, snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
+  if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
+    return snapshot;
+  }
+  let mutated = false;
+  const messages = snapshot.messages.map(msg => {
+    if (msg.role !== 'assistant' || !msg.text) return msg;
+    let sanitized = sanitize(msg.text);
+    let streamingCard = false;
+    if (isLiveTurn || msg.status === 'streaming') {
+      streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
+      sanitized = stripStreamingChoiceCardFence(sanitized);
+    }
+    if (sanitized === msg.text && !streamingCard) return msg;
+    mutated = true;
+    return {
+      ...msg,
+      text: sanitized,
+      ...(streamingCard ? { choiceCardStreaming: true } : {}),
+    };
+  });
+  return mutated ? { ...snapshot, messages } : snapshot;
+}
+
+export function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string) {
+  const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId)?.inputHash;
+  if (previous === undefined) return false;
+  if (previous !== inputHash) throw new Error('REQUEST_ID_CONFLICT');
+  return true;
+}
+
+interface TaskContext {
+  store(): GameTaskStore | undefined;
+  read(id: string): Promise<SuperAgentChat>;
+  turns(): PilotTurnStore;
+  saveInterrupted(chat: SuperAgentChat, token: string): Promise<void>;
+}
+
+export class GameTaskStreams {
+  private readonly streams = new Set<ServerResponse>();
+  private readonly context: TaskContext;
+
+  constructor(context: TaskContext) {
+    this.context = context;
+  }
+
+  get enabled() {
+    return Boolean(this.context.store());
+  }
+
+  async metadata(chatId: string, taskId: string) {
+    return await this.context.store()?.receipt(chatId, taskId) ? { taskId } : {};
+  }
+
+  async serve(
+    id: string, task: string, cursor: string | undefined, res: ServerResponse, resume: () => Promise<void>,
+  ): Promise<boolean> {
+    const tasks = this.context.store();
+    if (!tasks) return false;
+    if (!isSuperAgentId(id) || !/^[a-zA-Z0-9:._-]{1,200}$/.test(task)) throw new Error('CONVERSATION_NOT_FOUND');
+    const head = await tasks.snapshot(id, task);
+    if (head === 'legacy') return false;
+    if (!head) {
+      // An older writer or a receipt just before its first commit. Never downgrade an unknown ID.
+      if ((await this.context.read(id)).requestReceipts?.at(-1)?.requestId === task) return false;
+      json(res, 404, { code: 'TASK_NOT_FOUND' });
+      return true;
+    }
+    const inputRecorded = Boolean((head.conversation.remote as SuperAgentChat['remote'])?.activeInput);
+    const reconcile = async () => {
+      // A subscriber may have reconnected before the dead process's lease expired.
+      await resume();
+      if (inputRecorded) return;
+      const chat = await this.context.read(id);
+      if (chat.requestReceipts?.at(-1)?.requestId !== task || chat.errorCode !== 'INTERRUPTED' || chat.state !== 'failed') return;
+      // The process died before recording a Pilot input. Persist the existing interruption state
+      // under a fresh fence and the version read above. Never submit a replacement input.
+      const turns = this.context.turns();
+      const token = randomUUID();
+      if (!await turns.hold(id, token)) return;
+      try {
+        await this.context.saveInterrupted(chat, token);
+      } finally {
+        await turns.release(id, token);
+      }
+    };
+    if (!head.terminal) await reconcile();
+    return serveGameTask(tasks, id, task, cursor, res, this.streams, reconcile);
+  }
+
+  close() {
+    for (const res of this.streams) res.end();
+    this.streams.clear();
+  }
+}
+
+const headers = { 'X-Game-Task-Resume': '1', 'Cache-Control': 'no-store' };
+const json = (res: ServerResponse, status: number, data: unknown) => {
+  res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+};
+
+export function cursorError(page: GameTaskPage, after: number) {
+  if (after < page.first - 1) return 'CURSOR_EXPIRED';
+  if (after > page.seq || (after < page.seq && !page.events.length)
+    || page.events.some((event, index) => event.seq !== after + index + 1)) return 'CURSOR_GAP';
+}
+
+/** Returns false only for a chat written by a legacy replica, before any headers were sent. */
+export async function serveGameTask(
+  store: GameTaskStore, chat: string, task: string, cursor: string | undefined, res: ServerResponse,
+  streams: Set<ServerResponse>, reconcile?: () => Promise<void>,
+): Promise<boolean> {
+  if (cursor === undefined) {
+    const snapshot = await store.snapshot(chat, task);
+    if (snapshot === 'legacy') return false;
+    json(res, snapshot ? 200 : 404, snapshot ?? { code: 'TASK_NOT_FOUND' });
+    return true;
+  }
+  let after = Number(cursor);
+  if (!/^(0|[1-9][0-9]*)$/.test(cursor) || !Number.isSafeInteger(after)) {
+    json(res, 400, { code: 'INVALID_CURSOR' });
+    return true;
+  }
+  const abort = new AbortController();
+  const close = () => abort.abort();
+  res.once('close', close);
+  res.once('finish', close);
+  streams.add(res);
+  try {
+    let heartbeat = Date.now();
+    while (!res.destroyed && !res.writableEnded) {
+      const page = await store.page(chat, task, after);
+      if (res.destroyed || res.writableEnded) break;
+      if (!page || page === 'legacy') {
+        if (res.headersSent) res.end();
+        else if (page === 'legacy') return false;
+        else json(res, 404, { code: 'TASK_NOT_FOUND' });
+        break;
+      }
+      const code = cursorError(page, after);
+      if (code) {
+        if (res.headersSent) res.end(`event: reset\ndata: ${JSON.stringify({ code })}\n\n`);
+        else json(res, code === 'CURSOR_EXPIRED' ? 410 : 409, { code });
+        break;
+      }
+      if (!res.headersSent) {
+        if (page.terminal && after === page.seq) {
+          res.writeHead(204, headers).end();
+          break;
+        }
+        res.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();
+      }
+      for (const event of page.events) {
+        if (res.destroyed || res.writableEnded) return true;
+        if (!res.write(`id: ${event.seq}\nevent: task\ndata: ${JSON.stringify(event)}\n\n`)) {
+          await once(res, 'drain', { signal: abort.signal });
+        }
+        after = event.seq;
+        heartbeat = Date.now();
+      }
+      if (after < page.seq) continue;
+      if (page.terminal) {
+        res.end();
+        break;
+      }
+      if (Date.now() - heartbeat >= 15_000) {
+        await reconcile?.();
+        if (res.destroyed || res.writableEnded) break;
+        res.write(': keepalive\n\n');
+        heartbeat = Date.now();
+      }
+      await delay(250, undefined, { signal: abort.signal });
+    }
+  } catch (error) {
+    if (!res.headersSent && !abort.signal.aborted) throw error;
+    if (!res.destroyed && !res.writableEnded) res.end();
+  } finally {
+    streams.delete(res);
+    res.off('close', close);
+    res.off('finish', close);
+  }
+  return true;
+}

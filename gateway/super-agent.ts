@@ -136,7 +136,6 @@ import {
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
-  hasStreamingChoiceCardFence,
   hasSuperAgentPrimaryProject,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
@@ -157,7 +156,6 @@ import {
   resolveTurnChatIntent,
   resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
-  stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -318,6 +316,7 @@ import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from '.
 import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
 export { setPilotTurnStore } from './super-agent-turns.ts';
+import { GameTaskStreams, displaySnapshot, isReplay } from './game-task-stream.ts';
 import { conversationStoresFor } from './super-agent-stores.ts';
 export { setConversationStores } from './conversation-store-bindings.ts';
 import {
@@ -2333,13 +2332,6 @@ function rewriteKernelSettingsHandoff(value: unknown): unknown {
   };
 }
 
-function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string) {
-  const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId)?.inputHash;
-  if (previous === undefined) return false;
-  if (previous !== inputHash) throw new Error('REQUEST_ID_CONFLICT');
-  return true;
-}
-
 function isRunnableGameFilePath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
   if (!normalized) return false;
@@ -3658,7 +3650,13 @@ export class SuperAgentConversations {
     const stored = input && input.requestId === pendingId
       ? { ...chat, remote: { ...chat.remote, activeInput: { ...input, turnMetricPending: true } } }
       : chat;
+    // Journal the same display projection as the browser stream, never the storage-only Pilot marker.
+    const receipt = this.stores.chats.tasks && chat.intent === 'game' ? chat.requestReceipts?.at(-1) : undefined;
     const version = await this.stores.chats.save(stored as unknown as StoredChat, {
+      ...(receipt ? { task: {
+        taskId: receipt.requestId, inputHash: receipt.inputHash,
+        display: this.prepareLiveDisplaySnapshot(chat, chat.state === 'running' || chat.state === 'waiting') as unknown as StoredChat,
+      } } : {}),
       version: options.created ? null : base!.version,
       turn: options.turn,
     });
@@ -3790,28 +3788,8 @@ export class SuperAgentConversations {
     return chat;
   }
 
-  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
-      return snapshot;
-    }
-    let mutated = false;
-    const messages = snapshot.messages.map(msg => {
-      if (msg.role !== 'assistant' || !msg.text) return msg;
-      let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
-      let streamingCard = false;
-      if (isLiveTurn || msg.status === 'streaming') {
-        streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
-        sanitized = stripStreamingChoiceCardFence(sanitized);
-      }
-      if (sanitized === msg.text && !streamingCard) return msg;
-      mutated = true;
-      return {
-        ...msg,
-        text: sanitized,
-        ...(streamingCard ? { choiceCardStreaming: true } : {}),
-      };
-    });
-    return mutated ? { ...snapshot, messages } : snapshot;
+  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, live: boolean) {
+    return displaySnapshot(text => this.sanitizeAssistantTextForChat(snapshot, text), snapshot, live);
   }
 
   async get(id: string): Promise<SuperAgentChat> {
@@ -5359,6 +5337,13 @@ export class SuperAgentConversations {
     if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') this.ensureRemoteReconcile(id);
   }
 
+  readonly taskStreams = new GameTaskStreams({
+    store: () => this.stores.chats.tasks,
+    read: id => this.readChat(id, false),
+    turns: () => this.turns,
+    saveInterrupted: (chat, turn) => this.saveChat(chat, { turn }),
+  });
+
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
     // The browser left while the conversation was read: its close event has already fired.
@@ -5861,6 +5846,12 @@ export class SuperAgentConversations {
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const unboundUploads = await this.validateUploadAttachmentsForChat(id, input.attachments);
     const requestHash = assetHash(input);
+    // The bounded chat receipts may already have rolled over. Check before steering another active turn.
+    const durable = this.stores.chats.tasks && await this.stores.chats.tasks.receipt(id, input.requestId);
+    if (durable !== undefined) {
+      if (durable !== requestHash) throw new Error('REQUEST_ID_CONFLICT');
+      return this.get(id);
+    }
     const existing = this.active.get(id);
     if (existing) {
       if (isReplay(existing.chat, input.requestId, requestHash)) {
@@ -6456,7 +6447,8 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       }, true);
-      await this.persist(active, true);
+      if (this.stores.chats.tasks && chat.intent === 'game') await this.persistOrThrow(active);
+      else await this.persist(active, true);
       if (internalOptions?.consumeQueuedId) {
         void this.cluster?.deleteQueuedSession(id, internalOptions.consumeQueuedId).catch(() => {});
       }
@@ -14041,6 +14033,7 @@ export class SuperAgentConversations {
 
   /** Ends every open event stream; clients reconnect and read the conversation from another server. */
   endEventStreams(): void {
+    this.taskStreams.close();
     for (const set of this.listeners.values()) {
       for (const res of set) res.end();
     }
