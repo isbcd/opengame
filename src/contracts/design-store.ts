@@ -33,6 +33,8 @@ export interface DesignRecordStore {
   setCurrentVersion(id: string, versionId: string): Promise<void>;
   /** The project's review comments; empty when it has none. */
   comments(id: string): Promise<DesignComment[]>;
+  /** Only the cloud adapter has a pending-review state. */
+  reviewSavedComments?(projectId: string, versionId: string, commentIds: readonly string[]): Promise<void>;
   /** Replaces the project's review comments; callers hold the lock. */
   setComments(id: string, comments: DesignComment[]): Promise<void>;
   readReceipt(key: string): Promise<DesignReceipt | null>;

@@ -2472,6 +2472,11 @@ export class DesignProjects {
     return { ...result, changed: result.changed ?? true };
   }
 
+  async reviewSavedComments(id: string, versionId: string, commentIds: readonly string[]): Promise<void> {
+    if (!commentIds.length || !this.records.reviewSavedComments) return;
+    await this.records.reviewSavedComments(id, versionId, commentIds);
+  }
+
   async listComments(id: string): Promise<{ comments: DesignComment[]; sourceRevision: string }> {
     const detail = await this.get(id);
     return { comments: await this.records.comments(detail.id), sourceRevision: detail.revision };
