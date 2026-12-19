@@ -4,27 +4,22 @@
  * Lazily polls read-only AMR media task endpoints (`audio`, `images`, `videos`, `3d`, `worlds`)
  * while a Pilot turn has in-flight remote media tasks, decoupling live progress cards from the
  * Agent's eventual `opendesign_job_read(wait_all)` call.
+ *
+ * Dispatches tasks slot-by-slot (no batch head-of-line blocking), coalesces same-tick updates
+ * via microtask, and coordinates through a pod-wide concurrency cap + shared upstream cooldown.
  */
 import path from 'node:path';
 import type {
+  ObservedRemoteMediaTask,
   SuperAgentLiveMediaRemoteEndpoint,
-  SuperAgentLiveMediaState,
-} from '../../../shared/super-agent.ts';
+} from '../../../shared/live-media-types.ts';
+import type { SuperAgentLiveMediaState } from '../../../shared/super-agent.ts';
+import {
+  defaultPilotMediaPollCoordinator,
+  type PilotMediaPollCoordinator,
+} from './media-poll-coordinator.ts';
 
-export interface ObservedRemoteMediaTask {
-  readonly remoteTaskId: string;
-  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  readonly stage?: string;
-  readonly progress?: number;
-  readonly queueReason?: 'concurrency_limit' | 'server_busy';
-  readonly retryAfterMs?: number;
-  readonly createdAtMs?: number;
-  readonly startedAtMs?: number;
-  readonly completedAtMs?: number;
-  readonly errorCode?: string;
-  readonly errorMessage?: string;
-  readonly retryable?: boolean;
-}
+export type { ObservedRemoteMediaTask };
 
 export type PilotMediaTaskObserver = (input: {
   endpoint: SuperAgentLiveMediaRemoteEndpoint;
@@ -66,6 +61,7 @@ export interface PilotMediaTurnObserver {
 export interface PilotMediaTurnObserverOptions {
   readonly observeTask: PilotMediaTaskObserver;
   readonly onUpdates: (updates: readonly ObservedMediaJobEvent[]) => void;
+  readonly coordinator?: PilotMediaPollCoordinator;
   readonly maxConcurrency?: number;
   readonly now?: () => number;
   readonly random?: () => number;
@@ -151,10 +147,83 @@ interface WatchedTaskState {
   notFoundCount: number;
 }
 
+function mapObservedToEvent(
+  task: WatchedTaskState,
+  observed: ObservedRemoteMediaTask,
+  observedAtMs: number,
+): ObservedMediaJobEvent {
+  if (observed.status === 'succeeded') {
+    return {
+      jobKey: task.jobKey,
+      remoteTaskId: task.remoteTaskId,
+      state: 'running',
+      stage: 'remote_ready',
+      remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
+      observedAcceptedAtMs: task.acceptedAt,
+      exactFromAmr: observed.completedAtMs !== undefined,
+      ...(observed.progress !== undefined ? { progress: observed.progress } : {}),
+    };
+  }
+  if (observed.status === 'cancelled') {
+    return {
+      jobKey: task.jobKey,
+      remoteTaskId: task.remoteTaskId,
+      state: 'failed',
+      stage: 'cancelled',
+      superseded: true,
+      remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
+      observedAcceptedAtMs: task.acceptedAt,
+      exactFromAmr: observed.completedAtMs !== undefined,
+      errorCode: observed.errorCode,
+      errorMessage: 'Cancelled',
+    };
+  }
+  if (observed.status === 'failed') {
+    return {
+      jobKey: task.jobKey,
+      remoteTaskId: task.remoteTaskId,
+      state: 'failed',
+      stage: 'failed',
+      remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
+      observedAcceptedAtMs: task.acceptedAt,
+      exactFromAmr: observed.completedAtMs !== undefined,
+      errorCode: observed.errorCode,
+      errorMessage: observed.errorMessage ?? observed.errorCode ?? 'Generation failed',
+    };
+  }
+  if (observed.status === 'queued') {
+    const stage =
+      observed.queueReason === 'concurrency_limit'
+        ? 'queued_concurrency'
+        : observed.queueReason === 'server_busy'
+          ? 'queued_busy'
+          : observed.stage === 'queued_concurrency' || observed.stage === 'queued_busy'
+            ? observed.stage
+            : 'queued';
+    return {
+      jobKey: task.jobKey,
+      remoteTaskId: task.remoteTaskId,
+      state: 'queued',
+      stage,
+      ...(observed.queueReason ? { queueReason: observed.queueReason } : {}),
+    };
+  }
+  return {
+    jobKey: task.jobKey,
+    remoteTaskId: task.remoteTaskId,
+    state: 'running',
+    stage: observed.stage && observed.stage !== 'queued' && observed.stage !== 'submitting'
+      ? observed.stage
+      : 'generating',
+    ...(observed.progress !== undefined ? { progress: observed.progress } : {}),
+  };
+}
+
 export function createPilotMediaTurnObserver(
   options: PilotMediaTurnObserverOptions,
 ): PilotMediaTurnObserver {
   const maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY));
+  const coordinator = options.coordinator ?? defaultPilotMediaPollCoordinator;
   const now = options.now ?? (() => Date.now());
   const random = options.random ?? Math.random;
   const warn = options.warn ?? ((message, meta) => console.warn(message, meta));
@@ -168,12 +237,39 @@ export function createPilotMediaTurnObserver(
   let inFlightCount = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timerDueAt: number | undefined;
+  const pendingUpdates: ObservedMediaJobEvent[] = [];
+  let flushScheduled = false;
 
   const clearTimer = () => {
     if (timer) {
       clearTimeout(timer);
       timer = undefined;
       timerDueAt = undefined;
+    }
+  };
+
+  const flushUpdates = () => {
+    flushScheduled = false;
+    if (stopped || pendingUpdates.length === 0) {
+      pendingUpdates.length = 0;
+      return;
+    }
+    const batch = pendingUpdates.splice(0, pendingUpdates.length);
+    try {
+      options.onUpdates(batch);
+    } catch (error) {
+      warn('[pilot-media-observer] onUpdates handler threw', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const enqueueUpdate = (event: ObservedMediaJobEvent) => {
+    if (stopped) return;
+    pendingUpdates.push(event);
+    if (!flushScheduled) {
+      flushScheduled = true;
+      queueMicrotask(flushUpdates);
     }
   };
 
@@ -191,8 +287,17 @@ export function createPilotMediaTurnObserver(
     stopped = true;
     clearTimer();
     tasks.clear();
+    pendingUpdates.length = 0;
     if (!abortController.signal.aborted) {
       abortController.abort();
+    }
+  };
+
+  const deferIdleTasks = (deferUntil: number) => {
+    for (const other of tasks.values()) {
+      if (!other.inFlight) {
+        other.nextPollAt = Math.max(other.nextPollAt, deferUntil);
+      }
     }
   };
 
@@ -213,98 +318,157 @@ export function createPilotMediaTurnObserver(
       clearTimer();
       return;
     }
-    const delayMs = Math.max(0, earliest - now());
-    if (timer && timerDueAt !== undefined && timerDueAt <= earliest) {
+    const currentNow = now();
+    const podCooldownUntil = coordinator.cooldownUntilMs(currentNow);
+    const targetAt = podCooldownUntil > earliest ? podCooldownUntil : earliest;
+    const delayMs = Math.max(0, targetAt - currentNow);
+    if (timer && timerDueAt !== undefined && timerDueAt <= targetAt) {
       return;
     }
     clearTimer();
-    timerDueAt = earliest;
+    timerDueAt = targetAt;
     timer = setTimeout(() => {
       timer = undefined;
       timerDueAt = undefined;
-      void pump();
+      pump();
     }, delayMs);
     timer.unref?.();
   };
 
-  const mapObservedToEvent = (
-    task: WatchedTaskState,
-    observed: ObservedRemoteMediaTask,
-    observedAtMs: number,
-  ): ObservedMediaJobEvent => {
-    if (observed.status === 'succeeded') {
-      return {
-        jobKey: task.jobKey,
-        remoteTaskId: task.remoteTaskId,
-        state: 'running',
-        stage: 'remote_ready',
-        remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
-        observedAcceptedAtMs: task.acceptedAt,
-        exactFromAmr: observed.completedAtMs !== undefined,
-        ...(observed.progress !== undefined ? { progress: observed.progress } : {}),
-      };
-    }
-    if (observed.status === 'cancelled') {
-      return {
-        jobKey: task.jobKey,
-        remoteTaskId: task.remoteTaskId,
-        state: 'failed',
-        stage: 'cancelled',
-        superseded: true,
-        remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
-        observedAcceptedAtMs: task.acceptedAt,
-        exactFromAmr: observed.completedAtMs !== undefined,
-        errorCode: observed.errorCode,
-        errorMessage: 'Cancelled',
-      };
-    }
-    if (observed.status === 'failed') {
-      return {
-        jobKey: task.jobKey,
-        remoteTaskId: task.remoteTaskId,
-        state: 'failed',
-        stage: 'failed',
-        remoteCompletedAt: observed.completedAtMs ?? observedAtMs,
-        observedAcceptedAtMs: task.acceptedAt,
-        exactFromAmr: observed.completedAtMs !== undefined,
-        errorCode: observed.errorCode,
-        errorMessage: observed.errorMessage ?? observed.errorCode ?? 'Generation failed',
-      };
-    }
-    if (observed.status === 'queued') {
-      const stage =
-        observed.queueReason === 'concurrency_limit'
-          ? 'queued_concurrency'
-          : observed.queueReason === 'server_busy'
-            ? 'queued_busy'
-            : observed.stage === 'queued_concurrency' || observed.stage === 'queued_busy'
-              ? observed.stage
-              : 'queued';
-      return {
-        jobKey: task.jobKey,
-        remoteTaskId: task.remoteTaskId,
-        state: 'queued',
-        stage,
-        ...(observed.queueReason ? { queueReason: observed.queueReason } : {}),
-      };
-    }
-    return {
-      jobKey: task.jobKey,
-      remoteTaskId: task.remoteTaskId,
-      state: 'running',
-      stage: observed.stage && observed.stage !== 'queued' && observed.stage !== 'submitting'
-        ? observed.stage
-        : 'generating',
-      ...(observed.progress !== undefined ? { progress: observed.progress } : {}),
-    };
+  const launchTask = (task: WatchedTaskState): void => {
+    task.inFlight = true;
+    inFlightCount += 1;
+    // Rotate selected task to the back of Map insertion order for round-robin fairness.
+    tasks.delete(task.jobKey);
+    tasks.set(task.jobKey, task);
+
+    void (async () => {
+      let permit: { release(): void } | undefined;
+      try {
+        const admission = await coordinator.acquire(now(), abortController.signal);
+        if (stopped || disabled || abortController.signal.aborted) {
+          if (admission.kind === 'granted') admission.permit.release();
+          return;
+        }
+        if (admission.kind === 'deferred') {
+          task.nextPollAt = Math.max(task.nextPollAt, admission.deferUntilMs);
+          deferIdleTasks(admission.deferUntilMs);
+          return;
+        }
+        permit = admission.permit;
+
+        const observed = await options.observeTask({
+          endpoint: task.endpoint,
+          remoteTaskId: task.remoteTaskId,
+          signal: abortController.signal,
+        });
+        if (stopped || disabled || abortController.signal.aborted) return;
+
+        if (observed === null) {
+          // Definitive workspace/auth mismatch: per-turn fail-closed, does not affect pod circuit.
+          disableObserver('media task observer unavailable or unauthorized for workspace', {
+            endpoint: task.endpoint,
+          });
+          return;
+        }
+
+        coordinator.recordSuccess();
+        consecutiveFailures = 0;
+        task.notFoundCount = 0;
+
+        // Ignore stale poll if this job was unwatched or switched to a newer remoteTaskId while in flight.
+        const current = tasks.get(task.jobKey);
+        if (!current || current !== task) return;
+
+        const observedAtMs = now();
+        const event = mapObservedToEvent(task, observed, observedAtMs);
+        enqueueUpdate(event);
+
+        if (
+          observed.status === 'succeeded'
+          || observed.status === 'failed'
+          || observed.status === 'cancelled'
+        ) {
+          tasks.delete(task.jobKey);
+        } else {
+          const elapsedMs = Math.max(0, observedAtMs - task.acceptedAt);
+          const intervalMs = computeMediaPollIntervalMs(
+            task.endpoint,
+            elapsedMs,
+            observed.retryAfterMs,
+            random,
+          );
+          task.nextPollAt = observedAtMs + intervalMs;
+        }
+      } catch (error) {
+        if (stopped || disabled || abortController.signal.aborted || isAbortError(error)) return;
+        const current = tasks.get(task.jobKey);
+        if (!current || current !== task) return;
+
+        const status = errorStatusOf(error);
+        if (status === 401 || status === 403) {
+          // Per-tenant authorization rejection must never trip pod-wide circuit breaker.
+          disableObserver(`AMR returned HTTP ${status}`, {
+            status,
+            endpoint: task.endpoint,
+          });
+          return;
+        }
+
+        if (status === 404) {
+          task.notFoundCount += 1;
+          if (task.notFoundCount >= MAX_NOT_FOUND_PER_TASK) {
+            tasks.delete(task.jobKey);
+            return;
+          }
+          const observedAtMs = now();
+          const elapsedMs = Math.max(0, observedAtMs - task.acceptedAt);
+          task.nextPollAt = observedAtMs + computeMediaPollIntervalMs(task.endpoint, elapsedMs, undefined, random);
+          return;
+        }
+
+        const failureNow = now();
+        const retryAfterMs = errorRetryAfterOf(error);
+        const podDeferUntil = coordinator.recordTransientFailure(failureNow, retryAfterMs);
+
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+          disableObserver(`circuit breaker tripped after ${consecutiveFailures} consecutive poll failures`, {
+            status,
+            endpoint: task.endpoint,
+          });
+          return;
+        }
+
+        const exponentialMs = 1_500 * 2 ** Math.min(consecutiveFailures - 1, 4);
+        const backoffMs = Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs ?? 0, exponentialMs));
+        const deferUntil = Math.max(failureNow + backoffMs, podDeferUntil);
+        task.nextPollAt = Math.max(task.nextPollAt, deferUntil);
+        deferIdleTasks(deferUntil);
+      } finally {
+        permit?.release();
+        task.inFlight = false;
+        inFlightCount = Math.max(0, inFlightCount - 1);
+        if (!stopped && !disabled) {
+          pump();
+        }
+      }
+    })();
   };
 
-  const pump = async (): Promise<void> => {
+  const pump = (): void => {
     if (stopped || disabled) return;
     const capacity = maxConcurrency - inFlightCount;
     if (capacity <= 0) return;
 
     const currentNow = now();
+    const podCooldownUntil = coordinator.cooldownUntilMs(currentNow);
+    if (podCooldownUntil > currentNow) {
+      deferIdleTasks(podCooldownUntil);
+      scheduleNextTick();
+      return;
+    }
+
     const due: WatchedTaskState[] = [];
     for (const task of tasks.values()) {
       if (task.inFlight) continue;
@@ -313,137 +477,11 @@ export function createPilotMediaTurnObserver(
         if (due.length >= capacity) break;
       }
     }
-    if (due.length === 0) {
-      scheduleNextTick();
-      return;
-    }
 
-    // Rotate selected tasks to the back of Map insertion order for round-robin fairness.
     for (const task of due) {
-      task.inFlight = true;
-      inFlightCount += 1;
-      tasks.delete(task.jobKey);
-      tasks.set(task.jobKey, task);
+      launchTask(task);
     }
-
-    const sweepUpdates: ObservedMediaJobEvent[] = [];
-
-    await Promise.allSettled(
-      due.map(async task => {
-        try {
-          const observed = await options.observeTask({
-            endpoint: task.endpoint,
-            remoteTaskId: task.remoteTaskId,
-            signal: abortController.signal,
-          });
-          if (stopped || disabled || abortController.signal.aborted) return;
-
-          if (observed === null) {
-            disableObserver('media task observer unavailable or unauthorized for workspace', {
-              endpoint: task.endpoint,
-            });
-            return;
-          }
-
-          consecutiveFailures = 0;
-          task.notFoundCount = 0;
-
-          // Ignore stale poll if this job was unwatched or switched to a newer remoteTaskId while in flight.
-          const current = tasks.get(task.jobKey);
-          if (!current || current !== task) return;
-
-          const observedAtMs = now();
-          const event = mapObservedToEvent(task, observed, observedAtMs);
-          sweepUpdates.push(event);
-
-          if (
-            observed.status === 'succeeded'
-            || observed.status === 'failed'
-            || observed.status === 'cancelled'
-          ) {
-            tasks.delete(task.jobKey);
-          } else {
-            const elapsedMs = Math.max(0, observedAtMs - task.acceptedAt);
-            const intervalMs = computeMediaPollIntervalMs(
-              task.endpoint,
-              elapsedMs,
-              observed.retryAfterMs,
-              random,
-            );
-            task.nextPollAt = observedAtMs + intervalMs;
-          }
-        } catch (error) {
-          if (stopped || disabled || abortController.signal.aborted || isAbortError(error)) return;
-          const current = tasks.get(task.jobKey);
-          if (!current || current !== task) return;
-
-          const status = errorStatusOf(error);
-          if (status === 401 || status === 403) {
-            disableObserver(`AMR returned HTTP ${status}`, {
-              status,
-              endpoint: task.endpoint,
-            });
-            return;
-          }
-
-          if (status === 404) {
-            task.notFoundCount += 1;
-            if (task.notFoundCount >= MAX_NOT_FOUND_PER_TASK) {
-              tasks.delete(task.jobKey);
-              return;
-            }
-            const observedAtMs = now();
-            const elapsedMs = Math.max(0, observedAtMs - task.acceptedAt);
-            task.nextPollAt = observedAtMs + computeMediaPollIntervalMs(task.endpoint, elapsedMs, undefined, random);
-            return;
-          }
-
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
-            disableObserver(`circuit breaker tripped after ${consecutiveFailures} consecutive poll failures`, {
-              status,
-              endpoint: task.endpoint,
-            });
-            return;
-          }
-          const retryAfterMs = errorRetryAfterOf(error);
-          const exponentialMs = 1_500 * 2 ** Math.min(consecutiveFailures - 1, 4);
-          const backoffMs = Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs ?? 0, exponentialMs));
-          const deferUntil = now() + backoffMs;
-          task.nextPollAt = Math.max(task.nextPollAt, deferUntil);
-          // Back off other queued tasks as well so a 429/5xx incident does not hammer upstream.
-          for (const other of tasks.values()) {
-            if (!other.inFlight) {
-              other.nextPollAt = Math.max(other.nextPollAt, deferUntil);
-            }
-          }
-        } finally {
-          task.inFlight = false;
-          inFlightCount = Math.max(0, inFlightCount - 1);
-        }
-      }),
-    );
-
-    if (!stopped && sweepUpdates.length > 0) {
-      try {
-        options.onUpdates(sweepUpdates);
-      } catch (error) {
-        warn('[pilot-media-observer] onUpdates handler threw', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    if (!stopped && !disabled) {
-      // Immediately drain any remaining due tasks if more were waiting behind the concurrency cap.
-      const currentNowAfter = now();
-      const hasMoreDue = [...tasks.values()].some(t => !t.inFlight && t.nextPollAt <= currentNowAfter);
-      if (hasMoreDue && inFlightCount < maxConcurrency) {
-        void pump();
-      } else {
-        scheduleNextTick();
-      }
-    }
+    scheduleNextTick();
   };
 
   return {

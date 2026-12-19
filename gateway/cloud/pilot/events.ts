@@ -10,11 +10,15 @@ import type { SettledEvent, StreamUpdate, ToolProgress } from '@powerformer-inte
 import type { AgentRunEvent } from '../../../shared/agent-runtimes.ts';
 import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '../../../shared/agent-projects.ts';
 import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
-import type {
-  SuperAgentFileOperation,
-  SuperAgentLiveMediaModality,
-  SuperAgentLiveMediaRemoteEndpoint,
-} from '../../../shared/super-agent.ts';
+import type { SuperAgentFileOperation, SuperAgentLiveMediaModality, SuperAgentLiveMediaRemoteEndpoint } from '../../../shared/super-agent.ts';
+import {
+  normalizePilotMediaStage,
+  normalizePilotMediaState,
+  parsePilotEventTimestampMs,
+  resolvePilotRemoteMediaEndpoint,
+  type PilotMediaJobState,
+} from './media-event-metadata.ts';
+export { resolvePilotRemoteMediaEndpoint, type PilotMediaJobState };
 import { outputsRelativePath } from '../shelf/outputs.ts';
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
@@ -22,8 +26,6 @@ export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 export type PilotToolProgress = ToolProgress & {
   details?: unknown;
 };
-
-export type PilotMediaJobState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export type PilotMediaJobUpdate = {
   id: string;
@@ -162,31 +164,6 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function timestampMs(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = Date.parse(value.trim());
-    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
-  }
-  return undefined;
-}
-
-export function resolvePilotRemoteMediaEndpoint(
-  modality: SuperAgentLiveMediaModality,
-  capabilityId?: string,
-  rawKind?: string,
-): SuperAgentLiveMediaRemoteEndpoint {
-  const cap = (capabilityId ?? '').trim().toLowerCase();
-  const kind = (rawKind ?? '').trim().toLowerCase();
-  if (cap === '3d-world' || kind === 'world_generations' || kind === '3d-world' || kind === 'world') {
-    return 'worlds';
-  }
-  if (modality === '3d') return '3d';
-  if (modality === 'audio') return 'audio';
-  if (modality === 'video') return 'videos';
-  return 'images';
-}
-
 function normalizePilotMediaModality(
   rawModality: unknown,
   capabilityId?: string,
@@ -213,59 +190,6 @@ function normalizePilotMediaModality(
     if (AUDIO_FILE.test(assetPath)) return 'audio';
   }
   return 'image';
-}
-
-function normalizePilotMediaState(rawState: unknown): PilotMediaJobState | undefined {
-  const state = typeof rawState === 'string' ? rawState.trim().toLowerCase() : '';
-  if (state === 'queued' || state === 'pending') return 'queued';
-  if (state === 'running' || state === 'processing' || state === 'in_progress' || state === 'saving' || state === 'downloading') {
-    return 'running';
-  }
-  if (state === 'completed' || state === 'succeeded' || state === 'done') return 'completed';
-  if (state === 'cancelled' || state === 'canceled') return 'cancelled';
-  if (state === 'failed' || state === 'error' || state === 'timed_out') return 'failed';
-  return undefined;
-}
-
-function normalizePilotMediaStage(
-  state: PilotMediaJobState,
-  phase: unknown,
-  modality: SuperAgentLiveMediaModality,
-  context?: { capabilityId?: string; kind?: string },
-): string {
-  if (state === 'completed') return 'completed';
-  if (state === 'cancelled') return 'cancelled';
-  if (state === 'failed') return 'failed';
-  const raw = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
-  if (raw === 'rigging') return 'rig';
-  if (raw === 'retargeting') return 'retarget';
-  if (raw === 'postprocessing') return 'postprocess';
-  if (
-    raw === 'queued'
-    || raw === 'queued_busy'
-    || raw === 'queued_concurrency'
-    || raw === 'submitting'
-    || raw === 'uploading'
-    || raw === 'generating'
-    || raw === 'downloading'
-    || raw === 'saving'
-    || raw === 'reconnecting'
-    || raw === 'base'
-    || raw === 'rig'
-    || raw === 'retarget'
-    || raw === 'postprocess'
-    || raw === 'world'
-  ) {
-    return raw;
-  }
-  if (state === 'queued') return 'queued';
-  if (modality === '3d') {
-    const cap = context?.capabilityId?.trim().toLowerCase() ?? '';
-    const kind = context?.kind?.trim().toLowerCase() ?? '';
-    if (cap === '3d-world' || kind === 'world_generations') return 'world';
-    return 'base';
-  }
-  return 'generating';
 }
 
 function jobRecordToUpdate(
@@ -355,9 +279,9 @@ function jobRecordToUpdate(
     rawConcurrencyLimit !== undefined && rawConcurrencyLimit >= 1
       ? Math.floor(rawConcurrencyLimit)
       : undefined;
-  const createdAt = timestampMs(rec.createdAt);
-  const updatedAt = timestampMs(rec.updatedAt);
-  const remoteCompletedAt = timestampMs(rec.remoteCompletedAt ?? rec.completedAt);
+  const createdAt = parsePilotEventTimestampMs(rec.createdAt);
+  const updatedAt = parsePilotEventTimestampMs(rec.updatedAt);
+  const remoteCompletedAt = parsePilotEventTimestampMs(rec.remoteCompletedAt ?? rec.completedAt);
 
   return {
     id,

@@ -289,25 +289,22 @@ import {
   type PilotDeliveryEvidence,
 } from './cloud/pilot/saved-delivery.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
+import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject, type PilotObservedRemoteCompletion } from './cloud/pilot/media-tracking.ts';
+import type { LiveMediaJobPatch, LiveMediaUpdateSource } from './cloud/pilot/live-media-state.ts';
+import type { ObservedMediaJobEvent, PilotMediaTurnObserver } from './cloud/pilot/media-observer.ts';
 import {
-  extractPilotMediaGenerationEvents,
-  isPilotBuiltinMediaTool,
-  recordPilotMediaJobModels,
-  type PilotMediaBoundProject,
-  type PilotObservedRemoteCompletion,
-} from './cloud/pilot/media-tracking.ts';
-import {
-  LOCAL_QUEUE_CONFIRM_GRACE_MS,
-  mergeLiveMediaJob,
-  type LiveMediaJobPatch,
-  type LiveMediaUpdateSource,
-} from './cloud/pilot/live-media-state.ts';
-import {
-  createPilotMediaTurnObserver,
-  getPilotMediaTaskObserver,
-  type ObservedMediaJobEvent,
-  type PilotMediaTurnObserver,
-} from './cloud/pilot/media-observer.ts';
+  applyObservedPilotMediaBatch,
+  buildRetainedLiveMediaList,
+  cleanupActiveLiveMediaResources,
+  mapLocalGatewayPhaseToStage,
+  recordObservedRemoteCompletionOnTurn,
+  removeLiveMediaJobsFromTurn,
+  resolveLocalGatewayJobPatch,
+  scheduleLocalQueueGraceTimer,
+  seedPilotMediaObserverFromLiveJobs,
+  syncPilotMediaObserverForJob,
+  upsertLiveMediaJobOnTurn,
+} from './cloud/pilot/live-media-coordinator.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
@@ -7116,352 +7113,66 @@ export class SuperAgentConversations {
     void this.persist(active, immediate);
   }
 
-  private cleanupActiveLiveMedia(active: ActiveSuperAgentChat): void {
-    active.pilotMediaObserver?.stop();
-    active.pilotMediaObserver = undefined;
-    active.unsubscribeGatewayJobs?.();
-    active.unsubscribeGatewayJobs = undefined;
-    active.unsubscribeMediaProgress?.();
-    active.unsubscribeMediaProgress = undefined;
-    if (active.liveMediaTimers) {
-      for (const timer of active.liveMediaTimers.values()) clearTimeout(timer);
-      active.liveMediaTimers.clear();
-    }
-    if (active.persistTimer) {
-      clearTimeout(active.persistTimer);
-      active.persistTimer = undefined;
-    }
-    active.persistDirty = false;
+  private cleanupActiveLiveMedia(active: ActiveSuperAgentChat): void { cleanupActiveLiveMediaResources(active); }
+
+  private scheduleLocalQueueGraceCheck(active: ActiveSuperAgentChat, key: string, jobId: string, acceptedAt: number): void {
+    scheduleLocalQueueGraceTimer({
+      active, key, jobId, acceptedAt, isUuid: uuid.test(jobId),
+      getJob: id => gatewayFor(this.store).getJob(id),
+      onJob: fresh => this.handleLocalGatewayJobUpdate(active, fresh),
+      onFallbackQueued: () => this.upsertLiveMediaJob(active, key, { state: 'queued', stage: 'queued' }, true, undefined, 'gateway_live'),
+    });
   }
 
-  private clearLiveMediaGraceTimer(active: ActiveSuperAgentChat, key: string): void {
-    const existingTimer = active.liveMediaTimers?.get(key);
-    if (!existingTimer) return;
-    clearTimeout(existingTimer);
-    active.liveMediaTimers!.delete(key);
-  }
-
-  private scheduleLocalQueueGraceCheck(
-    active: ActiveSuperAgentChat,
-    key: string,
-    jobId: string,
-    acceptedAt: number,
-  ): void {
-    if (active.stopped || active.deleted) return;
-    const timers = (active.liveMediaTimers ??= new Map());
-    if (timers.has(key)) return;
-    const delayMs = Math.max(0, LOCAL_QUEUE_CONFIRM_GRACE_MS - Math.max(0, Date.now() - acceptedAt));
-    const timer = setTimeout(() => {
-      if (timers.get(key) === timer) timers.delete(key);
-      if (active.stopped || active.deleted) return;
-      const current = active.liveMediaJobs?.get(key);
-      if (!current || current.stage !== 'submitting') return;
-      if (uuid.test(jobId)) {
-        void gatewayFor(this.store).getJob(jobId).then(
-          fresh => {
-            if (active.stopped || active.deleted) return;
-            this.handleLocalGatewayJobUpdate(active, fresh);
-          },
-          () => {
-            if (active.stopped || active.deleted) return;
-            const latest = active.liveMediaJobs?.get(key);
-            if (!latest || latest.stage !== 'submitting') return;
-            this.upsertLiveMediaJob(active, key, { state: 'queued', stage: 'queued' }, true, undefined, 'gateway_live');
-          },
-        );
-        return;
-      }
-      this.upsertLiveMediaJob(active, key, { state: 'queued', stage: 'queued' }, true, undefined, 'gateway_live');
-    }, delayMs);
-    timer.unref?.();
-    timers.set(key, timer);
-  }
-
-  private mapLocalGatewayPhaseToStage(
-    state: SuperAgentLiveMediaState,
-    rawPhase: unknown,
-    queueReason?: SuperAgentLiveMediaJob['queueReason'],
-    rawState?: string,
-  ): string {
-    if (rawState === 'cancelled') return 'cancelled';
-    if (state === 'completed') return 'completed';
-    if (state === 'failed') return 'failed';
-    const phase = typeof rawPhase === 'string' ? rawPhase.trim().toLowerCase() : '';
-    if (state === 'queued') {
-      if (queueReason === 'concurrency_limit' || phase === 'queued_concurrency') return 'queued_concurrency';
-      if (queueReason === 'server_busy' || phase === 'queued_busy') return 'queued_busy';
-      return 'queued';
-    }
-    switch (phase) {
-      case 'starting':
-      case 'submitting':
-      case 'resuming':
-        return 'submitting';
-      case 'uploading':
-      case 'uploading_refs':
-        return 'uploading';
-      case 'submitted':
-      case 'generating':
-      case 'polling':
-        return 'generating';
-      case 'downloading':
-      case 'decoding':
-        return 'downloading';
-      case 'saving':
-        return 'saving';
-      case 'reconnecting':
-        return 'reconnecting';
-      case 'base':
-      case 'rig':
-      case 'retarget':
-      case 'postprocess':
-      case 'world':
-        return phase;
-      default:
-        return 'generating';
-    }
+  private mapLocalGatewayPhaseToStage(state: SuperAgentLiveMediaState, rawPhase: unknown, queueReason?: SuperAgentLiveMediaJob['queueReason'], rawState?: string): string {
+    return mapLocalGatewayPhaseToStage(state, rawPhase, queueReason, rawState);
   }
 
   private handleLocalGatewayJobUpdate(active: ActiveSuperAgentChat, updated: GenerationJob): void {
-    if (active.stopped || active.deleted) return;
-    const key =
-      active.mediaJobAliases?.get(updated.id)
-      ?? (updated.idempotencyKey ? active.mediaJobAliases?.get(updated.idempotencyKey) : undefined)
-      ?? (active.liveMediaJobs?.has(updated.id) ? updated.id : undefined)
-      ?? (updated.idempotencyKey && active.liveMediaJobs?.has(updated.idempotencyKey) ? updated.idempotencyKey : undefined)
-      ?? (active.watchedGatewayJobIds?.has(updated.id) ? updated.id : undefined);
-    if (!key) return;
-
-    const existing = active.liveMediaJobs?.get(key);
-    const resolvedModality = inferLiveMediaModality(
-      { capabilityId: updated.capabilityId, modality: updated.modality },
-      existing?.modality,
-    ) ?? existing?.modality ?? 'image';
-    const rawState = String(updated.state ?? '').toLowerCase();
-    const state: SuperAgentLiveMediaState =
-      rawState === 'completed'
-        ? 'completed'
-        : rawState === 'failed' || rawState === 'cancelled'
-          ? 'failed'
-          : rawState === 'queued'
-            ? 'queued'
-            : 'running';
-    const queueReason: SuperAgentLiveMediaJob['queueReason'] =
-      updated.queueReason === 'concurrency_limit' || updated.queueReason === 'server_busy'
-        ? updated.queueReason
-        : undefined;
-    const concurrencyLimit =
-      typeof updated.concurrencyLimit === 'number' && Number.isFinite(updated.concurrencyLimit) && updated.concurrencyLimit > 0
-        ? Math.floor(updated.concurrencyLimit)
-        : undefined;
-    const stage = this.mapLocalGatewayPhaseToStage(state, updated.phase, queueReason, rawState);
-    const firstRef = Array.isArray(updated.libraryAssets) ? updated.libraryAssets[0] : undefined;
-    const artifactId = firstRef?.assetId && firstRef?.versionId
-      ? `asset:${firstRef.assetId}:${firstRef.versionId}`
-      : undefined;
-    const previewUrl = resolvedModality !== '3d' && firstRef?.assetId && firstRef?.versionId
-      ? assetMediaUrl(firstRef.assetId, firstRef.versionId)
-      : undefined;
-    const attemptNo =
-      typeof updated.attemptCount === 'number' && Number.isSafeInteger(updated.attemptCount) && updated.attemptCount > 0
-        ? updated.attemptCount
-        : undefined;
-
-    const nextJob = this.upsertLiveMediaJob(
-      active,
-      key,
-      {
-        modality: resolvedModality,
-        ...(updated.capabilityId ? { capabilityId: updated.capabilityId } : {}),
-        ...(updated.idempotencyKey ? { requestId: updated.idempotencyKey } : {}),
-        state,
-        stage,
-        phase: updated.phase,
-        ...(attemptNo !== undefined ? { attemptNo } : {}),
-        ...(queueReason ? { queueReason } : {}),
-        ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}),
-        ...(artifactId ? { artifactId } : {}),
-        ...(firstRef?.assetId ? { assetId: firstRef.assetId } : {}),
-        ...(firstRef?.versionId ? { versionId: firstRef.versionId } : {}),
-        ...(previewUrl ? { previewUrl } : {}),
-        ...(rawState === 'cancelled'
-          ? { superseded: true, errorSummary: 'Cancelled' }
-          : state === 'failed'
-            ? { errorSummary: sanitizeMediaErrorSummary(updated.error) }
-            : {}),
-      },
-      true,
-      [updated.id, ...(updated.idempotencyKey ? [updated.idempotencyKey] : [])],
-      'gateway_live',
-    );
-    if (nextJob && nextJob.stage === 'submitting' && rawState === 'queued' && !queueReason) {
+    const resolved = resolveLocalGatewayJobPatch({ active, updated, inferModality: inferLiveMediaModality, sanitizeError: sanitizeMediaErrorSummary });
+    if (!resolved) return;
+    const nextJob = this.upsertLiveMediaJob(active, resolved.key, resolved.patch, true, resolved.aliases, 'gateway_live');
+    if (nextJob && nextJob.stage === 'submitting' && resolved.rawState === 'queued' && !resolved.queueReason) {
       this.scheduleLocalQueueGraceCheck(active, nextJob.id, updated.id, nextJob.acceptedAt ?? nextJob.startedAt);
     }
   }
 
-  private recordObservedRemoteCompletion(
-    active: ActiveSuperAgentChat,
-    remoteTaskId: string | undefined,
-    completion: PilotObservedRemoteCompletion,
-  ): void {
-    if (!remoteTaskId?.trim()) return;
-    (active.v2PilotJobRemoteCompletedAt ??= new Map()).set(remoteTaskId.trim(), completion);
-  }
-
-  private ensurePilotMediaObserver(active: ActiveSuperAgentChat): PilotMediaTurnObserver | undefined {
-    if (active.stopped || active.deleted) return undefined;
-    if (active.pilotMediaObserver) return active.pilotMediaObserver;
-    const observeTask = getPilotMediaTaskObserver(this.store.directory);
-    if (!observeTask) return undefined;
-    active.pilotMediaObserver = createPilotMediaTurnObserver({
-      observeTask,
-      onUpdates: batch => this.applyObservedPilotMediaUpdates(active, batch),
-    });
-    return active.pilotMediaObserver;
+  private recordObservedRemoteCompletion(active: ActiveSuperAgentChat, remoteTaskId: string | undefined, completion: PilotObservedRemoteCompletion): void {
+    recordObservedRemoteCompletionOnTurn(active, remoteTaskId, completion);
   }
 
   private syncObserverWatchForJob(active: ActiveSuperAgentChat, job: SuperAgentLiveMediaJob): void {
-    if (active.stopped || active.deleted) return;
-    const isPilotTurn =
-      active.runtimeId === PILOT_RUNTIME_ID
-      || active.chat.runtimeId === PILOT_RUNTIME_ID
-      || Boolean(active.pilotGrant);
-    if (!isPilotTurn) return;
-    if (
-      job.state === 'completed'
-      || job.state === 'failed'
-      || job.stage === 'remote_ready'
-      || job.stage === 'downloading'
-      || job.stage === 'saving'
-    ) {
-      active.pilotMediaObserver?.unwatch(job.id);
-      return;
-    }
-    if (job.remoteTaskId && job.remoteEndpoint) {
-      this.ensurePilotMediaObserver(active)?.watch({
-        jobKey: job.id,
-        remoteTaskId: job.remoteTaskId,
-        endpoint: job.remoteEndpoint,
-        acceptedAt: job.acceptedAt ?? job.startedAt,
-      });
-    }
+    syncPilotMediaObserverForJob({ active, job, pilotRuntimeId: PILOT_RUNTIME_ID, directory: this.store.directory, onUpdates: batch => this.applyObservedPilotMediaUpdates(active, batch) });
   }
 
-  private applyObservedPilotMediaUpdates(
-    active: ActiveSuperAgentChat,
-    updates: readonly ObservedMediaJobEvent[],
-  ): void {
-    if (active.stopped || active.deleted || !updates.length) return;
-    let anyChanged = false;
-    let anyImmediate = false;
-    for (const ev of updates) {
-      if (ev.remoteCompletedAt !== undefined) {
-        this.recordObservedRemoteCompletion(active, ev.remoteTaskId, {
-          completedAtMs: ev.remoteCompletedAt,
-          ...(ev.observedAcceptedAtMs !== undefined ? { observedAcceptedAtMs: ev.observedAcceptedAtMs } : {}),
-          ...(ev.exactFromAmr ? { exactFromAmr: true } : {}),
-        });
-      }
-      const res = this.upsertLiveMediaJobInternal(
-        active,
-        ev.jobKey,
-        {
-          state: ev.state,
-          stage: ev.stage,
-          remoteTaskId: ev.remoteTaskId,
-          ...(ev.queueReason ? { queueReason: ev.queueReason } : {}),
-          ...(ev.progress !== undefined ? { progress: ev.progress } : {}),
-          ...(ev.remoteCompletedAt !== undefined ? { remoteCompletedAt: ev.remoteCompletedAt } : {}),
-          ...(ev.superseded ? { superseded: true } : {}),
-          ...(ev.state === 'failed'
-            ? {
-                errorSummary: ev.stage === 'cancelled'
-                  ? 'Cancelled'
-                  : sanitizeMediaErrorSummary(ev.errorMessage ?? ev.errorCode ?? 'Generation failed'),
-              }
-            : {}),
-        },
-        { source: 'amr_poll', skipPublish: true },
-      );
-      if (res?.changed) {
-        anyChanged = true;
-        if (res.stageOrStateChanged) anyImmediate = true;
-      }
-    }
-    if (anyChanged) {
-      this.publishLiveMediaSnapshot(active, anyImmediate);
-    }
+  private applyObservedPilotMediaUpdates(active: ActiveSuperAgentChat, updates: readonly ObservedMediaJobEvent[]): void {
+    applyObservedPilotMediaBatch({
+      active, updates, sanitizeError: sanitizeMediaErrorSummary,
+      upsert: (key, patch, options) => this.upsertLiveMediaJobInternal(active, key, patch, options),
+      publish: immediate => this.publishLiveMediaSnapshot(active, immediate),
+    });
   }
 
   private publishLiveMediaSnapshot(active: ActiveSuperAgentChat, immediate: boolean): void {
     if (active.stopped || active.deleted || !active.liveMediaJobs) return;
     const allJobs = [...active.liveMediaJobs.values()];
-    const activeJobs = allJobs.filter(item => item.state === 'running' || item.state === 'queued');
     this.extendTurnDeadlineForMediaQueue(active, allJobs, Date.now());
-    const settledBudget = Math.max(0, MAX_LIVE_MEDIA_JOBS - activeJobs.length);
-    const settledJobs = settledBudget > 0
-      ? allJobs.filter(item => item.state !== 'running' && item.state !== 'queued').slice(-settledBudget)
-      : [];
-    const retainedIds = new Set([...activeJobs, ...settledJobs].map(item => item.id));
-    const list = allJobs.filter(item => retainedIds.has(item.id));
-    this.updateActivity(active, { liveMediaJobs: list }, immediate);
+    this.updateActivity(active, { liveMediaJobs: buildRetainedLiveMediaList(allJobs, MAX_LIVE_MEDIA_JOBS) }, immediate);
   }
 
   private upsertLiveMediaJobInternal(
     active: ActiveSuperAgentChat,
     rawKey: string,
     patch: LiveMediaJobPatch,
-    options: {
-      source: LiveMediaUpdateSource;
-      immediate?: boolean;
-      aliases?: string[];
-      skipPublish?: boolean;
-    },
+    options: { source: LiveMediaUpdateSource; immediate?: boolean; aliases?: string[]; skipPublish?: boolean },
   ): { job: SuperAgentLiveMediaJob; changed: boolean; stageOrStateChanged: boolean } | undefined {
-    if (active.stopped || active.deleted) return undefined;
-    active.liveMediaJobs ??= new Map();
-    active.mediaJobAliases ??= new Map();
-    const key = active.mediaJobAliases.get(rawKey) ?? rawKey;
-    if (options.aliases) {
-      for (const alias of options.aliases) {
-        if (alias) active.mediaJobAliases.set(alias, key);
-      }
-    }
-    const existing = active.liveMediaJobs.get(key);
-    const now = Date.now();
-    const merged = mergeLiveMediaJob(key, existing, patch, {
-      source: options.source,
-      nowMs: now,
+    return upsertLiveMediaJobOnTurn({
+      active,
+      rawKey,
+      patch,
+      ...options,
+      publish: immediate => this.publishLiveMediaSnapshot(active, immediate),
     });
-    if (!merged.changed) return merged;
-
-    const nextJob = merged.job;
-    active.liveMediaJobs.set(key, nextJob);
-    if (nextJob.stage !== 'submitting') {
-      this.clearLiveMediaGraceTimer(active, key);
-    }
-    // Only a genuinely newer non-amr_poll follow-up job started at or after an earlier failure
-    // supersedes that prior failed attempt; concurrent siblings never supersede each other.
-    if (
-      options.source !== 'amr_poll'
-      && !existing
-      && (nextJob.state === 'running' || nextJob.state === 'queued' || nextJob.state === 'completed')
-    ) {
-      for (const [otherKey, otherJob] of active.liveMediaJobs.entries()) {
-        if (
-          otherKey !== key
-          && otherJob.state === 'failed'
-          && !otherJob.superseded
-          && nextJob.startedAt >= (otherJob.finishedAt ?? otherJob.updatedAt)
-        ) {
-          active.liveMediaJobs.set(otherKey, { ...otherJob, superseded: true });
-        }
-      }
-    }
-    if (!options.skipPublish) {
-      this.publishLiveMediaSnapshot(active, Boolean(options.immediate || merged.stageOrStateChanged));
-    }
-    return merged;
   }
 
   private upsertLiveMediaJob(
@@ -7472,11 +7183,7 @@ export class SuperAgentConversations {
     aliases?: string[],
     source: LiveMediaUpdateSource = 'gateway_live',
   ): SuperAgentLiveMediaJob | undefined {
-    return this.upsertLiveMediaJobInternal(active, rawKey, patch, {
-      source,
-      immediate,
-      aliases,
-    })?.job;
+    return this.upsertLiveMediaJobInternal(active, rawKey, patch, { source, immediate, aliases })?.job;
   }
 
   /**
@@ -7515,29 +7222,12 @@ export class SuperAgentConversations {
     rawKeys: readonly (string | undefined)[],
     immediate = false,
   ): void {
-    if (active.stopped || active.deleted || !active.liveMediaJobs?.size) return;
-    const keysToDelete = new Set<string>();
-    for (const raw of rawKeys) {
-      if (!raw) continue;
-      keysToDelete.add(raw);
-      const aliased = active.mediaJobAliases?.get(raw);
-      if (aliased) keysToDelete.add(aliased);
-    }
-    let removed = false;
-    for (const key of keysToDelete) {
-      this.clearLiveMediaGraceTimer(active, key);
-      active.pilotMediaObserver?.unwatch(key);
-      if (active.liveMediaJobs.delete(key)) removed = true;
-    }
-    if (active.mediaJobAliases) {
-      for (const [alias, target] of active.mediaJobAliases.entries()) {
-        if (keysToDelete.has(alias) || keysToDelete.has(target)) {
-          active.mediaJobAliases.delete(alias);
-        }
-      }
-    }
-    if (!removed) return;
-    this.publishLiveMediaSnapshot(active, immediate);
+    removeLiveMediaJobsFromTurn({
+      active,
+      rawKeys,
+      immediate,
+      publish: imm => this.publishLiveMediaSnapshot(active, imm),
+    });
   }
 
   private resolveActivePilotGameId(active: ActiveSuperAgentChat): string | undefined {
@@ -9212,25 +8902,11 @@ export class SuperAgentConversations {
       active.pilotRequestId = record.requestId;
       active.pilotPickedUp = true;
       active.skipPilotTurnMetric = !this.hasPendingPilotTurn(chat);
-      const persistedLiveJobs = chat.turnActivity?.liveMediaJobs;
-      if (persistedLiveJobs?.length) {
-        active.liveMediaJobs = new Map();
-        active.mediaJobAliases = new Map();
-        for (const persistedJob of persistedLiveJobs) {
-          const cloned = structuredClone(persistedJob);
-          active.liveMediaJobs.set(cloned.id, cloned);
-          active.mediaJobAliases.set(cloned.id, cloned.id);
-          if (cloned.requestId) active.mediaJobAliases.set(cloned.requestId, cloned.id);
-          if (cloned.remoteTaskId) active.mediaJobAliases.set(cloned.remoteTaskId, cloned.id);
-          if (cloned.remoteTaskId && cloned.remoteCompletedAt !== undefined) {
-            this.recordObservedRemoteCompletion(active, cloned.remoteTaskId, {
-              completedAtMs: cloned.remoteCompletedAt,
-              ...(cloned.acceptedAt !== undefined ? { observedAcceptedAtMs: cloned.acceptedAt } : {}),
-            });
-          }
-          this.syncObserverWatchForJob(active, cloned);
-        }
-      }
+      seedPilotMediaObserverFromLiveJobs({
+        active,
+        persistedJobs: chat.turnActivity?.liveMediaJobs,
+        syncJob: job => this.syncObserverWatchForJob(active, job),
+      });
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
@@ -11717,7 +11393,9 @@ export class SuperAgentConversations {
                   this.handleLocalGatewayJobUpdate(active, fresh);
                 }
               },
-              () => null,
+              () => {
+                // fail-open: initial local job snapshot fetch is best-effort; live gateway updates subscribe separately.
+              },
             );
           }
           if (nextJob.stage === 'submitting' && jobStateRaw === 'queued' && !queueReason) {

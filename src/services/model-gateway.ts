@@ -1,5 +1,6 @@
 import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
+import type { ObservedRemoteMediaTask, SuperAgentLiveMediaRemoteEndpoint } from '../../shared/live-media-types.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
@@ -90,22 +91,8 @@ export interface GatewayTaskPollResult {
   readonly error?: GatewayTaskError;
 }
 
-export type GatewayMediaTaskEndpoint = 'audio' | 'images' | 'videos' | '3d' | 'worlds';
-
-export interface GatewayObservedMediaTask {
-  readonly remoteTaskId: string;
-  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  readonly stage?: string;
-  readonly progress?: number;
-  readonly queueReason?: 'concurrency_limit' | 'server_busy';
-  readonly retryAfterMs?: number;
-  readonly createdAtMs?: number;
-  readonly startedAtMs?: number;
-  readonly completedAtMs?: number;
-  readonly errorCode?: string;
-  readonly errorMessage?: string;
-  readonly retryable?: boolean;
-}
+export type GatewayMediaTaskEndpoint = SuperAgentLiveMediaRemoteEndpoint;
+export type GatewayObservedMediaTask = ObservedRemoteMediaTask;
 
 export interface GatewayBillingSummary {
   readonly plan: string;

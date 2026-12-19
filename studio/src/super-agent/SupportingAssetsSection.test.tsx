@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assetMediaUrl } from '../../../shared/asset-library';
 import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { languages, translate } from '../i18n/messages';
@@ -686,7 +687,7 @@ describe('SupportingAssetsSection component', () => {
         state: 'completed',
         stage: 'completed',
         artifactId: 'asset:saved:v1',
-        previewUrl: '/motion-api/assets/saved/versions/v1/file',
+        previewUrl: assetMediaUrl('saved', 'v1'),
         startedAt: baseTime - 30_000,
         updatedAt: baseTime - 20_000,
         finishedAt: baseTime - 20_000,

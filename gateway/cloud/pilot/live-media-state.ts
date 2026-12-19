@@ -13,7 +13,6 @@
 import type {
   SuperAgentLiveMediaJob,
   SuperAgentLiveMediaModality,
-  SuperAgentLiveMediaRemoteEndpoint,
   SuperAgentLiveMediaState,
 } from '../../../shared/super-agent.ts';
 
@@ -48,7 +47,7 @@ export type MergeLiveMediaJobResult = {
 
 const THREE_D_SPECIALIZED_STAGES = new Set(['base', 'world', 'rig', 'retarget', 'postprocess']);
 
-export function liveMediaStageRank(state: SuperAgentLiveMediaState, stage?: string): number {
+function liveMediaStageRank(state: SuperAgentLiveMediaState, stage?: string): number {
   if (state === 'completed' || state === 'failed') return 10;
   switch (stage) {
     case 'submitting':
@@ -182,32 +181,7 @@ function resolveNormalizedProgress(value: number | undefined): number | undefine
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-function buildJobRecord(fields: {
-  id: string;
-  modality: SuperAgentLiveMediaModality;
-  title: string;
-  capabilityId?: string;
-  state: SuperAgentLiveMediaState;
-  stage?: string;
-  queueReason?: 'concurrency_limit' | 'server_busy';
-  concurrencyLimit?: number;
-  progress?: number;
-  remoteTaskId?: string;
-  remoteEndpoint?: SuperAgentLiveMediaRemoteEndpoint;
-  requestId?: string;
-  acceptedAt?: number;
-  remoteCompletedAt?: number;
-  startedAt: number;
-  updatedAt: number;
-  finishedAt?: number;
-  artifactId?: string;
-  assetId?: string;
-  versionId?: string;
-  previewUrl?: string;
-  mimeType?: string;
-  superseded?: boolean;
-  errorSummary?: string;
-}): SuperAgentLiveMediaJob {
+function buildJobRecord(fields: SuperAgentLiveMediaJob): SuperAgentLiveMediaJob {
   return {
     id: fields.id,
     modality: fields.modality,
@@ -392,6 +366,26 @@ export function mergeLiveMediaJob(
     }
   };
 
+  const applyPlainQueuedOrAdvance = () => {
+    if (incomingRawState === 'queued') {
+      // Plain queued (no explicit queueReason): only advance from `submitting` (rank 0) once grace window elapses.
+      if (existingRank === 0 && nowMs - (nextAcceptedAt ?? existing.startedAt) >= queueGraceMs) {
+        nextState = 'queued';
+        nextStage = 'queued';
+        nextQueueReason = undefined;
+      }
+      return true;
+    }
+    if (incomingRank > existingRank) {
+      nextState = incomingRawState;
+      nextStage = incomingRawStage;
+      nextQueueReason = undefined;
+      applyProgress(true);
+      return true;
+    }
+    return false;
+  };
+
   if (started) {
     // A late `started` event never downgrades or mutates state/stage/progress; metadata enrichment only.
   } else if (existingTerminal) {
@@ -444,7 +438,7 @@ export function mergeLiveMediaJob(
           nextSuperseded = undefined;
           nextErrorSummary = undefined;
           if (incomingRank < 8) nextRemoteCompletedAt = remoteTaskChanged ? undefined : patch.remoteCompletedAt;
-          applyProgress(true);
+          nextProgress = incomingProgress;
         }
       } else if (source === 'pilot_settled' && incomingRawState === 'failed') {
         // Authoritative failure refines advisory AMR failure details while preserving remoteCompletedAt.
@@ -478,21 +472,8 @@ export function mergeLiveMediaJob(
         nextQueueReason = undefined;
         nextRemoteCompletedAt = patch.remoteCompletedAt ?? existing.remoteCompletedAt ?? nowMs;
         applyProgress(false);
-      } else if (incomingRawState === 'queued') {
-        // Plain queued: only advance from `submitting` (rank 0) once grace window has elapsed.
-        if (existingRank === 0) {
-          const graceAnchor = nextAcceptedAt ?? existing.startedAt;
-          if (nowMs - graceAnchor >= queueGraceMs) {
-            nextState = 'queued';
-            nextStage = 'queued';
-            nextQueueReason = undefined;
-          }
-        }
-      } else if (incomingRank > existingRank) {
-        nextState = incomingRawState;
-        nextStage = incomingRawStage;
-        nextQueueReason = undefined;
-        applyProgress(true);
+      } else if (applyPlainQueuedOrAdvance()) {
+        // Handled plain queued grace check or higher-rank progression.
       } else if (incomingRank === existingRank) {
         // Preserve existing specialized 3D stage (e.g. `base`/`world`) when AMR poll reports generic `generating`.
         const preserveSpecialized3d =
@@ -549,21 +530,8 @@ export function mergeLiveMediaJob(
         nextRemoteCompletedAt = undefined;
         applyProgress(true);
       }
-    } else if (incomingRawState === 'queued') {
-      // Plain queued (no explicit queueReason): never downgrade rank >= 1; apply grace window on rank 0.
-      if (existingRank === 0) {
-        const graceAnchor = nextAcceptedAt ?? existing.startedAt;
-        if (nowMs - graceAnchor >= queueGraceMs) {
-          nextState = 'queued';
-          nextStage = 'queued';
-          nextQueueReason = undefined;
-        }
-      }
-    } else if (incomingRank > existingRank) {
-      nextState = incomingRawState;
-      nextStage = incomingRawStage;
-      nextQueueReason = undefined;
-      applyProgress(true);
+    } else if (applyPlainQueuedOrAdvance()) {
+      // Handled plain queued grace check or higher-rank progression.
     } else if (incomingRank === existingRank) {
       if (isReconnectingSwap(existing.stage, incomingRawStage)) {
         nextState = 'running';

@@ -13,9 +13,14 @@ import {
   type ObservedMediaJobEvent,
   type ObservedRemoteMediaTask,
 } from '../../gateway/cloud/pilot/media-observer.ts';
-import { createCloudBridgeMediaObserver } from '../../src/entrypoints/api.ts';
+import { createPilotMediaPollCoordinator } from '../../gateway/cloud/pilot/media-poll-coordinator.ts';
+import {
+  CLOUD_MEDIA_OBSERVER_IDENTITY_TTL_MS,
+  createCloudBridgeMediaObserver,
+} from '../../src/services/cloud-media-observer.ts';
 import { GatewayError, type GatewayCallContext, type GatewayMediaTaskEndpoint } from '../../src/services/model-gateway.ts';
-import { MEDIA_TASK_ID_PATTERN, OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
+import { MEDIA_TASK_ID_PATTERN } from '../../src/services/opendesign-media-observer.ts';
 
 function flushMicrotasks(): Promise<void> {
   return new Promise(resolve => setImmediate(resolve));
@@ -669,8 +674,8 @@ test('createCloudBridgeMediaObserver: fail-closed cross-workspace guard and 60s 
   assert.equal(observedCalls[0]?.ctx.amrWorkspaceRole, 'owner');
   assert.equal(observedCalls[0]?.ctx.appUserId, 'app-1');
 
-  // After 60s TTL expires, identity is refreshed once.
-  nowMs += 60_001;
+  // After 15s local TTL expires, identity is refreshed once.
+  nowMs += CLOUD_MEDIA_OBSERVER_IDENTITY_TTL_MS + 1;
   await observer(owner, { endpoint: 'audio', remoteTaskId: 't-6' });
   assert.equal(lookupCalls - lookupsBeforeValid, 2);
 });
@@ -685,6 +690,7 @@ test('createPilotMediaTurnObserver: 5 concurrent audio jobs obey concurrency cap
   let pendingResolvers: Array<() => void> = [];
 
   const observer = createPilotMediaTurnObserver({
+    coordinator: createPilotMediaPollCoordinator(),
     maxConcurrency: 4,
     random: () => 0.5,
     onUpdates: updates => {
@@ -800,6 +806,7 @@ test('createPilotMediaTurnObserver: 401/403 disable, 404 stop after 2x, 429/503 
   const warnings: string[] = [];
   const emitted401: ObservedMediaJobEvent[] = [];
   const obs401 = createPilotMediaTurnObserver({
+    coordinator: createPilotMediaPollCoordinator(),
     warn: msg => warnings.push(msg),
     onUpdates: batch => emitted401.push(...batch),
     observeTask: async () => {
@@ -819,6 +826,7 @@ test('createPilotMediaTurnObserver: 401/403 disable, 404 stop after 2x, 429/503 
   let siblingPolls = 0;
   const emitted404: ObservedMediaJobEvent[] = [];
   const obs404 = createPilotMediaTurnObserver({
+    coordinator: createPilotMediaPollCoordinator(),
     random: () => 0.5,
     onUpdates: batch => emitted404.push(...batch),
     observeTask: async ({ remoteTaskId }): Promise<ObservedRemoteMediaTask> => {
@@ -851,6 +859,7 @@ test('createPilotMediaTurnObserver: 401/403 disable, 404 stop after 2x, 429/503 
   let err503Polls = 0;
   const breakerWarnings: string[] = [];
   const obs503 = createPilotMediaTurnObserver({
+    coordinator: createPilotMediaPollCoordinator({ circuitThreshold: 20 }),
     warn: msg => breakerWarnings.push(msg),
     onUpdates: () => {},
     observeTask: async () => {
@@ -870,6 +879,7 @@ test('createPilotMediaTurnObserver: 401/403 disable, 404 stop after 2x, 429/503 
   // 4. stop() aborts in-flight fetch immediately.
   let abortedInFlight = false;
   const obsAbort = createPilotMediaTurnObserver({
+    coordinator: createPilotMediaPollCoordinator(),
     onUpdates: () => {},
     observeTask: async ({ signal }) =>
       new Promise<ObservedRemoteMediaTask>((_resolve, reject) => {

@@ -29,7 +29,14 @@ import {
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
-import { CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import {
+  buildObserveMediaTaskUrl,
+  OBSERVE_MEDIA_TIMEOUT_MS,
+  parseGatewayRetryAfterMs,
+  parseObservedMediaTaskBody,
+  readBodyRetryAfterMs,
+} from './opendesign-media-observer.ts';
+export { parseGatewayRetryAfterMs };
 import {
   GatewayError,
   classifyGatewayError,
@@ -47,9 +54,6 @@ import {
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
-export const MEDIA_TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~:-]{0,179}$/;
-const OBSERVE_MEDIA_ENDPOINTS = new Set<GatewayMediaTaskEndpoint>(['audio', 'images', 'videos', '3d', 'worlds']);
-const OBSERVE_MEDIA_TIMEOUT_MS = 5_000;
 const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
@@ -145,48 +149,6 @@ function parseErrorBody(rawText: string): Record<string, unknown> {
   } catch {
     return {};
   }
-}
-
-const MAX_RETRY_AFTER_PARSE_MS = 24 * 60 * 60_000;
-const RESET_INSTANT_RE = /\b(?:resets?(?:\s+at)?|try again after)\s+(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2}))/i;
-
-export function parseGatewayRetryAfterMs(headerValue: string | null | undefined, nowMs = Date.now()): number | undefined {
-  if (!headerValue) return undefined;
-  const trimmed = headerValue.trim();
-  if (!trimmed) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    const sec = Number(trimmed);
-    if (!Number.isFinite(sec) || sec <= 0) return undefined;
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.max(1, Math.round(sec * 1000)));
-  }
-  const dateMs = Date.parse(trimmed);
-  if (!Number.isFinite(dateMs)) return undefined;
-  const deltaMs = Math.round(dateMs - nowMs);
-  return deltaMs > 0 ? Math.min(MAX_RETRY_AFTER_PARSE_MS, deltaMs) : undefined;
-}
-
-function readBodyRetryAfterMs(body: Record<string, unknown>, error?: Record<string, unknown>, nowMs = Date.now()): number | undefined {
-  const rawMs = error?.retry_after_ms ?? error?.retryAfterMs ?? body.retry_after_ms ?? body.retryAfterMs;
-  if (typeof rawMs === 'number' && Number.isFinite(rawMs) && rawMs > 0) {
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawMs));
-  }
-  const rawSec = error?.retry_after ?? body.retry_after;
-  if (typeof rawSec === 'number' && Number.isFinite(rawSec) && rawSec > 0) {
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawSec * 1000));
-  }
-  const message = [error?.message, body.message, typeof body.error === 'string' ? body.error : undefined].find(
-    (item): item is string => typeof item === 'string' && item.trim().length > 0,
-  );
-  if (message) {
-    const match = RESET_INSTANT_RE.exec(message);
-    if (match?.[1]) {
-      const resetMs = Date.parse(match[1]);
-      if (Number.isFinite(resetMs) && resetMs > nowMs) {
-        return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(resetMs - nowMs));
-      }
-    }
-  }
-  return undefined;
 }
 
 function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: number) {
@@ -372,11 +334,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
   }
 
-  private async requestJson(
-    url: string,
-    init: RequestInit,
-    timeoutMs = this.requestTimeoutMs,
-  ): Promise<Record<string, unknown>> {
+  private async requestJson(url: string, init: RequestInit, timeoutMs = this.requestTimeoutMs): Promise<Record<string, unknown>> {
     return (await this.requestJsonWithHeaders(url, init, timeoutMs)).body;
   }
 
@@ -966,151 +924,20 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     throw new GatewayError('provider_error', `Unknown OpenDesign task status: ${status || '<empty>'}`);
   }
 
-  /**
-   * Single-shot read-only observation of an AMR media task across all 5 endpoints
-   * (`audio`, `images`, `videos`, `3d`, `worlds`) without internal retries.
-   */
   async observeMediaTask(
     ctx: GatewayCallContext,
     input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
   ): Promise<GatewayObservedMediaTask> {
-    if (!OBSERVE_MEDIA_ENDPOINTS.has(input.endpoint)) {
-      throw new GatewayError('invalid_request', 'Invalid OpenDesign media endpoint', { status: 400 });
-    }
-    if (!MEDIA_TASK_ID_PATTERN.test(input.remoteTaskId)) {
-      throw new GatewayError('invalid_request', 'Invalid OpenDesign media task ID', { status: 400 });
-    }
-
-    const taskUrl = `${this.apiUrl}/api/v1/media/${input.endpoint}/tasks/${encodeURIComponent(input.remoteTaskId)}`;
+    const taskUrl = buildObserveMediaTaskUrl(this.apiUrl, input);
     const timeoutMs = Math.min(this.requestTimeoutMs, OBSERVE_MEDIA_TIMEOUT_MS);
     const { body, headers } = await this.requestJsonWithHeaders(
       taskUrl,
-      {
-        method: 'GET',
-        headers: this.buildHeaders(ctx),
-        signal: ctx.signal,
-      },
+      { method: 'GET', headers: this.buildHeaders(ctx), signal: ctx.signal },
       timeoutMs,
     );
-
     const retryAfterHeader = typeof headers?.get === 'function' ? headers.get('retry-after') : null;
     const retryAfterMs = parseGatewayRetryAfterMs(retryAfterHeader) ?? readBodyRetryAfterMs(body);
-
-    const rawStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
-    let status: GatewayObservedMediaTask['status'];
-    if (rawStatus === 'queued' || rawStatus === 'pending' || rawStatus === 'submitted') {
-      status = 'queued';
-    } else if (rawStatus === 'running' || rawStatus === 'processing' || rawStatus === 'in_progress') {
-      status = 'running';
-    } else if (rawStatus === 'succeeded' || rawStatus === 'completed' || rawStatus === 'done') {
-      status = 'succeeded';
-    } else if (rawStatus === 'cancelled' || rawStatus === 'canceled') {
-      status = 'cancelled';
-    } else if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'timed_out') {
-      status = 'failed';
-    } else {
-      throw new GatewayError('provider_error', `Unknown OpenDesign media task status: ${rawStatus || '<empty>'}`);
-    }
-
-    const rawStage = typeof body.stage === 'string'
-      ? body.stage.trim().toLowerCase()
-      : typeof body.phase === 'string'
-        ? body.phase.trim().toLowerCase()
-        : '';
-    const normalizedStage =
-      rawStage === 'rigging'
-        ? 'rig'
-        : rawStage === 'retargeting'
-          ? 'retarget'
-          : rawStage === 'postprocessing'
-            ? 'postprocess'
-            : rawStage === 'queued'
-              || rawStage === 'queued_busy'
-              || rawStage === 'queued_concurrency'
-              || rawStage === 'submitting'
-              || rawStage === 'uploading'
-              || rawStage === 'generating'
-              || rawStage === 'downloading'
-              || rawStage === 'saving'
-              || rawStage === 'reconnecting'
-              || rawStage === 'base'
-              || rawStage === 'rig'
-              || rawStage === 'retarget'
-              || rawStage === 'postprocess'
-              || rawStage === 'world'
-              ? rawStage
-              : undefined;
-
-    const rawProgress = typeof body.progress === 'number' && Number.isFinite(body.progress)
-      ? Math.max(0, Math.min(100, Math.round(body.progress)))
-      : undefined;
-
-    const errorObj = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
-      ? body.error as Record<string, unknown>
-      : undefined;
-    const errorCode = [errorObj?.code, errorObj?.error_code, body.error_code, body.errorCode, body.code].find(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-    )?.trim();
-    const errorMessage = [
-      errorObj?.message,
-      body.error_message,
-      body.errorMessage,
-      typeof body.error === 'string' ? body.error : undefined,
-      body.message,
-    ].find((item): item is string => typeof item === 'string' && item.trim().length > 0)?.trim();
-    const retryable = typeof errorObj?.retryable === 'boolean'
-      ? errorObj.retryable
-      : typeof body.retryable === 'boolean'
-        ? body.retryable
-        : undefined;
-
-    const rawQueueReason = typeof body.queue_reason === 'string'
-      ? body.queue_reason.trim().toLowerCase()
-      : typeof body.queueReason === 'string'
-        ? body.queueReason.trim().toLowerCase()
-        : '';
-    const queueReason: GatewayObservedMediaTask['queueReason'] =
-      rawQueueReason === 'concurrency_limit' || rawQueueReason === 'server_busy'
-        ? rawQueueReason
-        : status === 'queued' && (
-            normalizedStage === 'queued_concurrency'
-            || (errorCode !== undefined && CONCURRENCY_GATE_ERROR_CODES.has(errorCode.toLowerCase()))
-          )
-          ? 'concurrency_limit'
-          : status === 'queued' && normalizedStage === 'queued_busy'
-            ? 'server_busy'
-            : undefined;
-
-    const parseTs = (value: unknown): number | undefined => {
-      if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.round(value);
-      if (typeof value === 'string' && value.trim()) {
-        const ms = Date.parse(value.trim());
-        if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
-      }
-      return undefined;
-    };
-    const createdAtMs = parseTs(body.created_at ?? body.createdAt);
-    const startedAtMs = parseTs(body.started_at ?? body.startedAt);
-    const completedAtMs = parseTs(body.completed_at ?? body.completedAt);
-
-    return {
-      remoteTaskId: input.remoteTaskId,
-      status,
-      ...(normalizedStage ? { stage: normalizedStage } : {}),
-      ...(rawProgress !== undefined ? { progress: rawProgress } : {}),
-      ...(queueReason ? { queueReason } : {}),
-      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-      ...(createdAtMs !== undefined ? { createdAtMs } : {}),
-      ...(startedAtMs !== undefined ? { startedAtMs } : {}),
-      ...(completedAtMs !== undefined ? { completedAtMs } : {}),
-      ...(status === 'failed' || status === 'cancelled'
-        ? {
-            ...(errorCode ? { errorCode } : {}),
-            ...(errorMessage ? { errorMessage } : {}),
-            ...(retryable !== undefined ? { retryable } : {}),
-          }
-        : {}),
-    };
+    return parseObservedMediaTaskBody(input.remoteTaskId, body, retryAfterMs);
   }
 
   /**

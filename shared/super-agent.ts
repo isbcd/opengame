@@ -1,5 +1,7 @@
 import { CLOUD_API_PREFIX } from './api-paths.ts';
+import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
 import type { AudioKind } from './audio-kind.ts';
+export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
 import { designScenarios, findDesignScenario, isDesignScenario, type DesignScenarioId } from './design-project.ts';
@@ -441,32 +443,18 @@ export type SuperAgentGameBuildPhase = 'building' | 'playable_preview' | 'ready'
 
 export type SuperAgentLiveMediaModality = 'image' | 'audio' | 'video' | '3d';
 export type SuperAgentLiveMediaState = 'queued' | 'running' | 'completed' | 'failed';
-export type SuperAgentLiveMediaRemoteEndpoint = 'audio' | 'images' | 'videos' | '3d' | 'worlds';
 
-export type SuperAgentLiveMediaJob = {
+export type SuperAgentLiveMediaJob = SuperAgentLiveMediaRemoteFields & {
   id: string;
   modality: SuperAgentLiveMediaModality;
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. submitting, queued, queued_busy, queued_concurrency, uploading, generating, base, rig, retarget, postprocess, world, reconnecting, remote_ready, downloading, saving, completed, failed, cancelled). */
+  /** Real backend stage identifier (submitting, queued*, uploading, generating, 3D phases, remote_ready, downloading, saving, terminal). */
   stage?: string;
-  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
   queueReason?: 'concurrency_limit' | 'server_busy';
-  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
   concurrencyLimit?: number;
-  /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
-  /** Non-secret upstream AMR media task ID for read-only status observation. */
-  remoteTaskId?: string;
-  /** AMR media task endpoint family matching `remoteTaskId`. */
-  remoteEndpoint?: SuperAgentLiveMediaRemoteEndpoint;
-  /** Idempotent caller request ID used to correlate submitted jobs before settlement. */
-  requestId?: string;
-  /** Timestamp (ms) when the media task was accepted upstream (for grace-window timing and skew fallback). */
-  acceptedAt?: number;
-  /** Timestamp (ms) when upstream generation finished (succeeded/failed/cancelled), prior to workspace save. */
-  remoteCompletedAt?: number;
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
