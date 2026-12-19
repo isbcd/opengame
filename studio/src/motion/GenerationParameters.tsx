@@ -400,6 +400,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   const renderRatioTiles = (field: GenerationOption, closeOnPick = false) => (
     <div className={combined ? 'om-sa-popover-pills om-sa-ratio-pills om-parameter-choices' : 'om-generation-ratios om-parameter-choices'} role="group" aria-label={t(field.label)}>
       {field.choices?.map(option => {
+        const locked = lockedChoice(field, option.value);
         const match = option.label.match(/(\d+):(\d+)/);
         return (
           <Button
@@ -407,10 +408,11 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
             key={String(option.value)}
             className={combined ? 'om-sa-popover-pill' : 'om-option-tile'}
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
-            aria-pressed={value(field) === option.value}
+            aria-pressed={!locked && value(field) === option.value}
+            data-locked={locked || undefined}
             onClick={() => set(field, option.value, closeOnPick)}
           >
-            {match ? <RatioGlyph label={option.label} size={combined ? 14 : 18} /> : <RemixIcon name="ruler-line" size={18} />}
+            {locked ? <RemixIcon name="lock-line" size={13} /> : match ? <RatioGlyph label={option.label} size={combined ? 14 : 18} /> : <RemixIcon name="ruler-line" size={18} />}
             <span>{t(option.label)}</span>
           </Button>
         );
@@ -491,8 +493,8 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
       <>
         <div className={pillGroupClass} role="group" aria-label={t(field.label)}>
           {field.key === 'background' && !options.some(option => option.value === 'auto') && (
-            <Button variant="plain" className={pillClass} aria-pressed={value(field) === undefined}
-              onClick={() => set(field, undefined)}>{t(combined ? 'Smart' : 'Auto')}</Button>
+            <Button variant="plain" className={pillClass} data-locked={modelLocked || undefined} aria-pressed={!modelLocked && value(field) === undefined}
+              onClick={() => set(field, undefined)}>{t(combined ? 'Smart' : 'Auto')}{modelLocked && <RemixIcon name="lock-line" size={12} />}</Button>
           )}
           {options.map(option => {
             const locked = lockedChoice(field, option.value);
@@ -681,7 +683,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
         )}
         {hasVideoBatch && (
           <div className="om-video-batch-row" role="group" aria-label={t('Batch size')}>
-            <span className="om-video-batch-label">{t('Batch size')}</span>
+            <span className="om-video-batch-label">{t('Batch size')}{modelLocked && <RemixIcon name="lock-line" size={12} />}</span>
             <div className="om-video-batch-stepper">
               <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Previous')} disabled={videoBatchVal <= 1}
                 onClick={() => setVideoBatch(videoBatchVal - 1)} icon={<span aria-hidden="true">−</span>} />

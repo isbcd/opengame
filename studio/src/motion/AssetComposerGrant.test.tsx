@@ -289,7 +289,9 @@ it.each([
     id: 'opendesign:preview', provider: 'opendesign', modelId: 'preview', label: 'Preview model', source: 'builtin',
     modality, mode: image ? 'text-to-image' : 'text-to-video', supportsImageReference: true, maxInputImages: 1,
     generationOptions: { delivery: 'provider', fields: [{ key: image ? 'quality' : 'ratio', label: image ? 'Quality' : 'Aspect ratio',
-      kind: 'choice', choices: (image ? ['medium', 'high'] : ['16:9', '9:16']).map(value => ({ value, label: value })) }] },
+      kind: 'choice', choices: (image ? ['medium', 'high'] : ['16:9', '4:3']).map(value => ({ value, label: value })) },
+      ...(image ? [{ key: 'background', label: 'Background', kind: 'choice' as const, choices: [{ value: 'opaque', label: 'Opaque' }] }] : []),
+    ] },
   };
   const provider: ProviderState = { ...unifiedCloudProvider, available: false, plan, mediaEntitlement: 'not-included' };
   const chooseModel = vi.fn();
@@ -314,20 +316,35 @@ it.each([
     expect(clicks).toHaveBeenCalledWith(expect.objectContaining({
       hook_id: 'model_switcher_gate', entry_id: balance.mock.calls[0][0]?.entryId,
     }), expect.anything());
-    if (image) {
-      await openImageSettings();
-      const choice = imageOptions('Quality').find(option => option.dataset.locked === 'true')!;
-      expect(choice).toBeTruthy();
-      await act(async () => choice.click());
-    } else {
-      expect(container.querySelector('.om-video-param-strip')).toBeTruthy();
-      await act(async () => container.querySelector<HTMLButtonElement>('.om-video-batch-stepper [aria-label="Next"]')!.click());
-    }
+    if (image) await openImageSettings();
+    else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
+    const parameterChoice = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
+      .find(button => button.textContent === (image ? 'Smart' : '4:3'))!;
+    const choice = parameterChoice();
+    expect(choice.dataset.locked).toBe('true');
+    expect(choice.querySelector('svg')).toBeTruthy();
+    await act(async () => choice.click());
     expect(balance).toHaveBeenCalledTimes(2);
+    if (!image) {
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-video-batch-stepper [aria-label="Next"]')!.click());
+      expect(balance).toHaveBeenCalledTimes(3);
+    }
     expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
     expect(props.setDraft).not.toHaveBeenCalled();
     expect(chooseModel).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
+
+    const included = { ...unifiedCloudProvider, plan: 'pro' };
+    await act(async () => root.render(<AssetComposer key="included" {...props} draft={draft} studio={{
+      catalog: { catalog: { mode: 'opendesign', models: [{ ...preview, source: 'live' }], status: { routes: {}, providers: [included], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene, preview.id),
+    }} />));
+    if (image) await openImageSettings();
+    else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
+    expect(parameterChoice().dataset.locked).toBeUndefined();
+    balance.mockClear();
+    await act(async () => parameterChoice().click());
+    expect(balance).not.toHaveBeenCalled();
   } finally {
     clicks.mockRestore();
     balance.mockRestore();

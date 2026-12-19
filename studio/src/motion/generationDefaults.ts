@@ -38,7 +38,7 @@ export function studioDefaultValues(model?: Model, currentGrantModel?: SignupGra
     }
     return defaults;
   }
-  if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
+  if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !model.modelId.startsWith('gpt-image-2.6-')) return undefined;
   const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
   return qualityField?.choices?.some(choice => choice.value === 'medium') ? { quality: 'medium' } : undefined;
 }
