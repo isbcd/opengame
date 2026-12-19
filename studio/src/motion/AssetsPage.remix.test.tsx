@@ -32,6 +32,7 @@ it.each([false, true])('applies delayed Remix only before the user edits the pro
   const renderCatalog = async (ready: boolean) => {
     await act(async () => root.render(<AssetsPage active studio={{
       destination, draftKey: 'cinema/text-to-video', initialTab: 'community', communityHub: 'seedance-2-6',
+      initialDraft: { modality: 'video', prompt: 'prior draft', references: [] },
       catalog: { catalog: ready ? guestMediaCatalog : undefined, failed: false, retry: vi.fn() },
       remember, chooseModel: vi.fn(), onSelectStudioTab: vi.fn(),
     }} />));
@@ -40,6 +41,7 @@ it.each([false, true])('applies delayed Remix only before the user edits the pro
   try {
     window.history.replaceState(null, '', url + '&remix=sd26-hfl-532&prompt=Ignored&ratio=9%3A16&aspect=4%3A3&duration=7s');
     await renderCatalog(false);
+    expect(container.querySelector('.om-assets-page')?.getAttribute('data-mobile-view')).toBe('library');
     if (edited) {
       const input = container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]')!;
       await act(async () => {
