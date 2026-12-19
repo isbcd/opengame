@@ -390,16 +390,20 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     }
   });
 
-  for (const [host, flag, mounted, product = 'opengame'] of [
+  for (const [host, flag, mounted, product = 'opengame', lane] of [
     ['app.example.test', undefined, false],
     ['app.example.test', 'false', false],
     ['app.example.test', 'true', true],
+    ['app.example.test', 'true', false, 'opengame', 'false'],
+    ['app.example.test', 'false', false, 'opengame', 'false'],
+    ['app.example.test', 'false', true, 'opengame', 'true'],
+    ['opengame-ogsd.example.test', 'true', true, 'opengame', 'false'],
     ['opengame-ogsd.example.test', 'false', true],
     ['opengame-ogsd.example.test', 'true', true],
     ['sub.opengame-ogsd.example.test', undefined, false],
     ['app.example.test', 'true', false, 'openmotion'],
   ] as const) {
-    it(`keeps Studio and interactive auth aligned for ${product} on ${host} with the shell flag ${flag ?? 'unset'}`, async t => {
+    it(`keeps Studio and interactive auth aligned for ${product} on ${host} with shell=${flag ?? 'unset'} and lane=${lane ?? 'inherit'}`, async t => {
       const dir = await mkdtemp(path.join(tmpdir(), 'om-shell-'));
       t.after(() => rm(dir, { recursive: true, force: true }));
       await mkdir(path.join(dir, 'studio/build'), { recursive: true });
@@ -411,8 +415,9 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       }));
       const { app } = createOidcTestApi(dir, {
         APP_PRODUCT: product, APP_PUBLIC_ORIGIN: `https://${host}`, APP_GAME_SHELL_ENABLED: flag,
+        APP_MOTION_LANE_ENABLED: lane,
       });
-      const html = await (await app.request('/explore')).text();
+      const html = await (await app.request('/motion')).text();
       const runtime = html.match(/<meta name="openmotion-runtime" [^>]*>/)?.[0];
       assert.ok(runtime);
       assert.equal(runtime.includes('data-motion-lane="1"'), mounted);

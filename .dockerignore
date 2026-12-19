@@ -2,6 +2,8 @@
 # Dependencies, Studio bundles, and compiled tracking artifacts are built inside
 # the image; local state, tests, scratch data, and secrets never enter it.
 .git
+# Only the detached commit is needed for the cloud web release.
+!.git/HEAD
 .github
 .agents
 .claude

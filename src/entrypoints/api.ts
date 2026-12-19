@@ -79,10 +79,8 @@ import {
   readBrandCatalog,
 } from '../../gateway/brand-catalog.ts';
 import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/design-system/index.js';
-import {
-  buildBrowserObservabilityConfig,
-  injectRuntimeConfigIntoHtml,
-} from '../../packages/observability/config.ts';
+import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
+import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
 import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
@@ -172,7 +170,6 @@ import {
 import {
   amrPilotPatCacheKey,
   amrPilotPatSessionKey,
-  amrPilotSessionCacheKey,
   DEFAULT_PAT_AMR_PILOT_TTL_SEC,
   hasActiveBrowserSessionToken,
   isMutatingMethod,
@@ -605,7 +602,7 @@ interface CloudBridgeModule {
     publicOrigin: string;
     amrPilotAuth?: AmrPilotAuthClient;
     pilotTurnTokens?: PilotTurnTokenIssuer;
-    pilotSession?: (sessionKey: string) => AmrPilotSession;
+    pilotSession?: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession;
     pilotTurnLimitMs?: number;
     turns?: PilotTurnStores;
     pilotWriteAccess?: (owner: CloudDataOwner) => Promise<boolean>;
@@ -660,20 +657,8 @@ let cloudBridge: Promise<CloudBridge> | undefined;
  * cache flush is not taken for a sign-out. Built per request, and by the cloud bridge for turns it picks up
  * (OPEND-6259).
  */
-export function amrPilotSession(
-  sessionKey: string,
-  authCache: Pick<AuthKeyValueCache, 'get'>,
-  authStore: Pick<AuthStore, 'findActiveSessionByTokenHash'>,
-): AmrPilotSession {
-  return {
-    key: sessionKey,
-    async readIdentity() {
-      const raw = await authCache.get(amrPilotSessionCacheKey(sessionKey));
-      if (!await authStore.findActiveSessionByTokenHash(sessionKey)) return null;
-      return raw ? amrPilotIdentitySchema.parse(JSON.parse(raw)) : 'unknown';
-    },
-  };
-}
+import { amrPilotSession, canUseBrowserPilotSession, resolveCloudPilotWriteAccess } from '../auth/cloud-pilot-session.ts';
+export { amrPilotSession, resolveCloudPilotWriteAccess };
 
 /**
  * The AMR identity of a Personal Access Token (`pat:<tokenId>`) owned by a real workspace member.
@@ -763,6 +748,7 @@ export async function trailerRecordJobState(queue: Pick<ApiQueuesPort['renderExp
   return state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : state === 'unknown' ? 'missing' : 'pending';
 }
 let activeCloudBridgeTrackingHooks: CloudTrackingBridgeHooks | undefined;
+let activeCloudBridgeAmrIdentity: Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
 
 const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onWorkCreated: (actor, event) => activeCloudBridgeTrackingHooks?.onWorkCreated(actor, event),
@@ -808,7 +794,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(clusterDeps?.rateLimiter ? { rateLimiter: clusterDeps.rateLimiter } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
-            pilotSession: (sessionKey: string) =>
+            pilotSession: (sessionKey: string, owner?: CloudDataOwner) =>
               sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)
                 ? amrPilotPatSession(
                     sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
@@ -817,7 +803,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
                     amrPilotAuth,
                     { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
                   )
-                : amrPilotSession(sessionKey, authCache, authStore),
+                : amrPilotSession(sessionKey, authCache, authStore, owner ? { workspaceId: owner.workspaceId } : undefined),
           }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
@@ -825,11 +811,12 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(authStore
         ? {
             resolveTrackingActor: (owner: CloudDataOwner) => resolveCloudTrackingActorForOwner(authStore, owner),
-            // A cloud Agent session of someone below editor mounts every project read-only (OPEND-6489).
-            pilotWriteAccess: async (owner: CloudDataOwner) => {
-              const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
-              return Boolean(membership && hasMinRole(membership, 'editor'));
-            },
+            // A cloud Agent session of someone below editor or in a non-writable AMR workspace mounts every project read-only (OPEND-6489).
+            pilotWriteAccess: (owner: CloudDataOwner) =>
+              resolveCloudPilotWriteAccess(authStore, owner, {
+                authMode: config.AUTH_MODE,
+                amrIdentity: activeCloudBridgeAmrIdentity,
+              }),
           }
         : {}),
       ...(db
@@ -3275,6 +3262,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   cloudTracking: CloudTrackingHandle;
   cloudTrackingHooks: CloudTrackingBridgeHooks;
   lens: NodeLensClient;
+  sentryWebEnabled: boolean;
   unregisterShelfBridge: () => void;
 } {
   const { config, db, storage, queues, eventBus } = deps;
@@ -4103,6 +4091,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           lens.createFetch({ spanNamePrefix: 'amr-identity' }),
         )
       : undefined);
+  activeCloudBridgeAmrIdentity = amrIdentity;
 
   const authDeps: AuthMiddlewareDeps = {
     config,
@@ -4578,7 +4567,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   const runtimeProductId = config.APP_PRODUCT;
   const isGame = runtimeProductId === 'opengame';
-  const motionLane = isGame && (config.APP_GAME_SHELL_ENABLED ||
+  const motionLane = isGame && ((config.APP_MOTION_LANE_ENABLED ?? config.APP_GAME_SHELL_ENABLED) ||
     appOriginUrl.hostname.split('.')[0] === `${runtimeProductId}-ogsd`);
   const externalMcpCapabilities = isGame
     ? { protocol: 1, tools: hostedOpenGameTools.map(tool => tool.name) }
@@ -4799,14 +4788,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // -------------------------------------------------------------------------
 
   const allowSourcemaps = config.NODE_ENV !== 'production';
-  const browserObservabilityConfig = buildBrowserObservabilityConfig({
-    dsn: config.SENTRY_WEB_DSN,
-    environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
-    release: config.SENTRY_RELEASE ?? `${runtimeProductId}@${VERSION}`,
-    tracesSampleRate: config.SENTRY_TRACES_SAMPLE_RATE,
+  const browserObservabilityConfig = studioWebObservability(config, runtimeRoot, {
+    isGame,
+    origin: appOriginUrl,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
-    appVersion: VERSION,
-    deploymentMode: 'cloud-container',
   });
 
   const handleStaticPath = async (c: Context) => {
@@ -5774,16 +5759,21 @@ export function createApiApp(deps: CreateApiAppDeps): {
       delete incoming.headers['sec-fetch-site'];
     }
     const sessionKey = auth.authMethod === 'session_cookie' ? c.get('sessionTokenHash') : undefined;
+    const canUseBrowserPilot = canUseBrowserPilotSession(auth, sessionKey);
     const canUsePatPilot =
       config.PAT_AUTH_ENABLED
       && auth.authMethod === 'pat'
       && Boolean(auth.tokenId)
       && hasMinRole(auth, 'editor')
+      && isWorkspaceWritable(auth)
       && hasScope(auth, 'projects:write')
       && hasScope(auth, 'mcp:tools');
     const session = config.OPENGAME_INTERNAL_API_TOKEN
-      ? sessionKey
-        ? amrPilotSession(sessionKey, authCache, authStore)
+      ? canUseBrowserPilot
+        ? amrPilotSession(sessionKey!, authCache, authStore, {
+            workspaceId: auth.workspaceId,
+            externalWorkspaceId: auth.externalWorkspaceId,
+          })
         : canUsePatPilot
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined
@@ -6536,6 +6526,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     cloudTracking,
     cloudTrackingHooks: activeCloudBridgeTrackingHooks,
     lens,
+    sentryWebEnabled: Boolean(browserObservabilityConfig),
     unregisterShelfBridge,
   };
 }
@@ -6662,7 +6653,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const { app, services, cloudTracking, unregisterShelfBridge } = createApiApp({
+  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
@@ -6767,7 +6758,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     s3PresignCacheWindowSec: config.S3_PRESIGN_CACHE_WINDOW_SEC,
     authMode: config.AUTH_MODE,
     modelGatewayMode: config.MODEL_GATEWAY_MODE,
-    sentryWebEnabled: Boolean(config.SENTRY_WEB_DSN),
+    sentryWebEnabled,
     tracertEnabled: cloudTracking.isTracertEnabled(),
     version: VERSION,
     designSystemFiles: publicDesignFiles.length,
