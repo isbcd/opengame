@@ -329,6 +329,7 @@ import {
   getCachedCloudModels,
   listCloudModels,
   listPublicCloudModels,
+  pilotPickerDirectory,
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -5941,15 +5942,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const publicAgentRuntimes = async (c: Context<AuthEnv>) => {
     if (c.get('auth')) return guardedCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
-    let models = await listPublicCloudModels();
-    if (!models?.length) {
-      if (!bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
-        models = await listCloudModels();
-      } else {
-        models = getCachedCloudModels();
-      }
+    const origin = publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN;
+    let models = await listPublicCloudModels({ freshOnly: true });
+    if (models?.length) return c.json(await pilotPickerDirectory(models, origin, 'guest'));
+    models = getCachedCloudModels();
+    if (!models?.length && !bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
+      models = await listCloudModels();
     }
-    return c.json(cloudRuntimeDirectory(models, publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN));
+    return c.json(cloudRuntimeDirectory(models, origin));
   };
   app.get('/cloud-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   app.get('/motion-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);

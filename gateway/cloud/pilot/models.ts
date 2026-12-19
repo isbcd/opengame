@@ -13,8 +13,10 @@ import {
   PILOT_AGENT_ID,
   PILOT_RUNTIME_ID,
   type AgentRuntimeDirectory,
+  type AgentPreviewModel,
 } from '../../../shared/agent-runtimes.ts';
 import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
+import { pilotPreviewModels } from './preview-models.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
@@ -24,6 +26,7 @@ export type CloudModel = {
   id: string;
   label: string;
   isDefault: boolean;
+  hasNonTextModality?: boolean;
 };
 
 export type ModelListSource = (signal: AbortSignal) => Promise<{ models: unknown }>;
@@ -60,6 +63,29 @@ export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): Clou
 /** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
+}
+
+/** Guests already read the public catalog. Signed-in callers supply only granted models. */
+export async function pilotPickerDirectory(
+  models: CloudModel[] | null,
+  publicOrigin: string,
+  audience: 'guest' | 'signed-in',
+): Promise<AgentRuntimeDirectory> {
+  const directory = cloudRuntimeDirectory(models, publicOrigin);
+  if (!models?.length || !pilotPreviewModels.length) return directory;
+  const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
+  const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
+  const catalog = audience === 'guest' ? models : await listPublicCloudModels({
+    freshOnly: true, retryOnColdStart: false, timeoutMs: 1000,
+  });
+  const previews: AgentPreviewModel[] = [];
+  for (const { value, provider, id, label, hasNonTextModality } of catalog ?? []) {
+    const minPlan = plans.get(value);
+    if (minPlan && !hasNonTextModality && !granted.has(value)) previews.push({ provider, id, label, minPlan });
+  }
+  const agent = directory.runtimes[0]?.agents[0];
+  if (agent && previews.length) agent.previewModels = previews;
+  return directory;
 }
 
 /**
@@ -126,7 +152,13 @@ export function normalizeModelList(raw: unknown): CloudModel[] {
     if (seen.has(value)) continue;
     seen.add(value);
     const label = typeof entry.label === 'string' ? entry.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL) : '';
-    models.push({ value, provider, id, label: label || id, isDefault: entry.default === true });
+    const hasNonTextModality = [entry.inputModalities, entry.outputModalities].some(
+      modes => Array.isArray(modes) && modes.some(mode => mode !== 'text'),
+    );
+    models.push({
+      value, provider, id, label: label || id, isDefault: entry.default === true,
+      ...(hasNonTextModality ? { hasNonTextModality: true } : {}),
+    });
     if (models.length >= MAX_MODELS) break;
   }
   const firstDefault = models.findIndex(model => model.isDefault);
@@ -216,6 +248,7 @@ export async function listPublicCloudModels(options: {
   source?: ModelListSource;
   timeoutMs?: number;
   retryOnColdStart?: boolean;
+  freshOnly?: boolean;
   env?: NodeJS.ProcessEnv;
 } = {}): Promise<CloudModel[] | null> {
   const env = options.env ?? process.env;
@@ -253,11 +286,11 @@ export async function listPublicCloudModels(options: {
         return await attempt();
       } catch (retryError) {
         console.warn('[cloud-models] Public Pilot model list unavailable after retry; using cached result:', retryError instanceof Error ? retryError.message : retryError);
-        return readCache();
+        return options.freshOnly ? null : readCache();
       }
     }
     console.warn('[cloud-models] Public Pilot model list unavailable; using cached result:', error instanceof Error ? error.message : error);
-    return readCache();
+    return options.freshOnly ? null : readCache();
   }
 }
 
