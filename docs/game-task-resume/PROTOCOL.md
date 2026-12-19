@@ -25,7 +25,7 @@ Use the normal authenticated Game session and origin checks. POST requests use J
 | GET | `/super-agent/chats/{chatId}?taskId={taskId}` | Accept application/json. Read a snapshot without a cursor. |
 | POST | `/super-agent/chats/{chatId}/stop` | Send `{}` to cancel the current turn. Do not retry a stale stop after a new turn starts. |
 
-The create response keeps `conversation` and `turnStarted`. A negotiated start returns a top-level `taskId` equal to the turn requestId. URL-encode this identifier on reads. The query parameter negotiates creation because a mounted gateway can filter custom request headers. Retain the exact input on a retry after an ambiguous response. A repeated key with different turn content conflicts. The first create derives the chat identifier from requestId. Each chat stores durable turn receipts. The upstream Pilot input uses the existing `og-turn:<chatId>:<requestId>` key. Billing deduplication depends on the upstream honoring that key.
+The create response keeps `conversation` and `turnStarted`. A negotiated start returns a top-level `taskId` equal to the turn requestId. URL-encode this identifier on reads. The query parameter negotiates creation because a mounted gateway can filter custom request headers. Retry an ambiguous response with the original request ID and turn. A new receipt hashes recursively sorted object keys and preserves array order and value types. Different content conflicts. For a legacy receipt, replay the original serialization. Its digest alone cannot recover an arbitrary earlier key order. The first create derives the chat identifier from requestId. Each chat stores durable turn receipts. The upstream Pilot input uses the existing `og-turn:<chatId>:<requestId>` key. Billing deduplication depends on the upstream honoring that key.
 
 ## Events and snapshots
 
@@ -55,7 +55,9 @@ Account changes and unmounts abort reads and discard the in-memory cursor. Disco
 
 ## Migration order
 
-The main baseline ends at 0028. This branch includes the two unchanged prerequisite migrations from the merged-site line. Both lines use the same journal order and timestamps.
+**Merge and enablement are blocked.** The draft keeps the active main journal at 0028 and stages [0031](../../src/db/pending/0031_game_task_resume.sql) outside the migration directory. This PR ships neither prerequisite. The merged-site changes must land on main first. 0029 adds the nullable UUID column `auth_sessions.lineage_root` and its partial index. 0030 creates `studio_products` with its primary key, two foreign keys and an owner index.
+
+After updating the branch to that main, check the applied order, move the pending SQL into `src/db/migrations` and append its entry to `meta/_journal.json` at index 31. Never register 0031 at index 29. If the main sequence has changed, reconcile the journal and guard before proceeding. Run the PostgreSQL migration contract and both replica suites with the complete sequence before enabling writers, then enable clients.
 
 | Journal index | SQL file | Timestamp |
 | --- | --- | --- |
