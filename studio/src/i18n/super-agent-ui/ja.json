@@ -1514,7 +1514,7 @@
   "Give me 3 quick viral ideas and let me pick one": "手軽にバズるアイデアを3つ出して、1つ選ばせて",
   "Make a quick arrow-key star-catching mini-game demo": "矢印キーで星を拾うミニゲームのクイックデモを作る",
   "Build a snappy 10-second tap-to-pop mini-game demo": "10秒で遊べる爽快タップ消しミニゲームのデモを作る",
-  "Make a 5-second seamless planet-orbit title loop demo": "惑星がタイトルを回る5秒シームレスループ動效デモ",
+  "Make a 5-second seamless planet-orbit title loop demo": "惑星がタイトルを回る5秒シームレスループモーションデモ",
   "Build a minimalist bio card webpage with theme toggle": "ダーク切替付きミニマルプロフィールWebデモを作る",
   "Create an interactive 3-slide product highlight demo": "操作できる3枚構成のプロダクト紹介スライドデモを作る",
   "In 3 short bullets, show me what you can build (games, motion videos, websites) and recommend one 2-minute starter idea ranked by how fast it delivers a wow result.": "作れるもの（ミニゲーム、モーション動画、Webサイト）を3行で簡潔に教えて。すぐ手応えが出る順に、2分で始められる入門アイデアを1つ提案して。",
@@ -1524,7 +1524,7 @@
   "Pick 1 trending casual mini-game or standout launch film, break down its first-5-second hook, and suggest 1 quick twist I can recreate here.": "今話題のカジュアルミニゲームか注目ローンチ映像を1つ選び、最初の5秒のフックを分解して。ここで素早く再現できるアレンジ案を1つ提案して。",
   "Quickly build a minimal star-catching mini-game demo: move with arrow keys or one finger to catch stars and dodge meteors, with combo scoring and one-tap restart — ship a playable prototype first.": "星を拾うミニマルなゲームデモを素早く作って：矢印キーか指1本で星を集めて隕石を回避、コンボ加点とワンタップ再挑戦付き。まず遊べる試作版を出して。",
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30秒でスッキリするブロック崩しデモを素早く作って：ネオン1ステージ、爽快ヒット音、コンボ倍率付き。あとでアイテムを足せるよう基本の手触りを先に仕上げて。",
-  "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6秒のミニマルな新製品リビール動效デモを素早く作って：黒×ゴールド背景、弾む中央タイトル、光のスイープ演出。まずテンポをプレビューしたい。",
+  "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6秒のミニマルな新製品リビールモーションデモを素早く作って：黒×ゴールド背景、弾む中央タイトル、光のスイープ演出。まずテンポをプレビューしたい。",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "1画面のAI製品ヒーローWebデモを素早く作って：大胆な見出し、特徴カード3枚、ライト/ダーク切替付き。まずクリックできるプレビューを見たい。",
   "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "ミニマルなWebポモドーロタイマーのデモを素早く作って：25分カウントダウン、一時停止/リセット、優しい通知音付き。拡張しやすい操作UIをまず動かして。"
 }
