@@ -19,7 +19,7 @@ import { PricingEntry } from './PricingEntry';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
-import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
+import { isMaxPlanTier, isUltraPlanTier, resolveBillingInterval } from './yearEndFlagships';
 import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './AppsCornerEntries.module.css';
 
@@ -132,7 +132,8 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
   }, [open]);
 
   const signedIn = account?.state === 'signed-in';
-  const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
+  const billingAvailable = signedIn && !account.billingUnavailable;
+  const activePlan = billingAvailable ? account.plan : undefined;
   const isMax = isMaxPlanTier(activePlan);
   const show = campaign && !isUltraPlanTier(activePlan);
   const yearEnd = yearEndFields('ye_02', {
@@ -151,16 +152,17 @@ export function TopBarYearEndGiftButton({ trackingPage }: { trackingPage: Creati
   if (!show) return null;
 
   const normalizedPlan = activePlan?.trim().toLowerCase() ?? 'free';
-  const isPaidSubscriber = signedIn && normalizedPlan !== '' && normalizedPlan !== 'free';
-  const isMonthlyPaid = isPaidSubscriber && account.billingInterval !== 'year';
-  const isAnnualPaid = isPaidSubscriber && account.billingInterval === 'year';
+  const isPaidSubscriber = billingAvailable && normalizedPlan !== '' && normalizedPlan !== 'free';
+  const resolvedCadence = billingAvailable ? resolveBillingInterval(account) : undefined;
+  const isMonthlyPaid = isPaidSubscriber && resolvedCadence === 'month';
+  const isAnnualPaid = isPaidSubscriber && resolvedCadence === 'year';
 
   const cardTitle = isMonthlyPaid
     ? t('Switch to annual')
     : isAnnualPaid
       ? t('Upgrade your plan')
       : t('Year-End Sale');
-  const firstBulletDetail = isPaidSubscriber
+  const firstBulletDetail = isMonthlyPaid || isAnnualPaid
     ? t('Prorated credit for remaining time')
     : t('Save up to 60% on annual plans');
   const ctaLabel = isMonthlyPaid ? t('Switch to annual') : t('View plans');
