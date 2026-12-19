@@ -39,11 +39,11 @@ test('Studio transport reopens the original turn and recovers a trimmed cursor',
     return response;
   };
   const applied = [];
-  const result = await followGameTask(conversation.id, task, AbortSignal.timeout(60000), chat => {
+  const result = await followGameTask(conversation.id, task, AbortSignal.timeout(120000), chat => {
     applied.push(chat);
     if (!restart) restart = (async () => {
       await a.stop(true);
-      await query("UPDATE agent_turns SET heartbeat_at = now() - interval '1 hour'");
+      // Reconnect before the real lease expires. The open reader must retry takeover on a heartbeat.
       input.complete = true;
       b.select();
     })();

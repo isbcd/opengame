@@ -47,10 +47,13 @@ export async function local(t, client = globalThis.fetch) {
     docker('rm', '-f', name);
     await rm(dir, { recursive: true, force: true });
   });
-  docker('run', '--pull=never', '--rm', '-d', '--name', name, '-p', '127.0.0.1::5432',
+  // Rootless Docker's port allocator cannot see other listeners on the host.
+  const probe = createServer();
+  const port = new URL(await listen(probe)).port;
+  await new Promise(resolve => probe.close(resolve));
+  docker('run', '--pull=never', '--rm', '-d', '--name', name, '-p', '127.0.0.1:' + port + ':5432',
     '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16');
   execFileSync('waitfor', ['--timeout', '2m', '--', 'docker', 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']);
-  const port = docker('port', name, '5432/tcp').split(':').at(-1);
   const connectionString = 'postgres://postgres@127.0.0.1:' + port + '/postgres';
   await runMigrations({ connectionString });
   await runMigrations({ connectionString });

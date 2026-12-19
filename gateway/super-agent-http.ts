@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { attachmentDisposition } from '../shared/http-header.ts';
+import { CloudTurnError } from './cloud/pilot/models.ts';
 import type { SuperAgentConversations, SuperAgentRuntimeContext } from './super-agent.ts';
 
 export async function handleChatAction(
@@ -13,7 +14,15 @@ export async function handleChatAction(
   const task = url.searchParams.get('taskId');
   const cursor = req.headers['last-event-id'];
   if (req.method === 'GET' && task !== null && (!action || (action === 'events' && typeof cursor === 'string'))) {
-    if (await superAgent.taskStreams.serve(id, task, action ? String(cursor) : undefined, res, resume)) return;
+    try {
+      if (await superAgent.taskStreams.serve(id, task, action ? String(cursor) : undefined, res, resume)) return;
+    } catch (error) {
+      if (error instanceof CloudTurnError || (error instanceof Error &&
+        ['CONVERSATION_NOT_FOUND', 'UNAUTHORIZED', 'UNAUTHORIZED_FILE_ROOT'].includes(error.message))) throw error;
+      // A transient read failure must not look like a permanent client error or expose a database error.
+      if (res.headersSent || res.destroyed) return res.destroy();
+      return json(res, 503, { code: 'TASK_UNAVAILABLE' });
+    }
   }
   await resume();
   if (!action) {

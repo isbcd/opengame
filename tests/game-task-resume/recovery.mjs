@@ -197,5 +197,9 @@ test('a failed journal write rolls back the chat, and trimming preserves an inte
   assert.equal(end.conversation.errorCode, 'INTERRUPTED');
   assert.equal(end.seq, 258);
   assert.equal(pilot.charges.length, 0);
+  await query('ALTER TABLE game_tasks RENAME TO unavailable');
+  const outage = await send('/' + id + '?taskId=presend');
+  assert.equal(outage.status, 503);
+  assert.deepEqual(await outage.json(), { code: 'TASK_UNAVAILABLE' });
   t.diagnostic('rollback=atomic window=256 final=258 pre-send interruption=failed synthetic charges=0');
 });
