@@ -968,11 +968,29 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               if (change.status !== undefined && change.status !== 'resolved' && change.status !== 'open') {
                 throw new CloudError('INVALID_ARGUMENT', 'Invalid comment status');
               }
+              const item = payload.comments.find(comment => comment.id === change.id);
+              if (!item) throw new CloudError('INVALID_ARGUMENT', 'Missing updated comment');
+              const revision = item.target?.commentRevision;
+              if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 2)) {
+                throw new CloudError('INVALID_ARGUMENT', 'Invalid comment revision');
+              }
+              // Match the client's default of 1 for legacy anchors. Keep server-owned anchor metadata intact.
+              const { rows: [current] } = await tx.query<{ revision: unknown }>(
+                `SELECT anchor->'commentRevision' AS revision FROM design_project_comments
+                  WHERE project_id = $1 AND comment_id = $2 FOR UPDATE`,
+                [projectId, change.id],
+              );
+              if (!current) throw new CloudError('NOT_FOUND', 'Comment not found');
+              const next = (typeof current.revision === 'number' ? current.revision : 1) + 1;
+              if (revision !== undefined && revision !== next) {
+                throw new CloudError('REVISION_CONFLICT', 'Comment changed since it was read');
+              }
               await tx.query(
                 `UPDATE design_project_comments SET body = COALESCE($3, body),
-                        status = COALESCE($4, status), updated_at = NOW()
+                        status = COALESCE($4, status), updated_at = NOW(),
+                        anchor = jsonb_set(anchor, '{commentRevision}', to_jsonb($5::bigint))
                   WHERE project_id = $1 AND comment_id = $2`,
-                [projectId, change.id, change.text, change.status],
+                [projectId, change.id, change.text, change.status, next],
               );
               return;
             }

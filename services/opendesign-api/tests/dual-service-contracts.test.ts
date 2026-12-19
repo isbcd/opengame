@@ -519,7 +519,10 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
       assert.equal(addVer.json.versionId, commit1.json.versionId);
       const commentId = randomUUID();
       const otherId = randomUUID();
-      const note = (id: string) => ({ id, file: 'index.html', target: {}, body: 'Note', status: 'open' });
+      const note = (id: string) => ({
+        id, file: 'index.html', target: { selector: '#title' }, body: 'Note', status: 'open',
+        author: 'agent', page: 'Home',
+      });
       const sync = (ids: string[], change?: object) => callInternal('projects/comments/sync', {
         actor, projectId, comments: ids.map(note), change,
       });
@@ -543,11 +546,38 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
         { kind: 'create', id: otherId },
         { kind: 'update', id: otherId, status: 'resolved' },
         { kind: 'delete', id: otherId },
-        { kind: 'update', id: commentId, text: 'Edited note' },
       ]) {
         assert.equal((await sync([commentId, otherId], change)).status, 200);
         assert.equal(await status(), 'pending_review');
       }
+      const edit = (revision: number, text: string) => callInternal('projects/comments/sync', {
+        actor, projectId, change: { kind: 'update', id: commentId, text },
+        comments: [
+          { ...note(otherId), target: { commentRevision: 99 } },
+          { ...note(commentId), target: { commentRevision: revision }, author: 'user', page: 'stale' },
+        ],
+      });
+      const readComment = async () => {
+        const result = await callInternal('projects/get', { actor, projectId });
+        assert.equal(result.status, 200);
+        const [comment] = result.json.comments as Array<{
+          id: string; target: { commentRevision: number; selector: string }; author: string; page: string; body: string;
+        }>;
+        assert.equal(comment?.id, commentId);
+        return comment;
+      };
+      // Legacy rows start at revision 1. Only the next revision may change the stored comment.
+      assert.equal((await edit(2, 'Edited note')).status, 200);
+      const edited = await readComment();
+      assert.deepEqual(edited.target, { selector: '#title', commentRevision: 2 });
+      assert.equal(edited.author, 'agent');
+      assert.equal(edited.page, 'Home');
+      assert.equal((await edit(edited.target.commentRevision + 1, 'Next edit')).status, 200);
+      assert.equal((await edit(3, 'Stale edit')).status, 409);
+      const latest = await readComment();
+      assert.equal(latest.target.commentRevision, 3);
+      assert.equal(latest.body, 'Next edit');
+      assert.equal(await status(), 'pending_review');
       assert.equal((await sync([commentId], { kind: 'update', id: commentId, status: 'open' })).status, 200);
       assert.equal(await status(), 'open');
       await review();

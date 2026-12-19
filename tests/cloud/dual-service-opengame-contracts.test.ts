@@ -190,6 +190,9 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
         versionId: 'ver_1',
       });
     }
+    if (req.url === '/api/internal/design/projects/comments/sync') {
+      return send(409, { error: { code: 'REVISION_CONFLICT', message: 'Stale comment' } });
+    }
     if (req.url === '/api/internal/design/projects/commit') {
       if (body.basis === 'stale') {
         return send(409, { code: 'REVISION_CONFLICT', message: 'Stale revision' });
@@ -248,6 +251,10 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
       (err: Error & { code?: string; status?: number }) => err.code === 'VERSION_CONFLICT' && err.status === 409,
     );
 
+    await assert.rejects(
+      () => stores.records.setComments('proj_1', [], { kind: 'update', id: 'note', text: 'Stale' }),
+      (err: Error & { code?: string; status?: number }) => err.code === 'COMMENT_CONFLICT' && err.status === 409,
+    );
     assert.ok(receivedTokens.every(t => t === token));
   } finally {
     await new Promise<void>(resolve => mockOpenDesign.close(() => resolve()));

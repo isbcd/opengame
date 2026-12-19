@@ -302,6 +302,9 @@ export class OpenDesignHttpClient {
       | (TRes & { code?: string; error?: string; message?: string })
       | null;
     if (!response.ok) {
+      if (response.status === 409 && route === 'projects/comments/sync') {
+        throw Object.assign(new Error('Comment changed since it was read'), { code: 'COMMENT_CONFLICT', status: 409 });
+      }
       throw mapHttpError(response.status, parsed);
     }
     return (parsed ?? {}) as TRes;

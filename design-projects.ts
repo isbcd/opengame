@@ -2558,10 +2558,17 @@ export class DesignProjects {
       }
       comment.commentRevision += 1;
       comment.updatedAt = Date.now();
-      await this.records.setComments(pid, comments, {
-        kind: 'update', id: commentId,
-        text: input.text === undefined ? undefined : comment.text, status: input.status,
-      });
+      try {
+        await this.records.setComments(pid, comments, {
+          kind: 'update', id: commentId,
+          text: input.text === undefined ? undefined : comment.text, status: input.status,
+        });
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'COMMENT_CONFLICT') {
+          throw new DesignError('COMMENT_CONFLICT', error.message);
+        }
+        throw error;
+      }
       return { comment };
     });
   }
