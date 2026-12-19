@@ -1929,12 +1929,6 @@ export function AppSidebar({
         />
       </div>
 
-      <div
-        className="om-app-sidebar-upgrade"
-        onPointerEnter={() => scheduleCloseFlyout(70)}
-      >
-        <SidebarDownloadDesktopLink trackingPage={trackingPage} />
-      </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         {showFooterAccount && (
           <div className="om-app-sidebar-foot-account">
@@ -1946,6 +1940,7 @@ export function AppSidebar({
             />
           </div>
         )}
+        <SidebarDownloadDesktopLink trackingPage={trackingPage} />
         <div className="om-app-sidebar-links">
           <CommunityLink />
           <GitHubLink />

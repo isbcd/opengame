@@ -220,25 +220,26 @@
 .sidebarDownloadLink {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--motion-space-6);
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  min-height: var(--motion-space-40);
+  box-sizing: border-box;
+  padding-inline: var(--motion-space-8);
   border-radius: var(--motion-radius-md);
-  border: 1px solid var(--motion-border);
-  background: color-mix(in srgb, var(--motion-text) 3%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 8%, var(--design-shell));
   color: var(--motion-text);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  text-align: start;
   text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.sidebarDownloadLink:hover {
-  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+.sidebarDownloadLink svg {
+  flex: none;
+}
+
+.sidebarDownloadLink:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--motion-text) 14%, var(--design-shell));
   color: var(--motion-strong);
 }
 
