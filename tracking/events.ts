@@ -687,7 +687,7 @@ export const omEvents = {
     required: ['hook_id', 'destination', 'resume_reason'] },
   // Reported when the user returns from an external Pricing / subscription checkout and Studio refreshes their billing entitlement.
   entitlement_refresh_result: { producers: ['studio'], fields: { page_name: pages, hook_id: entitlementHookIds, entry_id: 'uuid',
-    entry_from: providerSetupEntries, studio_id: 'slug', modality: attributionModality,
+    entry_from: providerSetupEntries, studio_id: 'studio_slug', modality: attributionModality,
     outcome: ['success', 'failure'], plan_changed: 'boolean', ...landingAttribution },
     required: ['page_name', 'outcome', 'plan_changed'] },
   brand_kit_create_result: { producers: ['studio'], fields: { page_name: ['brand_kit'], outcome: ['success', 'failure'], create_attempt_id: 'uuid' },

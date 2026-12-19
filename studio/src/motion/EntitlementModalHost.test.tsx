@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validProperties } from '../../../tracking/core';
-import { omEvents } from '../../../tracking/events';
+import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
+import { omEvents, studioEvents } from '../../../tracking/events';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { EntitlementModalHost, preloadEntitlementPromoModal } from './EntitlementModalHost';
@@ -48,6 +49,18 @@ async function triggerWindowReturn() {
 }
 
 describe('EntitlementModalHost checkout-return telemetry', () => {
+  it('accepts Super Agent attribution after local checkout', async () => {
+    const entryId = '11111111-1111-4111-8111-111111111111';
+    mocks.gatewayRequest.mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', billingUnavailable: false });
+    await refreshEntitlementAfterCheckout('creative_studio', 'header_pricing', entryId, undefined, undefined,
+      { studioId: 'super_agent', modality: 'all' });
+    await vi.waitFor(() => expect(mocks.trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.any(Object)));
+    const payload = mocks.trackMotion.mock.calls.find(([event]) => event === 'entitlement_refresh_result')?.[1];
+    expect(payload).toMatchObject({ studio_id: 'super_agent', entry_id: entryId, outcome: 'success' });
+    expect(validProperties(studioEvents, 'entitlement_refresh_result', payload)).toBe(true);
+    expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
+  });
+
   it('emits valid entitlement_refresh_result on successful plan refresh and rejects private fields', async () => {
     const entryId = '11111111-1111-4111-8111-111111111111';
     mocks.gatewayRequest.mockResolvedValueOnce({ billing: { plan: 'Go Plus', unavailable: false } });

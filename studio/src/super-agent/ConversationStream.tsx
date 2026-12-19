@@ -113,6 +113,7 @@ import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRun
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
+import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
@@ -153,12 +154,7 @@ import {
   resourceKey,
   type ResourceCategoryTab,
 } from './ResourcePickerDialog';
-import {
-  findSuperAgentMode,
-  ModeResourceShowcase,
-  type PickPromptMeta,
-  type SuperAgentCreationModeId,
-} from './ModeResourceShowcase';
+import { findSuperAgentMode, ModeResourceShowcase, type PickPromptMeta, type SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   applyModeOptionPatch,
   canChoosePlayableAd,
@@ -408,7 +404,6 @@ export function ConversationStream({
   chat,
   routedChatId,
   composerScopeKey,
-  pickerStudioId,
   draftStudio = null,
   draftOwner,
   homeVisit = 0,
@@ -507,7 +502,6 @@ export function ConversationStream({
   routedChatId?: string | null;
   /** Monotonic task scope key from the workspace; stays unchanged when a blank draft materializes in-place. */
   composerScopeKey?: number;
-  pickerStudioId?: 'super_agent' | 'game' | 'motion' | 'design';
   draftStudio?: DraftStudio | null;
   draftOwner?: string;
   conversations?: SuperAgentChatSummary[];
@@ -3190,7 +3184,7 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
-      studioId={pickerStudioId}
+      studioId={resolvePickerStudioId(requestedMode, chat)}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}

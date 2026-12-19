@@ -11,10 +11,10 @@ import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
+import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { isDesktopApp } from '../utils/platformHost';
+import { pickerPricingHref } from './pickerPricingHref';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
@@ -907,17 +907,9 @@ export function AgentModelPicker({
 
         {campaign && !isUltra && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
-          const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
-          const pricingHref = (persistAuthContext = false) => {
-            const href = yearEndHandoff
-              ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, { ...yearEndBinding, studioId, persistAuthContext })
-              : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId, modality: 'all', account, persistAuthContext });
-            const url = new URL(href);
-            url.searchParams.set('studio_id', studioId);
-            return url.href;
-          };
-          const yearEndHref = pricingHref();
+          const pricingHref = (persistAuthContext = false) => pickerPricingHref({
+            locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
+          });
           const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
             const clickedId = campaignEntryId;
             const method = interactionMethod(event);
@@ -938,7 +930,7 @@ export function AgentModelPicker({
           return (
             <a
               className="om-sa-model-yearend-bar"
-              href={yearEndHref}
+              href={pricingHref()}
               {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
               onClick={openYearEndBar}
               onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {

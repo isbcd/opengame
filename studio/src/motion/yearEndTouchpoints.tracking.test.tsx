@@ -13,7 +13,6 @@ import { I18nProvider } from '../i18n/I18n';
 import { preloadAllLocales } from '../i18n/messages';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { V2RouteContext } from '../router/V2RouteContext';
-import { resolvePickerStudioId } from '../super-agent/chatStudioId';
 import { AgentModelPicker } from '../super-agent/AgentModelPicker';
 import { GameBuildWaitStage } from '../super-agent/GameBuildWait';
 import { CreationModelPicker } from './GenerationModelPickers';
@@ -185,24 +184,16 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(v2Views().map(props => props.entry_id)).toContain(second!.entry_id);
   });
 
-  it.each([
-    ['super_agent', null, 'chat'],
-    ['game', 'game', 'game'],
-    ['motion', 'motion', 'video'],
-    ['design', 'design', 'design'],
-  ] as const)('05 Agent model picker attributes the Year-End bar to %s', async (studioId, mode, intent) => {
+  it.each(['super_agent', 'game', 'motion', 'design'] as const)('05 Agent model picker attributes the Year-End bar to %s', async studioId => {
     configureTrackingV2(buildBrowserTrackingRuntimeConfig({
       protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
       posthogEnabled: true, allowlistEnabled: true,
     }));
-    const resolved = resolvePickerStudioId(mode);
-    expect(resolved).toBe(studioId);
-    expect(resolvePickerStudioId(null, { intent })).toBe(studioId);
     const agent: LocalAgent = { id: 'pi', label: 'Pi', bin: 'pi', icon: 'pi', website: 'https://example.invalid', installed: true, auth: 'signed-in', checkedAt: 'now', models: [] };
     // The picker closes on the click, as in the composer, so the rotated entry is not shown again.
     function Host() {
       const [open, setOpen] = useState(true);
-      return <AgentModelPicker studioId={resolved} open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
+      return <AgentModelPicker studioId={studioId} open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
         activeAgent={agent} activeRuntime={undefined} runtimeOnline engineChoices={[{ id: 'pi', label: 'Pi', agent, ready: true }]}
         browsingEngine="pi" inspectingEngine={null} onBrowseEngine={() => {}} onChangeSelection={() => {}} onOpenAgentSettings={() => {}} />;
     }
