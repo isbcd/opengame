@@ -408,6 +408,7 @@ export function ConversationStream({
   chat,
   routedChatId,
   composerScopeKey,
+  pickerStudioId,
   draftStudio = null,
   draftOwner,
   homeVisit = 0,
@@ -506,6 +507,7 @@ export function ConversationStream({
   routedChatId?: string | null;
   /** Monotonic task scope key from the workspace; stays unchanged when a blank draft materializes in-place. */
   composerScopeKey?: number;
+  pickerStudioId?: 'super_agent' | 'game' | 'motion' | 'design';
   draftStudio?: DraftStudio | null;
   draftOwner?: string;
   conversations?: SuperAgentChatSummary[];
@@ -3188,6 +3190,7 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
+      studioId={pickerStudioId}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}

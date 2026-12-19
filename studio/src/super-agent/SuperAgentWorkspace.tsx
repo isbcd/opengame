@@ -92,6 +92,7 @@ import {
 import { useReadTaskResults } from './useReadTaskResults';
 import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
+import { resolvePickerStudioId } from './chatStudioId';
 import { ConversationStream, type AgentSelection, type DraftStudio } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { resourceKey } from './ResourcePickerDialog';
@@ -4159,6 +4160,7 @@ export function SuperAgentWorkspace({
 
         <div className="om-sa-center-slot" style={viewerOpen && viewerExpanded ? { display: 'none' } : undefined}>
           <ConversationStream
+            pickerStudioId={resolvePickerStudioId(requestedMode, presentedChat)}
             catalogComposerRef={catalogComposerRef}
             active={active}
             chat={presentedChat}
