@@ -242,6 +242,7 @@ export async function resolveBrowserSession(
     authMode: AuthMode;
     requestedWorkspaceId?: string | null;
     cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
   },
 ): Promise<ResolvedBrowserSession | null> {
   if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
@@ -328,7 +329,11 @@ export async function resolveBrowserSession(
     targetWorkspaceId = options.requestedWorkspaceId;
   }
 
-  const membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  let membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  if (!membership && !options.requestedWorkspaceId && options.onMissingSelection) {
+    const replacement = await options.onMissingSelection(sessionMeta.userId, targetWorkspaceId);
+    if (replacement) membership = await store.findMembership(replacement, sessionMeta.userId);
+  }
   if (!membership) {
     if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
       throw new CloudError(

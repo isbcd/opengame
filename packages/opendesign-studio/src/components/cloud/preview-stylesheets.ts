@@ -1,5 +1,66 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { findRealTagOffset, HTML_TAG_PATTERNS } from '../../runtime/html-injection-points';
 import { resolveRelativeAssetPath, rootRelativeProjectAssetPath } from '../file-viewer-preview-assets';
+
+export const STATIC_PREVIEW_STYLE_ATTR = 'data-od-preview-static';
+
+// CloudPreview keeps the iframe scriptless (`sandbox="allow-same-origin"` without
+// `allow-scripts`) so the host can inspect the DOM without XSS risk. Templates
+// that hide sections until IntersectionObserver/JS runs (`.reveal`, `[data-reveal]`,
+// `[data-aos]`, `[data-anim]`) would otherwise remain stuck at `opacity: 0`.
+// Keeping these rules non-`!important` lets Visual Edit inline styles win cleanly.
+const STATIC_PREVIEW_FALLBACK_CSS = [
+  'html:root body .reveal,',
+  'html:root body [data-aos],',
+  'html:root body [data-anim] {',
+  '  opacity: 1;',
+  '  transform: none;',
+  '  translate: none;',
+  '  filter: none;',
+  '  transition: none;',
+  '}',
+  'html:root body [data-reveal] {',
+  '  opacity: 1;',
+  '  translate: 0 0;',
+  '  scale: 1;',
+  '  filter: none;',
+  '  transition: none;',
+  '}',
+  'html:root body [data-od-preview-reveal-slide="1"] {',
+  '  opacity: 1;',
+  '  visibility: visible;',
+  '}',
+  'html:root body [data-od-preview-active-slide="1"] {',
+  '  opacity: 1;',
+  '  visibility: visible;',
+  '  pointer-events: auto;',
+  '  z-index: 2;',
+  '}',
+  'deck-stage {',
+  '  display: block;',
+  '  position: relative;',
+  '  width: 100%;',
+  '}',
+  'deck-stage > section,',
+  'deck-stage > [data-screen-label] {',
+  '  display: block;',
+  '  position: relative;',
+  '  width: 100%;',
+  '  aspect-ratio: 16 / 9;',
+  '  overflow: hidden;',
+  '}',
+].join('\n');
+
+export function buildStaticPreviewSrcDoc(body: string, policy: string): string {
+  const styleTag = `<style ${STATIC_PREVIEW_STYLE_ATTR}="1">${STATIC_PREVIEW_FALLBACK_CSS}</style>`;
+  const bodyClose = findRealTagOffset(body, HTML_TAG_PATTERNS.bodyClose);
+  const headClose = bodyClose >= 0 ? -1 : findRealTagOffset(body, HTML_TAG_PATTERNS.headClose);
+  const insertAt = bodyClose >= 0 ? bodyClose : headClose;
+  const patchedBody = insertAt >= 0
+    ? `${body.slice(0, insertAt)}${styleTag}${body.slice(insertAt)}`
+    : `${body}${styleTag}`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${patchedBody}`;
+}
 
 interface Sheet {
   start: number;

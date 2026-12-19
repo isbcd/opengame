@@ -354,3 +354,50 @@ test('optional tickets preserve session imports and reject invalid headers on ev
     assert.equal((await send(stage)).status, 200);
   }
 });
+
+test('OPEND-7958 archive HTTP routes accept both canonical /api/design/workspaces/:ws/archives/* and legacy /api/workspaces/:ws/archives/*', async t => {
+  const { deps } = setup();
+  const server = createServer((req, res) => { void handleArchiveRequest(req, res, deps); });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+
+  const port: number = address.port;
+  const prefixes: readonly string[] = ['/api/design/workspaces/ws/archives/', '/api/workspaces/ws/archives/'];
+  for (let idx = 0; idx < prefixes.length; idx += 1) {
+    const prefix: string = prefixes[idx]!;
+    const routeBase: string = `http://127.0.0.1:${port}${prefix}`;
+    const payload = { ...input, sourceProjectId: `src-dual-prefix-${idx}` };
+    const negRes: Response = await fetch(routeBase + 'negotiate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(negRes.status, 200, `${prefix}negotiate should return 200`);
+    const neg = await negRes.json() as { status: string };
+    assert.equal(neg.status, idx === 0 ? 'upload_required' : 'ready_to_finalize');
+
+    const putRes = await fetch(routeBase + 'blobs/' + sha256, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'text/html' },
+      body,
+    });
+    assert.equal(putRes.status, 200, `${prefix}blobs should return 200`);
+
+    const finRes = await fetch(routeBase + 'finalize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(finRes.status, 200, `${prefix}finalize should return 200`);
+    const fin = await finRes.json() as { status: string; project: { project_id: string } };
+    assert.equal(fin.status, 'imported');
+
+    const delRes = await fetch(routeBase + 'projects/' + encodeURIComponent(fin.project.project_id), {
+      method: 'DELETE',
+    });
+    assert.equal(delRes.status, 200, `${prefix}projects/:id DELETE should return 200`);
+  }
+});

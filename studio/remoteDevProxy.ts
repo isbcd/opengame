@@ -17,6 +17,20 @@ export const DEFAULT_CLOUD_SHELL_TAGS: readonly string[] = [
   '<meta name="cloud-features" content="gameStudio,designStudio">',
 ];
 
+/**
+ * Vite dev proxy path regexes routed to local `opendesign-api` (`APP_DEV_OPENDESIGN_API_ORIGIN`).
+ * Covers both canonical `/api/design/*` routes and legacy workspace archive routes.
+ */
+export const OPENDESIGN_API_PROXY_PATTERNS: readonly string[] = [
+  '^/api/design/',
+  '^/api/workspaces/[^/]+/archives/',
+];
+
+export function buildOpenDesignApiProxyEntries<T>(designApiProxy: T | undefined): Record<string, T> {
+  if (!designApiProxy) return {};
+  return Object.fromEntries(OPENDESIGN_API_PROXY_PATTERNS.map(pattern => [pattern, designApiProxy]));
+}
+
 /** Validate and normalize a remote cloud origin (HTTP or HTTPS, no credentials, path, query, or hash). */
 export function parseRemoteOrigin(raw: string): URL {
   const trimmed = raw.trim();

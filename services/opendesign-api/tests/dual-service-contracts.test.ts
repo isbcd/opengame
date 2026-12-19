@@ -339,6 +339,41 @@ test('Contract 1: session resolve, guest catalog, CSRF origin protection, worksp
     assert.equal(selectJson.activeWorkspaceId, 'ws_canonical_team');
     assert.equal(opengameMock.calls.select, selectCountBefore + 1);
 
+    // 5b. OPEND-7722: GET /api/design/workspace/members/console resolves invite/member AMR console URL cleanly.
+    const consoleInviteOk = await fetch(`${running.url}/api/design/workspace/members/console`, {
+      headers: {
+        Cookie: 'om_session=valid_session_token',
+        'x-od-workspace-id': 'ws_canonical_personal',
+        'x-od-workspace-member-id': 'mem_personal_1',
+        'x-od-console-intent': 'invite',
+      },
+    });
+    assert.equal(consoleInviteOk.status, 200);
+    assert.deepEqual(await consoleInviteOk.json(), {
+      url: 'https://open-design.ai/cloud/team?workspaceId=ws_canonical_personal&invite=auto',
+    });
+
+    // Non-admin team member and mismatched member IDs are rejected with 403.
+    const consoleMemberDenied = await fetch(`${running.url}/api/design/workspace/members/console`, {
+      headers: {
+        Cookie: 'om_session=valid_session_token',
+        'x-od-workspace-id': 'ws_canonical_team',
+        'x-od-workspace-member-id': 'mem_team_1',
+        'x-od-console-intent': 'invite',
+      },
+    });
+    assert.equal(consoleMemberDenied.status, 403);
+
+    const consoleWrongMember = await fetch(`${running.url}/api/design/workspace/members/console`, {
+      headers: {
+        Cookie: 'om_session=valid_session_token',
+        'x-od-workspace-id': 'ws_canonical_personal',
+        'x-od-workspace-member-id': 'mem_wrong_1',
+        'x-od-console-intent': 'invite',
+      },
+    });
+    assert.equal(consoleWrongMember.status, 403);
+
     // 6. Preview host isolation returns 403 PREVIEW_ORIGIN_ISOLATED with zero Set-Cookie on non-allowlisted paths.
     const isolated = await new Promise<{ status: number; setCookie: string | string[] | undefined; body: string }>((resolve, reject) => {
       const req = httpRequest(
@@ -591,11 +626,18 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
         puts: [{ path: 'index.html', data: Buffer.from('<h1>v3</h1>'), contentType: 'text/html' }],
       });
       const snapshot = (agentHead: boolean) => callInternal('projects/files/snapshot', { actor, projectId, agentHead });
-      assert.equal((await snapshot(false)).json.revision, '2');
+      assert.equal((await snapshot(false)).json.revision, '3');
       assert.equal((await snapshot(true)).json.revision, '3');
+      const reader = { ...actor, effectiveWriteAccess: 'read_only' };
+      const readOnlySnapshot = (agentHead: boolean) =>
+        callInternal('projects/files/snapshot', { actor: reader, projectId, agentHead });
+      assert.equal((await readOnlySnapshot(false)).json.revision, '3');
+      assert.equal((await readOnlySnapshot(true)).status, 403);
 
-      // Read file back
-      const readRes = await callInternal('projects/files/read', { actor, projectId, filePath: 'index.html' });
+      // Unpinned reads follow Shelf. A pinned read still returns the saved version.
+      const liveRead = await callInternal('projects/files/read', { actor, projectId, filePath: 'index.html' });
+      assert.equal(Buffer.from(String(liveRead.json.contentBase64), 'base64').toString('utf8'), '<h1>v3</h1>');
+      const readRes = await callInternal('projects/files/read', { actor, projectId, filePath: 'index.html', revision: '2' });
       assert.equal(readRes.status, 200);
       assert.equal(Buffer.from(String(readRes.json.contentBase64), 'base64').toString('utf8'), '<h1>v2</h1>');
 
@@ -725,5 +767,132 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
     await shelfMock.close();
     await targetPool.end();
     await sourcePool?.end();
+  }
+});
+
+test('OPEND-7961 & OPEND-7962: OpenGame resolver restricts allowPersonalRecovery to unscoped session bootstrap and re-resolves cross-workspace requests', async () => {
+  const token = 'contract1_resolver_check_0123456789';
+  const receivedPayloads: Array<Record<string, unknown>> = [];
+  let teamRevoked = false;
+
+  const mockOpenGame = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const body = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>) : {};
+    receivedPayloads.push(body);
+    const send = (status: number, data: object) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    if (req.headers['x-internal-service-token'] !== token) {
+      return send(401, { code: 'UNAUTHORIZED' });
+    }
+    if (body.workspaceId === 'ws_team_ro' && teamRevoked) {
+      return send(403, { code: 'WORKSPACE_FORBIDDEN', error: 'Workspace unavailable' });
+    }
+    const workspaces = [
+      {
+        workspaceId: 'ws_personal_main',
+        workspaceName: 'Personal',
+        workspaceType: 'personal',
+        workspaceMemberId: 'mem_personal_main',
+        role: 'owner',
+        lifecycleState: 'active',
+        effectiveWriteAccess: 'writable',
+        isDefault: true,
+        planTier: 'pro',
+      },
+      ...(teamRevoked
+        ? []
+        : [{
+            workspaceId: 'ws_team_ro',
+            workspaceName: 'Team RO',
+            workspaceType: 'team',
+            workspaceMemberId: 'mem_team_ro',
+            role: 'member',
+            lifecycleState: 'active',
+            effectiveWriteAccess: 'read_only',
+            isDefault: false,
+            planTier: 'team',
+          }]),
+    ];
+    return send(200, {
+      authenticated: true,
+      mode: 'oidc',
+      sessionId: 'sess_cross_1',
+      credentialRevision: 'rev_cross_1',
+      user: {
+        authUserId: 'sub_cross_1',
+        appUserId: 'app_cross_1',
+        displayName: 'Bob',
+        email: 'bob@example.test',
+        avatarUrl: null,
+      },
+      activeWorkspaceId: 'ws_personal_main',
+      workspaces,
+      canSwitchWorkspace: workspaces.length > 1,
+      amrConsoleUrl: 'https://open-design.ai/cloud',
+    });
+  });
+
+  await new Promise<void>(resolve => mockOpenGame.listen(0, '127.0.0.1', () => resolve()));
+  const port = (mockOpenGame.address() as AddressInfo).port;
+  try {
+    const resolver = createOpenGameIdentityResolver({
+      baseUrl: `http://127.0.0.1:${port}`,
+      serviceToken: token,
+      appPublicOrigin: 'http://127.0.0.1:4173',
+    });
+
+    // 1. Unscoped cookie-backed GET /api/design/session sets allowPersonalRecovery: true.
+    await resolver.resolve({
+      method: 'GET',
+      url: '/api/design/session',
+      headers: { cookie: 'om_session=tok_1' },
+    } as never);
+    assert.equal(receivedPayloads.at(-1)?.allowPersonalRecovery, true);
+
+    // 2. Scoped or non-session routes NEVER set allowPersonalRecovery.
+    await resolver.resolve({
+      method: 'GET',
+      url: '/api/design/session?workspaceId=ws_team_ro',
+      headers: { cookie: 'om_session=tok_1' },
+    } as never);
+    assert.equal(receivedPayloads.at(-1)?.allowPersonalRecovery, undefined);
+
+    await resolver.resolve({
+      method: 'GET',
+      url: '/api/design/workspaces',
+      headers: { cookie: 'om_session=tok_1' },
+    } as never);
+    assert.equal(receivedPayloads.at(-1)?.allowPersonalRecovery, undefined);
+
+    // 3. browserWorkspace re-resolves cross-workspace lookups against opengame-api with explicit workspaceId
+    //    and preserves canonical read_only effectiveWriteAccess & workspaceMemberId.
+    receivedPayloads.length = 0;
+    const lookup = await resolver.browserWorkspace({
+      method: 'GET',
+      url: '/api/design/workspaces/ws_team_ro/projects',
+      headers: { cookie: 'om_session=tok_1' },
+    } as never);
+    assert.ok(lookup);
+    assert.equal(receivedPayloads.length, 1);
+
+    const teamIdentity = await lookup('ws_team_ro');
+    assert.equal(receivedPayloads.length, 2);
+    assert.equal(receivedPayloads[1]?.workspaceId, 'ws_team_ro');
+    assert.equal(teamIdentity.workspace?.workspaceId, 'ws_team_ro');
+    assert.equal(teamIdentity.workspace?.workspaceMemberId, 'mem_team_ro');
+    assert.equal(teamIdentity.workspace?.effectiveWriteAccess, 'read_only');
+
+    // 4. After team removal, cross-workspace lookup fails closed with 403 WORKSPACE_FORBIDDEN.
+    teamRevoked = true;
+    await assert.rejects(
+      () => lookup('ws_team_ro'),
+      (err: unknown) =>
+        Boolean(err && typeof err === 'object' && 'status' in err && (err as { status: number }).status === 403),
+    );
+  } finally {
+    await new Promise<void>(resolve => mockOpenGame.close(() => resolve()));
   }
 });

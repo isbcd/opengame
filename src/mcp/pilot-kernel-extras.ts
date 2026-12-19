@@ -304,7 +304,7 @@ export async function handlePilotPresent(
     }
     let rawDesign: unknown;
     try {
-      rawDesign = await getDesign(claims, projectId);
+      rawDesign = await getDesign(claims, projectId, { syncAgentChange: true });
     } catch (error) {
       throw mapGameError(error);
     }

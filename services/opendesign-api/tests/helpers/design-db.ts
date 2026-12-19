@@ -18,6 +18,49 @@ export function createSqlitePgDb(t: TestContext): TransactionalDb {
     .replaceAll('::jsonb', '')
     .replaceAll('NOW()', 'CURRENT_TIMESTAMP'));
   sql.exec('ALTER TABLE design_project_comments ADD COLUMN preview_png BLOB;');
+  sql.exec('ALTER TABLE design_project_comments ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;');
+  sql.exec('ALTER TABLE design_project_comments ADD COLUMN anchored_generation INTEGER;');
+  sql.exec("ALTER TABLE design_project_comments ADD COLUMN source TEXT NOT NULL DEFAULT 'editor';");
+  sql.exec('ALTER TABLE design_project_comments ADD COLUMN author_avatar_url TEXT;');
+  sql.exec(
+    `CREATE TRIGGER design_project_comments_seq AFTER INSERT ON design_project_comments
+     WHEN NEW.seq = 0 BEGIN
+       UPDATE design_project_comments SET seq = NEW.rowid WHERE rowid = NEW.rowid;
+     END;`,
+  );
+  sql.exec('ALTER TABLE design_publications ADD COLUMN stop_reason TEXT;');
+  sql.exec('ALTER TABLE design_publications ADD COLUMN legacy_project_id TEXT;');
+  sql.exec('ALTER TABLE design_publications ADD COLUMN legacy_slug TEXT;');
+  sql.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS design_publications_legacy_redirect_idx
+     ON design_publications (legacy_project_id, legacy_slug)
+     WHERE legacy_project_id IS NOT NULL AND legacy_slug IS NOT NULL;`,
+  );
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS share_auth_transactions (
+       id_hash TEXT PRIMARY KEY,
+       state TEXT NOT NULL,
+       nonce TEXT NOT NULL,
+       code_verifier TEXT NOT NULL,
+       return_to TEXT NOT NULL,
+       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       expires_at TEXT NOT NULL
+     );`,
+  );
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS share_auth_sessions (
+       id_hash TEXT PRIMARY KEY,
+       app_user_id TEXT NOT NULL,
+       auth_user_id TEXT NOT NULL,
+       display_name TEXT,
+       avatar_url TEXT,
+       issuer TEXT NOT NULL,
+       subject TEXT NOT NULL,
+       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       absolute_expires_at TEXT NOT NULL
+     );`,
+  );
   sql.exec(
     'CREATE INDEX IF NOT EXISTS design_comments_project_status ON design_project_comments (project_id, status, created_at ASC);',
   );
@@ -32,7 +75,10 @@ export function createSqlitePgDb(t: TestContext): TransactionalDb {
       .replaceAll('NOW()', 'CURRENT_TIMESTAMP'));
   }
 
-  const dateCols = new Set(['created_at', 'updated_at', 'deleted_at', 'published_at', 'stopped_at', 'expires_at', 'replay_until', 'db_now']);
+  const dateCols = new Set([
+    'created_at', 'updated_at', 'deleted_at', 'published_at', 'stopped_at',
+    'expires_at', 'replay_until', 'db_now', 'last_seen_at', 'absolute_expires_at',
+  ]);
   const jsonCols = new Set(['files_manifest', 'anchor']);
   const bigintCols = new Set(['head_revision', 'shelf_revision', 'source_revision', 'forked_from_revision',
     'verified_generation', 'verified_head', 'expected_revision', 'design_revision']);

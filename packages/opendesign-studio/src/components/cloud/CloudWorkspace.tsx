@@ -46,6 +46,7 @@ export function CloudWorkspace({
   catalogOnly = false,
   activeScenario,
   externalRevision,
+  externalReloadKey,
   onAttachTemplate,
   onAttachSystem,
   onUnsavedDraftChange,
@@ -57,6 +58,7 @@ export function CloudWorkspace({
   catalogOnly?: boolean;
   activeScenario?: string;
   externalRevision?: string;
+  externalReloadKey?: number;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
@@ -87,7 +89,7 @@ export function CloudWorkspace({
   const key = JSON.stringify([workspaceId, workspaceMemberId, route.projectId]);
   return <ProjectSession key={key} projectAuthorizationKey={key} client={client} context={actions.context}
     projectId={route.projectId} fileName={route.fileName} pilotEnabled={pilotEnabled && !companion}
-    workspaceRevoked={workspaceRevoked} externalRevision={externalRevision}
+    workspaceRevoked={workspaceRevoked} externalRevision={externalRevision} externalReloadKey={externalReloadKey}
     onUnsavedDraftChange={onUnsavedDraftChange}
     refreshSession={actions.refreshSession} />;
 }
@@ -308,6 +310,7 @@ interface SessionProps {
   pilotEnabled: boolean;
   workspaceRevoked: boolean;
   externalRevision?: string;
+  externalReloadKey?: number;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   client: DesignCloudClient;
   projectId: string;
@@ -341,7 +344,7 @@ function classifySessionError(cause: unknown): SessionError {
 
 function ProjectSession({
   client, context, projectId, projectAuthorizationKey, fileName, pilotEnabled,
-  workspaceRevoked, externalRevision, onUnsavedDraftChange, refreshSession,
+  workspaceRevoked, externalRevision, externalReloadKey, onUnsavedDraftChange, refreshSession,
 }: SessionProps) {
   const { t, locale } = useI18n();
   const [controller, setController] = useState<DesignCloudProjectController>();
@@ -352,6 +355,7 @@ function ProjectSession({
   discard.current = editorCopy[locale][3];
   const denialRechecked = useRef(false);
   const lastExternalRevision = useRef(externalRevision);
+  const lastExternalReloadKey = useRef(externalReloadKey);
   const [visibility, setVisibility] = useState<DesignProjectSummary['visibility']>();
   const [activeFile, setActiveFile] = useState(fileName);
   const [showSource, setShowSource] = useState(false);
@@ -359,9 +363,17 @@ function ProjectSession({
   useEffect(() => () => { onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
   useEffect(() => {
     if (!externalRevision || externalRevision === lastExternalRevision.current) return;
+    if (!controller || !state?.project) return;
     lastExternalRevision.current = externalRevision;
-    void controller?.pollNow();
-  }, [controller, externalRevision]);
+    void controller.pollNow();
+  }, [controller, state?.project, externalRevision]);
+  useEffect(() => {
+    if (externalReloadKey === undefined || externalReloadKey === lastExternalReloadKey.current) return;
+    lastExternalReloadKey.current = externalReloadKey;
+    if (!controller || !controller.hasUnsavedChanges || window.confirm(discard.current)) {
+      retry(n => n + 1);
+    }
+  }, [controller, externalReloadKey]);
   useEffect(() => {
     if (!state?.accessDenied) denialRechecked.current = false;
   }, [state?.accessDenied]);

@@ -1814,12 +1814,12 @@ export class DesignProjects {
     return html ?? null;
   }
 
-  private async appendVersion(stored: StoredProject, snapshot: DesignSnapshot, opts: { source: DesignVersion['source']; summary?: string | null; prompt?: string | null; entry?: string }): Promise<DesignVersion> {
+  private async appendVersion(stored: StoredProject, snapshot: DesignSnapshot, opts: { versionId?: string; source: DesignVersion['source']; summary?: string | null; prompt?: string | null; entry?: string }): Promise<DesignVersion> {
     const retained = await this.files.retain(stored, snapshot);
     const log = await this.records.versions(stored.id);
     const number = (log.versions.at(-1)?.number ?? 0) + 1;
     const version: DesignVersion = {
-      id: randomUUID(),
+      id: opts.versionId ?? randomUUID(),
       label: `v${number}`,
       number,
       createdAt: Date.now(),
@@ -1912,20 +1912,29 @@ export class DesignProjects {
   async recordAgentChange(
     id: string,
     origin = '',
-    tracking?: { chatId?: string; turnId?: string },
-  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; contentChanged: boolean }> {
+    tracking?: { chatId?: string; turnId?: string; pilotRequestId?: string },
+  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; savedVersionId?: string; contentChanged: boolean }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
       const snapshot = await this.files.snapshot(stored, { agentHead: true });
-      const { versions } = await this.records.versions(stored.id);
+      // Presentation and completion may run on separate replicas. Only reuse a save
+      // for this exact chat, Pilot request, project and revision.
+      const versionId = tracking?.chatId && tracking.pilotRequestId
+        ? uuidForRequest('og-design:pilot', JSON.stringify([stored.id, tracking.chatId, tracking.pilotRequestId, snapshot.revision]))
+        : undefined;
+      const { versions, currentVersionId } = await this.records.versions(stored.id);
       const latest = versions.at(-1);
       if (latest && versionRevision(latest) === snapshot.revision) {
-        return { project: await this.hydrate(stored, origin, snapshot), version: null, contentChanged: false };
+        const sameTurn = latest.source === 'agent' && latest.id === versionId && latest.id === currentVersionId;
+        return {
+          project: await this.hydrate(stored, origin, snapshot), version: null, contentChanged: false,
+          ...(sameTurn && { savedVersionId: latest.id }),
+        };
       }
       stored.entry = this.resolveEntryPath(stored.entry, snapshot.files.map(f => f.path)) ?? stored.entry;
       stored.updatedAt = Date.now();
       await this.records.save(stored);
-      const version = await this.appendVersion(stored, snapshot, { source: 'agent', summary: 'Agent edit', entry: stored.entry });
+      const version = await this.appendVersion(stored, snapshot, { versionId, source: 'agent', summary: 'Agent edit', entry: stored.entry });
       const project = await this.hydrate(stored, origin, snapshot);
       // Recording an Agent version for a README, screenshot or new scratch file does not change the design.
       // On blank projects even an edited stylesheet is insufficient while the starter entry is still intact.
