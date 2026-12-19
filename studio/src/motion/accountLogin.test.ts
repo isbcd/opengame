@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildLoginUrl } from './accountLogin';
+import { buildLoginUrl, isSignupGrantLanding } from './accountLogin';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 
 const environment = vi.hoisted(() => ({ desktop: false }));
@@ -59,11 +59,24 @@ it('does not change the separate desktop login flow', () => {
   expect(login.searchParams.has('prompt')).toBe(false);
 });
 
+it.each([
+  ['/agent', true],
+  ['/agent/?utm_source=launch', true],
+  ['/explore', true],
+  ['/agent/chat-id', false],
+  ['/agent?mode=motion', false],
+  ['/create/text-to-image', false],
+  ['/explore/community', false],
+] as const)('shows the signup offer only on landing pages (%s)', (path, expected) => {
+  expect(isSignupGrantLanding(new URL(path, 'https://studio.example.test'))).toBe(expected);
+});
+
 it('pairs known login hooks before navigation and drops unpaired or suppressed attribution', () => {
   const login = (hookId?: string, entryId?: string) =>
     new URL(buildLoginUrl('/', { hookId, entryId }), window.location.origin).searchParams;
   for (const [source, hook] of [
     ['header_signin', 'header_signin'], ['bf_banner', 'campaign_cta'], ['template_use', 'onboarding_signin'],
+    ['explore_grant_float_card', 'onboarding_signin'], ['studio_generate', 'onboarding_signin'],
     ['settings_signin', 'settings_signin'], ['mcp_oauth', 'cli_login'],
   ] as const) {
     const params = login(source);
