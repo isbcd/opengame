@@ -33,8 +33,6 @@ import {
   isMutatingMethod,
   parseCookies,
   resolveBrowserSession,
-  sessionCacheKey,
-  type ResolvedBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
 import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
@@ -42,7 +40,6 @@ import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from 
 export type AuthEnv = {
   Variables: {
     auth: AuthContext;
-    designWorkspaceIds?: ReadonlySet<string>;
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
@@ -272,72 +269,13 @@ async function resolvePilotTurnAuth(
   };
 }
 
-// Only the unscoped Design bootstrap may repair a stale browser selection.
-// Recheck AMR before persisting anything. Never change the account default.
-async function resolveDesignSession(
-  c: Context<AuthEnv>, deps: AuthMiddlewareDeps, amr: AmrIdentityClient,
-  session: ResolvedBrowserSession, missingTeam?: string,
-): Promise<AuthContext> {
-  const local = session.auth;
-  const denied = () => new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
-  const verify = (workspaceId: string | null | undefined, recovering: boolean) =>
-    amr.verifyAndEnrichAuthContext(deps.store, local, {
-      requestedExternalWorkspaceId: workspaceId,
-      bypassCache: true,
-      validateIdentity(identity) {
-        const ws = identity.workspace;
-        if (!ws || identity.status !== 'active' || identity.authUserId !== local.authUserId ||
-            (local.appUserId && identity.appUserId !== local.appUserId) ||
-            (workspaceId && ws.workspaceId !== workspaceId)) throw denied();
-        if (recovering && (!local.appUserId ||
-            ws.workspaceType !== 'personal' || ws.lifecycleState !== 'active' ||
-            (!missingTeam && identity.workspaces?.some(row => row.workspaceId === local.externalWorkspaceId)))) {
-          throw denied();
-        }
-        c.set('designWorkspaceIds', new Set([ws.workspaceId, ...(identity.workspaces ?? []).map(row => row.workspaceId)]));
-      },
-    });
-  let personal = local.externalWorkspaceId;
-  if (!missingTeam) {
-    try {
-      return await verify(local.externalWorkspaceId, false);
-    } catch (error) {
-      if (!isCloudError(error) || error.code !== 'PROJECT_NOT_FOUND' ||
-          local.workspaceType !== 'team' || !local.externalWorkspaceId) throw error;
-      personal = (await deps.store.listUserWorkspaces(local.userId))
-        .find(row => row.workspaceType === 'personal' && row.externalWorkspaceId)?.externalWorkspaceId;
-      if (!personal) throw error;
-    }
-  }
-  if (!personal || !local.sessionId) throw denied();
-  const verified = await verify(personal, true);
-  const changed = await deps.store.updateSessionWorkspace(
-    local.sessionId, verified.workspaceId, missingTeam ?? local.workspaceId,
-  );
-  await deps.cache?.del(sessionCacheKey(session.tokenHash));
-  if (!changed) {
-    // Another tab may already have repaired this exact session. Do not accept a switch or sign-out.
-    const latest = await deps.store.findActiveSessionByTokenHash(session.tokenHash);
-    if (!latest || latest.id !== local.sessionId || latest.userId !== local.userId ||
-        latest.workspaceId !== verified.workspaceId) throw denied();
-  }
-  return verified;
-}
-
 async function finalizeAuthContext(
   deps: AuthMiddlewareDeps,
   auth: AuthContext,
   entry: AuthEntry,
-  design?: Context<AuthEnv>,
 ): Promise<AuthContext> {
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
-    const verified = await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, auth, {
-      ...(design && { bypassCache: design.req.path === '/api/design/session', validateIdentity(identity) {
-        if (identity.workspace) {
-          design.set('designWorkspaceIds', new Set([identity.workspace.workspaceId, ...(identity.workspaces ?? []).map(row => row.workspaceId)]));
-        }
-      } }),
-    });
+    const verified = await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, auth);
     return { ...verified, entry };
   }
   return { ...auth, entry };
@@ -392,8 +330,6 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
   return async (c, next) => {
     const requestedWorkspaceId = c.req.header('x-openmotion-workspace-id') ?? null;
 
-    const design = c.req.path.startsWith('/api/design/') ? c : undefined;
-
     // Branch A: Explicit Authorization header (always validated strictly; never falls back on invalid token).
     const authHeader = c.req.header('authorization');
     if (authHeader !== undefined) {
@@ -420,7 +356,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             401,
           );
         }
-        const auth = await finalizeAuthContext(deps, rawAuth, 'api', design);
+        const auth = await finalizeAuthContext(deps, rawAuth, 'api');
         c.set('auth', auth);
         await next();
         return;
@@ -437,20 +373,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     const sessionCookie = readBrowserSessionToken(cookies);
     if (sessionCookie) {
       try {
-        const designRead = c.req.method === 'GET' && c.req.path === '/api/design/session' &&
-          deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity &&
-          ['x-openmotion-workspace-id', 'x-od-workspace-id', 'x-od-workspace-member-id', 'x-workspace-id']
-            .every(name => c.req.header(name) === undefined) &&
-          ['workspaceId', 'workspaceMemberId'].every(name => c.req.query(name) === undefined);
-        let missingTeam: string | undefined;
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
-          onMissingSelection: designRead ? async (userId, workspaceId) => {
-            const old = await deps.store.findWorkspaceById(workspaceId);
-            if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
-            missingTeam = workspaceId;
-            return (await deps.store.listUserWorkspaces(userId))
-              .find(row => row.workspaceType === 'personal' && row.externalWorkspaceId)?.id;
-          } : undefined,
           authMode: deps.config.AUTH_MODE,
           requestedWorkspaceId,
           cache: deps.cache,
@@ -472,9 +395,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             403,
           );
         }
-        const auth = designRead && deps.amrIdentity
-          ? await resolveDesignSession(c, deps, deps.amrIdentity, resolved, missingTeam)
-          : await finalizeAuthContext(deps, resolved.auth, 'web', design);
+        const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);

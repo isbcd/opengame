@@ -97,7 +97,6 @@ COPY skills/ ./skills/
 COPY skills-v2/game/ ./skills-v2/game/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
-COPY packages/opendesign-cloud/ ./packages/opendesign-cloud/
 COPY library/brand-kits/ ./library/brand-kits/
 COPY library/skills/ ./library/skills/
 COPY docs/transcripts.md docs/cloud-install.md ./docs/
@@ -106,6 +105,7 @@ COPY packages/opengame-sdk/ ./packages/opengame-sdk/
 COPY packages/edit-core/ ./packages/edit-core/
 COPY packages/motion-package/ ./packages/motion-package/
 COPY packages/observability/ ./packages/observability/
+COPY packages/opendesign-contracts/ ./packages/opendesign-contracts/
 COPY templates/compositions/ ./templates/compositions/
 COPY templates/index.html ./templates/index.html
 COPY web/ ./web/
@@ -187,6 +187,15 @@ RUN if [ -n "${APP_COMMIT}" ]; then \
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
 # -----------------------------------------------------------------------------
 FROM prod-base AS api
+# The managed public endpoint is restricted to first-party cloud origins.
+# Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
+ARG OPENGAME_SENTRY_DSN=managed
+ARG MANAGED_WEB_DSN=https://82deeb244ba18f9298d7f1c3199d9693@o4507205453414400.ingest.us.sentry.io/4512621233307648
+ARG OPENGAME_SENTRY_ENVIRONMENT=
+RUN --mount=type=bind,target=/source \
+    if [ "$APP_PRODUCT" = opengame ]; then \
+      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$APP_COMMIT" "$MANAGED_WEB_DSN"; \
+    fi
 COPY --chown=node:node template-library/ ./template-library/
 COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts
 

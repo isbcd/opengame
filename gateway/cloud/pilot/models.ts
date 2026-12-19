@@ -14,7 +14,7 @@ import {
   PILOT_RUNTIME_ID,
   type AgentRuntimeDirectory,
 } from '../../../shared/agent-runtimes.ts';
-import { observePilotRequest, recordPilotRequest } from '../../../src/observability/metrics.ts';
+import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {

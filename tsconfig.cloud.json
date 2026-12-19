@@ -25,7 +25,6 @@
     "packages/observability/config.ts",
     "packages/observability/sanitize.ts",
     "packages/observability/index.ts",
-    "packages/opendesign-cloud/src/**/*.ts",
     "tests/cloud/**/*.ts"
   ]
 }
