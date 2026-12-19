@@ -187,7 +187,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     lastAgentChat.current = null;
   }
   const skillBriefs = useRef(new Map<string, SkillParameters>());
-  const { setStudioVisit, ...draftBoundary } = useStudioDraftBoundary();
+  const { setStudioVisit, ...draftBoundary } = useStudioDraftBoundary(routerLocation.pathname);
   const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);

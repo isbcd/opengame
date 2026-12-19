@@ -1,10 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AssetDraft } from './AssetComposer';
-import { retireUnclaimedStudioIntent } from './authRecoveryStore';
+import { getPrivateSwrIdentity } from './swrCache';
+import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authRecoveryStore';
 import { subscribeStudioDraftReset } from './studioDraftSession';
 
-/** Keep guest drafts through initial sign-in, but retire them when leaving an account, even outside Studio. */
-export function useStudioDraftBoundary() {
+/** A guest navigation into login must keep the one-shot intent until the account is known. */
+function leaveSignedInPage() {
+  if (getPrivateSwrIdentity()) clearGuestStudioAutoSubmit();
+}
+
+export function useStudioDraftBoundary(pathname = window.location.pathname) {
+  const previousPath = useRef(pathname);
+  useLayoutEffect(() => {
+    if (previousPath.current !== pathname) leaveSignedInPage();
+    previousPath.current = pathname;
+  }, [pathname]);
+  useEffect(() => {
+    window.addEventListener('pagehide', leaveSignedInPage);
+    return () => window.removeEventListener('pagehide', leaveSignedInPage);
+  }, []);
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
   // Opening a seeded Studio scene changes studioVisit but must preserve the library draft.

@@ -1,18 +1,18 @@
-import { CARRY_STUDIO_DRAFTS_KEY } from '../../../shared/draft-carry';
+import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 
 export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
 export const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
-const ownerKey = 'om:studio-draft-owner';
 const listeners = new Set<() => void>();
 
 export function subscribeStudioDraftReset(listener: () => void, onDeparture: () => void) {
-  const owner = getPrivateSwrIdentity();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    // Login may have completed since this workspace mounted.
+    const owner = getPrivateSwrIdentity();
     if (!owner || listeners.size) return;
     // A synchronous replacement (including Strict Mode) is still the same workspace.
     queueMicrotask(() => {
