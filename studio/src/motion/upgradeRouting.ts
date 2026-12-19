@@ -5,7 +5,6 @@ import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, setMotionSignedIn, type 
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { clearUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { buildCloudSubscriptionUrl } from './accountOffer';
-import { notifyCheckoutAttemptStarted } from './monetization/checkoutAbandonBus';
 import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -62,7 +61,6 @@ async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<Upg
  * `hookId` becomes `od_entry_source`.
  */
 export async function openPlansDialogWith(attribution: PlansAttribution) {
-  notifyCheckoutAttemptStarted({ studioId: attribution.studioId });
   if (getCachedCloudDisklessMode() || await resolvePendingCloudDisklessMode()) {
     await openCloudPlansHandoff(attribution);
     return;
@@ -183,7 +181,6 @@ export function routeUpgradeClick(
   const pricingHref = event.currentTarget.href;
   event.preventDefault();
   const attribution = campaignPlansAttribution(source, entryId, options.context);
-  notifyCheckoutAttemptStarted({ studioId: attribution.studioId });
   // Every upgrade click takes over: a sign-in still waiting for an older click no longer opens anything, and an
   // upgrade remembered from an earlier failed sign-in gives way to this click's own landing.
   const run = ++pendingSignIn;

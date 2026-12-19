@@ -360,7 +360,6 @@
             "settings_signin",
             "model_switcher_gate",
             "artifact_upgrade",
-            "checkout_abandon_recovery",
             "other_hook"
           ]
         },
@@ -496,7 +495,6 @@
             "prompt",
             "gate",
             "banner",
-            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -681,7 +679,6 @@
             "settings_signin",
             "model_switcher_gate",
             "artifact_upgrade",
-            "checkout_abandon_recovery",
             "other_hook"
           ]
         },
@@ -740,7 +737,6 @@
             "favorite_remove",
             "close_button",
             "backdrop",
-            "esc",
             "escape_key",
             "manual",
             "other",
@@ -968,7 +964,6 @@
             "prompt",
             "gate",
             "banner",
-            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -1153,7 +1148,6 @@
             "settings_signin",
             "model_switcher_gate",
             "artifact_upgrade",
-            "checkout_abandon_recovery",
             "other_hook"
           ]
         },
@@ -2152,7 +2146,6 @@
             "settings_signin",
             "model_switcher_gate",
             "artifact_upgrade",
-            "checkout_abandon_recovery",
             "other_hook"
           ]
         },

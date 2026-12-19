@@ -71,6 +71,9 @@ export const BALANCE_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'insufficient_balance',
   'insufficient_credits',
   'credits_exhausted',
+  'signup_grant_exhausted',
+  'signup_grant_expired',
+  'signup_grant_insufficient',
   'quota_exceeded',
   ...BILLING_ATTENTION_ERROR_CODES,
 ]);

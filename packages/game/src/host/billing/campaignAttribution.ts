@@ -15,7 +15,6 @@ function hookFor(source: Source) {
   if (source.endsWith('_publish_unlisted')) return 'game_publish_unlisted_upgrade';
   if (source.endsWith('_agent_upgrade')) return 'studio_free_gate';
   if (source === 'balance_gate') return 'failure_card_topup';
-  if (source === 'checkout_abandon_recovery') return 'checkout_abandon_recovery';
   throw new Error('Unsupported upgrade entry');
 }
 

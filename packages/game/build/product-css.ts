@@ -80,6 +80,12 @@ export function productCss(): Plugin {
         for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
           if (parent.type === "rule" || (parent.type === "atrule" && /keyframes$/i.test(parent.name))) return;
         }
+        // Studio owns the document reset and first paint. Keep those off the mounted root.
+        if (rule.source?.input.file?.replaceAll("\\", "/").endsWith("/design-system/loading.css") &&
+            /#root|^html\b|^body\b/.test(rule.selector)) {
+          rule.remove();
+          return;
+        }
         const selectors = selectorParser().astSync(rule.selector);
         selectors.walkPseudos((node) => {
           if (node.value === ":root") node.replaceWith(host.clone());

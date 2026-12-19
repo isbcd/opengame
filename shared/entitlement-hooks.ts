@@ -1,5 +1,6 @@
 export const ENTITLEMENT_HOOK_IDS = [
   'header_signin',
+  'explore_grant_float_card',
   'other_hook',
   'settings_signin',
   'model_hub_signin',
@@ -16,13 +17,14 @@ export const ENTITLEMENT_HOOK_IDS = [
   'model_hub_bf_pill',
   'settings_subscription',
   'studio_free_gate',
+  'signup_grant_low_warning',
+  'signup_grant_exhausted',
   'model_picker_upgrade',
   'studio_res_gate',
   'failure_card_topup',
   'mcp_oauth',
   'template_prep_ai_media',
   'export_done_upsell',
-  'checkout_abandon_recovery',
   'community_signin',
   'game_remix_signin',
   // Not a paywall: attributes sign-ins synced in the background from an existing OpenDesign session.

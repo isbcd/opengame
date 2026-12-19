@@ -6,7 +6,8 @@ import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { formatBalance, quotaShare } from '../motion/BalanceEntry';
+import { formatBalance, planLabel, quotaShare } from '../motion/BalanceEntry';
+import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
@@ -56,6 +57,8 @@ export function BalanceGateActionCard({
   const audience = classifyBalanceGateAudience(signedInPlan);
   const isPaid = audience === 'paid';
   const nextHigherPlan = nextHigherPlanForSubscriber(signedInPlan);
+  const showCampaignPromo = campaign && !isUltraPlanTier(signedInPlan);
+  const planText = signedInPlan ? planLabel(signedInPlan, t) : null;
 
   const balanceText = account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
@@ -229,7 +232,7 @@ export function BalanceGateActionCard({
     onRotateEntryId();
   }
 
-  const hasMetrics = Boolean(balanceText || quotaPercent !== null);
+  const hasMetrics = Boolean(planText || balanceText || quotaPercent !== null);
 
   return (
     <div
@@ -257,6 +260,12 @@ export function BalanceGateActionCard({
         <p id={descriptionId}>{description}</p>
         {hasMetrics && (
           <div className="om-sa-action-card-kv-list">
+            {planText && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Current plan')}</span>
+                <strong>{planText}</strong>
+              </div>
+            )}
             {balanceText && (
               <div className="om-sa-action-card-kv">
                 <span>{t('Current balance')}</span>
@@ -269,6 +278,15 @@ export function BalanceGateActionCard({
                 <strong>{`${Math.round(quotaPercent * 100)}%`}</strong>
               </div>
             )}
+          </div>
+        )}
+        {showCampaignPromo && (
+          <div className="om-sa-action-card-promo">
+            <span className="om-sa-action-card-promo-copy">
+              <RemixIcon name="flashlight-fill" size={12} />
+              <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+            </span>
+            <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
           </div>
         )}
       </div>

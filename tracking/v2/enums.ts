@@ -1,6 +1,8 @@
 /**
  * OpenDesign Tracking v2 — Single-Source Enum Dictionaries.
- * Strictly erasable TypeScript syntax (Node `--experimental-strip-types` and Vite browser builds; zero Node-only imports).
+ *
+ * Strictly erasable TypeScript syntax (compatible with Node `--experimental-strip-types`
+ * and Vite browser builds — zero Node-only imports).
  */
 
 export const TRACKING_V2_SCHEMA_VERSION = 2 as const;
@@ -152,7 +154,6 @@ export const V2_HOOK_IDS = [
   'settings_signin',
   'model_switcher_gate',
   'artifact_upgrade',
-  'checkout_abandon_recovery',
   'other_hook',
 ] as const;
 export type V2HookId = (typeof V2_HOOK_IDS)[number];

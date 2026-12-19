@@ -17,7 +17,7 @@ function normalizeRawPlan(plan: string | null | undefined): string {
  * Returns true when the account plan represents an active paid subscription tier
  * (Plus, Pro, Max, Ultra, Team, Enterprise) rather than Free or Go.
  */
-export function isPaidSubscriberPlan(plan: string | null | undefined): boolean {
+function isPaidSubscriberPlan(plan: string | null | undefined): boolean {
   const base = normalizeRawPlan(plan);
   if (!base) return false;
   if (
