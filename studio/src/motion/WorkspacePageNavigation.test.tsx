@@ -1784,12 +1784,8 @@ it('keeps the workspace sidebar docked across asset generation, scene changes an
   await mount();
   const rail = container.querySelector('.om-app-sidebar')!;
   const group = rail.querySelector('[role="group"][aria-label="Asset generation"]')!;
-  expect([...group.querySelectorAll('button')].map(node => [
-    node.querySelector('.om-app-sidebar-item-label')?.textContent,
-    node.querySelector('.om-app-sidebar-model-slot[aria-hidden="true"]')?.textContent,
-  ])).toEqual([['Image', 'Nano Banana 3'], ['Video', 'HappyWan']]);
-  expect(group.querySelectorAll('.om-app-sidebar-model svg')).toHaveLength(2);
-  expect(group.querySelector('.om-app-sidebar-model rect')).toBeNull();
+  expect([...group.querySelectorAll('button')].map(node => node.textContent)).toEqual(['Image', 'Video']);
+  expect(group.querySelector('.om-badge')).toBeNull();
   const expectGenerator = (label: string, scene: string) => {
     expect(location.pathname).toBe(`/create/${scene}`);
     expect(page().studio).toMatchObject({ scene: { id: scene }, landing: true, workspaceRail: true });
