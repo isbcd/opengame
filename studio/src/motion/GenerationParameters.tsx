@@ -449,7 +449,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
           />
         )}
         <LockedResolutionYearEndHint
-          campaign={campaign}
+          campaign={campaign && !isImageDock}
           field={field}
           options={options}
           model={model}

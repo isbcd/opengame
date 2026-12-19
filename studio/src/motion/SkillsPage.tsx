@@ -324,6 +324,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
       </div>
       <footer className="om-skill-footer">
         {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} kind="skill" onOpenConnections={chrome ? () => chrome.openConnections('home_composer') : undefined} onDismiss={() => setCopiedHandoff(false)} />}
+        <SkillMcpUpgradeCard surface="skill_detail" skillId={selected.id} compact />
         {studio && !comingSoon && onCreate && (recording
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
           : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
@@ -374,7 +375,6 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             </Popover>
           </>}
         </div>
-        <SkillMcpUpgradeCard surface="skill_detail" skillId={selected.id} compact />
         {(chrome || onCreate) && <TemplateAiMediaPrepStrip pageName="skills" skillId={selected.id} onGenerate={() => {
           if (onCreate) { onCreate(mediaEditorDestination('text-to-image')); return; }
           chrome?.openAssets();

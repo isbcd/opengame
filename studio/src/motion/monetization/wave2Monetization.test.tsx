@@ -412,7 +412,8 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(host.querySelector('[data-testid="resolution-lock-pro"]')?.textContent).toBe('Pro');
       expect(host.querySelector('[data-testid="resolution-lock-max"]')?.textContent).toBe('Max');
 
-      // Verify zh-CN resolution Year-End hint uses "低至 4 折".
+      // Verify image-dock suppresses the duplicate blue-purple Year-End strip under Resolution
+      // (the left model picker column already renders the single popover-level Year-End footer).
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
       try {
@@ -433,7 +434,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
             </I18nProvider>,
           );
         });
-        expect(host.querySelector('.om-resolution-yearend-hint')?.textContent).toContain('年终低至 4 折解锁 2K / 4K');
+        expect(host.querySelector('.om-resolution-yearend-hint')).toBeNull();
       } finally {
         vi.useRealTimers();
       }

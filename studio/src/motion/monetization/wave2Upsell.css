@@ -54,6 +54,23 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--motion-space-8);
+  padding: var(--motion-space-6) var(--motion-space-10);
+  border: 1px solid var(--motion-border-subtle);
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+}
+
+.om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] {
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 24%, var(--motion-border-subtle));
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 8%, var(--motion-inset));
+  color: var(--motion-text);
+}
+
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] {
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-violet) 18%, var(--motion-border-subtle));
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 6%, var(--motion-inset));
+  color: var(--motion-strong);
 }
 
 .om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-lead {
@@ -67,8 +84,38 @@
   gap: var(--motion-space-4);
 }
 
-.om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta {
-  padding: 0 var(--motion-space-10);
+.om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-title {
+  color: var(--motion-text);
+}
+
+.om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta,
+.om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] .om-wave2-upsell-cta {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--motion-space-6);
+  background: transparent;
+  color: var(--motion-creation-home-accent);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta:hover,
+.om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta:focus-visible,
+.om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] .om-wave2-upsell-cta:hover,
+.om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] .om-wave2-upsell-cta:focus-visible {
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 12%, transparent);
+  color: var(--motion-creation-home-accent);
+}
+
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta,
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] .om-wave2-upsell-cta {
+  background: transparent;
+  color: var(--motion-action);
+}
+
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-surface="skill_detail"] .om-wave2-upsell-cta:hover,
+:where([data-theme="paper"]) .om-wave2-upsell-strip[data-surface="skill_detail"][data-campaign="year-end"] .om-wave2-upsell-cta:hover {
+  background: color-mix(in srgb, var(--motion-action) 10%, transparent);
+  color: var(--motion-action-hover);
 }
 
 .om-wave2-upsell-strip[data-surface="returning"] {
