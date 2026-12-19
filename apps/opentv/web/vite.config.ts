@@ -21,7 +21,7 @@ const buildEnv = process.env;
 export default defineConfig({
   root: rootDir,
   define: { ...testEndpointDefine(buildEnv), ...brandViteDefine(buildEnv) },
-  base: '/',
+  base: process.env.OPENTV_WEB_BASE || '/',
   plugins: [
     react(),
     {
@@ -68,7 +68,7 @@ export default defineConfig({
   },
   server: {
     host: '127.0.0.1',
-    port: isTest ? 0 : 5173,
+    port: isTest ? 0 : Number(process.env.OPENTV_WEB_PORT || 5173),
     ...(isTest && { hmr: false, ws: false, watch: null }),
     strictPort: false,
     proxy: {

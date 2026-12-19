@@ -38,6 +38,7 @@ import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
 import { canOpenPricingPage, useDisplayedWallet } from '../billing/Billing';
 import { isHostChromeMode } from '../../utils/hostChrome';
+import { isStudioEmbed } from '../../utils/studioEmbed';
 import { formatUsd, formatWorkspaceScope } from '../../utils/accountBilling';
 import { CommunityChat } from '../common/CommunityChat';
 import { LazyBoundary } from '../common/RouteBoundary';
@@ -85,6 +86,7 @@ function SidebarUsage({ balance }: { balance?: number }) {
 export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean } = {}) {
   const portalContainer = use(PortalContainer);
   const cloud = isCloud();
+  const studioEmbed = isStudioEmbed();
   const hostChrome = hostChromeProp ?? (!portalContainer && isHostChromeMode());
   const t = useI18n();
   const locale = useAppStore((s) => s.locale);
@@ -163,10 +165,37 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
       : t.app.signIn;
 
   return (
-    <div className="otv-home-shell" data-testid="home-shell">
+    <div className={`otv-home-shell${studioEmbed ? ' otv-home-shell--embedded' : ''}`} data-testid="home-shell">
       {homeToastCss && <LazyStyle id="otv-home-toast" css={homeToastCss} />}
       {homeMotionCss && <LazyStyle id="otv-home-motion" css={homeMotionCss} />}
-      {!hostChrome && (
+      {studioEmbed && (
+        <nav className="otv-studio-subnav" aria-label={t.app.home}>
+          {[...mainNav, ...communityNav].map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.id}
+                to={homeTabToPath(item.id)}
+                end={item.id === 'home'}
+                className={({ isActive }) => `otv-studio-subnav-item ${isActive ? 'active' : ''}`}
+                data-testid={`nav-${item.id}`}
+                onMouseEnter={() => void preloadHomeTab(item.id)}
+                onFocus={() => void preloadHomeTab(item.id)}
+                onClick={() =>
+                  trackUiClick('sidebar', 'nav_item', {
+                    option_value: item.id,
+                    nav_target: item.id,
+                  })
+                }
+              >
+                <Icon size={14} />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </nav>
+      )}
+      {!hostChrome && !studioEmbed && (
       <aside className="otv-home-sidebar">
         <div className="otv-sidebar-scroll">
           {mainNav.map((item) => {

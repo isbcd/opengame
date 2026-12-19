@@ -14,11 +14,45 @@ import { initializeStore, useAppStore } from './store/useAppStore';
 import { localPreferences, tabStorage } from './store/preferences';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import { installGlobalClientDiagnostics } from './diagnostics/clientDiagnostics';
+import { isStudioEmbed } from './utils/studioEmbed';
 
 installVitePreloadErrorHandler();
-switchWorkspace(standaloneWorkspace(new URL(window.location.href), tabStorage()));
+const initialUrl = new URL(window.location.href);
+const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
+const studioEmbed = isStudioEmbed();
+if (studioEmbed && !initialWorkspace) {
+  switchWorkspace('ws-local-dev');
+} else {
+  switchWorkspace(initialWorkspace);
+}
 if (!isCloud()) installGlobalClientDiagnostics();
-initializeStore(localPreferences());
+const prefs = localPreferences();
+if (studioEmbed) {
+  const hostTheme = initialUrl.searchParams.get('theme');
+  const hostLocale = initialUrl.searchParams.get('locale');
+  initializeStore(prefs, {
+    locale: hostLocale === 'en' ? 'en' : hostLocale === 'zh-CN' ? 'zh-CN' : undefined,
+  });
+  if (hostTheme === 'light' || hostTheme === 'dark') {
+    useAppStore.getState().setTheme(hostTheme);
+  }
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
+    const data = event.data as { type?: unknown; theme?: unknown; locale?: unknown; workspaceId?: unknown } | null;
+    if (!data || data.type !== 'opentv:host-sync') return;
+    if (data.theme === 'light' || data.theme === 'dark') {
+      useAppStore.getState().setTheme(data.theme);
+    }
+    if (data.locale === 'zh-CN' || data.locale === 'en') {
+      useAppStore.getState().setLocale(data.locale);
+    }
+    if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
+      switchWorkspace(data.workspaceId);
+    }
+  });
+} else {
+  initializeStore(prefs);
+}
 window.addEventListener('opentv:service-offline', () => {
   useServiceOffline.setState(true);
 });

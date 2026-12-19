@@ -100,6 +100,26 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
 </html>`;
 }
 
+function buildOpentvDevProxies(): Record<string, ProxyOptions> {
+  const opentvApiOrigin = runtimeEnv.get('devOpentvApiOrigin') || '';
+  const opentvWebOrigin = runtimeEnv.get('devOpentvWebOrigin') || '';
+  return {
+    ...(opentvApiOrigin ? { '^/api/opentv(?:/|$)': { target: opentvApiOrigin, changeOrigin: true, ws: true } } : {}),
+    ...(opentvWebOrigin ? { '^/opentv-app(?:/|$)': { target: opentvWebOrigin, changeOrigin: true, ws: true } } : {}),
+  };
+}
+
+function buildStudioDevProxy(apiPattern: string, backendProxy: ProxyOptions): Record<string, ProxyOptions> {
+  return {
+    ...buildOpentvDevProxies(),
+    [apiPattern]: backendProxy,
+    '^/__hyperframes_config$': backendProxy,
+    '^/connect/': backendProxy,
+    '/guide-assets/': backendProxy,
+    '/web/catalog/': backendProxy,
+  };
+}
+
 function openmotionStudioDevBackendPlugin(): Plugin {
   let cloudProxyMode = false;
   // Vite's HTML transform has no request object. Carry only the session hint
@@ -287,13 +307,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         return {
           server: {
             host: '127.0.0.1',
-            proxy: {
-              '^/(?:api|motion-api|cloud-api|design-api|auth)/': backendProxy,
-              '^/__hyperframes_config$': backendProxy,
-              '^/connect/': backendProxy,
-              '/guide-assets/': backendProxy,
-              '/web/catalog/': backendProxy,
-            },
+            proxy: buildStudioDevProxy('^/(?:api|motion-api|cloud-api|design-api|auth)/', backendProxy),
           },
         };
       }
@@ -318,13 +332,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
       return {
         server: {
           host: '127.0.0.1',
-          proxy: {
-            '^/(?:api|motion-api|cloud-api|design-api)/': backendProxy,
-            '^/__hyperframes_config$': backendProxy,
-            '^/connect/': backendProxy,
-            '/guide-assets/': backendProxy,
-            '/web/catalog/': backendProxy,
-          },
+          proxy: buildStudioDevProxy('^/(?:api|motion-api|cloud-api|design-api)/', backendProxy),
         },
       };
     },
