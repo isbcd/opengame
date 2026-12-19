@@ -108,6 +108,12 @@
   box-shadow: none;
   outline: none;
 }
+.composer textarea:focus,
+.composer textarea:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: none;
+}
 .composer textarea::placeholder { color: var(--text-muted); opacity: 1; }
 .toolbar, .ideas, .agent, .bar, .rail, .search, .empty { display: flex; align-items: center; gap: 8px; }
 .toolbar, .ideas, .hero p, .composer .chip { font-size: 12px; font-weight: 500; }
@@ -142,6 +148,8 @@
 .panel .bar button[aria-pressed=true] { font-weight: 600; }
 .search { flex: none; margin-inline-start: auto; width: clamp(150px, 14vw, 200px); height: 32px; border-radius: 8px; padding: 0 10px; background: var(--tint); border: 1px solid var(--line); }
 .search input { flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; box-shadow: none; color: var(--text); outline: none; font: inherit; }
+.search input:focus,
+.search input:focus-visible { outline: none; box-shadow: none; }
 .search:focus-within { border-color: var(--studio-accent); }
 .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px 8px; margin-inline: -8px; }
 .panel .grid .tile, .panel .grid .tile .view {
