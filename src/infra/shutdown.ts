@@ -28,11 +28,17 @@ export const DEFAULT_HTTP_DRAIN_TIMEOUT_MS = 5_000;
 export function retireDrainingSockets(server: ClosableHttpServer, shutdown: Pick<ShutdownCoordinator, 'isShuttingDown' | 'register'>) {
   if (!(server instanceof Server)) return;
   const last = new Map<Socket, ServerResponse>();
+  const watched = new WeakSet<Socket>();
   const retire = (res: ServerResponse) => {
     if (!res.headersSent && !res.destroyed) res.setHeader('Connection', 'close');
   };
   server.prependListener('request', (req, res) => {
     const socket = req.socket;
+    // A queued response may never emit close if the client abandons the pipeline.
+    if (!watched.has(socket)) {
+      watched.add(socket);
+      socket.once('close', () => { last.delete(socket); });
+    }
     // HTTP/1 replies flush in request order. Never end a pipelined socket early.
     last.set(socket, res);
     if (shutdown.isShuttingDown()) retire(res);

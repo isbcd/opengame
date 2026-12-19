@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { describe, it, type TestContext } from 'node:test';
@@ -68,6 +69,34 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
       server.closeAllConnections?.();
       server.close();
     }
+  });
+
+  it('forgets a queued response when a client abandons a pipeline before the first reply', { timeout: 5000 }, async t => {
+    const server = http.createServer();
+    const coordinator = new ShutdownCoordinator();
+    retireDrainingSockets(server, coordinator);
+    const queued = Promise.withResolvers<http.ServerResponse>();
+    let first = true;
+    server.on('request', (_req, res) => {
+      if (!first) queued.resolve(res);
+      first = false;
+    });
+    const { socket } = await openSocket(server, t);
+    const connected = once(server, 'connection');
+    socket.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(2));
+    const [peer] = await connected;
+    const pending = await queued.promise;
+    // Simulate runtimes that only notify the response assigned to the socket.
+    pending.removeAllListeners('close');
+    const closed = once(peer, 'close');
+    socket.destroy();
+    await closed;
+
+    // A destroyed response can ignore header writes. Detect even a read by the drain hook.
+    let inspected = false;
+    Object.defineProperty(pending, 'headersSent', { get() { inspected = true; return false; } });
+    await coordinator.shutdown('SIGTERM');
+    assert.equal(inspected, false);
   });
 
   it('retires a draining keep-alive socket only after all pipelined responses flush', { timeout: 5000 }, async t => {
