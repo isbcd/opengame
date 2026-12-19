@@ -1609,6 +1609,30 @@ it('shares one form layout across every Design Studio image scene without a scen
     await act(async () => root.unmount()); root = createRoot(container);
   }
 });
+it('shows the same Seedance 2.6 guest model for a community remix and a vertical 10s landing link', async () => {
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { resolveStudioModelForHub } = await import('./mediaHubTargets');
+  const { applyStudioUrlPrefill, readStudioUrlPrefill } = await import('./studioUrlPrefill');
+  const params = new URLSearchParams('model=opendesign:doubao-seedance-2-6-261215&ratio=9:16&duration=10');
+  const modelId = params.get('model')!;
+  const { withOpenDesignModels } = await import('./imageMenuModels');
+  const placeholder = withOpenDesignModels([], []).find(model => model.id === 'account:doubao-seedance-2-6-261215');
+  expect(placeholder?.maxInputImages).toBe(30);
+  expect(placeholder?.nativeOptions).toMatchObject({ max_input_videos: 10, max_input_audios: 10, max_total_inputs: 50 });
+  const remix = resolveStudioModelForHub('seedance-2-6', guestMediaCatalog.models, guestMediaCatalog.status.providers);
+  expect(remix?.id).toBe(modelId);
+  const draft = applyStudioUrlPrefill('video', undefined, readStudioUrlPrefill(params, 'video')!, modelId);
+  await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+    guestPreview: true, destination: mediaEditorDestination('text-to-video', modelId),
+    catalog: { catalog: guestMediaCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
+  }} />));
+  expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Seedance 2.6');
+  const strip = container.querySelector('button.om-video-param-strip')?.textContent;
+  expect(strip).toContain('9:16');
+  expect(strip).toContain('10s');
+});
+
 it('seeds 10s duration and composes camera/multi-shot prompts on video feature scenes', async () => {
   const { sceneDestination, studioScenes } = await import('./creativeStudios');
   const { generationOptions } = await import('../../../shared/generation-options');
