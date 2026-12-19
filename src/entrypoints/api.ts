@@ -3298,15 +3298,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
         })
       : undefined;
 
+  const prismCatalog = config.PRISM_CONTENT_ENV ? new PrismMotionCatalog(config.PRISM_CONTENT_ENV, {
+    publicOrigin: config.PRISM_PUBLIC_ORIGIN,
+    onRefreshError: error => logger.warn('Prism catalog refresh failed', { error }),
+    onPublicationChanged: catalogFilmstripAutoBake
+      ? (templates, catalogVersion) =>
+          catalogFilmstripAutoBake.scheduleForPublication(templates, catalogVersion)
+      : undefined,
+  }) : undefined;
+  const isCatalogReady = prismCatalog?.startReadinessWarmup(config.PRISM_CATALOG_READINESS_TIMEOUT_MS);
   const catalog = new CatalogService({
-    prismCatalog: config.PRISM_CONTENT_ENV ? new PrismMotionCatalog(config.PRISM_CONTENT_ENV, {
-      publicOrigin: config.PRISM_PUBLIC_ORIGIN,
-      onRefreshError: error => logger.warn('Prism catalog refresh failed', { error }),
-      onPublicationChanged: catalogFilmstripAutoBake
-        ? (templates, catalogVersion) =>
-            catalogFilmstripAutoBake.scheduleForPublication(templates, catalogVersion)
-        : undefined,
-    }) : undefined,
+    prismCatalog,
     db,
     storage,
     textCache: deps.hotTextCache instanceof HotTextCache ? deps.hotTextCache : undefined,
@@ -4601,7 +4603,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
     };
 
     const [postgres, redis, s3] = await Promise.all([checkPg(), checkRedis(), checkS3()]);
-    const ok = postgres && redis && s3;
+    const catalogReady = isCatalogReady?.() ?? true;
+    if (!catalogReady) errors.push('prism: waiting for initial catalog');
+    const ok = postgres && redis && s3 && catalogReady;
     return {
       ok,
       status: ok ? 'ready' : 'not_ready',

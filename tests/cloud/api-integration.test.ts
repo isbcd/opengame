@@ -2705,6 +2705,27 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     assert.equal((await pick({ ...request, limit: 500 })).status, 400);
   });
 
+  it('gates readiness but keeps liveness during a cold Prism startup', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+    const { app } = createApiFixture({
+      config: {
+        PRISM_CONTENT_ENV: 'dev',
+        PRISM_PUBLIC_ORIGIN: 'https://cms.example.test',
+        PRISM_CATALOG_READINESS_TIMEOUT_MS: '500',
+      },
+      deps: {
+        checkDbHealth: async () => true,
+        checkRedisHealth: async () => true,
+        checkStorageHealth: async () => true,
+      },
+    });
+    assert.equal((await app.request('/api/health/live')).status, 200);
+    assert.equal((await app.request('/api/health/ready')).status, 503);
+    t.mock.timers.tick(500);
+    assert.equal((await app.request('/api/health/ready')).status, 200);
+  });
+
   it('serves /api/health/live (200), /api/health/ready (200 healthy, 503 degraded), and /api/health', async () => {
     let pgOk = true;
     let redisOk = true;
