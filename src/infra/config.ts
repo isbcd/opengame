@@ -401,15 +401,27 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   // OpenDesign internal token requirement when live gateway mode is active on api or media worker.
+  // API requires OPENDESIGN_INTERNAL_API_TOKEN or OPENDESIGN_S2S_API_KEY so AMR identity/billing stay active;
+  // media workers may run with OPENDESIGN_MEDIA_INTERNAL_TOKEN alone.
   if (
-    (config.WORKER_ROLE === 'api' || config.WORKER_ROLE === 'media') &&
+    config.WORKER_ROLE === 'api' &&
+    config.MODEL_GATEWAY_MODE === 'opendesign' &&
+    !config.OPENDESIGN_INTERNAL_API_TOKEN &&
+    !config.OPENDESIGN_S2S_API_KEY
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: MODEL_GATEWAY_MODE=opendesign on api requires OPENDESIGN_INTERNAL_API_TOKEN or OPENDESIGN_S2S_API_KEY (set MODEL_GATEWAY_MODE=mock for local dev/tests).',
+    );
+  }
+  if (
+    config.WORKER_ROLE === 'media' &&
     config.MODEL_GATEWAY_MODE === 'opendesign' &&
     !config.OPENDESIGN_MEDIA_INTERNAL_TOKEN &&
     !config.OPENDESIGN_INTERNAL_API_TOKEN &&
     !config.OPENDESIGN_S2S_API_KEY
   ) {
     throw new Error(
-      'INVALID_CONFIG: MODEL_GATEWAY_MODE=opendesign requires OPENDESIGN_MEDIA_INTERNAL_TOKEN, OPENDESIGN_INTERNAL_API_TOKEN, or OPENDESIGN_S2S_API_KEY (set MODEL_GATEWAY_MODE=mock for local dev/tests).',
+      'INVALID_CONFIG: MODEL_GATEWAY_MODE=opendesign on media worker requires OPENDESIGN_MEDIA_INTERNAL_TOKEN, OPENDESIGN_INTERNAL_API_TOKEN, or OPENDESIGN_S2S_API_KEY (set MODEL_GATEWAY_MODE=mock for local dev/tests).',
     );
   }
 

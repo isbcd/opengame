@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { amrIdentityClientFromAppConfig } from '../../src/auth/amr-identity.ts';
 import { parseConfig } from '../../src/infra/config.ts';
-import { createPlatformModelGateway, type GatewayCallContext } from '../../src/services/model-gateway.ts';
+import { createPlatformModelGateway, GatewayError, type GatewayCallContext } from '../../src/services/model-gateway.ts';
 import { buildRenderSubprocessEnv } from '../../src/workers/render-env.ts';
 
 const mediaPrefix = ['/', 'api', '/v1/media'].join('');
@@ -37,16 +37,43 @@ function makeCtx(overrides: Partial<GatewayCallContext> = {}): GatewayCallContex
 }
 
 describe('OPENDESIGN_MEDIA_INTERNAL_TOKEN split for media API routes', () => {
-  it('accepts OPENDESIGN_MEDIA_INTERNAL_TOKEN alone on api/media roles and rejects pilot-report reuse', () => {
+  it('accepts OPENDESIGN_MEDIA_INTERNAL_TOKEN alone only on media worker, rejects api media-only, and rejects pilot-report reuse', () => {
     const mediaOnly = parseConfig(
       baseCloudEnv({
         WORKER_ROLE: 'media',
+        AUTH_MODE: 'oidc',
         OPENDESIGN_MEDIA_INTERNAL_TOKEN: 'media-scoped-secret-value-00000000',
       }),
     );
     assert.equal(mediaOnly.OPENDESIGN_MEDIA_INTERNAL_TOKEN, 'media-scoped-secret-value-00000000');
     assert.equal(mediaOnly.OPENDESIGN_INTERNAL_API_TOKEN, undefined);
     assert.equal(mediaOnly.OPENDESIGN_S2S_API_KEY, undefined);
+
+    // API must reject media-only config so AMR identity verification is never silently disabled.
+    assert.throws(
+      () =>
+        parseConfig(
+          baseCloudEnv({
+            WORKER_ROLE: 'api',
+            AUTH_MODE: 'oidc',
+            OIDC_ISSUER: 'https://sso.example.test',
+            OIDC_CLIENT_ID: 'opengame-client',
+            SESSION_SECRET: 's'.repeat(32),
+            OPENDESIGN_MEDIA_INTERNAL_TOKEN: 'media-scoped-secret-value-00000000',
+          }),
+        ),
+      /MODEL_GATEWAY_MODE=opendesign on api requires OPENDESIGN_INTERNAL_API_TOKEN or OPENDESIGN_S2S_API_KEY/,
+    );
+    assert.throws(
+      () =>
+        parseConfig(
+          baseCloudEnv({
+            WORKER_ROLE: 'api',
+            OPENDESIGN_MEDIA_INTERNAL_TOKEN: 'media-scoped-secret-value-00000000',
+          }),
+        ),
+      /MODEL_GATEWAY_MODE=opendesign on api requires OPENDESIGN_INTERNAL_API_TOKEN or OPENDESIGN_S2S_API_KEY/,
+    );
 
     assert.throws(
       () => parseConfig(baseCloudEnv({ WORKER_ROLE: 'media' })),
@@ -57,6 +84,7 @@ describe('OPENDESIGN_MEDIA_INTERNAL_TOKEN split for media API routes', () => {
       () =>
         parseConfig(
           baseCloudEnv({
+            OPENDESIGN_S2S_API_KEY: 'distinct-s2s-token-value-000000000',
             OPENDESIGN_MEDIA_INTERNAL_TOKEN: 'shared-token-must-not-be-reused-000',
             APP_TRACKING_PILOT_REPORT_TOKEN: 'shared-token-must-not-be-reused-000',
           }),
@@ -226,8 +254,42 @@ describe('OPENDESIGN_MEDIA_INTERNAL_TOKEN split for media API routes', () => {
       { url: `https://amr.example.test${mediaPrefix}/models?include_audio=true`, token: 'worker-media-only-token' },
     ]);
     assert.equal((await mediaOnlyGateway.getBillingSummary!(makeCtx(), { refresh: true })).unavailable, true);
-    assert.equal(mediaOnlyCalls.length, 1, 'media-only gateway must not send media token to billing summary');
+    await assert.rejects(
+      () => mediaOnlyGateway.listLinkModels!(makeCtx()),
+      (error: unknown) => error instanceof GatewayError && error.code === 'unauthorized' && error.status === 401,
+    );
+    // Without OPENDESIGN_ASR_URL, transcribeAudio preserves the P2 deferred error before checking internalToken.
+    await assert.rejects(
+      () => mediaOnlyGateway.transcribeAudio!(makeCtx(), { audioWav: Buffer.from('wav') }),
+      /transcript\.submit is deferred/,
+    );
+    assert.equal(mediaOnlyCalls.length, 1, 'media-only gateway must not send outbound calls for billing, link models, or unconfigured ASR');
     assert.equal(amrIdentityClientFromAppConfig(mediaOnlyConfig), undefined);
+
+    // With OPENDESIGN_ASR_URL configured in media-only mode, transcribeAudio fails fast without sending an empty token.
+    const mediaOnlyAsrCalls: string[] = [];
+    const mediaOnlyAsrGateway = createPlatformModelGateway(
+      parseConfig(
+        baseCloudEnv({
+          WORKER_ROLE: 'media',
+          OPENDESIGN_MEDIA_INTERNAL_TOKEN: 'worker-media-only-token',
+          OPENDESIGN_ASR_URL: 'https://asr.example.test/transcribe',
+        }),
+      ),
+      {
+        opendesign: {
+          fetcher: async (input) => {
+            mediaOnlyAsrCalls.push(String(input));
+            return Response.json({ text: 'unexpected' });
+          },
+        },
+      },
+    );
+    await assert.rejects(
+      () => mediaOnlyAsrGateway.transcribeAudio!(makeCtx(), { audioWav: Buffer.from('wav') }),
+      (error: unknown) => error instanceof GatewayError && error.code === 'unauthorized' && error.status === 401,
+    );
+    assert.equal(mediaOnlyAsrCalls.length, 0, 'media-only ASR must fail fast without making an outbound request');
 
     // 2. Legacy single-token mode (OPENDESIGN_MEDIA_INTERNAL_TOKEN unset)
     const legacyConfig = parseConfig(
@@ -278,6 +340,14 @@ describe('OPENDESIGN_MEDIA_INTERNAL_TOKEN split for media API routes', () => {
         /- name: OPENDESIGN_MEDIA_INTERNAL_TOKEN\s+valueFrom:\s+secretKeyRef:\s+name: openmotion-secrets\s+key: OPENDESIGN_MEDIA_INTERNAL_TOKEN\s+optional: true/,
         `${manifest} must wire OPENDESIGN_MEDIA_INTERNAL_TOKEN as optional`,
       );
+      assert.match(
+        yaml,
+        /- name: OPENDESIGN_S2S_API_KEY\s+valueFrom:\s+secretKeyRef:\s+name: openmotion-secrets\s+key: OPENDESIGN_S2S_API_KEY\s+optional: true/,
+        `${manifest} must wire OPENDESIGN_S2S_API_KEY as optional`,
+      );
     }
+
+    const secretExample = await readFile(new URL('../../deploy/k8s/secret.example.yaml', import.meta.url), 'utf8');
+    assert.match(secretExample, /OPENDESIGN_MEDIA_INTERNAL_TOKEN:\s*""/);
   });
 });

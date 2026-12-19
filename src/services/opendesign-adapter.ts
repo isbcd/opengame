@@ -505,6 +505,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   }
 
   async listLinkModels(ctx: GatewayCallContext): Promise<LinkModelEntry[]> {
+    if (!this.internalToken) throw new GatewayError('unauthorized', 'OpenDesign internal token is required for Link models', { status: 401 });
     const signal = ctx.signal ?? new AbortController().signal;
     const body = await retryRead(
       () =>
@@ -1054,6 +1055,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     options?: { refresh?: boolean },
   ): Promise<GatewayBillingSummary> {
     if (!this.billingSyncEnabled) return { plan: 'cloud', mediaEntitlement: 'unknown', unavailable: true };
+    // Split-token mode uses a readonly S2S token scoped to /api/internal/billing/summary/:appUserId.
     if (!this.internalToken || (!ctx.appUserId && this.mediaInternalToken !== this.internalToken)) {
       return { plan: 'unknown', mediaEntitlement: 'unknown', unavailable: true };
     }
@@ -1164,9 +1166,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       parameters?: Record<string, unknown>;
     },
   ): Promise<TranscriptSegment[]> {
-    if (!this.asrUrl) {
-      throw featureDeferredP2('transcript.submit');
-    }
+    if (!this.asrUrl) throw featureDeferredP2('transcript.submit');
+    if (!this.internalToken) throw new GatewayError('unauthorized', 'OpenDesign internal token is required for ASR', { status: 401 });
     const form = new FormData();
     form.set(
       'file',
