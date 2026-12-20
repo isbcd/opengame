@@ -17,7 +17,7 @@ import type {
 } from '../src/channels/types.ts';
 import type { ManagedSessionDetail, ManagedSessionSummary, PersonalAgentStateSnapshot } from '../shared/personal-agent.ts';
 import { defaultPersonalAgentPersona } from '../shared/personal-agent.ts';
-import { buildOdiSystemInstructions } from '../src/personal-agent/brain.ts';
+import { buildOdiHistory, buildOdiSystemInstructions } from '../src/personal-agent/brain.ts';
 import { createHttpLlmBrainPort } from '../src/personal-agent/llm-client.ts';
 import { createLocalPersonalAgentStore } from '../src/personal-agent/local-store.ts';
 import { buildSessionLinks } from '../src/personal-agent/meta-tools.ts';
@@ -1469,6 +1469,262 @@ test('Odi channelPort exposes assistant name and streams progress events for bac
     assert.ok(progressSteps.some((s) => s.includes('Cat Illustration')));
     assert.ok(progressSteps.some((s) => s.includes('正在等待模型渲染出图')));
     await pendingSettlers[0]!();
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('lossless archive rotates messages beyond 200 without dropping history and supports cross-archive pagination, reactions, and replies', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'pa-archive-'));
+  try {
+    const store = createLocalPersonalAgentStore(tmpDir);
+    const total = 225;
+    for (let i = 1; i <= total; i += 1) {
+      await store.appendMessage(OWNER, {
+        id: `msg-${String(i).padStart(3, '0')}`,
+        role: i % 2 === 1 ? 'user' : 'assistant',
+        text: i === 5
+          ? '决定采用水彩蓝底橘猫视觉风格，保留暖橙毛发细节。'
+          : `Archived conversation turn #${i}`,
+        source: i === 5 ? { kind: 'channel', platform: 'feishu', channelName: 'Design Team' } : { kind: 'web' },
+        createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+      });
+    }
+
+    const counts = await store.countMessages(OWNER);
+    assert.equal(counts.total, 225);
+    assert.equal(counts.hot, 200);
+    assert.equal(counts.archived, 25);
+
+    const archivePath = path.join(tmpDir, 'personal-agent', `${OWNER.workspaceId}_${OWNER.ownerId}`, 'messages-archive.jsonl');
+    const archiveRaw = await readFile(archivePath, 'utf8');
+    assert.equal(archiveRaw.trim().split('\n').length, 25);
+
+    // Hot tail does not prematurely overwrite compactedDigest.
+    const profile = await store.getProfile(OWNER);
+    assert.equal(profile.compactedDigest, null);
+
+    // Backward pagination crosses seamlessly from hot into archive.
+    const tail = await store.listMessagesPage(OWNER, { limit: 200 });
+    assert.equal(tail.messages.length, 200);
+    assert.equal(tail.hasMore, true);
+    assert.equal(tail.oldestMessageId, 'msg-026');
+    const older = await store.listMessagesPage(OWNER, { beforeId: tail.oldestMessageId!, limit: 50 });
+    assert.equal(older.messages.length, 25);
+    assert.equal(older.hasMore, false);
+    assert.equal(older.oldestMessageId, 'msg-001');
+
+    // Bilingual archive search finds archived message #5.
+    const zhHits = await store.searchMessages(OWNER, { query: '水彩 橘猫', platform: 'feishu' });
+    assert.equal(zhHits.length, 1);
+    assert.equal(zhHits[0]!.messageId, 'msg-005');
+    assert.ok(zhHits[0]!.origin.includes('feishu'));
+
+    // Toggle reaction on archived message #5 persists cleanly.
+    const reacted = await store.toggleMessageReaction(OWNER, 'msg-005', '❤️', 'user');
+    assert.equal(reacted?.reactions?.[0]?.emoji, '❤️');
+    const fetched = await store.getMessageById(OWNER, 'msg-005');
+    assert.equal(fetched?.reactions?.[0]?.emoji, '❤️');
+
+    // Quote-reply to archived message #5 works inside runtime.handleTurn.
+    let seenUserText = '';
+    const runtime = createPersonalAgentRuntime({
+      store,
+      sessions: createFakeSessions().port,
+      publicOrigin: 'https://studio.example.com',
+      brain: {
+        async runTurn(req) {
+          seenUserText = req.userText;
+          return { text: '记着呢！是水彩蓝底橘猫。' };
+        },
+      },
+    });
+    const turn = await runtime.handleTurn(OWNER, {
+      text: '按之前那版继续',
+      replyToMessageId: 'msg-005',
+    });
+    assert.equal(turn.userMessage.replyTo?.messageId, 'msg-005');
+    assert.ok(seenUserText.includes('水彩蓝底橘猫'));
+    await runtime.waitForIdleCompactions();
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('rolling LLM compaction, zero blind spot buildOdiHistory tail slicing, resetSession, and manual /compact + HTTP routes', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'pa-compact-'));
+  try {
+    const store = createLocalPersonalAgentStore(tmpDir);
+    let resetCalls = 0;
+    let summarizeCalls = 0;
+    let recalledSnippet = '';
+
+    const brain: PersonalAgentBrainPort = {
+      async summarize(req) {
+        summarizeCalls += 1;
+        assert.ok(req.userText.includes('messages_to_compact'));
+        return JSON.stringify({
+          rollingSummary: '用户希望所有海报保持暖橙+天蓝配色；已启动霓虹太空游戏原型。',
+          chapterSummary: '确认了暖橙+天蓝配色方案，并讨论了霓虹太空射击原型方向。',
+          memories: [
+            { scope: 'user_profile', key: 'palette_pref', content: '暖橙搭配天蓝色调' },
+          ],
+        });
+      },
+      resetSession() {
+        resetCalls += 1;
+      },
+      async runTurn(req) {
+        // Dynamically recall the early archived message using history_search + history_read.
+        const searchRes = await req.executeTool('history_search', { query: 'sky lantern' });
+        const hits = (searchRes.output as { hits: Array<{ messageId: string }> }).hits;
+        assert.ok(hits.length > 0);
+        const readRes = await req.executeTool('history_read', { aroundMessageId: hits[0]!.messageId, limit: 4 });
+        const msgs = (readRes.output as { messages: Array<{ text: string }> }).messages;
+        recalledSnippet = msgs.map((m) => m.text).join(' | ');
+        return { text: `Found your earlier note: ${recalledSnippet}`, provider: 'mock' };
+      },
+    };
+
+    const runtime = createPersonalAgentRuntime({
+      store,
+      sessions: createFakeSessions().port,
+      publicOrigin: 'https://studio.example.com',
+      brain,
+    });
+
+    // Seed 30 messages — message #1 holds a unique secret fact ("sky lantern festival theme").
+    for (let i = 1; i <= 30; i += 1) {
+      await store.appendMessage(OWNER, {
+        id: `m-${String(i).padStart(2, '0')}`,
+        role: i % 2 === 1 ? 'user' : 'assistant',
+        text: i === 1
+          ? 'Please remember our launch campaign uses the sky lantern festival theme.'
+          : `Discussion message #${i} about poster layout and motion pacing.`,
+        source: i === 1 ? { kind: 'channel', platform: 'discord', channelName: 'Launch Ops' } : { kind: 'web' },
+        createdAt: new Date(Date.UTC(2026, 11, 10, 0, i)).toISOString(),
+      });
+    }
+
+    // Trigger rolling auto-compaction via handleTurn / waitForIdleCompactions.
+    const compacted = await runtime.compactNow(OWNER, { trigger: 'auto' });
+    assert.equal(compacted.compacted, true);
+    assert.equal(compacted.mode, 'llm');
+    assert.equal(compacted.coveredCount, 14);
+    assert.equal(compacted.promotedMemories, 1);
+    assert.equal(summarizeCalls, 1);
+    assert.equal(resetCalls, 1);
+
+    const afterProfile = await store.getProfile(OWNER);
+    assert.equal(afterProfile.compactedThroughMessageId, 'm-14');
+    assert.equal(afterProfile.compactionCount, 1);
+    const memories = await store.listMemories(OWNER);
+    assert.ok(memories.some((m) => m.key === 'palette_pref'));
+
+    // Verify buildOdiHistory preserves the NEWEST tail of long digests (fixes old slice(0, 1200) bug).
+    const longDigest = `VERY_OLD_SENTINEL\n${'MIDDLE_NOTE '.repeat(320)}\nLATEST_DECISION: use warm orange`;
+    const hist = buildOdiHistory(await store.listAllMessages(OWNER), {
+      compactedDigest: longDigest,
+      compactedThroughMessageId: 'm-14',
+    });
+    assert.ok(hist[0]!.text.includes('LATEST_DECISION: use warm orange'));
+    assert.ok(!hist[0]!.text.includes('VERY_OLD_SENTINEL'));
+    // Uncompacted turns m-15..m-30 (16 msgs) are all included with zero blind spot!
+    assert.equal(hist.length, 17);
+    assert.ok(hist[1]!.text.includes('#15'));
+    assert.ok(hist[16]!.text.includes('#30'));
+
+    // Dynamic on-demand recall via Brain tool-calling loop.
+    const recallTurn = await runtime.handleTurn(OWNER, { text: 'What theme did we pick for the launch campaign?' });
+    assert.ok(recallTurn.assistantMessage.text.includes('sky lantern festival theme'));
+    assert.ok(recallTurn.assistantMessage.toolCalls?.some((c) => c.name === 'history_search'));
+    assert.ok(recallTurn.assistantMessage.toolCalls?.some((c) => c.name === 'history_read'));
+
+    // Verify deterministic /compact and /recall slash commands.
+    const compactCmd = await runtime.handleTurn(OWNER, { text: '/compact poster palette' });
+    assert.equal(compactCmd.command, 'compact');
+    assert.equal(compactCmd.assistantMessage.toolCalls?.[0]?.name, 'context_compact');
+
+    const recallCmd = await runtime.handleTurn(OWNER, { text: '/recall sky lantern' });
+    assert.equal(recallCmd.command, 'recall');
+    assert.ok(recallCmd.assistantMessage.text.includes('sky lantern festival theme'));
+
+    // Verify HTTP routes.
+    const app = createPersonalAgentRoutes({
+      runtime,
+      auth: async (c, next) => {
+        const auth: AuthContext = {
+          workspaceId: OWNER.workspaceId,
+          userId: OWNER.ownerId,
+          role: 'owner',
+          scopes: ['projects:read', 'projects:write'],
+          authMode: 'dev',
+          authMethod: 'dev_bypass',
+          entry: 'web',
+          effectiveWriteAccess: 'writable',
+        };
+        c.set('auth', auth);
+        await next();
+      },
+    });
+
+    const pageRes = await app.request('/messages?limit=5');
+    assert.equal(pageRes.status, 200);
+    const pageJson = await pageRes.json() as { messages: unknown[]; hasMore: boolean };
+    assert.equal(pageJson.messages.length, 5);
+    assert.equal(pageJson.hasMore, true);
+
+    const searchRes = await app.request('/messages/search?q=sky%20lantern&platform=discord');
+    assert.equal(searchRes.status, 200);
+    const searchJson = await searchRes.json() as { hits: Array<{ messageId: string }> };
+    assert.equal(searchJson.hits[0]?.messageId, 'm-01');
+
+    const aroundRes = await app.request('/messages/around/m-01?radius=2');
+    assert.equal(aroundRes.status, 200);
+    const aroundJson = await aroundRes.json() as { targetFound: boolean; messages: Array<{ id: string }> };
+    assert.equal(aroundJson.targetFound, true);
+    assert.equal(aroundJson.messages[0]?.id, 'm-01');
+
+    const compactionsRes = await app.request('/compactions');
+    assert.equal(compactionsRes.status, 200);
+    const compactionsJson = await compactionsRes.json() as { compactions: unknown[]; compactedDigest: string | null };
+    assert.ok(compactionsJson.compactions.length >= 2);
+    assert.ok(compactionsJson.compactedDigest);
+
+    const postCompactRes = await app.request('/compact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ focus: 'theme' }),
+    });
+    assert.equal(postCompactRes.status, 200);
+    await runtime.waitForIdleCompactions();
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('extractive compaction fallback works cleanly when no LLM brain is configured', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'pa-compact-fallback-'));
+  try {
+    const store = createLocalPersonalAgentStore(tmpDir);
+    const runtime = createPersonalAgentRuntime({
+      store,
+      sessions: createFakeSessions().port,
+      publicOrigin: 'https://studio.example.com',
+    });
+    for (let i = 1; i <= 10; i += 1) {
+      await store.appendMessage(OWNER, {
+        id: `e-${i}`,
+        role: i % 2 === 1 ? 'user' : 'assistant',
+        text: `Offline note #${i}`,
+        source: { kind: 'web' },
+      });
+    }
+    const res = await runtime.compactNow(OWNER, { trigger: 'manual', focus: 'offline' });
+    assert.equal(res.compacted, true);
+    assert.equal(res.mode, 'extractive');
+    assert.ok(res.summary?.includes('Offline note #1'));
+    assert.ok(res.summary?.includes('Focus: offline'));
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

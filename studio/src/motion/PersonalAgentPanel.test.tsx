@@ -1155,7 +1155,7 @@ describe('PersonalAgentPanel', () => {
     expect(items.some((text) => text?.includes('About you'))).toBe(true);
   });
 
-  it('renders Presentation / Deck card with Copy link and Saved outputs shelf in drawer', async () => {
+  it('renders Presentation / Deck card with Copy link and deduplicated Files shelf with source session & More menu', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
@@ -1167,9 +1167,10 @@ describe('PersonalAgentPanel', () => {
       messages: [
         {
           id: 'a-deck-1',
-          role: 'assistant',
+          role: 'event',
+          title: 'Finished: Retro Space Shooter',
           text: 'Your pitch deck is ready.',
-          source: { kind: 'web' },
+          source: { kind: 'worker', workerChatId: 'chat-game-1' },
           artifacts: [
             {
               id: 'deck-1',
@@ -1179,11 +1180,23 @@ describe('PersonalAgentPanel', () => {
               downloadUrl: '/motion-api/assets/deck-1/versions/v1/file?download=1',
             },
           ],
+          links: [
+            {
+              label: 'Download Seed Round Pitch.pptx',
+              url: 'http://127.0.0.1:4173/motion-api/assets/deck-1/versions/v1/file?download=1',
+            },
+            {
+              label: 'Open session',
+              url: 'http://127.0.0.1:4173/agent/chat-game-1',
+              internalPath: '/agent/chat-game-1',
+            },
+          ],
           createdAt: '2026-12-19T12:00:00.000Z',
         },
       ],
     };
 
+    const navigateSpy = vi.spyOn(window.history, 'pushState');
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(stateWithDeck)));
     const container = render(<PersonalAgentPanel />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -1197,13 +1210,97 @@ describe('PersonalAgentPanel', () => {
     await act(async () => { copyLinkBtn!.click(); await Promise.resolve(); });
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/motion-api/assets/deck-1/versions/v1/file'));
 
-    // Open drawer -> Activity tab shows Saved outputs shelf
+    // Open drawer -> Activity tab shows rich summary + inline file chip (no duplicate full Files shelf)
     const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn')!;
     await act(async () => { identityBtn.click(); });
-    const outputsShelf = container.querySelector('.om-pa-outputs-section');
-    expect(outputsShelf).not.toBeNull();
-    expect(outputsShelf?.textContent).toContain('Saved outputs');
-    expect(outputsShelf?.textContent).toContain('Seed Round Pitch.pptx');
+    expect(container.querySelector('.om-pa-outputs-list')).toBeNull();
+    expect(container.querySelector('.om-pa-activity-file-chip')?.textContent).toContain('Seed Round Pitch.pptx');
+
+    // Switch to dedicated Files tab -> search input, deduplicated row, source session & More menu
+    const filesTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((b) => b.textContent?.trim() === 'Files');
+    expect(filesTab).toBeTruthy();
+    await act(async () => { filesTab!.click(); await Promise.resolve(); });
+    expect(container.querySelector('input[placeholder="Search files…"]')).not.toBeNull();
+    const outputsList = container.querySelector('.om-pa-outputs-list');
+    expect(outputsList).not.toBeNull();
+    expect(outputsList?.querySelectorAll('.om-pa-output-row')).toHaveLength(1);
+    expect(outputsList?.textContent).toContain('Seed Round Pitch.pptx');
+    expect(outputsList?.textContent).toContain('Retro Space Shooter');
+
+    // Open row More menu -> confirms Source session + Open + Download + Copy link
+    const moreBtn = outputsList!.querySelector<HTMLButtonElement>('button[aria-label="More"]')!;
+    expect(moreBtn).toBeTruthy();
+    await act(async () => {
+      moreBtn.click();
+      await Promise.resolve();
+    });
+    const menuPopup = document.body.querySelector('[role="menu"]');
+    expect(menuPopup).not.toBeNull();
+    expect(menuPopup?.textContent).toContain('Source session');
+    expect(menuPopup?.textContent).toContain('Retro Space Shooter');
+    expect(menuPopup?.textContent).toContain('Open');
+    expect(menuPopup?.textContent).toContain('Download');
+    expect(menuPopup?.textContent).toContain('Copy link');
+
+    // Close menu and verify 1-click source session button navigates directly to /agent/chat-game-1
+    await act(async () => { moreBtn.click(); await Promise.resolve(); });
+    const sourceBtn = outputsList!.querySelector<HTMLButtonElement>('.om-pa-output-source')!;
+    expect(sourceBtn).toBeTruthy();
+    await act(async () => { sourceBtn.click(); await Promise.resolve(); });
+    expect(navigateSpy).toHaveBeenCalledWith(expect.anything(), '', '/agent/chat-game-1');
+    navigateSpy.mockRestore();
+  });
+
+  it('resizes the right drawer via keyboard, pointer drag, and double-click reset with persistence', async () => {
+    window.localStorage.removeItem('om.pa.drawerWidth');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(baseState)));
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn')!;
+    await act(async () => { identityBtn.click(); });
+
+    const resizer = container.querySelector<HTMLDivElement>('[role="separator"][aria-label="Resize side panel"]')!;
+    expect(resizer).not.toBeNull();
+    expect(resizer.getAttribute('aria-valuenow')).toBe('380');
+
+    // Keyboard ArrowLeft widens, ArrowRight narrows
+    await act(async () => {
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(resizer.getAttribute('aria-valuenow')).toBe('404');
+    expect(window.localStorage.getItem('om.pa.drawerWidth')).toBe('404');
+
+    await act(async () => {
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(resizer.getAttribute('aria-valuenow')).toBe('380');
+
+    // Pointer drag left updates CSS var imperatively with zero per-frame React churn, then commits on pointerup
+    const canvas = container.querySelector<HTMLDivElement>('.om-pa-canvas')!;
+    await act(async () => {
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { clientX: 800, bubbles: true, cancelable: true }));
+      expect(canvas.dataset.resizing).toBe('true');
+      expect(resizer.dataset.resizing).toBe('true');
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 780, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 750, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 720, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 690, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    });
+    expect(canvas.dataset.resizing).toBeUndefined();
+    expect(resizer.dataset.resizing).toBeUndefined();
+    expect(canvas.style.getPropertyValue('--om-pa-drawer-width')).toBe('490px');
+    expect(Number(resizer.getAttribute('aria-valuenow'))).toBe(490);
+    expect(window.localStorage.getItem('om.pa.drawerWidth')).toBe('490');
+
+    // Double-click resets back to 380
+    await act(async () => {
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(resizer.getAttribute('aria-valuenow')).toBe('380');
+    expect(window.localStorage.getItem('om.pa.drawerWidth')).toBe('380');
   });
 
   it('hides onboarding banner in active chats, renders incoming avatar gutter, and shows live Replying state', async () => {
@@ -1424,5 +1521,144 @@ describe('PersonalAgentPanel', () => {
       .filter((el) => el.textContent?.trim() === '你会做什么？');
     expect(finalUserBubbles).toHaveLength(1);
     expect(container.querySelector('.om-pa-typing-row')).toBeNull();
+  });
+
+  it('supports loading archived pages across polls, /compact & /recall palette commands, and archive search in Memory drawer', async () => {
+    const olderMsg = {
+      id: 'm-arch-1',
+      role: 'user' as const,
+      text: 'Early sky lantern decision',
+      source: { kind: 'channel' as const, platform: 'feishu' as const, channelName: 'Team' },
+      createdAt: '2026-12-01T10:00:00.000Z',
+    };
+    const archiveState: PersonalAgentStateSnapshot = {
+      ...baseState,
+      profile: {
+        ...baseState.profile,
+        compactedDigest: 'Rolling summary: sky lantern palette chosen.',
+        compactedThroughMessageId: 'm-arch-1',
+        compactedMessageCount: 1,
+        compactionCount: 1,
+      },
+      contextStatus: {
+        totalMessages: 3,
+        archivedMessages: 1,
+        activeWindowMessages: 2,
+        uncompactedMessages: 2,
+        compactedThroughMessageId: 'm-arch-1',
+        compactedMessageCount: 1,
+        compactionCount: 1,
+        lastCompactedAt: '2026-12-19T12:00:00.000Z',
+        hasMoreOlderMessages: true,
+        estimatedActiveTokens: 120,
+        latestCompaction: null,
+      },
+    };
+
+    let compactPosted = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/personal-agent/messages?before=')) {
+        return Response.json({
+          messages: [olderMsg],
+          hasMore: false,
+          totalMessages: 3,
+          oldestMessageId: 'm-arch-1',
+          newestMessageId: 'm-arch-1',
+        });
+      }
+      if (url.includes('/personal-agent/messages/search?q=')) {
+        return Response.json({
+          query: 'lantern',
+          hits: [{
+            messageId: 'm-arch-1',
+            index: 0,
+            createdAt: olderMsg.createdAt,
+            role: 'user',
+            origin: 'feishu (Team)',
+            snippet: 'Early sky lantern decision',
+            score: 8,
+            hasArtifacts: false,
+          }],
+        });
+      }
+      if (url.includes('/personal-agent/compact') && init?.method === 'POST') {
+        compactPosted = true;
+        return Response.json({
+          compacted: true,
+          coveredCount: 1,
+          mode: 'llm',
+          trigger: 'manual',
+          promotedMemories: 0,
+          summary: archiveState.profile.compactedDigest,
+          state: archiveState,
+        });
+      }
+      return Response.json(archiveState);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // 1. Load earlier messages button appears and prepends archived message.
+    const loadOlderBtn = [...container.querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('Load earlier messages'))!;
+    expect(loadOlderBtn).toBeTruthy();
+    await act(async () => {
+      loadOlderBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Early sky lantern decision');
+
+    // 2. Refresh poll must preserve loaded older messages.
+    const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
+    await act(async () => {
+      refreshBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Early sky lantern decision');
+
+    // 3. Slash palette contains /compact and /recall.
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      setter.call(textarea, '/');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.focus();
+    });
+    expect(container.textContent).toContain('/compact');
+    expect(container.textContent).toContain('/recall');
+
+    // 4. Memory drawer renders Conversation archive card, rolling summary, Compact now, and search.
+    const memoryPill = [...container.querySelectorAll('.om-pa-composer-pill')]
+      .find((b) => b.textContent?.includes('Memory')) as HTMLButtonElement;
+    act(() => { memoryPill.click(); });
+    expect(container.textContent).toContain('Conversation archive');
+    expect(container.textContent).toContain('Rolling summary');
+    expect(container.textContent).toContain('sky lantern palette chosen');
+
+    const compactBtn = [...container.querySelectorAll('.om-pa-archive-card button')]
+      .find((b) => b.textContent?.includes('Compact now')) as HTMLButtonElement;
+    await act(async () => {
+      compactBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(compactPosted).toBe(true);
+
+    const archiveSearchInput = container.querySelector<HTMLInputElement>('.om-pa-archive-search-form input')!;
+    const archiveForm = container.querySelector<HTMLFormElement>('.om-pa-archive-search-form')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(archiveSearchInput, 'lantern');
+      archiveSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      archiveForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.om-pa-archive-hit-row')?.textContent).toContain('Early sky lantern decision');
   });
 });
