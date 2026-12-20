@@ -37,6 +37,10 @@
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
     },
     {
+      "files": ["tests/cloud/studio-passthrough.test.ts"],
+      "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
+    },
+    {
       "files": ["shared/draft-carry.ts"],
       "rules": {
         "od/no-product-token": [
