@@ -7,7 +7,7 @@ import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
-import { createGameRoute, gamePage, knownPage, updateGamePage } from "./routes.ts";
+import { createGameRoute, gamePage, knownPage, legacyGameRedirect, updateGamePage } from "./routes.ts";
 
 function mounted(t, basePath = "/studios/game") {
   const window = new Window({ url: "https://shell.example" + basePath + "?source=feed#stage" });
@@ -297,5 +297,17 @@ test("Game object routes decode a single valid segment exactly once", () => {
     const path = "/play/" + segment;
     assert.equal(knownPage(path), false, path);
     assert.equal(gamePage(url, path).requestedGameId, null, path);
+  }
+});
+
+test("legacy Game bookmarks resolve to the production Studio destinations", () => {
+  assert.deepEqual(legacyGameRedirect("/play/community-little-prince"), { route: "/?game=community-little-prince" });
+  assert.deepEqual(legacyGameRedirect("/play/a%20b/", "?via=share&game=old", "#stage"), { route: "/?via=share&game=a+b#stage" });
+  assert.deepEqual(legacyGameRedirect("/editor/community-little-prince"), { shell: "/editor/community-little-prince" });
+  assert.deepEqual(legacyGameRedirect("/editor/a%20b", "?project=x&via=share"), { shell: "/editor/a%20b?via=share" });
+  assert.deepEqual(legacyGameRedirect("/explore"), { shell: "/explore" });
+  assert.deepEqual(legacyGameRedirect("/explore/", "?tag=a", "#list"), { shell: "/explore?tag=a#list" });
+  for (const path of ["/", "/?game=a", "/editor", "/play/a/b", "/explore/more", "/unknown"]) {
+    assert.equal(legacyGameRedirect(path), null, path);
   }
 });
