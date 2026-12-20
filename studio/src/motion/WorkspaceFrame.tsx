@@ -1,6 +1,7 @@
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 import { AuthRecoveryNotice } from './authRecovery';
 import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
@@ -237,7 +238,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     const isSettingsCenter = (url: URL) => {
       const parsed = readWorkspacePage(url.search, url.hash, url.pathname);
-      return Boolean(parsed.settings) && parsed.settings !== 'brand-kit' && (parsed.settings !== 'mcp' || parsed.mcpInSettings);
+      return Boolean(parsed.settings) && parsed.settings !== 'brand-kit' && parsed.settings !== 'channels' && (parsed.settings !== 'mcp' || parsed.mcpInSettings);
     };
     let settingsSource = null;
     if (isSettingsCenter(target)) {
@@ -1160,6 +1161,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navDesignWorkflow = navPage.scenarioEntry === 'design';
   const collapsedPageTitle = (() => {
     if (navSettings === 'brand-kit') return t('Library');
+    if (navSettings === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
     if (navSettings) return t('Settings');
     if (navPage.assets && !navSettings && !navTemplatesPage) return t('Library');
     if (navPage.modelHub) return t('Model Hub');

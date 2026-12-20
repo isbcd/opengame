@@ -1,3 +1,4 @@
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 import type { SettingsSection } from './workspacePageRouting';
 
 export type SettingsSectionMeta = {
@@ -5,6 +6,8 @@ export type SettingsSectionMeta = {
   label: string;
   icon: string;
   group: string;
+  hidden?: boolean;
+  searchAliases?: readonly string[];
 };
 
 export const settingsCenterSections: readonly SettingsSectionMeta[] = [
@@ -21,13 +24,24 @@ export const settingsCenterSections: readonly SettingsSectionMeta[] = [
   { id: 'about', label: 'About OpenMotion', icon: 'information-line', group: 'Resources' },
 ];
 
+export type VisibleSettingsOptions = {
+  includeHidden?: boolean;
+  activeSection?: SettingsSection;
+};
+
 export function visibleSettingsCenterSections(
   localAgentsEnabled: boolean,
   modelProvidersEnabled = true,
   cloudDiskless = false,
+  options?: VisibleSettingsOptions,
 ): SettingsSectionMeta[] {
   return settingsCenterSections
-    .filter(item => (localAgentsEnabled || item.id !== 'local') && (modelProvidersEnabled || item.id !== 'providers') && (!cloudDiskless || item.id !== 'privacy'))
+    .filter(item =>
+      (localAgentsEnabled || item.id !== 'local')
+      && (modelProvidersEnabled || item.id !== 'providers')
+      && (!cloudDiskless || item.id !== 'privacy')
+      && (!item.hidden || options?.includeHidden === true || options?.activeSection === item.id),
+    )
     .map(item => (!localAgentsEnabled && item.id === 'models' ? { ...item, label: 'Default models' } : item));
 }
 
@@ -37,8 +51,9 @@ export function settingsSectionLabel(
   modelProvidersEnabled = true,
   cloudDiskless = false,
 ): string {
+  if (section === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
   if (cloudDiskless && section === 'privacy') return 'General';
-  return visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless).find(item => item.id === section)?.label
+  return visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless, { activeSection: section }).find(item => item.id === section)?.label
     ?? settingsCenterSections.find(item => item.id === section)?.label
     ?? 'Settings';
 }

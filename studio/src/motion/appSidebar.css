@@ -116,10 +116,19 @@
   border-radius: var(--motion-radius-md);
 }
 
-/* Sticky New task entry */
+/* Sticky primary group: New task + Iris pinned together above the scrollable body */
 .om-app-sidebar-primary {
   flex-shrink: 0;
-  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-2);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-app-sidebar-primary[data-scrolled='true'] {
+  border-bottom-color: var(--motion-border-subtle);
 }
 
 .om-app-sidebar-head-workspace {
@@ -155,7 +164,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-4);
-  padding: 0 var(--motion-space-8) var(--motion-space-12);
+  padding: var(--motion-space-2) var(--motion-space-8) var(--motion-space-12);
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -267,15 +276,115 @@
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task {
   font-weight: var(--motion-weight-medium);
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: transparent;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-iris {
+  font-weight: var(--motion-weight-medium);
+}
+
+.om-app-sidebar-iris-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.om-app-sidebar-iris-status {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1;
+}
+
+.om-app-sidebar-iris-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--motion-radius-full);
+  flex-shrink: 0;
+  background: var(--motion-success);
+}
+
+.om-app-sidebar-iris-status[data-status='ready'] .om-app-sidebar-iris-dot {
+  background: color-mix(in srgb, var(--motion-success) 72%, transparent);
+}
+
+.om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-dot {
+  background: var(--motion-success);
+  animation: om-iris-status-pulse 1.8s var(--motion-ease-out) infinite;
+}
+
+.om-app-sidebar-iris-status[data-status='waiting'] .om-app-sidebar-iris-dot {
+  background: var(--motion-warning);
+}
+
+.om-app-sidebar-iris-pause {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--motion-radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--motion-muted);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+}
+
+.om-app-sidebar-iris-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--motion-radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--motion-text-step-10);
+  font-weight: var(--motion-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.om-app-sidebar-iris-status[data-status='waiting'] .om-app-sidebar-iris-count {
+  color: var(--motion-warning);
+  background: color-mix(in srgb, var(--motion-warning) 16%, transparent);
+}
+
+.om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-count {
+  color: var(--motion-success);
+  background: color-mix(in srgb, var(--motion-success) 16%, transparent);
+}
+
+.om-app-sidebar-iris-status[data-status='updates'] .om-app-sidebar-iris-count {
+  color: var(--motion-accent);
+  background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
+}
+
+@keyframes om-iris-status-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-app-sidebar-primary {
+    transition: none;
+  }
+
+  .om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-dot {
+    animation: none;
+  }
 }
 
 .om-app-sidebar-item-icon {
@@ -290,6 +399,21 @@
 
 .om-app-sidebar-item:is(:hover, [data-active='true']) .om-app-sidebar-item-icon {
   color: var(--motion-strong);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item-icon[data-icon-tone='feishu'],
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:is(:hover, [data-active='true']) .om-app-sidebar-item-icon[data-icon-tone='feishu'] {
+  color: var(--motion-channel-feishu);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item-icon[data-icon-tone='telegram'],
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:is(:hover, [data-active='true']) .om-app-sidebar-item-icon[data-icon-tone='telegram'] {
+  color: var(--motion-channel-telegram);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item-icon[data-icon-tone='amber'],
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:is(:hover, [data-active='true']) .om-app-sidebar-item-icon[data-icon-tone='amber'] {
+  color: var(--motion-channel-amber);
 }
 
 .om-app-sidebar-item-label {
@@ -1025,15 +1149,15 @@
 }
 
 .om-app-sidebar-new-task-wrap {
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: transparent;
 }
 
 .om-app-sidebar-new-task-wrap:is(:hover, [data-open='true']) {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
 }
 
 .om-app-sidebar-new-task-wrap[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
 }
 
 .om-app-sidebar-split:has(.om-app-sidebar-subitem) {

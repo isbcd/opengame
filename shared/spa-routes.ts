@@ -49,6 +49,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/model-hub',
   '/assets',
   '/brand-kit',
+  '/channels',
   '/settings',
   '/mcp-setup',
   '/templates',
@@ -274,6 +275,9 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'brand-kit':
         query.set('page', 'brand-kit');
         if (second && !query.has('kit')) query.set('kit', second);
+        break;
+      case 'channels':
+        query.set('page', 'channels');
         break;
       case 'settings':
         query.set('page', 'settings');

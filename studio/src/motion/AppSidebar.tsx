@@ -3,6 +3,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 import type { ScenarioId } from '../../../shared/scenarios';
 import {
   creativeStudios,
@@ -35,6 +36,8 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { CommunityLink } from './CommunityLink';
+import { IrisMiniIcon } from './PersonalAgentAvatar';
+import { usePersonalAgentPresence } from './personal-agent/personalAgentPresence';
 import {
   mediaLabels,
   sceneDestination,
@@ -748,6 +751,7 @@ export function AppSidebar({
   const openedByKeyboardRef = useRef(false);
   const [scrolling, setScrolling] = useState(false);
   const [fadeBottom, setFadeBottom] = useState(false);
+  const [scrolledTop, setScrolledTop] = useState(false);
 
   const clearFlyoutTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -849,6 +853,48 @@ export function AppSidebar({
   const conversations = agentTasks?.conversations ?? [];
   const externalTasks = agentTasks?.externalTasks ?? [];
   const tasksLoading = agentTasks?.loading ?? false;
+  const irisPresence = usePersonalAgentPresence();
+  const irisName = irisPresence.loaded && irisPresence.name ? irisPresence.name : DEFAULT_PERSONAL_AGENT_NAME;
+  const irisPaused = irisPresence.paused;
+  const irisRunningCount = Math.max(
+    irisPresence.runningCount,
+    conversations.filter(item => item.state === 'running').length,
+  );
+  const irisWaitingCount = Math.max(
+    irisPresence.waitingCount,
+    conversations.filter(item => item.state === 'waiting').length,
+  );
+  const irisUnreadBriefCount = irisPresence.unreadBriefCount;
+  const irisConnectedChannels = irisPresence.connectedChannelCount;
+  const irisStatus: 'paused' | 'waiting' | 'running' | 'updates' | 'ready' = irisPaused
+    ? 'paused'
+    : irisWaitingCount > 0
+      ? 'waiting'
+      : irisRunningCount > 0
+        ? 'running'
+        : irisUnreadBriefCount > 0
+          ? 'updates'
+          : 'ready';
+  const irisTooltipLabel = irisStatus === 'paused'
+    ? `${irisName} · ${t('Paused')}`
+    : irisStatus === 'waiting'
+      ? `${irisName} · ${t('Needs approval')}`
+      : irisStatus === 'running'
+        ? `${irisName} · ${t('Running')}`
+        : irisStatus === 'updates'
+          ? `${irisName} · ${t('New updates')}`
+          : `${irisName} · ${t('Ready')}`;
+  const irisTooltipDescription = irisStatus === 'paused'
+    ? t('Proactive updates are paused. Click to open or resume.')
+    : irisStatus === 'waiting'
+      ? t('{count} task waiting for your confirmation.', { count: irisWaitingCount })
+      : irisStatus === 'running'
+        ? t('{count} background task running.', { count: irisRunningCount })
+        : irisStatus === 'updates'
+          ? t('{count} proactive update waiting for you.', { count: irisUnreadBriefCount })
+          : irisConnectedChannels > 0
+            ? t('Personal companion · {count} messaging app(s) connected.', { count: irisConnectedChannels })
+            : t('Your personal companion for tasks, memory, and messaging apps.');
   const activeExternalMirrorId = activeGameId && externalTasks.some(item => item.projectId === activeGameId)
     ? activeGameId
     : null;
@@ -872,7 +918,9 @@ export function AppSidebar({
     const el = scrollRef.current;
     if (!el) return;
     const hasMore = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
+    const hasScrolled = el.scrollTop > 1;
     setFadeBottom(prev => (prev === hasMore ? prev : hasMore));
+    setScrolledTop(prev => (prev === hasScrolled ? prev : hasScrolled));
   }, []);
 
   const handleScroll = useCallback(() => {
@@ -1004,6 +1052,7 @@ export function AppSidebar({
     if (destination?.scene.modality === 'image') return t('Image');
     if (destination?.scene.modality === 'video') return t('Video');
     if (Boolean(soundTab) || destination?.scene.modality === 'audio') return t('Audio');
+    if (settings === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
     if (assetsOpen || settings === 'brand-kit') return t('Library');
     if (settings) return t('Settings');
     return t('Workspace');
@@ -1320,7 +1369,7 @@ export function AppSidebar({
         </div>
       )}
 
-      <div className="om-app-sidebar-primary">
+      <div className="om-app-sidebar-primary" data-scrolled={scrolledTop || undefined}>
         {workspaceOnly ? (
           <Button
             variant="plain"
@@ -1343,7 +1392,7 @@ export function AppSidebar({
               navigateAndClose(openContextNewTask);
             }}
           >
-            <span className="om-app-sidebar-item-icon" aria-hidden="true">
+            <span className="om-app-sidebar-item-icon" data-icon-tone="feishu" aria-hidden="true">
               <RemixIcon name="edit-line" size={16} />
             </span>
             <span className="om-app-sidebar-item-label">{t('New task')}</span>
@@ -1376,7 +1425,7 @@ export function AppSidebar({
                 navigateAndClose(onNewTask);
               }}
             >
-              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+              <span className="om-app-sidebar-item-icon" data-icon-tone="feishu" aria-hidden="true">
                 <RemixIcon name="edit-line" size={16} />
               </span>
               <span className="om-app-sidebar-item-label">{t('New task')}</span>
@@ -1396,6 +1445,61 @@ export function AppSidebar({
             )}
           </div>
         )}
+
+        <Tooltip label={irisTooltipLabel} description={irisTooltipDescription} side="right">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-app-sidebar-item om-app-sidebar-iris"
+            data-active={settings === 'channels' || undefined}
+            data-iris-status={irisStatus}
+            aria-current={settings === 'channels' ? 'page' : undefined}
+            onPointerEnter={() => {
+              scheduleCloseFlyout(70);
+              preloadWorkspacePage('channels');
+            }}
+            onFocus={() => preloadWorkspacePage('channels')}
+            onClick={() => {
+              trackV2ElementClicked({
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                area: 'workspace_rail',
+                element: 'nav_item',
+                nav_target: 'settings',
+                option_value: 'channels',
+              });
+              navigateAndClose(() => openSettings('channels'));
+            }}
+          >
+            <span className="om-app-sidebar-item-icon om-app-sidebar-iris-icon" aria-hidden="true">
+              <IrisMiniIcon size={18} paused={irisPaused} />
+            </span>
+            <span className="om-app-sidebar-item-label">{irisName}</span>
+            <span className="om-app-sidebar-iris-status" data-status={irisStatus} aria-hidden="true">
+              {irisStatus === 'paused' ? (
+                <span className="om-app-sidebar-iris-pause">
+                  <RemixIcon name="pause-fill" size={9} />
+                </span>
+              ) : irisStatus === 'waiting' ? (
+                <>
+                  <span className="om-app-sidebar-iris-dot" />
+                  <span className="om-app-sidebar-iris-count">{irisWaitingCount}</span>
+                </>
+              ) : irisStatus === 'running' ? (
+                <>
+                  <span className="om-app-sidebar-iris-dot" />
+                  {irisRunningCount > 1 && (
+                    <span className="om-app-sidebar-iris-count">{irisRunningCount}</span>
+                  )}
+                </>
+              ) : irisStatus === 'updates' ? (
+                <span className="om-app-sidebar-iris-count">{irisUnreadBriefCount}</span>
+              ) : (
+                <span className="om-app-sidebar-iris-dot" />
+              )}
+            </span>
+          </Button>
+        </Tooltip>
       </div>
 
       <div
@@ -1427,7 +1531,7 @@ export function AppSidebar({
                   navigateAndClose(() => onOpenPage('explore'));
                 }}
               >
-                <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                <span className="om-app-sidebar-item-icon" data-icon-tone="telegram" aria-hidden="true">
                   <RemixIcon name="global-line" size={16} />
                 </span>
                 <span className="om-app-sidebar-item-label">{t('Explore')}</span>
@@ -1460,7 +1564,7 @@ export function AppSidebar({
                 navigateAndClose(openAssets);
               }}
             >
-              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+              <span className="om-app-sidebar-item-icon" data-icon-tone="amber" aria-hidden="true">
                 <RemixIcon name={assetsOpen || settings === 'brand-kit' ? 'folder-open-fill' : 'folder-open-line'} size={16} />
               </span>
               <span className="om-app-sidebar-item-label">{t('Library')}</span>

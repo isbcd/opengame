@@ -10,6 +10,7 @@ export type WorkspaceRouteId =
   | 'agent'
   | 'mcp'
   | 'brand-kit'
+  | 'channels'
   | 'settings'
   | 'model-overview'
   | 'model-hub'
@@ -148,6 +149,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     standalone: true,
     trackingPage: 'brand_kit',
     matches: page => page.settings === 'brand-kit',
+  },
+  {
+    id: 'channels',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'settings',
+    matches: page => page.settings === 'channels',
   },
   {
     id: 'settings',
@@ -691,6 +699,13 @@ export function resolveV2PageArrival(
         scene: 'design',
         studio: 'design',
         workType: 'design',
+      };
+    case 'channels':
+      return {
+        arrivalKey: 'channels',
+        page: 'settings',
+        studio: 'none',
+        workType: 'none',
       };
     case 'settings':
       if (page.settings === 'account' || page.settings === 'subscription') {

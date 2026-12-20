@@ -8,7 +8,7 @@ import * as tracking from './pageTracking';
 import type { McpEntry } from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, useEffect, useState, type ReactNode } from 'react';
 import { modelKinds } from '../../../shared/provider-directory';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -46,15 +46,21 @@ export function SettingsCenter({ section: requestedSection, onSection: onSection
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
   const section = cloudDiskless && requestedSection === 'privacy' ? 'general' : requestedSection;
-  const sections = visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless);
   const { t } = useI18n();
   const [search, setSearch] = useState('');
-  const filtered = rankSearchResults(sections, search, item => ({
-    id: item.id,
-    title: t(item.label),
-    subtitle: t(item.group),
-    aliases: [item.label, item.group],
-  })).map(r => r.item);
+  const baseSections = visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless, {
+    includeHidden: true,
+    activeSection: section,
+  });
+  const trimmedSearch = search.trim();
+  const filtered = trimmedSearch.length > 0
+    ? rankSearchResults(baseSections, trimmedSearch, item => ({
+        id: item.id,
+        title: t(item.label),
+        subtitle: t(item.group),
+        aliases: [item.label, item.group, ...(item.searchAliases ?? [])],
+      })).map(r => r.item)
+    : baseSections;
   // One view per section shown; the section is remounted for each route.
   useEffect(() => { tracking.reportSettingsPageView(section, hasProject); }, [section]);
   const onSection = (next: SettingsSection) => { if (next !== section) tracking.reportSettingsClick('settings_nav', 'section_select', { settings_section: next }); onSectionRaw(next); };
@@ -64,14 +70,15 @@ export function SettingsCenter({ section: requestedSection, onSection: onSection
         {onBack
           ? <Button variant="plain" type="button" className="om-nav-item" onClick={onBack}><RemixIcon name="arrow-left-line" size={16} />{t('Go back')}</Button>
           : <h1 className="om-navigation-title">{t('Settings')}</h1>}
-        <div className="om-settings-mobile-navigation"><Select label={t('Settings')} value={section} onCommit={value => onSection(value as SettingsSection)} options={sections.map(item => ({ value: item.id, label: t(item.label), icon: <RemixIcon name={item.icon} size={16} /> }))} /></div>
+        <div className="om-settings-mobile-navigation"><Select label={t('Settings')} value={section} onCommit={value => onSection(value as SettingsSection)} options={baseSections.map(item => ({ value: item.id, label: t(item.label), icon: <span className="om-settings-nav-icon" data-section={item.id}><RemixIcon name={item.icon} size={16} /></span> }))} /></div>
       </div>
       <label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('Search settings…')} aria-label={t('Search settings')} /></label>
-      <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><RemixIcon name={item.icon} size={16} /><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
+      <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><span className="om-settings-nav-icon" data-section={item.id} aria-hidden="true"><RemixIcon name={item.icon} size={16} /></span><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
     </aside></div></div>
     <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>
-      {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
+      {section === 'mcp' ? mcp
+        : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
         : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
         : section === 'models' && !localAgentsEnabled ? <CloudDefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} openAccount={() => onSection('subscription')} openSignIn={() => onSection('account')} />
         : section === 'models' ? <DefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} />

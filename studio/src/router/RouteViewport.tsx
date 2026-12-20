@@ -26,6 +26,7 @@ import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspace
 import {
   LazyAssetsPage,
   LazyBrandKitPage,
+  LazyChannelSettings,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
   LazyDesignProjectEditor,
@@ -716,7 +717,13 @@ export function RouteViewport({
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 
-      {visibleSettings === 'brand-kit' && brandKitEnabled ? (
+      {visibleSettings === 'channels' ? (
+        <SettingsSurfaceBoundary key="channels">
+          <main className="om-channels-standalone-main" aria-label={t('Channels')}>
+            <LazyChannelSettings />
+          </main>
+        </SettingsSurfaceBoundary>
+      ) : visibleSettings === 'brand-kit' && brandKitEnabled ? (
         <SettingsSurfaceBoundary key="brand-kit">
           <LazyBrandKitPage
             inWorkspace={!hostChrome}

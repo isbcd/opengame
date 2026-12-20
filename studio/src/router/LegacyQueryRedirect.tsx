@@ -13,6 +13,7 @@ import { unresolvedCreateSceneId, workspacePageHref } from '../motion/workspaceP
 const MIGRATED_LEGACY_QUERY_PAGES = new Set([
   // Phase 4a — low-coupling standalone surfaces
   'brand-kit',
+  'channels',
   'mcp',
   'model',
   'model-hub',

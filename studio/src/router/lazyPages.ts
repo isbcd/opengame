@@ -29,6 +29,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/SettingsCenter.tsx',
   'motion/McpConnectionPage.tsx',
   'motion/BrandKitPage.tsx',
+  'motion/ChannelSettings.tsx',
   'motion/ConnectionDialog.tsx',
   'motion/NotFoundPage.tsx',
   'motion/DesktopUpdatePrompt.tsx',
@@ -54,6 +55,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'motion/SettingsCenter.tsx': ['settings', 'super-agent'],
   'motion/McpConnectionPage.tsx': ['mcp', 'settings'],
   'motion/BrandKitPage.tsx': ['settings'],
+  'motion/ChannelSettings.tsx': ['settings', 'super-agent'],
   'motion/NotFoundPage.tsx': [],
   'motion/DesktopUpdatePrompt.tsx': ['settings'],
   'motion/MobileEditorDesktopGuide.tsx': ['editor'],
@@ -79,6 +81,7 @@ export type LazyPageKey =
   | 'settings'
   | 'mcp'
   | 'brandKit'
+  | 'channels'
   | 'connectionDialog'
   | 'desktopUpdate'
   | 'mobileEditorGuide'
@@ -152,6 +155,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'plugins': return 'plugins';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
+    case 'channels': return 'channels';
     case 'settings': return 'settings';
     case 'mcp': return 'mcp';
     case 'motion': return 'motion';
@@ -208,6 +212,7 @@ export function preloadStudioRoute(target: string): void {
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
   if (target === 'assets') { preloadWorkspacePage('assets'); return; }
   if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
+  if (target === 'channels') { preloadWorkspacePage('channels'); return; }
   if (target === 'settings') { preloadWorkspacePage('settings'); return; }
   if (target === 'skills') { preloadWorkspacePage('skills'); return; }
   if (target === 'plugins') { preloadWorkspacePage('plugins'); return; }
@@ -286,6 +291,10 @@ LAZY_PAGE_I18N_MANIFEST['motion/McpConnectionPage.tsx']);
 export const LazyBrandKitPage = lazyPage('brandKit', () =>
   import('../motion/BrandKitPage').then(module => ({ default: module.BrandKitPage })),
 LAZY_PAGE_I18N_MANIFEST['motion/BrandKitPage.tsx']);
+
+export const LazyChannelSettings = lazyPage('channels', () =>
+  import('../motion/ChannelSettings').then(module => ({ default: module.ChannelSettings })),
+LAZY_PAGE_I18N_MANIFEST['motion/ChannelSettings.tsx']);
 
 export const LazyConnectionDialog = lazyPage('connectionDialog', () =>
   import('../motion/ConnectionDialog').then(module => ({ default: module.ConnectionDialog })),

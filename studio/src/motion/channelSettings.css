@@ -1,0 +1,1100 @@
+/* Channels settings — flagship borderless tonal design using verified --motion-* tokens only. */
+
+.om-channels-standalone-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+}
+
+.om-channels-standalone-main .om-channels-page {
+  width: min(1040px, 100%);
+  margin-inline: auto;
+  padding: var(--motion-space-24) var(--motion-space-32) var(--motion-space-40);
+  box-sizing: border-box;
+}
+
+.om-channels-standalone-main .om-channels-page[data-view='personal-agent'] {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .om-channels-standalone-main .om-channels-page {
+    padding: var(--motion-space-16);
+  }
+}
+
+.om-channels-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-16);
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* Luminous borderless hero banner */
+.om-channels-hero {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-14);
+  width: 100%;
+  min-width: 0;
+  padding: 20px 22px;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background:
+    radial-gradient(ellipse 52% 95% at 0% 0%, color-mix(in srgb, var(--motion-channel-feishu) 13%, transparent), transparent 68%),
+    radial-gradient(ellipse 48% 90% at 100% 0%, color-mix(in srgb, var(--motion-channel-wechat) 12%, transparent), transparent 68%),
+    radial-gradient(ellipse 44% 70% at 52% 100%, color-mix(in srgb, var(--motion-channel-discord) 9%, transparent), transparent 72%),
+    var(--motion-inset);
+  box-sizing: border-box;
+}
+
+.om-channels-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--motion-space-16);
+  flex-wrap: wrap;
+}
+
+.om-channels-hero-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--motion-space-12);
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.om-channels-hero-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+  box-shadow: var(--motion-shadow-sm);
+  flex-shrink: 0;
+}
+
+.om-channels-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-4);
+  min-width: 0;
+}
+
+.om-channels-header-copy .om-title {
+  margin: 0;
+  font-size: var(--motion-text-title);
+  font-weight: var(--motion-weight-semibold);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.om-channels-header-copy .om-muted {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  max-width: 54ch;
+}
+
+.om-channels-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.om-channels-hero-caps {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  flex-wrap: wrap;
+}
+
+.om-channels-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-panel) 84%, transparent);
+  color: var(--motion-text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.om-channels-cap-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-success) 13%, var(--motion-panel));
+  color: var(--motion-success);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Section headers */
+.om-channels-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  padding: 4px 2px 0;
+}
+
+.om-channels-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-muted);
+  letter-spacing: 0.01em;
+}
+
+.om-channels-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Jewel-like 3x2 platform picker grid */
+.om-channels-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--motion-space-10);
+  width: 100%;
+}
+
+@container (max-width: 660px) {
+  .om-channels-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 420px) {
+  .om-channels-picker-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.om-channel-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 126px;
+  padding: 14px 15px;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+  text-align: left;
+  white-space: normal;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-tile[data-platform='feishu'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-feishu) 11%, transparent), transparent 64%), var(--motion-inset); }
+.om-channel-tile[data-platform='discord'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-discord) 12%, transparent), transparent 64%), var(--motion-inset); }
+.om-channel-tile[data-platform='wechat'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-wechat) 11%, transparent), transparent 64%), var(--motion-inset); }
+.om-channel-tile[data-platform='qq'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-qq) 12%, transparent), transparent 64%), var(--motion-inset); }
+.om-channel-tile[data-platform='telegram'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-telegram) 12%, transparent), transparent 64%), var(--motion-inset); }
+.om-channel-tile[data-platform='slack'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-slack) 11%, transparent), transparent 64%), var(--motion-inset); }
+
+.om-channel-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--motion-shadow-sm);
+}
+
+.om-channel-tile[data-platform='feishu']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-feishu) 18%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='discord']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-discord) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='wechat']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-wechat) 18%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='qq']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-qq) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='telegram']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-telegram) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='slack']:hover { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-slack) 18%, transparent), transparent 68%), var(--motion-panel); }
+
+.om-channel-tile[data-platform='feishu'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-feishu); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-feishu) 18%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='discord'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-discord); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-discord) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='wechat'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-wechat); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-wechat) 18%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='qq'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-qq); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-qq) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='telegram'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-telegram); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-telegram) 19%, transparent), transparent 68%), var(--motion-panel); }
+.om-channel-tile[data-platform='slack'][data-selected='true'] { box-shadow: inset 0 0 0 1.5px var(--motion-channel-slack); background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-slack) 18%, transparent), transparent 68%), var(--motion-panel); }
+
+.om-channel-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  width: 100%;
+}
+
+.om-channel-tile-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--motion-strong);
+  min-width: 0;
+}
+
+.om-channel-brand-img {
+  display: block;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.om-channel-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--motion-radius-md);
+  flex-shrink: 0;
+  background: var(--motion-panel);
+}
+
+.om-channel-brand-badge[data-size='lg'] {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--motion-radius-lg);
+}
+
+.om-channel-brand-badge[data-platform='feishu'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-feishu) 22%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-feishu) 8%, var(--motion-panel))); }
+.om-channel-brand-badge[data-platform='discord'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-discord) 24%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-discord) 9%, var(--motion-panel))); }
+.om-channel-brand-badge[data-platform='wechat'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-wechat) 22%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-wechat) 8%, var(--motion-panel))); }
+.om-channel-brand-badge[data-platform='qq'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-qq) 24%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-qq) 9%, var(--motion-panel))); }
+.om-channel-brand-badge[data-platform='telegram'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-telegram) 24%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-telegram) 9%, var(--motion-panel))); }
+.om-channel-brand-badge[data-platform='slack'] { background: linear-gradient(145deg, color-mix(in srgb, var(--motion-channel-slack) 22%, var(--motion-panel)), color-mix(in srgb, var(--motion-channel-slack) 8%, var(--motion-panel))); }
+
+.om-channel-tile-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--motion-radius-full);
+  flex-shrink: 0;
+  color: var(--motion-muted);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-tile:hover .om-channel-tile-add {
+  transform: scale(1.08);
+}
+
+.om-channel-tile[data-platform='feishu'] .om-channel-tile-add { color: var(--motion-channel-feishu); background: color-mix(in srgb, var(--motion-channel-feishu) 14%, transparent); }
+.om-channel-tile[data-platform='discord'] .om-channel-tile-add { color: var(--motion-channel-discord); background: color-mix(in srgb, var(--motion-channel-discord) 14%, transparent); }
+.om-channel-tile[data-platform='wechat'] .om-channel-tile-add { color: var(--motion-channel-wechat); background: color-mix(in srgb, var(--motion-channel-wechat) 14%, transparent); }
+.om-channel-tile[data-platform='qq'] .om-channel-tile-add { color: var(--motion-channel-qq); background: color-mix(in srgb, var(--motion-channel-qq) 14%, transparent); }
+.om-channel-tile[data-platform='telegram'] .om-channel-tile-add { color: var(--motion-channel-telegram); background: color-mix(in srgb, var(--motion-channel-telegram) 14%, transparent); }
+.om-channel-tile[data-platform='slack'] .om-channel-tile-add { color: var(--motion-channel-slack); background: color-mix(in srgb, var(--motion-channel-slack) 14%, transparent); }
+
+.om-channel-tile-desc {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--motion-muted);
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.om-channel-tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.om-channel-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--motion-radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.om-channel-mode-tag[data-platform='feishu'] { color: var(--motion-channel-feishu); background: color-mix(in srgb, var(--motion-channel-feishu) 11%, transparent); }
+.om-channel-mode-tag[data-platform='discord'] { color: var(--motion-channel-discord); background: color-mix(in srgb, var(--motion-channel-discord) 12%, transparent); }
+.om-channel-mode-tag[data-platform='wechat'] { color: var(--motion-channel-wechat); background: color-mix(in srgb, var(--motion-channel-wechat) 11%, transparent); }
+.om-channel-mode-tag[data-platform='qq'] { color: var(--motion-channel-qq); background: color-mix(in srgb, var(--motion-channel-qq) 12%, transparent); }
+.om-channel-mode-tag[data-platform='telegram'] { color: var(--motion-channel-telegram); background: color-mix(in srgb, var(--motion-channel-telegram) 12%, transparent); }
+.om-channel-mode-tag[data-platform='slack'] { color: var(--motion-channel-slack); background: color-mix(in srgb, var(--motion-channel-slack) 11%, transparent); }
+
+/* Semantic icon accents */
+.om-ch-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.om-ch-icon[data-tone='feishu'] { color: var(--motion-channel-feishu); }
+.om-ch-icon[data-tone='discord'] { color: var(--motion-channel-discord); }
+.om-ch-icon[data-tone='wechat'] { color: var(--motion-channel-wechat); }
+.om-ch-icon[data-tone='qq'] { color: var(--motion-channel-qq); }
+.om-ch-icon[data-tone='telegram'] { color: var(--motion-channel-telegram); }
+.om-ch-icon[data-tone='slack'] { color: var(--motion-channel-slack); }
+.om-ch-icon[data-tone='amber'] { color: var(--motion-channel-amber); }
+.om-ch-icon[data-tone='danger'] { color: var(--motion-danger); }
+
+/* Connected bot & form cards */
+.om-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  width: 100%;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+  box-sizing: border-box;
+}
+
+.om-channel-card[data-platform='feishu'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-feishu) 8%, transparent), transparent 72%), var(--motion-inset); }
+.om-channel-card[data-platform='discord'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-discord) 9%, transparent), transparent 72%), var(--motion-inset); }
+.om-channel-card[data-platform='wechat'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-wechat) 8%, transparent), transparent 72%), var(--motion-inset); }
+.om-channel-card[data-platform='qq'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-qq) 9%, transparent), transparent 72%), var(--motion-inset); }
+.om-channel-card[data-platform='telegram'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-telegram) 9%, transparent), transparent 72%), var(--motion-inset); }
+.om-channel-card[data-platform='slack'] { background: radial-gradient(ellipse 46% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-slack) 8%, transparent), transparent 72%), var(--motion-inset); }
+
+.om-channel-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-12);
+  flex-wrap: nowrap;
+}
+
+@container (max-width: 560px) {
+  .om-channel-card-head {
+    flex-wrap: wrap;
+  }
+}
+
+.om-channel-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-12);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.om-channel-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.om-channel-avatar-wrap .om-channel-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  box-shadow: 0 0 0 2px var(--motion-inset);
+}
+
+.om-channel-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.om-channel-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.om-channel-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--motion-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-channel-card-sub {
+  font-size: 12px;
+  color: var(--motion-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-channel-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--motion-dim);
+}
+
+.om-channel-status-dot[data-status='connected'] {
+  background: var(--motion-success);
+}
+
+.om-channel-status-dot[data-status='connecting'] {
+  background: var(--motion-warning);
+}
+
+.om-channel-status-dot[data-status='error'] {
+  background: var(--motion-danger);
+}
+
+.om-channel-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.om-channel-tonal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--motion-control);
+  min-height: var(--motion-control);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-tonal-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-text) 13%, transparent);
+}
+
+.om-channel-tonal-btn[data-active='true'] {
+  background: color-mix(in srgb, var(--motion-action) 14%, transparent);
+  color: var(--motion-strong);
+}
+
+.om-channel-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--motion-control);
+  min-height: var(--motion-control);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-action);
+  color: var(--motion-on-action);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-primary-btn:hover:not(:disabled) {
+  background: var(--motion-action-hover);
+}
+
+.om-channel-danger-btn {
+  color: var(--motion-danger);
+  background: color-mix(in srgb, var(--motion-danger) 10%, transparent);
+}
+
+.om-channel-danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-danger) 18%, transparent);
+}
+
+/* Quiet tab-style utility bar on connected bot cards */
+.om-channel-card-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--motion-border-subtle);
+}
+
+.om-channel-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: transparent;
+  color: var(--motion-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-tab-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-strong);
+}
+
+.om-channel-tab-btn[data-active='true'] {
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  color: var(--motion-strong);
+}
+
+.om-channel-guide-link {
+  margin-left: auto;
+  padding: 0 8px;
+  height: 30px;
+  border-radius: var(--motion-radius-md);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-guide-link:hover {
+  background: color-mix(in srgb, var(--motion-channel-wechat) 10%, transparent);
+  text-decoration: none;
+}
+
+@container (max-width: 560px) {
+  .om-channel-guide-link {
+    margin-left: 0;
+  }
+}
+
+.om-channel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.om-channel-pill[data-tone='ok'] {
+  background: color-mix(in srgb, var(--motion-success) 14%, transparent);
+  color: var(--motion-success);
+}
+
+.om-channel-pill[data-tone='warn'] {
+  background: var(--motion-warning-soft);
+  color: var(--motion-warning);
+}
+
+.om-channel-pill[data-tone='danger'] {
+  background: var(--motion-danger-soft);
+  color: var(--motion-danger);
+}
+
+/* Forms & inputs */
+.om-channel-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--motion-space-12);
+  width: 100%;
+  min-width: 0;
+}
+
+@container (max-width: 560px) {
+  .om-channel-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.om-channel-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.om-channel-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--motion-muted);
+}
+
+.om-channel-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--motion-control);
+  min-height: var(--motion-control);
+  padding: 0 6px 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-panel);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-input-wrap:focus-within {
+  border-color: var(--motion-focus);
+  outline: none;
+}
+
+.om-channel-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--motion-text);
+  font-size: 13px;
+  outline: none;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-input:is(:focus, :focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.om-channel-input::placeholder {
+  color: var(--motion-placeholder);
+}
+
+.om-channel-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-panel);
+  color: var(--motion-text);
+  font-size: 13px;
+  resize: vertical;
+  outline: none;
+  box-shadow: none;
+  box-sizing: border-box;
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-textarea:hover:not(:disabled):not(:focus) {
+  background: color-mix(in srgb, var(--motion-text) 3%, var(--motion-panel));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-textarea:is(:focus, :focus-visible) {
+  border-color: var(--motion-focus);
+  outline: none;
+  box-shadow: none;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-form-grid .hf-od-field {
+  height: var(--motion-control);
+  min-height: var(--motion-control);
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-panel);
+  outline: none;
+  box-shadow: none;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-form-grid .hf-od-field:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--motion-text) 4%, var(--motion-panel));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-form-grid .hf-od-field:is(:focus, :focus-visible, :focus-within, [data-popup-open]) {
+  border-color: var(--motion-focus);
+  background: var(--motion-panel);
+  outline: none;
+  box-shadow: none;
+}
+
+:root[data-motion-ui][data-motion-studio] :is(
+  .om-channel-tile,
+  .om-channel-tonal-btn,
+  .om-channel-icon-btn,
+  .om-channel-card [data-odui-component='icon-button']
+):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--motion-focus);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channel-primary-btn:focus-visible {
+  outline: 1.5px solid var(--motion-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.om-channel-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--motion-space-8);
+  flex-wrap: nowrap;
+  padding-top: var(--motion-space-4);
+}
+
+.om-channel-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-panel);
+  color: var(--motion-text);
+  font-size: 13px;
+}
+
+.om-channel-banner[data-tone='ok'] {
+  background: color-mix(in srgb, var(--motion-success) 10%, var(--motion-panel));
+  color: var(--motion-success);
+}
+
+.om-channel-banner[data-tone='danger'] {
+  background: color-mix(in srgb, var(--motion-danger) 10%, var(--motion-panel));
+  color: var(--motion-danger);
+}
+
+/* WeChat QR showcase */
+.om-channel-qr-box {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-20);
+  padding: 18px 20px;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: radial-gradient(ellipse 48% 100% at 0% 50%, color-mix(in srgb, var(--motion-channel-wechat) 12%, transparent), transparent 72%), var(--motion-panel);
+  flex-wrap: wrap;
+}
+
+.om-channel-qr-box .om-channel-card-meta {
+  gap: var(--motion-space-8);
+}
+
+.om-channel-qr-steps {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--motion-channel-wechat);
+}
+
+.om-channel-qr-svg {
+  width: 152px;
+  height: 152px;
+  padding: 10px;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-brand-surface);
+  box-shadow: var(--motion-shadow-sm);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.om-channel-qr-svg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Advanced settings disclosure */
+.om-channel-details {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--motion-border-subtle);
+  padding-top: var(--motion-space-12);
+}
+
+.om-channel-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--motion-muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.om-channel-details > summary:hover {
+  color: var(--motion-text);
+}
+
+.om-channel-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  padding-top: var(--motion-space-12);
+}
+
+.om-channel-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-12);
+  padding: 6px 0;
+}
+
+.om-channel-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.om-channel-toggle-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--motion-text);
+}
+
+.om-channel-toggle-desc {
+  font-size: 12px;
+  color: var(--motion-muted);
+}
+
+/* Drawers: Simulator / Pairing / Activity */
+.om-channel-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.om-channel-subpanel .om-channel-input-wrap {
+  background: var(--motion-inset);
+}
+
+.om-channel-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.om-channel-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  padding: 9px 12px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.om-channel-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.om-channel-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.om-channel-sim-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.om-channel-sim-row {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  width: 100%;
+}
+
+.om-channel-reply-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.om-channel-reply-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.om-channel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--motion-channel-wechat);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.om-channel-link:hover {
+  text-decoration: underline;
+}
+
+/* Balanced showcase empty state */
+.om-channel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--motion-space-10);
+  padding: 32px 24px;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background:
+    radial-gradient(ellipse 56% 78% at 50% 0%, color-mix(in srgb, var(--motion-channel-discord) 9%, transparent), transparent 72%),
+    var(--motion-inset);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.om-channel-empty-icons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.om-channel-card-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Segmented Personal Agent / Channels hub switcher */
+.om-hub-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-panel);
+  flex-shrink: 0;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--motion-control) - 4px);
+  min-height: calc(var(--motion-control) - 4px);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--motion-radius-pill);
+  background: transparent;
+  color: var(--motion-muted);
+  font-size: 12px;
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn:hover {
+  color: var(--motion-text);
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn[data-active='true'] {
+  color: var(--motion-text);
+  background: color-mix(in srgb, var(--motion-channel-feishu) 14%, var(--motion-inset));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-channel-tile,
+  .om-channel-tile-add,
+  .om-channel-tonal-btn,
+  .om-channel-tab-btn,
+  .om-channel-primary-btn,
+  .om-channel-guide-link,
+  .om-channel-input-wrap {
+    transition: none;
+    transform: none;
+  }
+}
