@@ -2,11 +2,13 @@
  * Atomic file-backed JSON store for Personal Agent state per (workspace, owner).
  *
  * Enforces bounded white-box memory budgets (`MAX_USER_PROFILE_CHARS` /
- * `MAX_WORKING_MEMORY_CHARS`) and compacts overflowing messages into
- * `profile.compactedDigest` so the single timeline stays fast and bounded.
+ * `MAX_WORKING_MEMORY_CHARS`), keeps a fast hot message window (`messages.json`),
+ * and archives older messages losslessly into append-only `messages-archive.jsonl`.
+ * Rolling summaries are maintained exclusively by `compaction.ts` in `compactions.json`
+ * and `profile.compactedDigest`.
  */
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
@@ -14,6 +16,7 @@ import {
   defaultPersonalAgentPersona,
   resolvePersonalAgentIdentity,
   MAX_PERSONAL_AGENT_ACTIVITIES,
+  MAX_PERSONAL_AGENT_COMPACTIONS,
   MAX_PERSONAL_AGENT_MESSAGES,
   MAX_PERSONAL_AGENT_SCHEDULES,
   MAX_USER_PROFILE_CHARS,
@@ -22,9 +25,13 @@ import {
   type PersonalAgentActivityKind,
   type PersonalAgentActivityStatus,
   type PersonalAgentBriefFeedback,
+  type PersonalAgentCompactionSummary,
+  type PersonalAgentHistoryHit,
   type PersonalAgentMemoryItem,
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
+  type PersonalAgentMessagesAroundResult,
+  type PersonalAgentMessagesPage,
   type PersonalAgentProfile,
   type PersonalAgentScheduleCadence,
   type PersonalAgentScheduleKind,
@@ -34,13 +41,15 @@ import {
 } from '../../shared/personal-agent.ts';
 import type { ChannelPlatform } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { searchArchivedMessages } from './archive-search.ts';
 import type {
   PersonalAgentBriefPreferences,
+  PersonalAgentHistorySearchOptions,
+  PersonalAgentMessageCounts,
   PersonalAgentOwner,
+  PersonalAgentProfileInternalPatch,
   PersonalAgentStorePort,
 } from './types.ts';
-
-const MAX_COMPACTED_DIGEST_CHARS = 1600;
 
 function safeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'default';
@@ -71,6 +80,10 @@ function defaultProfile(): PersonalAgentProfile {
     name: DEFAULT_PERSONAL_AGENT_NAME,
     activeWorkerChatId: null,
     compactedDigest: null,
+    compactedThroughMessageId: null,
+    compactedMessageCount: 0,
+    compactionCount: 0,
+    lastCompactedAt: null,
     paused: false,
     persona: DEFAULT_PERSONAL_AGENT_PERSONA,
     proactivePushEnabled: true,
@@ -78,22 +91,72 @@ function defaultProfile(): PersonalAgentProfile {
   };
 }
 
-function compactDroppedMessages(
-  existingDigest: string | null,
-  dropped: readonly PersonalAgentMessage[],
-): string {
-  const lines: string[] = [];
-  if (existingDigest?.trim()) lines.push(existingDigest.trim());
-  for (const msg of dropped) {
-    const tag = msg.source.kind === 'channel'
-      ? `${msg.source.platform ?? 'channel'}`
-      : msg.source.kind;
-    const text = msg.text.replace(/\s+/g, ' ').trim().slice(0, 140);
-    if (text) lines.push(`[${tag}/${msg.role}] ${text}`);
+async function readArchiveMessages(filePath: string): Promise<PersonalAgentMessage[]> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, 'utf8');
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'ENOENT') return [];
+    return [];
   }
-  const combined = lines.join('\n');
-  if (combined.length <= MAX_COMPACTED_DIGEST_CHARS) return combined;
-  return combined.slice(combined.length - MAX_COMPACTED_DIGEST_CHARS);
+  const items: PersonalAgentMessage[] = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as PersonalAgentMessage;
+      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string') {
+        items.push(parsed);
+      }
+    } catch {
+      // Skip malformed partial lines from unexpected crashes.
+    }
+  }
+  return items;
+}
+
+async function appendArchiveMessages(filePath: string, items: readonly PersonalAgentMessage[]): Promise<void> {
+  if (items.length === 0) return;
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const chunk = `${items.map((item) => JSON.stringify(item)).join('\n')}\n`;
+  await appendFile(filePath, chunk, { encoding: 'utf8', mode: 0o600 });
+  await chmod(filePath, 0o600).catch(() => {});
+}
+
+async function writeArchiveMessagesAtomic(filePath: string, items: readonly PersonalAgentMessage[]): Promise<void> {
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const tmpPath = `${filePath}.${randomUUID()}.tmp`;
+  const payload = items.length > 0 ? `${items.map((item) => JSON.stringify(item)).join('\n')}\n` : '';
+  await writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+  await rename(tmpPath, filePath);
+  await chmod(filePath, 0o600).catch(() => {});
+}
+
+function mergeChronologicalUnique(
+  archived: readonly PersonalAgentMessage[],
+  hot: readonly PersonalAgentMessage[],
+): PersonalAgentMessage[] {
+  const hotById = new Map<string, PersonalAgentMessage>();
+  for (const msg of hot) {
+    hotById.set(msg.id, msg);
+  }
+  const seen = new Set<string>();
+  const out: PersonalAgentMessage[] = [];
+  for (const msg of archived) {
+    if (seen.has(msg.id)) continue;
+    seen.add(msg.id);
+    // Prefer hot copy if a rotation was interrupted before trimming `messages.json`.
+    out.push(hotById.get(msg.id) ?? msg);
+  }
+  for (const msg of hot) {
+    if (seen.has(msg.id)) continue;
+    seen.add(msg.id);
+    out.push(msg);
+  }
+  return out;
 }
 
 export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentStorePort {
@@ -108,6 +171,8 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
     return {
       profile: path.join(dir, 'profile.json'),
       messages: path.join(dir, 'messages.json'),
+      archive: path.join(dir, 'messages-archive.jsonl'),
+      compactions: path.join(dir, 'compactions.json'),
       memories: path.join(dir, 'memories.json'),
       activities: path.join(dir, 'activities.json'),
       schedules: path.join(dir, 'schedules.json'),
@@ -126,6 +191,16 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
         ? loaded.activeWorkerChatId.trim()
         : null,
       compactedDigest: typeof loaded.compactedDigest === 'string' ? loaded.compactedDigest : null,
+      compactedThroughMessageId: typeof loaded.compactedThroughMessageId === 'string' && loaded.compactedThroughMessageId.trim()
+        ? loaded.compactedThroughMessageId.trim()
+        : null,
+      compactedMessageCount: typeof loaded.compactedMessageCount === 'number' && Number.isFinite(loaded.compactedMessageCount)
+        ? Math.max(0, Math.floor(loaded.compactedMessageCount))
+        : 0,
+      compactionCount: typeof loaded.compactionCount === 'number' && Number.isFinite(loaded.compactionCount)
+        ? Math.max(0, Math.floor(loaded.compactionCount))
+        : 0,
+      lastCompactedAt: typeof loaded.lastCompactedAt === 'string' ? loaded.lastCompactedAt : null,
       paused: Boolean(loaded.paused),
       proactivePushEnabled: loaded.proactivePushEnabled !== false,
       updatedAt: typeof loaded.updatedAt === 'string' ? loaded.updatedAt : new Date().toISOString(),
@@ -134,14 +209,7 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
 
   async function updateProfile(
     owner: PersonalAgentOwner,
-    patch: {
-      name?: string;
-      activeWorkerChatId?: string | null;
-      compactedDigest?: string | null;
-      paused?: boolean;
-      persona?: string;
-      proactivePushEnabled?: boolean;
-    },
+    patch: PersonalAgentProfileInternalPatch,
   ): Promise<PersonalAgentProfile> {
     const current = await getProfile(owner);
     const name = patch.name === undefined ? current.name : patch.name.trim().slice(0, 60) || DEFAULT_PERSONAL_AGENT_NAME;
@@ -155,6 +223,18 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
         ? { activeWorkerChatId: patch.activeWorkerChatId ? patch.activeWorkerChatId.trim() : null }
         : {}),
       ...(patch.compactedDigest !== undefined ? { compactedDigest: patch.compactedDigest } : {}),
+      ...(patch.compactedThroughMessageId !== undefined
+        ? { compactedThroughMessageId: patch.compactedThroughMessageId ? patch.compactedThroughMessageId.trim() : null }
+        : {}),
+      ...(patch.compactedMessageCount !== undefined
+        ? { compactedMessageCount: Math.max(0, Math.floor(patch.compactedMessageCount)) }
+        : {}),
+      ...(patch.compactionCount !== undefined
+        ? { compactionCount: Math.max(0, Math.floor(patch.compactionCount)) }
+        : {}),
+      ...(patch.lastCompactedAt !== undefined
+        ? { lastCompactedAt: patch.lastCompactedAt }
+        : {}),
       ...(patch.paused !== undefined ? { paused: Boolean(patch.paused) } : {}),
       ...(patch.proactivePushEnabled !== undefined
         ? { proactivePushEnabled: Boolean(patch.proactivePushEnabled) }
@@ -168,6 +248,170 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
   async function listMessages(owner: PersonalAgentOwner): Promise<PersonalAgentMessage[]> {
     const loaded = await readJsonFile<PersonalAgentMessage[]>(filesFor(owner).messages, []);
     return Array.isArray(loaded) ? loaded : [];
+  }
+
+  async function listAllMessages(owner: PersonalAgentOwner): Promise<PersonalAgentMessage[]> {
+    const f = filesFor(owner);
+    const [archived, hot] = await Promise.all([
+      readArchiveMessages(f.archive),
+      listMessages(owner),
+    ]);
+    if (archived.length === 0) return hot;
+    return mergeChronologicalUnique(archived, hot);
+  }
+
+  async function countMessages(owner: PersonalAgentOwner): Promise<PersonalAgentMessageCounts> {
+    const f = filesFor(owner);
+    const [archived, hot] = await Promise.all([
+      readArchiveMessages(f.archive),
+      listMessages(owner),
+    ]);
+    if (archived.length === 0) {
+      return { total: hot.length, archived: 0, hot: hot.length };
+    }
+    const merged = mergeChronologicalUnique(archived, hot);
+    return {
+      total: merged.length,
+      archived: Math.max(0, merged.length - hot.length),
+      hot: hot.length,
+    };
+  }
+
+  async function listMessagesPage(
+    owner: PersonalAgentOwner,
+    opts?: { beforeId?: string; afterId?: string; limit?: number },
+  ): Promise<PersonalAgentMessagesPage> {
+    const all = await listAllMessages(owner);
+    const rawLimit = typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 80;
+    const limit = Math.max(1, Math.min(200, rawLimit));
+
+    if (all.length === 0) {
+      return { messages: [], hasMore: false, totalMessages: 0, oldestMessageId: null, newestMessageId: null };
+    }
+
+    let slice: PersonalAgentMessage[] = [];
+    let hasMore = false;
+
+    if (opts?.beforeId) {
+      const idx = all.findIndex((m) => m.id === opts.beforeId);
+      if (idx <= 0) {
+        return {
+          messages: [],
+          hasMore: false,
+          totalMessages: all.length,
+          oldestMessageId: null,
+          newestMessageId: null,
+        };
+      }
+      const start = Math.max(0, idx - limit);
+      slice = all.slice(start, idx);
+      hasMore = start > 0;
+    } else if (opts?.afterId) {
+      const idx = all.findIndex((m) => m.id === opts.afterId);
+      if (idx < 0 || idx >= all.length - 1) {
+        return {
+          messages: [],
+          hasMore: false,
+          totalMessages: all.length,
+          oldestMessageId: null,
+          newestMessageId: null,
+        };
+      }
+      const start = idx + 1;
+      const end = Math.min(all.length, start + limit);
+      slice = all.slice(start, end);
+      hasMore = end < all.length;
+    } else {
+      const start = Math.max(0, all.length - limit);
+      slice = all.slice(start);
+      hasMore = start > 0;
+    }
+
+    return {
+      messages: slice,
+      hasMore,
+      totalMessages: all.length,
+      oldestMessageId: slice[0]?.id ?? null,
+      newestMessageId: slice[slice.length - 1]?.id ?? null,
+    };
+  }
+
+  async function getMessageById(
+    owner: PersonalAgentOwner,
+    messageId: string,
+  ): Promise<PersonalAgentMessage | null> {
+    const id = messageId.trim();
+    if (!id) return null;
+    const hot = await listMessages(owner);
+    const inHot = hot.find((m) => m.id === id);
+    if (inHot) return inHot;
+    const archived = await readArchiveMessages(filesFor(owner).archive);
+    return archived.find((m) => m.id === id) ?? null;
+  }
+
+  async function listMessagesAround(
+    owner: PersonalAgentOwner,
+    messageId: string,
+    radius = 6,
+  ): Promise<PersonalAgentMessagesAroundResult> {
+    const all = await listAllMessages(owner);
+    const safeRadius = Math.max(1, Math.min(20, Math.floor(radius)));
+    const idx = all.findIndex((m) => m.id === messageId.trim());
+    if (idx < 0) {
+      return {
+        targetFound: false,
+        messages: [],
+        hasBefore: false,
+        hasAfter: false,
+        oldestMessageId: null,
+        newestMessageId: null,
+        totalMessages: all.length,
+      };
+    }
+    const start = Math.max(0, idx - safeRadius);
+    const end = Math.min(all.length, idx + safeRadius + 1);
+    const slice = all.slice(start, end);
+    return {
+      targetFound: true,
+      messages: slice,
+      hasBefore: start > 0,
+      hasAfter: end < all.length,
+      oldestMessageId: slice[0]?.id ?? null,
+      newestMessageId: slice[slice.length - 1]?.id ?? null,
+      totalMessages: all.length,
+    };
+  }
+
+  async function searchMessages(
+    owner: PersonalAgentOwner,
+    opts: PersonalAgentHistorySearchOptions,
+  ): Promise<PersonalAgentHistoryHit[]> {
+    const all = await listAllMessages(owner);
+    return searchArchivedMessages(all, opts);
+  }
+
+  async function listCompactions(owner: PersonalAgentOwner): Promise<PersonalAgentCompactionSummary[]> {
+    const loaded = await readJsonFile<PersonalAgentCompactionSummary[]>(filesFor(owner).compactions, []);
+    return Array.isArray(loaded) ? loaded : [];
+  }
+
+  async function appendCompaction(
+    owner: PersonalAgentOwner,
+    entry: Omit<PersonalAgentCompactionSummary, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
+  ): Promise<PersonalAgentCompactionSummary> {
+    const f = filesFor(owner);
+    const current = await listCompactions(owner);
+    const record: PersonalAgentCompactionSummary = {
+      ...entry,
+      id: entry.id ?? randomUUID(),
+      createdAt: entry.createdAt ?? new Date().toISOString(),
+    };
+    current.push(record);
+    if (current.length > MAX_PERSONAL_AGENT_COMPACTIONS) {
+      current.splice(0, current.length - MAX_PERSONAL_AGENT_COMPACTIONS);
+    }
+    await writeJsonAtomic(f.compactions, current);
+    return record;
   }
 
   async function appendMessage(
@@ -185,10 +429,9 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
 
     if (current.length > MAX_PERSONAL_AGENT_MESSAGES) {
       const overflow = current.length - MAX_PERSONAL_AGENT_MESSAGES;
-      const dropped = current.splice(0, overflow);
-      const profile = await getProfile(owner);
-      const compactedDigest = compactDroppedMessages(profile.compactedDigest, dropped);
-      await updateProfile(owner, { compactedDigest });
+      const toArchive = current.splice(0, overflow);
+      // Persist overflow to the lossless archive BEFORE trimming the hot window for crash safety.
+      await appendArchiveMessages(f.archive, toArchive);
     }
 
     await writeJsonAtomic(f.messages, current);
@@ -205,28 +448,40 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
     if (!emoji || emoji.length > 16) {
       throw new CloudError('INVALID_ARGUMENT', 'A valid reaction emoji is required.', { status: 400 });
     }
+    const applyToggle = (target: PersonalAgentMessage): PersonalAgentMessage => {
+      const existing = Array.isArray(target.reactions) ? [...target.reactions] : [];
+      const matchIndex = existing.findIndex((item) => item.emoji === emoji && item.by === by);
+      if (matchIndex >= 0) {
+        existing.splice(matchIndex, 1);
+      } else {
+        existing.push({
+          emoji,
+          by,
+          createdAt: new Date().toISOString(),
+        });
+        if (existing.length > 8) {
+          existing.splice(0, existing.length - 8);
+        }
+      }
+      target.reactions = existing.length > 0 ? existing : undefined;
+      return target;
+    };
+
     const f = filesFor(owner);
     const current = await listMessages(owner);
-    const target = current.find((msg) => msg.id === messageId);
-    if (!target) return null;
-
-    const existing = Array.isArray(target.reactions) ? [...target.reactions] : [];
-    const matchIndex = existing.findIndex((item) => item.emoji === emoji && item.by === by);
-    if (matchIndex >= 0) {
-      existing.splice(matchIndex, 1);
-    } else {
-      existing.push({
-        emoji,
-        by,
-        createdAt: new Date().toISOString(),
-      });
-      if (existing.length > 8) {
-        existing.splice(0, existing.length - 8);
-      }
+    const hotTarget = current.find((msg) => msg.id === messageId);
+    if (hotTarget) {
+      applyToggle(hotTarget);
+      await writeJsonAtomic(f.messages, current);
+      return hotTarget;
     }
-    target.reactions = existing.length > 0 ? existing : undefined;
-    await writeJsonAtomic(f.messages, current);
-    return target;
+
+    const archived = await readArchiveMessages(f.archive);
+    const archivedTarget = archived.find((msg) => msg.id === messageId);
+    if (!archivedTarget) return null;
+    applyToggle(archivedTarget);
+    await writeArchiveMessagesAtomic(f.archive, archived);
+    return archivedTarget;
   }
 
   async function listMemories(owner: PersonalAgentOwner): Promise<PersonalAgentMemoryItem[]> {
@@ -478,6 +733,14 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
     getProfile,
     updateProfile,
     listMessages,
+    listAllMessages,
+    countMessages,
+    listMessagesPage,
+    getMessageById,
+    listMessagesAround,
+    searchMessages,
+    listCompactions,
+    appendCompaction,
     appendMessage,
     toggleMessageReaction,
     listMemories,

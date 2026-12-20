@@ -13,9 +13,12 @@ import {
   type ManagedSessionSummary,
   type PersonalAgentActionButton,
   type PersonalAgentArtifactItem,
+  type PersonalAgentCompactionSummary,
+  type PersonalAgentHistoryHit,
   type PersonalAgentLinkItem,
   type PersonalAgentMemoryItem,
   type PersonalAgentMemoryScope,
+  type PersonalAgentMessage,
   type PersonalAgentToolCallSummary,
 } from '../../shared/personal-agent.ts';
 import type {
@@ -24,7 +27,9 @@ import type {
   ChannelDeployTargetKind,
   ChannelSuperAgentTurnResult,
 } from '../channels/types.ts';
+import { formatMessageOrigin } from './archive-search.ts';
 import type {
+  PersonalAgentHistorySearchOptions,
   PersonalAgentOwner,
   PersonalAgentSessionsPort,
   PersonalAgentStorePort,
@@ -612,6 +617,156 @@ export async function toolMemoryDelete(
       name: 'memory_delete',
       summary: deleted ? `Removed "${idOrKey.slice(0, 28)}"` : 'Note not found',
       ok: deleted,
+    },
+  };
+}
+
+function serializeRecallMessage(msg: PersonalAgentMessage) {
+  const text = msg.text.trim();
+  const maxChars = 1200;
+  return {
+    messageId: msg.id,
+    createdAt: msg.createdAt,
+    role: msg.role,
+    origin: formatMessageOrigin(msg.source),
+    ...(msg.title ? { title: msg.title } : {}),
+    text: text.length > maxChars ? `${text.slice(0, maxChars)}…` : text,
+    ...(msg.source.workerChatId || msg.activeWorkerChatId
+      ? { workerChatId: msg.source.workerChatId ?? msg.activeWorkerChatId }
+      : {}),
+    ...(msg.artifacts && msg.artifacts.length > 0
+      ? { artifacts: msg.artifacts.slice(0, 4).map((a) => ({ kind: a.kind, title: a.title, url: a.url ?? a.previewUrl ?? a.downloadUrl })) }
+      : {}),
+    ...(msg.links && msg.links.length > 0
+      ? { links: msg.links.slice(0, 4).map((l) => ({ label: l.label, url: l.url })) }
+      : {}),
+  };
+}
+
+export async function toolHistorySearch(
+  ctx: PersonalAgentMetaToolContext,
+  input: PersonalAgentHistorySearchOptions,
+): Promise<MetaToolResult<{ query: string; totalMatches: number; hits: PersonalAgentHistoryHit[] }>> {
+  const hits = await ctx.store.searchMessages(ctx.owner, input);
+  const label = input.query.trim() || input.platform || input.role || 'archive';
+  return {
+    data: {
+      query: input.query,
+      totalMatches: hits.length,
+      hits,
+    },
+    toolCall: {
+      name: 'history_search',
+      summary: `${hits.length} match${hits.length === 1 ? '' : 'es'} for "${label.slice(0, 24)}"`,
+      ok: true,
+    },
+  };
+}
+
+export async function toolHistoryRead(
+  ctx: PersonalAgentMetaToolContext,
+  input: {
+    aroundMessageId?: string;
+    beforeMessageId?: string;
+    afterMessageId?: string;
+    limit?: number;
+  },
+): Promise<MetaToolResult<{
+  targetFound: boolean;
+  messages: ReturnType<typeof serializeRecallMessage>[];
+  hasBefore: boolean;
+  hasAfter: boolean;
+  oldestMessageId: string | null;
+  newestMessageId: string | null;
+  totalMessages: number;
+}>> {
+  const safeLimit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 8)));
+  if (input.aroundMessageId?.trim()) {
+    const radius = Math.max(1, Math.min(10, Math.ceil(safeLimit / 2)));
+    const around = await ctx.store.listMessagesAround(ctx.owner, input.aroundMessageId.trim(), radius);
+    return {
+      data: {
+        targetFound: around.targetFound,
+        messages: around.messages.map(serializeRecallMessage),
+        hasBefore: around.hasBefore,
+        hasAfter: around.hasAfter,
+        oldestMessageId: around.oldestMessageId,
+        newestMessageId: around.newestMessageId,
+        totalMessages: around.totalMessages,
+      },
+      toolCall: {
+        name: 'history_read',
+        summary: around.targetFound
+          ? `Loaded ${around.messages.length} message${around.messages.length === 1 ? '' : 's'}`
+          : 'Message not found',
+        ok: around.targetFound,
+      },
+    };
+  }
+
+  const page = await ctx.store.listMessagesPage(ctx.owner, {
+    beforeId: input.beforeMessageId?.trim() || undefined,
+    afterId: input.afterMessageId?.trim() || undefined,
+    limit: safeLimit,
+  });
+  return {
+    data: {
+      targetFound: page.messages.length > 0,
+      messages: page.messages.map(serializeRecallMessage),
+      hasBefore: input.beforeMessageId ? page.hasMore : Boolean(input.afterMessageId && page.messages.length > 0) || page.hasMore,
+      hasAfter: input.afterMessageId ? page.hasMore : Boolean(input.beforeMessageId && page.messages.length > 0),
+      oldestMessageId: page.oldestMessageId,
+      newestMessageId: page.newestMessageId,
+      totalMessages: page.totalMessages,
+    },
+    toolCall: {
+      name: 'history_read',
+      summary: `Loaded ${page.messages.length} message${page.messages.length === 1 ? '' : 's'}`,
+      ok: true,
+    },
+  };
+}
+
+export async function toolHistoryTimeline(
+  ctx: PersonalAgentMetaToolContext,
+  limit = 12,
+): Promise<MetaToolResult<{
+  totalMessages: number;
+  archivedMessages: number;
+  hotMessages: number;
+  compactedThroughMessageId: string | null;
+  compactedMessageCount: number;
+  oldestTimestamp: string | null;
+  newestTimestamp: string | null;
+  chapters: PersonalAgentCompactionSummary[];
+}>> {
+  const [counts, profile, compactions, oldestPage, newestPage] = await Promise.all([
+    ctx.store.countMessages(ctx.owner),
+    ctx.store.getProfile(ctx.owner),
+    ctx.store.listCompactions(ctx.owner),
+    ctx.store.listMessagesPage(ctx.owner, { limit: 1 }),
+    ctx.store.listMessagesPage(ctx.owner, { limit: 1 }),
+  ]);
+  const all = counts.total > 1 ? await ctx.store.listAllMessages(ctx.owner) : newestPage.messages;
+  const oldestTimestamp = all[0]?.createdAt ?? oldestPage.messages[0]?.createdAt ?? null;
+  const newestTimestamp = all[all.length - 1]?.createdAt ?? newestPage.messages[0]?.createdAt ?? null;
+  const safeLimit = Math.max(1, Math.min(30, Math.floor(limit)));
+  const chapters = compactions.slice(-safeLimit);
+  return {
+    data: {
+      totalMessages: counts.total,
+      archivedMessages: counts.archived,
+      hotMessages: counts.hot,
+      compactedThroughMessageId: profile.compactedThroughMessageId ?? null,
+      compactedMessageCount: profile.compactedMessageCount ?? 0,
+      oldestTimestamp,
+      newestTimestamp,
+      chapters,
+    },
+    toolCall: {
+      name: 'history_timeline',
+      summary: `${counts.total} msgs · ${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`,
+      ok: true,
     },
   };
 }

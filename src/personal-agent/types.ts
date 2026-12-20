@@ -11,10 +11,14 @@ import type {
   PersonalAgentActivityStatus,
   PersonalAgentArtifactItem,
   PersonalAgentBriefFeedback,
+  PersonalAgentCompactionSummary,
+  PersonalAgentHistoryHit,
   PersonalAgentLinkItem,
   PersonalAgentMemoryItem,
   PersonalAgentMemoryScope,
   PersonalAgentMessage,
+  PersonalAgentMessagesAroundResult,
+  PersonalAgentMessagesPage,
   PersonalAgentProfile,
   PersonalAgentProfilePatchInput,
   PersonalAgentScheduleCadence,
@@ -35,13 +39,57 @@ export type PersonalAgentBriefPreferences = {
   feedback: Record<string, 'up' | 'down'>;
 };
 
+export type PersonalAgentHistorySearchOptions = {
+  query: string;
+  role?: PersonalAgentMessage['role'];
+  platform?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+};
+
+export type PersonalAgentMessageCounts = {
+  total: number;
+  archived: number;
+  hot: number;
+};
+
+export type PersonalAgentProfileInternalPatch = PersonalAgentProfilePatchInput & {
+  compactedDigest?: string | null;
+  compactedThroughMessageId?: string | null;
+  compactedMessageCount?: number;
+  compactionCount?: number;
+  lastCompactedAt?: string | null;
+};
+
 export type PersonalAgentStorePort = {
   getProfile: (owner: PersonalAgentOwner) => Promise<PersonalAgentProfile>;
   updateProfile: (
     owner: PersonalAgentOwner,
-    patch: PersonalAgentProfilePatchInput & { compactedDigest?: string | null },
+    patch: PersonalAgentProfileInternalPatch,
   ) => Promise<PersonalAgentProfile>;
   listMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessage[]>;
+  listAllMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessage[]>;
+  countMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessageCounts>;
+  listMessagesPage: (
+    owner: PersonalAgentOwner,
+    opts?: { beforeId?: string; afterId?: string; limit?: number },
+  ) => Promise<PersonalAgentMessagesPage>;
+  getMessageById: (owner: PersonalAgentOwner, messageId: string) => Promise<PersonalAgentMessage | null>;
+  listMessagesAround: (
+    owner: PersonalAgentOwner,
+    messageId: string,
+    radius?: number,
+  ) => Promise<PersonalAgentMessagesAroundResult>;
+  searchMessages: (
+    owner: PersonalAgentOwner,
+    opts: PersonalAgentHistorySearchOptions,
+  ) => Promise<PersonalAgentHistoryHit[]>;
+  listCompactions: (owner: PersonalAgentOwner) => Promise<PersonalAgentCompactionSummary[]>;
+  appendCompaction: (
+    owner: PersonalAgentOwner,
+    entry: Omit<PersonalAgentCompactionSummary, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
+  ) => Promise<PersonalAgentCompactionSummary>;
   appendMessage: (
     owner: PersonalAgentOwner,
     message: Omit<PersonalAgentMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
@@ -250,7 +298,18 @@ export type PersonalAgentBrainTurnResult = {
   model?: string;
 };
 
+export type PersonalAgentBrainSummarizeRequest = {
+  owner: PersonalAgentOwner;
+  instructions: string;
+  userText: string;
+  preferredModel?: string;
+  maxTokens?: number;
+  signal?: AbortSignal;
+};
+
 export type PersonalAgentBrainPort = {
   runTurn: (req: PersonalAgentBrainTurnRequest) => Promise<PersonalAgentBrainTurnResult | null>;
+  summarize?: (req: PersonalAgentBrainSummarizeRequest) => Promise<string | null>;
+  resetSession?: (owner?: PersonalAgentOwner) => Promise<void> | void;
   close?: () => Promise<void> | void;
 };

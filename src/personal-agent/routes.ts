@@ -284,6 +284,52 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
     return c.json(await deps.runtime.deleteMemory(owner, id));
   });
 
+  app.get('/messages', async (c) => {
+    const owner = requireRead(c);
+    const beforeId = c.req.query('before')?.trim() || undefined;
+    const afterId = c.req.query('after')?.trim() || undefined;
+    const rawLimit = Number(c.req.query('limit') ?? '40');
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 40;
+    return c.json(await deps.runtime.listMessagesPage(owner, { beforeId, afterId, limit }));
+  });
+
+  app.get('/messages/search', async (c) => {
+    const owner = requireRead(c);
+    const query = c.req.query('q') ?? '';
+    const rawRole = c.req.query('role')?.trim();
+    const role = rawRole === 'user' || rawRole === 'assistant' || rawRole === 'event' ? rawRole : undefined;
+    const platform = c.req.query('platform')?.trim() || undefined;
+    const since = c.req.query('since')?.trim() || undefined;
+    const until = c.req.query('until')?.trim() || undefined;
+    const rawLimit = Number(c.req.query('limit') ?? '12');
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(30, Math.floor(rawLimit))) : 12;
+    const hits = await deps.runtime.searchMessages(owner, { query, role, platform, since, until, limit });
+    return c.json({ query, hits });
+  });
+
+  app.get('/messages/around/:messageId', async (c) => {
+    const owner = requireRead(c);
+    const messageId = c.req.param('messageId');
+    const rawRadius = Number(c.req.query('radius') ?? '6');
+    const radius = Number.isFinite(rawRadius) ? Math.max(1, Math.min(20, Math.floor(rawRadius))) : 6;
+    return c.json(await deps.runtime.listMessagesAround(owner, messageId, radius));
+  });
+
+  app.get('/compactions', async (c) => {
+    const owner = requireRead(c);
+    return c.json(await deps.runtime.listCompactions(owner));
+  });
+
+  app.post('/compact', async (c) => {
+    const owner = requireWrite(c);
+    const body = await readJsonObject(c);
+    const focus = typeof body.focus === 'string' && body.focus.trim() ? body.focus.trim().slice(0, 120) : undefined;
+    const keepRecent = typeof body.keepRecent === 'number' && Number.isFinite(body.keepRecent)
+      ? Math.max(0, Math.floor(body.keepRecent))
+      : undefined;
+    return c.json(await deps.runtime.compactNow(owner, { trigger: 'manual', focus, keepRecent }));
+  });
+
   app.post('/messages/:messageId/reactions', async (c) => {
     const owner = requireWrite(c);
     const messageId = c.req.param('messageId');

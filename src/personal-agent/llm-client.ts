@@ -8,6 +8,7 @@
 import type {
   PersonalAgentBrainHistoryTurn,
   PersonalAgentBrainPort,
+  PersonalAgentBrainSummarizeRequest,
   PersonalAgentBrainToolDef,
   PersonalAgentBrainTurnRequest,
   PersonalAgentBrainTurnResult,
@@ -335,6 +336,81 @@ async function runGoogleLoop(
   return null;
 }
 
+async function runSummarizeRequest(
+  config: PersonalAgentHttpLlmConfig,
+  req: PersonalAgentBrainSummarizeRequest,
+  fetcher: typeof fetch,
+): Promise<string | null> {
+  const maxTokens = Math.max(200, Math.min(2400, req.maxTokens ?? 1200));
+  const model = req.preferredModel?.trim() || config.model;
+  if (config.protocol === 'anthropic') {
+    const base = config.baseUrl.replace(/\/+$/, '');
+    const url = /\/v\d+$/.test(base) ? `${base}/messages` : `${base}/v1/messages`;
+    const body = await postJson(
+      fetcher,
+      url,
+      { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
+      {
+        model,
+        max_tokens: maxTokens,
+        system: req.instructions,
+        messages: [{ role: 'user', content: req.userText }],
+      },
+      req.signal,
+    );
+    const blocks = Array.isArray(body?.content) ? body.content : [];
+    const text = blocks
+      .filter((b: any) => b?.type === 'text' && typeof b.text === 'string')
+      .map((b: any) => b.text.trim())
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    return text || null;
+  }
+  if (config.protocol === 'google') {
+    const base = config.baseUrl.replace(/\/+$/, '');
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
+    const body = await postJson(
+      fetcher,
+      url,
+      { 'x-goog-api-key': config.apiKey },
+      {
+        systemInstruction: { parts: [{ text: req.instructions }] },
+        contents: [{ role: 'user', parts: [{ text: req.userText }] }],
+        generationConfig: { maxOutputTokens: maxTokens },
+      },
+      req.signal,
+    );
+    const parts = Array.isArray(body?.candidates?.[0]?.content?.parts)
+      ? body.candidates[0].content.parts
+      : [];
+    const text = parts
+      .filter((p: any) => typeof p?.text === 'string')
+      .map((p: any) => p.text.trim())
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    return text || null;
+  }
+  const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const body = await postJson(
+    fetcher,
+    url,
+    { Authorization: `Bearer ${config.apiKey}` },
+    {
+      model,
+      max_tokens: maxTokens,
+      messages: [
+        { role: 'system', content: req.instructions },
+        { role: 'user', content: req.userText },
+      ],
+    },
+    req.signal,
+  );
+  const content = body?.choices?.[0]?.message?.content;
+  return typeof content === 'string' && content.trim() ? content.trim() : null;
+}
+
 export function createHttpLlmBrainPort(
   resolveConfig: () => Promise<PersonalAgentHttpLlmConfig | null> | PersonalAgentHttpLlmConfig | null,
   fetcher: typeof fetch = fetch,
@@ -352,6 +428,13 @@ export function createHttpLlmBrainPort(
         return runGoogleLoop(config, req, fetcher);
       }
       return runOpenAiLoop(config, req, fetcher);
+    },
+    async summarize(req: PersonalAgentBrainSummarizeRequest): Promise<string | null> {
+      const config = await resolveConfig();
+      if (!config || !config.apiKey || !config.baseUrl || !config.model) {
+        return null;
+      }
+      return runSummarizeRequest(config, req, fetcher);
     },
   };
 }

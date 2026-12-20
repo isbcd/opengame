@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
+  DEFAULT_STATE_MESSAGE_PAGE_SIZE,
   RECOMMENDED_SCHEDULE_PRESETS,
   computePersonalAgentMemoryLimits,
   type ManagedSessionSummary,
@@ -16,6 +17,8 @@ import {
   type PersonalAgentActivityStatus,
   type PersonalAgentArtifactItem,
   type PersonalAgentBriefFeedback,
+  type PersonalAgentCompactResult,
+  type PersonalAgentContextStatus,
   type PersonalAgentLinkItem,
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
@@ -35,13 +38,20 @@ import {
 } from '../../shared/personal-agent.ts';
 import type { ChannelDeployPort, ChannelDeployTargetKind, ChannelSuperAgentTurnResult } from '../channels/types.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { estimateTokens } from './archive-search.ts';
 import { generateProactiveBriefs } from './briefs.ts';
 import {
   runOdiBrainTurn,
+  type OdiArchiveContextInfo,
   type OdiBrainTurnOptions,
   type WorkerDispatchOutcome,
   type WorkerDispatchParams,
 } from './brain.ts';
+import {
+  selectCompactionBatch,
+  sliceUncompactedMessages,
+  synthesizeCompaction,
+} from './compaction.ts';
 import { buildMemoryDigest } from './memory-digest.ts';
 import {
   buildSessionActions,
@@ -51,6 +61,7 @@ import {
   internalAgentPath,
   mapArtifactsForMessage,
   resolveSessionTarget,
+  toolHistorySearch,
   toolMemoryDelete,
   toolMemoryList,
   toolMemoryUpsert,
@@ -80,6 +91,7 @@ import type {
   PersonalAgentChannelPort,
   PersonalAgentChannelTurnInput,
   PersonalAgentChannelTurnResult,
+  PersonalAgentHistorySearchOptions,
   PersonalAgentOwner,
   PersonalAgentProgressEvent,
   PersonalAgentSessionsPort,
@@ -149,6 +161,8 @@ type DetectedIntent =
   | { kind: 'memory_list' }
   | { kind: 'memory_upsert'; scope: PersonalAgentMemoryScope; key: string; content: string }
   | { kind: 'memory_delete'; idOrKey: string }
+  | { kind: 'compact'; focus?: string }
+  | { kind: 'history_search'; query: string }
   | { kind: 'schedule_create'; title: string; prompt: string; cadence: PersonalAgentScheduleCadence }
   | { kind: 'persona_update'; persona: string }
   | { kind: 'new_task'; prompt?: string }
@@ -200,6 +214,8 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
       return { kind: 'memory_list' };
     }
     if (command === 'forget') return { kind: 'memory_delete', idOrKey: args };
+    if (command === 'compact') return { kind: 'compact', focus: args || undefined };
+    if (command === 'recall' || command === 'history') return { kind: 'history_search', query: args };
     if (command === 'schedule' || command === 'followup' || command === 'routine') {
       const m = /^(once|hourly|daily|weekly)\s+([\s\S]+)$/i.exec(args);
       const cadence: PersonalAgentScheduleCadence = m ? (m[1]!.toLowerCase() as PersonalAgentScheduleCadence) : 'daily';
@@ -294,6 +310,15 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
   const forgetZh = /^(?:忘掉|忘记|删除记忆)\s+(.+)$/.exec(trimmed);
   if (forgetZh) return { kind: 'memory_delete', idOrKey: forgetZh[1]!.trim() };
 
+  // Natural-language compaction & archive recall
+  if (/^(?:压缩上下文|整理上下文|总结上下文|compact\s+context|compact\s+history)$/i.test(trimmed)) {
+    return { kind: 'compact' };
+  }
+  const recallZh = /^(?:回忆一下|回想一下|搜索历史|查一下历史|查找历史)\s*(.+)$/.exec(trimmed);
+  if (recallZh?.[1]?.trim()) {
+    return { kind: 'history_search', query: recallZh[1].trim() };
+  }
+
   // Natural-language continuation on focused worker
   if (/^(继续|接着|continue\b|follow\s*up\b)/i.test(trimmed)) {
     return { kind: 'continue_active', prompt: trimmed };
@@ -328,6 +353,7 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
 
 export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
   const ownerLocks = new Map<string, Promise<unknown>>();
+  const autoCompactingOwners = new Map<string, Promise<void>>();
 
   function withOwnerTurnLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
     const key = ownerKey(owner);
@@ -516,23 +542,50 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     owner: PersonalAgentOwner,
     options?: { locked?: boolean },
   ): Promise<PersonalAgentStateSnapshot> {
-    let [profile, messages, memories, sessions, activities, schedules, briefPrefs] = await Promise.all([
+    let [profile, page, counts, compactions, allMessages, memories, sessions, activities, schedules, briefPrefs] = await Promise.all([
       deps.store.getProfile(owner),
-      deps.store.listMessages(owner),
+      deps.store.listMessagesPage(owner, { limit: DEFAULT_STATE_MESSAGE_PAGE_SIZE }),
+      deps.store.countMessages(owner),
+      deps.store.listCompactions(owner),
+      deps.store.listAllMessages(owner),
       deps.store.listMemories(owner),
       deps.sessions.listSessions(owner),
       deps.store.listActivities(owner),
       deps.store.listSchedules(owner),
       deps.store.getBriefPreferences(owner),
     ]);
+    let messages = page.messages;
     if (needsReconciliation(profile, sessions, activities)) {
       const reconciled = options?.locked
         ? await reconcileWorkerStateLocked(owner, sessions)
         : await withOwnerTurnLock(owner, () => reconcileWorkerStateLocked(owner, sessions));
       profile = reconciled.profile;
-      messages = reconciled.messages;
       activities = reconciled.activities;
+      const refreshedPage = await deps.store.listMessagesPage(owner, { limit: DEFAULT_STATE_MESSAGE_PAGE_SIZE });
+      page = refreshedPage;
+      messages = refreshedPage.messages;
+      counts = await deps.store.countMessages(owner);
+      allMessages = await deps.store.listAllMessages(owner);
     }
+    const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
+    const activeChars = (profile.compactedDigest ?? '')
+      + '\n'
+      + uncompacted.slice(-28).map((m) => m.text).join('\n')
+      + '\n'
+      + memories.map((m) => `${m.key}:${m.content}`).join('\n');
+    const contextStatus: PersonalAgentContextStatus = {
+      totalMessages: counts.total,
+      archivedMessages: counts.archived,
+      activeWindowMessages: messages.length,
+      uncompactedMessages: uncompacted.length,
+      compactedThroughMessageId: profile.compactedThroughMessageId ?? null,
+      compactedMessageCount: Math.max(profile.compactedMessageCount ?? 0, compactedCount),
+      compactionCount: profile.compactionCount ?? compactions.length,
+      lastCompactedAt: profile.lastCompactedAt ?? compactions.at(-1)?.createdAt ?? null,
+      hasMoreOlderMessages: page.hasMore,
+      estimatedActiveTokens: estimateTokens(activeChars),
+      latestCompaction: compactions.at(-1) ?? null,
+    };
     const briefs = generateProactiveBriefs({
       sessions,
       memories,
@@ -547,7 +600,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       totalArtifacts: sessions.reduce((sum, s) => sum + s.artifactCount, 0),
       pendingApprovals: sessions.reduce((sum, s) => sum + s.pendingApprovalCount, 0),
       activeSchedules: schedules.filter((s) => s.status === 'active').length,
-      unreadProactiveCount: messages.filter((m) => m.proactive).length,
+      unreadProactiveCount: allMessages.filter((m) => m.proactive).length,
     };
     return {
       profile,
@@ -560,7 +613,231 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       memoryDigest,
       workspaceSummary,
       limits: computePersonalAgentMemoryLimits(memories),
+      contextStatus,
     };
+  }
+
+  async function buildArchiveContextInfo(
+    owner: PersonalAgentOwner,
+    profile: PersonalAgentProfile,
+    allMessages: readonly PersonalAgentMessage[],
+  ): Promise<OdiArchiveContextInfo> {
+    const [counts, compactions] = await Promise.all([
+      deps.store.countMessages(owner),
+      deps.store.listCompactions(owner),
+    ]);
+    const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
+    return {
+      totalMessages: counts.total,
+      archivedMessages: counts.archived,
+      compactedCount: Math.max(profile.compactedMessageCount ?? 0, compactedCount),
+      compactionChapters: compactions.length,
+      uncompactedCount: uncompacted.length,
+      lastCompactedAt: profile.lastCompactedAt ?? compactions.at(-1)?.createdAt ?? null,
+    };
+  }
+
+  async function commitCompactionLocked(params: {
+    owner: PersonalAgentOwner;
+    expectedWatermark: string | null;
+    batch: readonly PersonalAgentMessage[];
+    synthesized: Awaited<ReturnType<typeof synthesizeCompaction>>;
+    trigger: 'auto' | 'manual';
+    focus?: string;
+    sourceLabel?: string;
+  }) {
+    const { owner, expectedWatermark, batch, synthesized, trigger, focus, sourceLabel } = params;
+    const latestProfile = await deps.store.getProfile(owner);
+    const currentWatermark = latestProfile.compactedThroughMessageId ?? null;
+    if (trigger === 'auto' && currentWatermark !== expectedWatermark) {
+      return null;
+    }
+    const lastMsg = batch[batch.length - 1]!;
+    const firstMsg = batch[0]!;
+    const chapter = await deps.store.appendCompaction(owner, {
+      summary: synthesized.chapterSummary,
+      coveredCount: batch.length,
+      fromMessageId: firstMsg.id,
+      toMessageId: lastMsg.id,
+      fromCreatedAt: firstMsg.createdAt,
+      toCreatedAt: lastMsg.createdAt,
+      mode: synthesized.mode,
+      trigger,
+      ...(focus?.trim() ? { focus: focus.trim().slice(0, 120) } : {}),
+    });
+
+    let promotedMemories = 0;
+    for (const mem of synthesized.memoriesToSave) {
+      try {
+        await deps.store.upsertMemory(owner, {
+          scope: mem.scope,
+          key: mem.key,
+          content: mem.content,
+          origin: 'auto',
+          sourceLabel: sourceLabel ?? 'Auto compaction',
+        });
+        promotedMemories += 1;
+      } catch {
+        // Never fail compaction if white-box memory budget is full.
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    await deps.store.updateProfile(owner, {
+      compactedDigest: synthesized.rollingSummary,
+      compactedThroughMessageId: lastMsg.id,
+      compactedMessageCount: (latestProfile.compactedMessageCount ?? 0) + batch.length,
+      compactionCount: (latestProfile.compactionCount ?? 0) + 1,
+      lastCompactedAt: nowIso,
+    });
+
+    await deps.store.upsertActivity(owner, {
+      kind: 'memory',
+      title: 'Compacted context',
+      summary: `${batch.length} messages folded (${synthesized.mode}${promotedMemories > 0 ? `, ${promotedMemories} notes saved` : ''})`,
+      status: 'completed',
+    });
+
+    try {
+      await deps.brain?.resetSession?.(owner);
+    } catch {
+      // Session reset is strictly best-effort.
+    }
+
+    return { chapter, promotedMemories };
+  }
+
+  async function runCompactionCore(
+    owner: PersonalAgentOwner,
+    opts?: { trigger?: 'auto' | 'manual'; focus?: string; keepRecent?: number; model?: string },
+  ): Promise<Omit<PersonalAgentCompactResult, 'state'>> {
+    const trigger = opts?.trigger ?? 'manual';
+    const [allMessages, profile, memories] = await Promise.all([
+      deps.store.listAllMessages(owner),
+      deps.store.getProfile(owner),
+      deps.store.listMemories(owner),
+    ]);
+    const selected = selectCompactionBatch(allMessages, profile.compactedThroughMessageId, {
+      trigger,
+      keepRecent: opts?.keepRecent,
+    });
+    if (!selected) {
+      return {
+        compacted: false,
+        coveredCount: 0,
+        mode: 'none',
+        trigger,
+        promotedMemories: 0,
+        summary: profile.compactedDigest,
+        chapter: null,
+      };
+    }
+    const synthesized = await synthesizeCompaction({
+      owner,
+      brain: deps.brain,
+      existingDigest: profile.compactedDigest,
+      batch: selected.batch,
+      existingMemories: memories,
+      focus: opts?.focus,
+      model: opts?.model,
+    });
+    const committed = await commitCompactionLocked({
+      owner,
+      expectedWatermark: profile.compactedThroughMessageId ?? null,
+      batch: selected.batch,
+      synthesized,
+      trigger,
+      focus: opts?.focus,
+      sourceLabel: trigger === 'manual' ? 'Manual compact' : 'Auto compaction',
+    });
+    if (!committed) {
+      return {
+        compacted: false,
+        coveredCount: 0,
+        mode: 'none',
+        trigger,
+        promotedMemories: 0,
+        summary: (await deps.store.getProfile(owner)).compactedDigest,
+        chapter: null,
+      };
+    }
+    return {
+      compacted: true,
+      coveredCount: selected.batch.length,
+      mode: synthesized.mode,
+      trigger,
+      promotedMemories: committed.promotedMemories,
+      summary: synthesized.rollingSummary,
+      chapter: committed.chapter,
+    };
+  }
+
+  async function compactNow(
+    owner: PersonalAgentOwner,
+    opts?: { trigger?: 'auto' | 'manual'; focus?: string; keepRecent?: number; model?: string; locked?: boolean },
+  ): Promise<PersonalAgentCompactResult> {
+    if (opts?.locked) {
+      const res = await runCompactionCore(owner, opts);
+      const state = await buildState(owner, { locked: true });
+      return { ...res, state };
+    }
+    return withOwnerTurnLock(owner, async () => {
+      const res = await runCompactionCore(owner, opts);
+      const state = await buildState(owner, { locked: true });
+      return { ...res, state };
+    });
+  }
+
+  function scheduleAutoCompaction(owner: PersonalAgentOwner, model?: string): void {
+    const key = ownerKey(owner);
+    if (autoCompactingOwners.has(key)) return;
+    const job = (async () => {
+      const [allMessages, profile, memories] = await Promise.all([
+        deps.store.listAllMessages(owner),
+        deps.store.getProfile(owner),
+        deps.store.listMemories(owner),
+      ]);
+      const selected = selectCompactionBatch(allMessages, profile.compactedThroughMessageId, {
+        trigger: 'auto',
+      });
+      if (!selected) return;
+
+      // Run LLM synthesis outside the turn lock so user replies stay snappy.
+      const synthesized = await synthesizeCompaction({
+        owner,
+        brain: deps.brain,
+        existingDigest: profile.compactedDigest,
+        batch: selected.batch,
+        existingMemories: memories,
+        model,
+      });
+
+      await withOwnerTurnLock(owner, async () => {
+        await commitCompactionLocked({
+          owner,
+          expectedWatermark: profile.compactedThroughMessageId ?? null,
+          batch: selected.batch,
+          synthesized,
+          trigger: 'auto',
+          sourceLabel: 'Auto compaction',
+        });
+      });
+    })()
+      .catch((err) => {
+        console.warn('[personal-agent] Auto compaction failed:', err instanceof Error ? err.message : err);
+      })
+      .finally(() => {
+        if (autoCompactingOwners.get(key) === job) {
+          autoCompactingOwners.delete(key);
+        }
+      });
+    autoCompactingOwners.set(key, job);
+  }
+
+  async function waitForIdleCompactions(): Promise<void> {
+    while (autoCompactingOwners.size > 0) {
+      await Promise.allSettled([...autoCompactingOwners.values()]);
+    }
   }
 
   let scheduler: PersonalAgentScheduler | null = null;
@@ -754,7 +1031,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     titleText: string,
     settled: ChannelSuperAgentTurnResult,
   ) {
-    const status = settled.approvals.length > 0
+    const status: PersonalAgentActivityStatus = settled.approvals.length > 0
       ? 'waiting'
       : settled.state === 'failed'
         ? 'failed'
@@ -892,6 +1169,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
               actions: built.actions,
               activeWorkerChatId: settled.chatId,
             });
+            scheduleAutoCompaction(owner, options.model);
             return built;
           });
           if (options.onAsyncResult) {
@@ -1046,6 +1324,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         '• /stop [#n|id] — stop a running task',
         '• /deploy [#n|id|game|design|motion] — publish a live link',
         '• /remember <key>=<value> | /memory | /forget <key>',
+        '• /recall <query> — search full conversation archive',
+        '• /compact [focus] — summarize earlier messages into rolling memory',
       ].join('\n');
     } else if (intent.kind === 'sessions_list') {
       command = 'sessions';
@@ -1281,6 +1561,51 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       const res = await toolMemoryDelete(ctx, intent.idOrKey);
       toolCalls.push(res.toolCall);
       text = res.data ? `Removed "${intent.idOrKey}" from memory.` : `Could not find memory "${intent.idOrKey}".`;
+    } else if (intent.kind === 'compact') {
+      command = 'compact';
+      const compacted = await runCompactionCore(owner, {
+        trigger: 'manual',
+        focus: intent.focus,
+        model: options.model,
+      });
+      const zh = isZhText(intent.focus ?? '');
+      toolCalls.push({
+        name: 'context_compact',
+        summary: compacted.compacted
+          ? `Compacted ${compacted.coveredCount} msg${compacted.coveredCount === 1 ? '' : 's'} (${compacted.mode})`
+          : 'Nothing new to compact',
+        ok: true,
+      });
+      title = zh ? '上下文已压缩' : 'Context compacted';
+      if (!compacted.compacted) {
+        text = zh
+          ? '当前未压缩消息还较少，暂不需要压缩。所有历史消息已完整归档，随时可以检索召回。'
+          : 'Nothing new to compact right now — the recent window is already concise, and all earlier messages remain losslessly archived.';
+      } else {
+        const preview = compacted.chapter?.summary?.trim() || compacted.summary?.trim() || '';
+        const modeLabel = compacted.mode === 'llm' ? 'LLM summary' : 'structured digest';
+        text = zh
+          ? `已将 ${compacted.coveredCount} 条较早消息整理进滚动摘要（${compacted.mode === 'llm' ? 'LLM 摘要' : '结构化摘要'}${compacted.promotedMemories > 0 ? `，自动沉淀 ${compacted.promotedMemories} 条记忆` : ''}）。原始消息仍完整归档可随时召回。${preview ? `\n\n${preview}` : ''}`
+          : `Compacted ${compacted.coveredCount} earlier message(s) into the rolling summary (${modeLabel}${compacted.promotedMemories > 0 ? `, promoted ${compacted.promotedMemories} note(s) to memory` : ''}). All originals stay archived for on-demand recall.${preview ? `\n\n${preview}` : ''}`;
+      }
+    } else if (intent.kind === 'history_search') {
+      command = 'recall';
+      const res = await toolHistorySearch(ctx, { query: intent.query, limit: 8 });
+      toolCalls.push(res.toolCall);
+      const zh = isZhText(intent.query);
+      title = zh ? `历史检索：${intent.query || '全部'}` : `Archive search: ${intent.query || 'all'}`;
+      if (res.data.hits.length === 0) {
+        text = zh
+          ? `在完整历史归档中没有找到与「${intent.query}」相关的消息。`
+          : `No archived messages matched "${intent.query}".`;
+      } else {
+        text = res.data.hits
+          .map((h, i) => {
+            const stamp = h.createdAt ? h.createdAt.slice(0, 16).replace('T', ' ') : '';
+            return `${i + 1}. [${stamp} · ${h.origin} · ${h.role}] ${h.snippet}`;
+          })
+          .join('\n');
+      }
     } else if (intent.kind === 'schedule_create') {
       command = 'schedule';
       const nextRunAt = computeNextRunAt(intent.cadence, new Date(), true);
@@ -1403,10 +1728,9 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       if (input.activeWorkerChatId !== undefined) {
         await deps.store.updateProfile(owner, { activeWorkerChatId: input.activeWorkerChatId });
       }
-      const existingMessages = await deps.store.listMessages(owner);
       const replyTarget = input.replyToMessageId
-        ? existingMessages.find((item) => item.id === input.replyToMessageId)
-        : undefined;
+        ? await deps.store.getMessageById(owner, input.replyToMessageId)
+        : null;
       const replyTo: PersonalAgentMessageReplyRef | undefined = replyTarget
         ? {
             messageId: replyTarget.id,
@@ -1473,22 +1797,38 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       // Natural-language turns use the configured model. Explicit commands stay deterministic.
       if (!isExplicitSlash && deps.brain) {
         try {
-          const [liveProfile, historyMessages] = await Promise.all([
+          const [liveProfile, allMessages] = await Promise.all([
             deps.store.getProfile(owner),
-            deps.store.listMessages(owner),
+            deps.store.listAllMessages(owner),
           ]);
+          const archiveInfo = await buildArchiveContextInfo(owner, liveProfile, allMessages);
           outcome = await runOdiBrainTurn({
             brain: deps.brain,
             metaCtx: ctxFor(owner),
             owner,
             profile: liveProfile,
-            messages: historyMessages,
+            messages: allMessages,
             currentUserMessageId: userMessage.id,
             userText: reasoningText,
             source,
             autoSavedMemories: autoSaved,
             turnOptions,
             dispatchWorkerTask,
+            archiveInfo,
+            compactContext: async (focus?: string) => {
+              const res = await runCompactionCore(owner, {
+                trigger: 'manual',
+                focus,
+                model: turnOptions.model,
+              });
+              return {
+                compacted: res.compacted,
+                coveredCount: res.coveredCount,
+                mode: res.mode,
+                promotedMemories: res.promotedMemories,
+                summary: res.summary,
+              };
+            },
           });
         } catch (err) {
           console.warn('[personal-agent] Brain turn failed, falling back to deterministic router:', err instanceof Error ? err.message : err);
@@ -1538,6 +1878,9 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         actions: outcome.actions,
         activeWorkerChatId: outcome.activeWorkerChatId ?? null,
       });
+      if (outcome.command !== 'compact') {
+        scheduleAutoCompaction(owner, turnOptions.model);
+      }
       const state = await buildState(owner, { locked: true });
       return {
         userMessage,
@@ -1642,15 +1985,17 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     owner: PersonalAgentOwner,
     event: { chatId: string; title?: string; text: string },
   ): Promise<PersonalAgentMessage> {
-    return withOwnerTurnLock(owner, () =>
-      deps.store.appendMessage(owner, {
+    return withOwnerTurnLock(owner, async () => {
+      const saved = await deps.store.appendMessage(owner, {
         role: 'event',
         title: event.title,
         text: event.text,
         source: { kind: 'worker', workerChatId: event.chatId },
         links: [{ label: 'Open session', url: `${deps.publicOrigin.replace(/\/+$/, '')}${internalAgentPath(event.chatId)}`, internalPath: internalAgentPath(event.chatId) }],
-      }),
-    );
+      });
+      scheduleAutoCompaction(owner);
+      return saved;
+    });
   }
 
   const channelPort: PersonalAgentChannelPort = {
@@ -1714,6 +2059,43 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     handleTurn,
     listSessions: (owner: PersonalAgentOwner) => deps.sessions.listSessions(owner),
     listActivities: (owner: PersonalAgentOwner) => deps.store.listActivities(owner),
+    listMessagesPage: (
+      owner: PersonalAgentOwner,
+      opts?: { beforeId?: string; afterId?: string; limit?: number },
+    ) => deps.store.listMessagesPage(owner, opts),
+    listMessagesAround: (owner: PersonalAgentOwner, messageId: string, radius?: number) =>
+      deps.store.listMessagesAround(owner, messageId, radius),
+    searchMessages: (owner: PersonalAgentOwner, opts: PersonalAgentHistorySearchOptions) =>
+      deps.store.searchMessages(owner, opts),
+    async listCompactions(owner: PersonalAgentOwner) {
+      const [compactions, profile, counts, allMessages] = await Promise.all([
+        deps.store.listCompactions(owner),
+        deps.store.getProfile(owner),
+        deps.store.countMessages(owner),
+        deps.store.listAllMessages(owner),
+      ]);
+      const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
+      const contextStatus: PersonalAgentContextStatus = {
+        totalMessages: counts.total,
+        archivedMessages: counts.archived,
+        activeWindowMessages: Math.min(counts.total, DEFAULT_STATE_MESSAGE_PAGE_SIZE),
+        uncompactedMessages: uncompacted.length,
+        compactedThroughMessageId: profile.compactedThroughMessageId ?? null,
+        compactedMessageCount: Math.max(profile.compactedMessageCount ?? 0, compactedCount),
+        compactionCount: profile.compactionCount ?? compactions.length,
+        lastCompactedAt: profile.lastCompactedAt ?? compactions.at(-1)?.createdAt ?? null,
+        hasMoreOlderMessages: counts.total > DEFAULT_STATE_MESSAGE_PAGE_SIZE,
+        estimatedActiveTokens: estimateTokens((profile.compactedDigest ?? '') + '\n' + uncompacted.slice(-28).map((m) => m.text).join('\n')),
+        latestCompaction: compactions.at(-1) ?? null,
+      };
+      return {
+        compactions,
+        compactedDigest: profile.compactedDigest,
+        contextStatus,
+      };
+    },
+    compactNow,
+    waitForIdleCompactions,
     inspectSession: (owner: PersonalAgentOwner, chatId: string) => deps.sessions.inspectSession(owner, chatId),
     runSessionAction,
     async listMemories(owner: PersonalAgentOwner) {

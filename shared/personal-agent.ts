@@ -16,7 +16,11 @@ export const PERSONAL_AGENT_API = '/cloud-api/personal-agent';
 
 export const MAX_USER_PROFILE_CHARS = 1500;
 export const MAX_WORKING_MEMORY_CHARS = 2500;
+/** Hot message window kept in `messages.json`; older messages archive losslessly into `messages-archive.jsonl`. */
 export const MAX_PERSONAL_AGENT_MESSAGES = 200;
+export const DEFAULT_STATE_MESSAGE_PAGE_SIZE = 80;
+export const MAX_PERSONAL_AGENT_COMPACTIONS = 60;
+export const MAX_COMPACTED_DIGEST_CHARS = 3200;
 export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
 export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
 
@@ -98,10 +102,73 @@ export type PersonalAgentProfile = {
   nameCustomized?: boolean;
   activeWorkerChatId: string | null;
   compactedDigest: string | null;
+  compactedThroughMessageId?: string | null;
+  compactedMessageCount?: number;
+  compactionCount?: number;
+  lastCompactedAt?: string | null;
   paused?: boolean;
   persona?: string;
   proactivePushEnabled?: boolean;
   updatedAt: string;
+};
+
+export type PersonalAgentCompactionSummary = {
+  id: string;
+  summary: string;
+  coveredCount: number;
+  fromMessageId: string;
+  toMessageId: string;
+  fromCreatedAt: string;
+  toCreatedAt: string;
+  mode: 'llm' | 'extractive';
+  trigger: 'auto' | 'manual';
+  focus?: string;
+  createdAt: string;
+};
+
+export type PersonalAgentContextStatus = {
+  totalMessages: number;
+  archivedMessages: number;
+  activeWindowMessages: number;
+  uncompactedMessages: number;
+  compactedThroughMessageId: string | null;
+  compactedMessageCount: number;
+  compactionCount: number;
+  lastCompactedAt: string | null;
+  hasMoreOlderMessages: boolean;
+  estimatedActiveTokens: number;
+  latestCompaction?: PersonalAgentCompactionSummary | null;
+};
+
+export type PersonalAgentMessagesPage = {
+  messages: PersonalAgentMessage[];
+  hasMore: boolean;
+  totalMessages: number;
+  oldestMessageId: string | null;
+  newestMessageId: string | null;
+};
+
+export type PersonalAgentMessagesAroundResult = {
+  targetFound: boolean;
+  messages: PersonalAgentMessage[];
+  hasBefore: boolean;
+  hasAfter: boolean;
+  oldestMessageId: string | null;
+  newestMessageId: string | null;
+  totalMessages: number;
+};
+
+export type PersonalAgentHistoryHit = {
+  messageId: string;
+  index: number;
+  createdAt: string;
+  role: PersonalAgentMessage['role'];
+  origin: string;
+  title?: string;
+  snippet: string;
+  score: number;
+  workerChatId?: string;
+  hasArtifacts: boolean;
 };
 
 export type PersonalAgentMessageSource = {
@@ -400,6 +467,18 @@ export type PersonalAgentStateSnapshot = {
   memoryDigest: string;
   workspaceSummary: PersonalAgentWorkspaceSummary;
   limits: PersonalAgentMemoryLimits;
+  contextStatus?: PersonalAgentContextStatus;
+};
+
+export type PersonalAgentCompactResult = {
+  compacted: boolean;
+  coveredCount: number;
+  mode: 'llm' | 'extractive' | 'none';
+  trigger: 'auto' | 'manual';
+  promotedMemories: number;
+  summary: string | null;
+  chapter?: PersonalAgentCompactionSummary | null;
+  state: PersonalAgentStateSnapshot;
 };
 
 export type PersonalAgentTurnInput = {

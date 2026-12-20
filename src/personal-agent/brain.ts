@@ -8,6 +8,7 @@
  */
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
+  MAX_COMPACTED_DIGEST_CHARS,
   type ManagedSessionSummary,
   type PersonalAgentActionButton,
   type PersonalAgentArtifactItem,
@@ -23,12 +24,16 @@ import {
   type PersonalAgentToolCallSummary,
 } from '../../shared/personal-agent.ts';
 import type { ChannelDeployTargetKind, ChannelSuperAgentTurnResult } from '../channels/types.ts';
+import { MAX_UNCOMPACTED_WINDOW, sliceUncompactedMessages } from './compaction.ts';
 import type { ExtractedMemoryCandidate } from './memory-extractor.ts';
 import {
   buildSessionActions,
   buildSessionLinks,
   mapArtifactsForMessage,
   resolveSessionTarget,
+  toolHistoryRead,
+  toolHistorySearch,
+  toolHistoryTimeline,
   toolMemoryDelete,
   toolMemoryList,
   toolMemoryUpsert,
@@ -52,8 +57,8 @@ import type {
 } from './types.ts';
 
 const MAX_TOOL_CALLS_PER_TURN = 8;
-const MAX_HISTORY_TURNS = 14;
 const MAX_HISTORY_CHARS = 1200;
+const MAX_HISTORY_TOTAL_CHARS = 24_000;
 
 export const ODI_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
   {
@@ -254,6 +259,59 @@ export const ODI_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'history_search',
+    description: 'Search the FULL archived & active conversation timeline across Web and all messaging apps by keyword (Chinese or English), role, platform, or date range. Use this whenever the user refers to earlier discussions, decisions, or facts not shown in the recent window.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Keyword or phrase to search across past messages.' },
+        role: { type: 'string', enum: ['user', 'assistant', 'event'], description: 'Optional role filter.' },
+        platform: { type: 'string', description: 'Optional platform/origin filter (e.g. "feishu", "discord", "wechat", "qq", "telegram", "slack", "web").' },
+        since: { type: 'string', description: 'Optional ISO-8601 start timestamp.' },
+        until: { type: 'string', description: 'Optional ISO-8601 end timestamp.' },
+        limit: { type: 'number', description: 'Max hits to return (1–30, default 8).' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'history_read',
+    description: 'Sequentially load exact archived conversation messages around, before, or after a specific messageId (from history_search or history_timeline) to restore full chronological context on demand.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        aroundMessageId: { type: 'string', description: 'Load messages centered around this messageId.' },
+        beforeMessageId: { type: 'string', description: 'Load older messages immediately before this messageId.' },
+        afterMessageId: { type: 'string', description: 'Load newer messages immediately after this messageId.' },
+        limit: { type: 'number', description: 'Number of messages to load (1–20, default 8).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'history_timeline',
+    description: 'Inspect the conversation archive overview: total/archived message counts, oldest/newest timestamps, compaction watermark, and chronological compacted chapter summaries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Number of most recent compacted chapters to return (1–30, default 12).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'context_compact',
+    description: 'Compact older uncompacted conversation messages into the rolling summary and promote durable notes into Memory. Call only when the user explicitly asks to compact/summarize the conversation history.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        focus: { type: 'string', description: 'Optional topic or detail the user wants preserved during compaction.' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export type WorkerDispatchParams = {
@@ -321,9 +379,25 @@ export function buildOdiSystemInstructions(profile: PersonalAgentProfile): strin
     '5. When `sessions_dispatch` returns `mode: "started_in_background"`, let the user know warmly and concisely that it is running in the background, that saved links and outputs will be pushed right back into this conversation (and their originating messaging app), and that they can keep chatting or run other tasks in parallel.',
     '6. Whenever a tool returns deliverable links or artifacts, highlight them clearly so the user can view, copy, download, and use them immediately. Never execute shell commands, access local files directly, or invent URLs/results that tools did not return.',
     '7. Always reply in the user\'s language (match Chinese with natural Chinese, English with natural English). Keep replies concise, warm, clear, and well-structured using light Markdown when helpful. Do not dump raw JSON or internal tool/schema names unless the user asks.',
+    '',
+    'Dynamic Memory & Archive Recall (important):',
+    '- The COMPLETE conversation history across Web and all messaging channels is losslessly archived — nothing is ever lost.',
+    '- Your active prompt only contains durable white-box Memory, the rolling summary, and recent uncompacted turns so context stays fast and sharp.',
+    '- Whenever the user references earlier discussions, decisions, promises, links, preferences, or events not clearly visible in the recent window, ALWAYS recall dynamically BEFORE answering: call `history_search` (try Chinese/English keywords or `platform` filters) or `history_timeline` to inspect chapters, then use `history_read` (`aroundMessageId` / `beforeMessageId` / `afterMessageId`) to load exact messages in chronological order. Never guess or claim to have forgotten without checking the archive first.',
+    '- When you discover a durable preference or ongoing goal, proactively persist it with `memory_remember` so it stays immediately available.',
+    '- If the user asks to compress, compact, or summarize the thread context, call `context_compact` (passing their optional `focus`).',
   ];
   return lines.filter((line) => line !== undefined).join('\n').trim();
 }
+
+export type OdiArchiveContextInfo = {
+  totalMessages: number;
+  archivedMessages: number;
+  compactedCount: number;
+  compactionChapters: number;
+  uncompactedCount: number;
+  lastCompactedAt: string | null;
+};
 
 export function buildOdiContextBlock(params: {
   source: PersonalAgentMessageSource;
@@ -332,9 +406,10 @@ export function buildOdiContextBlock(params: {
   sessions: readonly ManagedSessionSummary[];
   schedules: readonly PersonalAgentScheduledTask[];
   autoSavedMemories: readonly ExtractedMemoryCandidate[];
+  archiveInfo?: OdiArchiveContextInfo;
   now?: Date;
 }): string {
-  const { source, profile, memories, sessions, schedules, autoSavedMemories } = params;
+  const { source, profile, memories, sessions, schedules, autoSavedMemories, archiveInfo } = params;
   const nowIso = (params.now ?? new Date()).toISOString();
   const originLabel = source.kind === 'channel'
     ? `${source.platform || 'channel'}${source.channelName ? ` (${source.channelName})` : ''}${source.senderName ? ` · sender: ${source.senderName}` : ''}`
@@ -389,34 +464,77 @@ export function buildOdiContextBlock(params: {
     }
   }
 
+  if (archiveInfo) {
+    lines.push(
+      '',
+      'Conversation archive & recall:',
+      `- Total saved messages: ${archiveInfo.totalMessages} (${archiveInfo.archivedMessages} archived, ${archiveInfo.compactedCount} compacted across ${archiveInfo.compactionChapters} chapter${archiveInfo.compactionChapters === 1 ? '' : 's'}, ${archiveInfo.uncompactedCount} uncompacted).`,
+      ...(archiveInfo.lastCompactedAt ? [`- Last compacted: ${archiveInfo.lastCompactedAt}`] : []),
+      '- Tools available for on-demand recall: `history_search`, `history_timeline`, `history_read`.',
+    );
+  }
+
   return lines.join('\n');
 }
 
 export function buildOdiHistory(
   messages: readonly PersonalAgentMessage[],
-  compactedDigest: string | null,
+  compactedDigestOrProfile: string | null | Pick<PersonalAgentProfile, 'compactedDigest' | 'compactedThroughMessageId' | 'compactedMessageCount' | 'lastCompactedAt'>,
   excludeMessageId?: string,
 ): PersonalAgentBrainHistoryTurn[] {
+  const compactedDigest = typeof compactedDigestOrProfile === 'string' || compactedDigestOrProfile === null
+    ? compactedDigestOrProfile
+    : compactedDigestOrProfile.compactedDigest;
+  const compactedThroughMessageId = typeof compactedDigestOrProfile === 'object' && compactedDigestOrProfile !== null
+    ? compactedDigestOrProfile.compactedThroughMessageId
+    : null;
+
   const history: PersonalAgentBrainHistoryTurn[] = [];
   if (compactedDigest?.trim()) {
+    const trimmedDigest = compactedDigest.trim();
+    // Always preserve the NEWEST tail of the rolling summary.
+    let digestTail = trimmedDigest.length > MAX_COMPACTED_DIGEST_CHARS
+      ? trimmedDigest.slice(trimmedDigest.length - MAX_COMPACTED_DIGEST_CHARS)
+      : trimmedDigest;
+    if (trimmedDigest.length > MAX_COMPACTED_DIGEST_CHARS) {
+      const nl = digestTail.indexOf('\n');
+      if (nl >= 0 && nl < Math.floor(MAX_COMPACTED_DIGEST_CHARS * 0.3)) {
+        digestTail = digestTail.slice(nl + 1).trim();
+      }
+    }
     history.push({
       role: 'assistant',
-      text: `[Earlier summary]\n${compactedDigest.trim().slice(0, MAX_HISTORY_CHARS)}`,
+      text: `[Rolling summary of earlier conversation]\n${digestTail}`,
     });
   }
-  const filtered = messages.filter((m) => m.id !== excludeMessageId && m.text.trim().length > 0);
-  const recent = filtered.slice(-MAX_HISTORY_TURNS);
-  for (const msg of recent) {
-    const text = msg.text.trim().slice(0, MAX_HISTORY_CHARS);
+
+  const { uncompacted } = sliceUncompactedMessages(messages, compactedThroughMessageId);
+  const filtered = uncompacted.filter((m) => m.id !== excludeMessageId && m.text.trim().length > 0);
+  const cappedByCount = filtered.slice(-MAX_UNCOMPACTED_WINDOW);
+
+  // Enforce a total character budget while keeping the newest verbatim turns intact.
+  const selectedReversed: PersonalAgentBrainHistoryTurn[] = [];
+  let charBudget = MAX_HISTORY_TOTAL_CHARS;
+  for (let i = cappedByCount.length - 1; i >= 0; i -= 1) {
+    const msg = cappedByCount[i]!;
+    const rawText = msg.text.trim().slice(0, MAX_HISTORY_CHARS);
+    let formatted: PersonalAgentBrainHistoryTurn;
     if (msg.role === 'user') {
-      history.push({ role: 'user', text });
+      formatted = { role: 'user', text: rawText };
     } else if (msg.role === 'event') {
       const prefix = msg.title ? `[${msg.title}] ` : '[Background event] ';
-      history.push({ role: 'assistant', text: `${prefix}${text}`.slice(0, MAX_HISTORY_CHARS) });
+      formatted = { role: 'assistant', text: `${prefix}${rawText}`.slice(0, MAX_HISTORY_CHARS) };
     } else {
-      history.push({ role: 'assistant', text });
+      formatted = { role: 'assistant', text: rawText };
     }
+    if (selectedReversed.length > 0 && charBudget - formatted.text.length < 0) {
+      break;
+    }
+    selectedReversed.push(formatted);
+    charBudget -= formatted.text.length;
   }
+
+  history.push(...selectedReversed.reverse());
   return history;
 }
 
@@ -480,6 +598,14 @@ export async function runOdiBrainTurn(params: {
     source: PersonalAgentMessageSource,
     options: OdiBrainTurnOptions,
   ) => Promise<WorkerDispatchOutcome>;
+  archiveInfo?: OdiArchiveContextInfo;
+  compactContext?: (focus?: string) => Promise<{
+    compacted: boolean;
+    coveredCount: number;
+    mode: 'llm' | 'extractive' | 'none';
+    promotedMemories: number;
+    summary: string | null;
+  }>;
 }): Promise<OdiBrainTurnOutcome | null> {
   const {
     brain,
@@ -493,6 +619,8 @@ export async function runOdiBrainTurn(params: {
     autoSavedMemories,
     turnOptions,
     dispatchWorkerTask,
+    archiveInfo,
+    compactContext,
   } = params;
 
   let liveProfile = initialProfile;
@@ -510,8 +638,9 @@ export async function runOdiBrainTurn(params: {
     sessions,
     schedules,
     autoSavedMemories,
+    archiveInfo,
   });
-  const history = buildOdiHistory(messages, liveProfile.compactedDigest, currentUserMessageId);
+  const history = buildOdiHistory(messages, liveProfile, currentUserMessageId);
 
   const toolCalls: PersonalAgentToolCallSummary[] = [];
   const links: PersonalAgentLinkItem[] = [];
@@ -550,6 +679,12 @@ export async function runOdiBrainTurn(params: {
     }
     if (name === 'schedule_create' || name === 'schedule_list') {
       return isZh ? '正在设置定时任务…' : 'Updating scheduled routines…';
+    }
+    if (name === 'history_search' || name === 'history_read' || name === 'history_timeline') {
+      return isZh ? '正在检索历史对话…' : 'Searching conversation archive…';
+    }
+    if (name === 'context_compact') {
+      return isZh ? '正在整理压缩上下文…' : 'Compacting conversation context…';
     }
     return null;
   };
@@ -881,6 +1016,60 @@ export async function runOdiBrainTurn(params: {
         liveProfile = updated;
         toolCalls.push({ name: 'persona_update', summary: 'Updated persona', ok: true });
         return { ok: true, output: { name: updated.name, persona: updated.persona } };
+      }
+
+      if (name === 'history_search') {
+        const query = typeof args.query === 'string' ? args.query : '';
+        const rawRole = asString(args.role);
+        const role = rawRole === 'user' || rawRole === 'assistant' || rawRole === 'event' ? rawRole : undefined;
+        const limit = typeof args.limit === 'number' ? args.limit : 8;
+        const res = await toolHistorySearch(metaCtx, {
+          query,
+          role,
+          platform: asString(args.platform),
+          since: asString(args.since),
+          until: asString(args.until),
+          limit,
+        });
+        toolCalls.push(res.toolCall);
+        return { ok: true, output: res.data };
+      }
+
+      if (name === 'history_read') {
+        const res = await toolHistoryRead(metaCtx, {
+          aroundMessageId: asString(args.aroundMessageId),
+          beforeMessageId: asString(args.beforeMessageId),
+          afterMessageId: asString(args.afterMessageId),
+          limit: typeof args.limit === 'number' ? args.limit : 8,
+        });
+        toolCalls.push(res.toolCall);
+        return { ok: res.data.targetFound, output: res.data };
+      }
+
+      if (name === 'history_timeline') {
+        const res = await toolHistoryTimeline(
+          metaCtx,
+          typeof args.limit === 'number' ? args.limit : 12,
+        );
+        toolCalls.push(res.toolCall);
+        return { ok: true, output: res.data };
+      }
+
+      if (name === 'context_compact') {
+        if (!compactContext) {
+          return { ok: false, output: { error: 'Context compaction is not enabled in this runtime.' } };
+        }
+        const focus = asString(args.focus);
+        const compacted = await compactContext(focus);
+        liveProfile = await metaCtx.store.getProfile(owner);
+        toolCalls.push({
+          name: 'context_compact',
+          summary: compacted.compacted
+            ? `Compacted ${compacted.coveredCount} msg${compacted.coveredCount === 1 ? '' : 's'} (${compacted.mode})`
+            : 'Nothing new to compact',
+          ok: true,
+        });
+        return { ok: true, output: compacted };
       }
 
       return { ok: false, output: { error: `Unknown tool: ${name}` } };
