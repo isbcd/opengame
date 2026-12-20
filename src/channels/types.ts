@@ -282,6 +282,9 @@ export type ChannelCoordinatorPort = {
   renewLease: (channelId: string, ttlMs?: number) => Promise<boolean>;
   releaseLease: (channelId: string) => Promise<void>;
   claimEventDedup: (channelId: string, eventId: string, ttlSec?: number) => Promise<boolean>;
+  setQrSession: (sessionId: string, payloadJson: string, ttlMs: number) => Promise<void>;
+  getQrSession: (sessionId: string) => Promise<string | null>;
+  deleteQrSession: (sessionId: string) => Promise<void>;
   publishSync: (msg: ChannelSyncMessage) => Promise<void>;
   subscribeSync: (handler: (msg: ChannelSyncMessage) => void) => Promise<() => Promise<void>>;
 };

@@ -272,11 +272,12 @@ export const telegramAdapter: ChannelAdapter = {
       Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v]),
     );
     const expectedSecret = channel.credentials.webhookSecret?.trim();
-    if (expectedSecret) {
-      const actual = lowerHeaders['x-telegram-bot-api-secret-token'] ?? '';
-      if (!timingSafeEqualString(expectedSecret, actual)) {
-        return { status: 401, body: JSON.stringify({ error: 'Invalid Telegram secret token' }) };
-      }
+    if (!expectedSecret) {
+      return { status: 401, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'Telegram webhook secret token is not configured.' }) };
+    }
+    const actual = lowerHeaders['x-telegram-bot-api-secret-token'] ?? '';
+    if (!timingSafeEqualString(expectedSecret, actual)) {
+      return { status: 401, body: JSON.stringify({ error: 'Invalid Telegram secret token' }) };
     }
     let update: Record<string, unknown>;
     try {

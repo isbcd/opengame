@@ -1611,3 +1611,7 @@
   width: 20px;
   height: 20px;
 }
+
+.om-app-sidebar-channels {
+  flex-shrink: 0;
+}

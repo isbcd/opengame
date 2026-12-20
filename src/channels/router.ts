@@ -768,6 +768,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           allowWebDeploy: channel.config.allowWebDeploy,
           requireDeployApproval: channel.config.requireDeployApproval,
           defaultModel: channel.config.defaultModel,
+          dryRun: true,
           waitForResult: true,
         });
         const outbound = await buildPersonalAgentOutbound(paRes, dryAssistantName);
@@ -949,10 +950,22 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     if (cmd === 'stop') {
+      const isZh = isChinesePrompt(event.text);
+      if (dryRun) {
+        const replies = await emitReplies(channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: isZh
+            ? `[Dry Run] 将停止当前对话任务（未执行实际操作）。`
+            : `[Dry Run] Would stop the current task (no side effects executed).`,
+          contextMeta: event.contextMeta,
+        }], true, adapter, existingSession?.superAgentChatId);
+        return { handled: true, command: 'stop', superAgentChatId: existingSession?.superAgentChatId, replies };
+      }
       if (existingSession) {
         await runner.stopTurn(owner, existingSession.superAgentChatId).catch(() => {});
       }
-      const isZh = isChinesePrompt(event.text);
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
@@ -967,6 +980,18 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
     if (cmd === 'approve' || cmd === 'reject') {
       const isZh = isChinesePrompt(event.text);
+      if (dryRun) {
+        const replies = await emitReplies(channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: isZh
+            ? `[Dry Run] 将对当前待确认事项执行 ${cmd}（未执行实际操作）。`
+            : `[Dry Run] Would execute /${cmd} on pending approval (no side effects executed).`,
+          contextMeta: event.contextMeta,
+        }], true, adapter, existingSession?.superAgentChatId);
+        return { handled: true, command: cmd, superAgentChatId: existingSession?.superAgentChatId, replies };
+      }
       if (!existingSession) {
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
@@ -998,6 +1023,22 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     if (cmd === 'invite') {
+      const isZh = isChinesePrompt(event.text);
+      if (dryRun) {
+        const replies = await emitReplies(channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          title: isZh ? 'OpenDesign · 邀请协作者' : 'OpenDesign · Invite Collaborator',
+          statusLabel: 'Dry Run',
+          cardTone: 'info',
+          text: isZh
+            ? `[Dry Run] 将生成 24 小时有效的单次协作邀请码（未写入数据库）。`
+            : `[Dry Run] Would generate a single-use 24h collaborator invite code (no record created).`,
+          contextMeta: event.contextMeta,
+        }], true, adapter, existingSession?.superAgentChatId);
+        return { handled: true, command: 'invite', superAgentChatId: existingSession?.superAgentChatId, replies };
+      }
       const code = generatePairingCode(8);
       await store.createPairing({
         channelId: channel.id,
@@ -1010,7 +1051,6 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       const wsInfo: { consoleUrl?: string; workspaceName?: string; workspaceSlug?: string; role?: string } = collaboration
         ? await collaboration.getWorkspaceInviteInfo(owner).catch(() => ({}))
         : {};
-      const isZh = isChinesePrompt(event.text);
       const lines = isZh
         ? [
             `协作邀请码：${code}`,
@@ -1107,6 +1147,23 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         return { handled: true, command: 'deploy', replies };
       }
 
+      if (dryRun && subAction !== 'status') {
+        const replies = await emitReplies(channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          title: isZhDeploy ? 'OpenDesign · 发布预览' : 'OpenDesign · Deploy Preview',
+          subtitle: `${target.targetKind} · ${target.projectId}`,
+          statusLabel: 'Dry Run',
+          cardTone: 'info',
+          text: isZhDeploy
+            ? `[Dry Run] 将对 ${target.targetKind} 项目 ${target.projectId} 执行 ${subAction}（未执行实际发布）。`
+            : `[Dry Run] Would run /deploy ${subAction} for ${target.targetKind} project ${target.projectId} (no side effects executed).`,
+          contextMeta: event.contextMeta,
+        }], true, adapter, existingSession?.superAgentChatId);
+        return { handled: true, command: 'deploy', superAgentChatId: existingSession?.superAgentChatId, replies };
+      }
+
       const deployRes = subAction === 'status'
         ? await deploy.getPublicationStatus(owner, target)
         : subAction === 'stop'
@@ -1182,7 +1239,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       : existingSession?.superAgentChatId;
     let promptText = event.text.trim();
     if (cmd === 'new') {
-      await store.deleteSession(channel.id, event.threadKey);
+      if (!dryRun) {
+        await store.deleteSession(channel.id, event.threadKey);
+      }
       activeChatId = undefined;
       promptText = cmdArgs.trim();
       if (!promptText) {
@@ -1201,6 +1260,28 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     // 7. Normal turn execution through Super Agent.
+    if (dryRun) {
+      const isZh = isChinesePrompt(promptText);
+      const replies = await emitReplies(channel, event, [{
+        chatId: event.chatId,
+        threadId: event.threadId,
+        replyToMessageId: event.messageId,
+        title: `${OPENDESIGN_BRAND.name} · Dry Run`,
+        subtitle: `${channel.name} · ${channel.platform}`,
+        statusLabel: isZh ? '预览' : 'Preview',
+        cardTone: 'info',
+        text: isZh
+          ? `[Dry Run] 模拟路由到 ${channel.name} (${channel.platform})，发送者：${event.senderId}。未执行真实任务或写入状态。\n\n消息：${promptText.slice(0, 300)}`
+          : `[Dry Run] Previewed direct route on ${channel.name} (${channel.platform}) for sender ${event.senderId}. No real turn or state mutation was executed.\n\nPrompt: ${promptText.slice(0, 300)}`,
+        contextMeta: event.contextMeta,
+      }], true, adapter, activeChatId);
+      return {
+        handled: true,
+        superAgentChatId: activeChatId,
+        replies,
+      };
+    }
+
     let directTrackedChatId: string | null = activeChatId ?? null;
     const directInteraction = dryRun
       ? null

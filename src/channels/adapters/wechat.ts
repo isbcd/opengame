@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import qrcodeGenerator from 'qrcode-generator';
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import { CloudError } from '../../contracts/errors.ts';
 import { OPENDESIGN_BRAND } from '../brand.ts';
 import { decryptWecomPayload, verifyWecomSignature } from '../crypto.ts';
 import type {
@@ -369,8 +371,41 @@ export function randomWechatUinHeader(): string {
   return Buffer.from(String(value), 'utf8').toString('base64');
 }
 
+export function validateWechatIlinkBaseUrl(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return DEFAULT_ILINK_BASE_URL;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new CloudError('SSRF_BLOCKED', 'WeChat iLink base URL must be an official HTTPS *.weixin.qq.com endpoint.', { status: 400 });
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  const isOfficialIlinkHost = hostname === 'ilinkai.weixin.qq.com' || hostname.endsWith('.weixin.qq.com');
+  if (
+    url.protocol !== 'https:'
+    || url.username
+    || url.password
+    || (url.port && url.port !== '443')
+    || url.search
+    || url.hash
+    || !hostname
+    || isIP(hostname) !== 0
+    || hostname === 'localhost'
+    || hostname.endsWith('.localhost')
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.internal')
+    || hostname.endsWith('.cluster.local')
+    || !isOfficialIlinkHost
+  ) {
+    throw new CloudError('SSRF_BLOCKED', 'WeChat iLink base URL must be an official HTTPS *.weixin.qq.com endpoint.', { status: 400 });
+  }
+  const cleanPath = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
+  return `${url.origin}${cleanPath}`;
+}
+
 function ilinkBaseUrl(channel?: Pick<DecryptedChannel, 'config'>): string {
-  return (channel?.config.ilinkBaseUrl || DEFAULT_ILINK_BASE_URL).replace(/\/+$/, '');
+  return validateWechatIlinkBaseUrl(channel?.config.ilinkBaseUrl);
 }
 
 function ilinkHeaders(botToken: string): Record<string, string> {
@@ -393,7 +428,7 @@ export async function startWechatIlinkQr(
   baseUrl = DEFAULT_ILINK_BASE_URL,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ qrcode: string; qrcodeUrl: string; qrcodeSvg: string }> {
-  const base = baseUrl.replace(/\/+$/, '');
+  const base = validateWechatIlinkBaseUrl(baseUrl);
   const res = await fetchImpl(`${base}/ilink/bot/get_bot_qrcode?bot_type=3`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -426,7 +461,7 @@ export async function pollWechatIlinkQr(
   baseUrl = DEFAULT_ILINK_BASE_URL,
   fetchImpl: typeof fetch = fetch,
 ): Promise<WechatIlinkQrPollResult> {
-  const base = baseUrl.replace(/\/+$/, '');
+  const base = validateWechatIlinkBaseUrl(baseUrl);
   const res = await fetchImpl(
     `${base}/ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`,
     {
@@ -450,12 +485,13 @@ export async function pollWechatIlinkQr(
   const status = data.status === 'scaned' || data.status === 'confirmed' || data.status === 'expired'
     ? data.status
     : 'wait';
+  const validatedReturnedBaseUrl = data.baseurl ? validateWechatIlinkBaseUrl(data.baseurl) : undefined;
   return {
     status,
     ...(data.bot_token ? { botToken: data.bot_token } : {}),
     ...(data.ilink_bot_id ? { ilinkBotId: data.ilink_bot_id } : {}),
     ...(data.ilink_user_id ? { ilinkUserId: data.ilink_user_id } : {}),
-    ...(data.baseurl ? { baseUrl: data.baseurl.replace(/\/+$/, '') } : {}),
+    ...(validatedReturnedBaseUrl ? { baseUrl: validatedReturnedBaseUrl } : {}),
   };
 }
 
@@ -847,6 +883,9 @@ export const wechatAdapter: ChannelAdapter = {
     }
     const token = channel.credentials.wecomToken?.trim() ?? '';
     const aesKey = channel.credentials.encodingAesKey?.trim() ?? '';
+    if (!token || !aesKey) {
+      return { status: 401, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'WeCom webhook verification credentials are not configured.' }) };
+    }
     const msgSignature = req.query.msg_signature ?? '';
     const timestamp = req.query.timestamp ?? '';
     const nonce = req.query.nonce ?? '';

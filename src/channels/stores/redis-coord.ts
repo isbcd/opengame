@@ -20,6 +20,9 @@ end
 export type ChannelRedisLike = {
   set(key: string, value: string, expiryMode: 'PX', time: number, setMode: 'NX'): Promise<string | null>;
   set(key: string, value: string, expiryMode: 'EX', time: number, setMode: 'NX'): Promise<string | null>;
+  set(key: string, value: string, expiryMode: 'PX', time: number): Promise<string | null>;
+  get(key: string): Promise<string | null>;
+  del(key: string): Promise<number>;
   eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
 };
 
@@ -35,6 +38,7 @@ export function createRedisChannelCoordinator(
 ): ChannelCoordinatorPort {
   const leaseKey = (channelId: string) => `og:channel:lease:${channelId}`;
   const dedupKey = (channelId: string, eventId: string) => `og:channel:dedup:${channelId}:${eventId}`;
+  const qrKey = (sessionId: string) => `og:channel:wechat-qr:${sessionId}`;
 
   return {
     instanceId,
@@ -56,6 +60,18 @@ export function createRedisChannelCoordinator(
     async claimEventDedup(channelId: string, eventId: string, ttlSec = 300): Promise<boolean> {
       const result = await redis.set(dedupKey(channelId, eventId), '1', 'EX', ttlSec, 'NX');
       return result === 'OK';
+    },
+
+    async setQrSession(sessionId: string, payloadJson: string, ttlMs: number): Promise<void> {
+      await redis.set(qrKey(sessionId), payloadJson, 'PX', Math.max(1000, Math.floor(ttlMs)));
+    },
+
+    async getQrSession(sessionId: string): Promise<string | null> {
+      return redis.get(qrKey(sessionId));
+    },
+
+    async deleteQrSession(sessionId: string): Promise<void> {
+      await redis.del(qrKey(sessionId)).catch(() => {});
     },
 
     async publishSync(msg: ChannelSyncMessage): Promise<void> {
@@ -82,8 +98,20 @@ export function createRedisChannelCoordinator(
  */
 export function createLocalChannelCoordinator(instanceId = `local-${randomUUID()}`): ChannelCoordinatorPort {
   const dedup = new Map<string, number>();
+  const qrStore = new Map<string, { value: string; expiresAt: number }>();
   const listeners = new Set<(msg: ChannelSyncMessage) => void>();
   const leases = new Map<string, string>();
+
+  const pruneQrStore = (now: number) => {
+    for (const [k, entry] of qrStore.entries()) {
+      if (entry.expiresAt <= now) qrStore.delete(k);
+    }
+    while (qrStore.size >= 100) {
+      const oldest = qrStore.keys().next().value;
+      if (!oldest) break;
+      qrStore.delete(oldest);
+    }
+  };
 
   const pruneDedup = (now: number) => {
     if (dedup.size < 1800) return;
@@ -123,6 +151,26 @@ export function createLocalChannelCoordinator(instanceId = `local-${randomUUID()
       if (existing && existing > now) return false;
       dedup.set(key, now + ttlSec * 1000);
       return true;
+    },
+
+    async setQrSession(sessionId: string, payloadJson: string, ttlMs: number) {
+      const now = Date.now();
+      pruneQrStore(now);
+      qrStore.set(sessionId, { value: payloadJson, expiresAt: now + Math.max(1000, Math.floor(ttlMs)) });
+    },
+
+    async getQrSession(sessionId: string) {
+      const entry = qrStore.get(sessionId);
+      if (!entry) return null;
+      if (entry.expiresAt <= Date.now()) {
+        qrStore.delete(sessionId);
+        return null;
+      }
+      return entry.value;
+    },
+
+    async deleteQrSession(sessionId: string) {
+      qrStore.delete(sessionId);
     },
 
     async publishSync(msg: ChannelSyncMessage) {

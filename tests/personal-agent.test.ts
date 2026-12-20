@@ -997,10 +997,12 @@ test('Personal Agent delivers completed results + binary media back to originati
     assert.ok(eventMsg?.artifacts && eventMsg.artifacts.length === 1);
     assert.equal(eventMsg!.artifacts![0]!.assetId, assetId);
 
-    // 2. Simulator dryRun waits synchronously for final answer + links
+    // 2. Simulator dryRun returns synchronously with a side-effect-free preview (no worker dispatch or archive write)
+    const msgCountBeforeDry = state.messages.length;
     const dryRes = await router.handleInbound(decrypted, { ...inboundEvent, eventId: 'evt-dry-2', messageId: 'msg-2' }, { dryRun: true, adapter: fakeAdapter });
     assert.equal(dryRes.handled, true);
-    assert.ok(dryRes.replies[0]?.text.includes('Done synchronously:'));
+    assert.match(dryRes.replies[0]?.text ?? '', /\[Dry Run\]/);
+    assert.equal((await paRuntime.getState(OWNER)).messages.length, msgCountBeforeDry);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

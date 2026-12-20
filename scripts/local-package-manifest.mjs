@@ -30,8 +30,19 @@ const hostedHostContracts = new Set([
 // Modules under src/ that the local runtime (stdio MCP, local server, render) imports. They and their
 // value imports avoid the service dependencies above; tests/distribution-reachability.test.ts checks it.
 export const localRuntimeSourceFiles = [
-  'src/auth/amr-pilot-auth-error.ts', 'src/contracts/agent-conversations.ts', 'src/contracts/game-store.ts',
-  'src/contracts/pilot-turns.ts', 'src/observability/gateway-metrics.ts', 'src/workers/render-env.ts',
+  'src/auth/amr-pilot-auth-error.ts', 'src/contracts/agent-conversations.ts', 'src/contracts/errors.ts',
+  'src/contracts/game-store.ts', 'src/contracts/pilot-turns.ts', 'src/infra/secret-box.ts',
+  'src/observability/gateway-metrics.ts', 'src/workers/render-env.ts',
+  'src/channels/adapters/discord.ts', 'src/channels/adapters/feishu.ts', 'src/channels/adapters/index.ts',
+  'src/channels/adapters/qq.ts', 'src/channels/adapters/slack.ts', 'src/channels/adapters/telegram.ts',
+  'src/channels/adapters/wechat.ts', 'src/channels/brand.ts', 'src/channels/codecs/feishu-pbbp2.ts',
+  'src/channels/crypto.ts', 'src/channels/gateway-manager.ts', 'src/channels/interaction.ts',
+  'src/channels/router.ts', 'src/channels/service.ts', 'src/channels/stores/local-store.ts',
+  'src/channels/stores/redis-coord.ts',
+  'src/personal-agent/archive-search.ts', 'src/personal-agent/brain.ts', 'src/personal-agent/briefs.ts',
+  'src/personal-agent/compaction.ts', 'src/personal-agent/llm-client.ts', 'src/personal-agent/local-store.ts',
+  'src/personal-agent/memory-digest.ts', 'src/personal-agent/memory-extractor.ts', 'src/personal-agent/meta-tools.ts',
+  'src/personal-agent/runtime.ts', 'src/personal-agent/scheduler.ts', 'src/personal-agent/security.ts',
 ];
 
 export const isHostedOnlyFile = file => hostedHostContracts.has(file) || isHostedStudioMedia(file);

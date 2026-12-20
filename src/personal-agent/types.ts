@@ -265,6 +265,7 @@ export type PersonalAgentChannelTurnInput = {
   allowWebDeploy: boolean;
   requireDeployApproval: boolean;
   defaultModel?: string;
+  dryRun?: boolean;
   waitForResult?: boolean;
   onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;
   onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;

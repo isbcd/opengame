@@ -1924,7 +1924,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           await deps.store.upsertActivity(owner, {
             kind: 'memory',
             title: `Remembered: ${candidate.key}`,
-            summary: candidate.content,
+            summary: scrubbed.text,
             status: 'completed',
             platform: source.platform,
           });
@@ -2170,6 +2170,21 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       owner: PersonalAgentOwner,
       input: PersonalAgentChannelTurnInput,
     ): Promise<PersonalAgentChannelTurnResult> {
+      if (input.dryRun) {
+        const profile = await deps.store.getProfile(owner);
+        const assistantName = profile.name?.trim() || DEFAULT_PERSONAL_AGENT_NAME;
+        const isZh = isZhText(input.text);
+        return {
+          title: `${assistantName} · Dry Run`,
+          text: isZh
+            ? `[Dry Run] 将由 ${assistantName} 处理来自 ${input.channelName || input.platform} 的消息（未写入存档、未提取记忆、未调用模型或执行工具）。\n\n消息：${input.text.slice(0, 300)}`
+            : `[Dry Run] ${assistantName} would handle this message from ${input.channelName || input.platform} (no archive write, memory extraction, model call, or tool execution).\n\nPrompt: ${input.text.slice(0, 300)}`,
+          links: [],
+          actions: [],
+          activeWorkerChatId: profile.activeWorkerChatId ?? null,
+          command: input.command,
+        };
+      }
       const res = await handleTurn(
         owner,
         {

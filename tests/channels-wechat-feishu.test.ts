@@ -352,6 +352,31 @@ describe('Feishu / Lark Card Schema 2.0 & rich presentation', () => {
     assert.equal(captured[0]?.threadKey, 'oc_grp_1:om_root_1');
     assert.equal(captured[0]?.text, '设计需求\n帮我做一张春季海报');
 
+    // Reject missing signature header when encryptKey is configured
+    const missingSigRes = await feishuAdapter.handleWebhook!(ch, {
+      method: 'POST',
+      headers: { 'x-lark-request-timestamp': '1700000100', 'x-lark-request-nonce': 'n1' },
+      query: {},
+      rawBody: challengeBody,
+    }, { onInbound: async () => {} });
+    assert.equal(missingSigRes.status, 401);
+
+    // Reject missing header.token when verificationToken is configured
+    const missingTokRaw = JSON.stringify({
+      header: { event_id: 'ev_no_tok', event_type: 'im.message.receive_v1' },
+      event: {
+        sender: { sender_type: 'user', sender_id: { open_id: 'ou_alice' } },
+        message: { message_id: 'om_no_tok', chat_id: 'oc_1', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+      },
+    });
+    const missingTokRes = await feishuAdapter.handleWebhook!(ch, {
+      method: 'POST',
+      headers: { 'x-lark-request-timestamp': '1700000100', 'x-lark-request-nonce': 'n1', 'x-lark-signature': feishuSign(encryptKey, '1700000100', 'n1', missingTokRaw) },
+      query: {},
+      rawBody: missingTokRaw,
+    }, { onInbound: async () => {} });
+    assert.equal(missingTokRes.status, 401);
+
     // App echo message ignored
     const appEcho = {
       header: { event_id: 'ev_app_echo', event_type: 'im.message.receive_v1', token: verificationToken },
@@ -360,11 +385,12 @@ describe('Feishu / Lark Card Schema 2.0 & rich presentation', () => {
         message: { message_id: 'om_echo', chat_id: 'oc_1', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: 'self' }) },
       },
     };
+    const appEchoRaw = JSON.stringify(appEcho);
     await feishuAdapter.handleWebhook!(ch, {
       method: 'POST',
-      headers: {},
+      headers: { 'x-lark-request-timestamp': '1700000102', 'x-lark-request-nonce': 'n3', 'x-lark-signature': feishuSign(encryptKey, '1700000102', 'n3', appEchoRaw) },
       query: {},
-      rawBody: JSON.stringify(appEcho),
+      rawBody: appEchoRaw,
     }, { onInbound: async (evt) => { captured.push(evt); } });
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(captured.length, 1);
@@ -384,11 +410,12 @@ describe('Feishu / Lark Card Schema 2.0 & rich presentation', () => {
         },
       },
     };
+    const otherMentionRaw = JSON.stringify(otherMention);
     await feishuAdapter.handleWebhook!(ch, {
       method: 'POST',
-      headers: {},
+      headers: { 'x-lark-request-timestamp': '1700000103', 'x-lark-request-nonce': 'n4', 'x-lark-signature': feishuSign(encryptKey, '1700000103', 'n4', otherMentionRaw) },
       query: {},
-      rawBody: JSON.stringify(otherMention),
+      rawBody: otherMentionRaw,
     }, { onInbound: async (evt) => { captured.push(evt); } });
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(captured[1]?.isMentioned, false);
@@ -402,11 +429,12 @@ describe('Feishu / Lark Card Schema 2.0 & rich presentation', () => {
         action: { value: { kind: 'approve', targetId: 'ap_42' } },
       },
     };
+    const cbEventRaw = JSON.stringify(cbEvent);
     await feishuAdapter.handleWebhook!(ch, {
       method: 'POST',
-      headers: {},
+      headers: { 'x-lark-request-timestamp': '1700000104', 'x-lark-request-nonce': 'n5', 'x-lark-signature': feishuSign(encryptKey, '1700000104', 'n5', cbEventRaw) },
       query: {},
-      rawBody: JSON.stringify(cbEvent),
+      rawBody: cbEventRaw,
     }, { onInbound: async (evt) => { captured.push(evt); } });
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(captured[2]?.text, '/approve');

@@ -20,6 +20,7 @@ import {
 } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { getChannelAdapter } from './adapters/index.ts';
+import { validateWechatIlinkBaseUrl } from './adapters/wechat.ts';
 import { generatePairingCode, generateWebhookSecret, hashWebhookSecret, maskChannelCredentials } from './crypto.ts';
 import type { ChannelGatewayManager } from './gateway-manager.ts';
 import type { ChannelRouter } from './router.ts';
@@ -31,6 +32,35 @@ import type {
   WebhookHttpInput,
   WebhookHttpOutput,
 } from './types.ts';
+
+function hasWebhookVerificationCredentials(channel: DecryptedChannel): boolean {
+  switch (channel.platform) {
+    case 'feishu':
+      return Boolean(channel.credentials.verificationToken?.trim() || channel.credentials.encryptKey?.trim());
+    case 'telegram':
+      return Boolean(channel.credentials.webhookSecret?.trim());
+    case 'discord':
+      return Boolean(channel.credentials.publicKey?.trim());
+    case 'slack':
+      return Boolean(channel.credentials.signingSecret?.trim());
+    case 'qq':
+      return Boolean(channel.credentials.appSecret?.trim());
+    case 'wechat':
+      return channel.config.wechatMode === 'wecom'
+        && Boolean(channel.credentials.wecomToken?.trim() && channel.credentials.encodingAesKey?.trim());
+  }
+}
+
+function normalizeAndValidateChannelConfig(
+  platform: DecryptedChannel['platform'],
+  rawConfig: Parameters<typeof normalizeChannelConfig>[1],
+) {
+  const config = normalizeChannelConfig(platform, rawConfig);
+  if (platform === 'wechat' && config.ilinkBaseUrl) {
+    config.ilinkBaseUrl = validateWechatIlinkBaseUrl(config.ilinkBaseUrl);
+  }
+  return config;
+}
 
 function sanitizeCredentials(input: unknown): ChannelCredentialsInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
@@ -118,7 +148,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         ? input.transport
         : spec.defaultTransport;
       const name = (typeof input.name === 'string' && input.name.trim() ? input.name.trim() : spec.name).slice(0, 80);
-      const config = normalizeChannelConfig(input.platform, input.config);
+      const config = normalizeAndValidateChannelConfig(input.platform, input.config);
       const credentials = sanitizeCredentials(input.credentials);
       const enabled = typeof input.enabled === 'boolean' ? input.enabled : true;
 
@@ -157,7 +187,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         ? input.transport
         : current.transport;
       const nextConfig = input.config
-        ? normalizeChannelConfig(current.platform, { ...current.config, ...input.config })
+        ? normalizeAndValidateChannelConfig(current.platform, { ...current.config, ...input.config })
         : current.config;
       const incomingCreds = sanitizeCredentials(input.credentials);
       const mergedCreds = Object.keys(incomingCreds).length > 0
@@ -212,7 +242,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         name: input.name?.trim() || spec.name,
         enabled: true,
         transport,
-        config: normalizeChannelConfig(input.platform, input.config),
+        config: normalizeAndValidateChannelConfig(input.platform, input.config),
         credentialsKeyVersion: 1,
         credentialsEncrypted: '',
         webhookSecretHash: null,
@@ -264,6 +294,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const polled = await gateway.pollWechatQrSession(owner, sessionId);
       if (polled.session.status === 'confirmed' && polled.confirmed) {
         const { botToken, ilinkBotId, ilinkUserId, baseUrl, targetChannelId } = polled.confirmed;
+        const safeBaseUrl = baseUrl ? validateWechatIlinkBaseUrl(baseUrl) : undefined;
         if (targetChannelId) {
           const existing = await store.getByOwner(owner, targetChannelId);
           if (existing) {
@@ -273,10 +304,10 @@ export function createChannelService(deps: ChannelServiceDeps) {
             await store.update(owner, targetChannelId, {
               enabled: true,
               transport: 'polling',
-              config: normalizeChannelConfig('wechat', {
+              config: normalizeAndValidateChannelConfig('wechat', {
                 ...existing.config,
                 wechatMode: 'ilink',
-                ilinkBaseUrl: baseUrl,
+                ilinkBaseUrl: safeBaseUrl,
                 allowedSenders: nextAllowed,
               }),
               credentials: {
@@ -299,9 +330,9 @@ export function createChannelService(deps: ChannelServiceDeps) {
           name: 'WeChat',
           enabled: true,
           transport: 'polling',
-          config: normalizeChannelConfig('wechat', {
+          config: normalizeAndValidateChannelConfig('wechat', {
             wechatMode: 'ilink',
-            ilinkBaseUrl: baseUrl,
+            ilinkBaseUrl: safeBaseUrl,
             accessPolicy: 'pairing',
             autoClaimOwner: true,
             allowedSenders: ilinkUserId ? [ilinkUserId] : [],
@@ -324,6 +355,12 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const channel = await store.getByIdPublic(channelId);
       if (!channel || !channel.enabled) {
         return { status: 404, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'Channel not found or disabled.' }) };
+      }
+      if (channel.transport !== 'webhook' || (channel.platform === 'wechat' && channel.config.wechatMode !== 'wecom')) {
+        return { status: 400, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'Channel is not configured for webhook transport.' }) };
+      }
+      if (!hasWebhookVerificationCredentials(channel)) {
+        return { status: 401, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'Webhook verification credentials are not configured.' }) };
       }
       const adapter = getChannelAdapter(channel.platform);
       if (!adapter.handleWebhook) {
@@ -408,8 +445,15 @@ export function createChannelService(deps: ChannelServiceDeps) {
       let updatedChannel = channel;
       if (approved && pairing.externalSenderId) {
         const nextAllowed = [...new Set([...channel.config.allowedSenders, pairing.externalSenderId])];
+        const nextCollaborators = pairing.role === 'owner'
+          ? (channel.config.collaboratorSenders ?? [])
+          : [...new Set([...(channel.config.collaboratorSenders ?? []), pairing.externalSenderId])];
         const saved = await store.update(owner, id, {
-          config: { ...channel.config, allowedSenders: nextAllowed },
+          config: {
+            ...channel.config,
+            allowedSenders: nextAllowed,
+            collaboratorSenders: nextCollaborators,
+          },
         });
         if (saved) updatedChannel = saved;
       }

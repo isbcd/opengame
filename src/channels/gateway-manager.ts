@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChannelWechatQrSession } from '../../shared/channels.ts';
 import { getChannelAdapter } from './adapters/index.ts';
-import { DEFAULT_ILINK_BASE_URL, pollWechatIlinkQr, startWechatIlinkQr } from './adapters/wechat.ts';
+import { DEFAULT_ILINK_BASE_URL, pollWechatIlinkQr, startWechatIlinkQr, validateWechatIlinkBaseUrl } from './adapters/wechat.ts';
 import type { ChannelRouter } from './router.ts';
 import type {
   ActiveChannelTransport,
@@ -45,7 +45,7 @@ const RECONCILE_INTERVAL_MS = 20_000;
 const LEASE_TTL_MS = 45_000;
 const LEASE_RENEW_MS = 15_000;
 const QR_TTL_MS = 5 * 60_000;
-const MAX_QR_SESSIONS = 100;
+const QR_SESSION_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
 
 export type ChannelGatewayManagerDeps = {
   store: ChannelStorePort;
@@ -60,23 +60,10 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
   const fetchImpl = deps.fetchImpl ?? fetch;
 
   const running = new Map<string, RunningEntry>();
-  const qrSessions = new Map<string, StoredQrSession>();
   let reconcileTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSync: (() => Promise<void>) | null = null;
   let closed = false;
   let reconciling = false;
-
-  const pruneQrSessions = () => {
-    const now = Date.now();
-    for (const [id, entry] of qrSessions.entries()) {
-      if (entry.expiresAt <= now) qrSessions.delete(id);
-    }
-    while (qrSessions.size >= MAX_QR_SESSIONS) {
-      const oldest = qrSessions.keys().next().value;
-      if (!oldest) break;
-      qrSessions.delete(oldest);
-    }
-  };
 
   const stopEntry = async (channelId: string, releaseLease = true) => {
     const entry = running.get(channelId);
@@ -99,7 +86,8 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     const existing = running.get(channel.id);
     if (existing && existing.configSignature === signature) return;
     if (existing) {
-      await stopEntry(channel.id, false);
+      // Release the existing lease before re-acquiring under Redis SET NX so reconcile restarts immediately.
+      await stopEntry(channel.id, true);
     }
 
     const leased = await coordinator.acquireLease(channel.id, LEASE_TTL_MS);
@@ -228,12 +216,11 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     stopChannel: (channelId: string) => stopEntry(channelId, true),
 
     async startWechatQrSession(owner: ChannelOwner, options?: { baseUrl?: string; targetChannelId?: string }): Promise<ChannelWechatQrSession> {
-      pruneQrSessions();
-      const baseUrl = (options?.baseUrl || DEFAULT_ILINK_BASE_URL).replace(/\/+$/, '');
+      const baseUrl = validateWechatIlinkBaseUrl(options?.baseUrl ?? DEFAULT_ILINK_BASE_URL);
       const qr = await startWechatIlinkQr(baseUrl, fetchImpl);
       const sessionId = randomUUID();
       const expiresAt = Date.now() + QR_TTL_MS;
-      qrSessions.set(sessionId, {
+      const stored: StoredQrSession = {
         workspaceId: owner.workspaceId,
         ownerId: owner.ownerId,
         targetChannelId: options?.targetChannelId,
@@ -242,7 +229,8 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         qrcodeSvg: qr.qrcodeSvg,
         qrcodeUrl: qr.qrcodeUrl,
         expiresAt,
-      });
+      };
+      await coordinator.setQrSession(sessionId, JSON.stringify(stored), QR_TTL_MS);
       return {
         sessionId,
         status: 'wait',
@@ -256,7 +244,26 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       owner: ChannelOwner,
       sessionId: string,
     ): Promise<{ session: ChannelWechatQrSession; confirmed?: { botToken: string; ilinkBotId?: string; ilinkUserId?: string; baseUrl?: string; targetChannelId?: string } }> {
-      const stored = qrSessions.get(sessionId);
+      if (!QR_SESSION_ID_RE.test(sessionId)) {
+        return {
+          session: {
+            sessionId,
+            status: 'expired',
+            error: 'QR login session not found or expired.',
+            expiresAt: new Date().toISOString(),
+          },
+        };
+      }
+      const raw = await coordinator.getQrSession(sessionId);
+      let stored: StoredQrSession | null = null;
+      if (raw) {
+        try {
+          stored = JSON.parse(raw) as StoredQrSession;
+        } catch {
+          await coordinator.deleteQrSession(sessionId);
+          stored = null;
+        }
+      }
       if (!stored || stored.workspaceId !== owner.workspaceId || stored.ownerId !== owner.ownerId) {
         return {
           session: {
@@ -268,7 +275,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         };
       }
       if (stored.expiresAt <= Date.now()) {
-        qrSessions.delete(sessionId);
+        await coordinator.deleteQrSession(sessionId);
         return {
           session: {
             sessionId,
@@ -279,12 +286,16 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         };
       }
 
-      const polled = await pollWechatIlinkQr(stored.qrcode, stored.baseUrl, fetchImpl);
+      const safeStoredBaseUrl = validateWechatIlinkBaseUrl(stored.baseUrl);
+      const polled = await pollWechatIlinkQr(stored.qrcode, safeStoredBaseUrl, fetchImpl);
       if (polled.status === 'expired') {
-        qrSessions.delete(sessionId);
+        await coordinator.deleteQrSession(sessionId);
       }
       if (polled.status === 'confirmed' && polled.botToken) {
-        qrSessions.delete(sessionId);
+        const safeConfirmedBaseUrl = polled.baseUrl
+          ? validateWechatIlinkBaseUrl(polled.baseUrl)
+          : safeStoredBaseUrl;
+        await coordinator.deleteQrSession(sessionId);
         return {
           session: {
             sessionId,
@@ -296,7 +307,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
             botToken: polled.botToken,
             ilinkBotId: polled.ilinkBotId,
             ilinkUserId: polled.ilinkUserId,
-            baseUrl: polled.baseUrl ?? stored.baseUrl,
+            baseUrl: safeConfirmedBaseUrl,
             targetChannelId: stored.targetChannelId,
           },
         };
@@ -325,7 +336,6 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         unsubscribeSync = null;
       }
       await Promise.allSettled([...running.keys()].map((id) => stopEntry(id, true)));
-      qrSessions.clear();
     },
   };
 }

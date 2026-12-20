@@ -207,6 +207,34 @@ describe('Personal Agent security, risk control, governance, and unified recall'
       assert.equal(mems[0]!.content.includes(fakeOpenAiKey), false);
       assert.ok(mems[0]!.content.includes('[REDACTED:API_KEY]'));
 
+      // Auto-extracted memory from handleTurn redacts secrets in both memory and activity summary
+      const autoTurn = await runtime.handleTurn(OWNER_A, {
+        text: `I prefer using ${fakeOpenAiKey} for builds`,
+      });
+      assert.equal(autoTurn.state.memories.some((m) => m.content.includes(fakeOpenAiKey)), false);
+      assert.ok(autoTurn.state.memories.some((m) => m.content.includes('[REDACTED:API_KEY]')));
+      const activities = await store.listActivities(OWNER_A);
+      assert.equal(activities.some((a) => a.summary.includes(fakeOpenAiKey)), false);
+      assert.ok(activities.some((a) => a.kind === 'memory' && a.summary.includes('[REDACTED:API_KEY]')));
+
+      // Channel dry-run turn produces preview with zero message/memory/activity writes
+      const beforeCount = (await store.countMessages(OWNER_A)).total;
+      const beforeActivityCount = (await store.listActivities(OWNER_A)).length;
+      const dryRes = await runtime.channelPort.handleChannelTurn(OWNER_A, {
+        channelId: '11111111-1111-4111-8111-111111111111',
+        channelName: 'Ops',
+        platform: 'feishu',
+        senderId: 'owner',
+        text: 'I prefer dry run secrets sk-' + 'proj-' + 'z'.repeat(24),
+        paidGenerationPolicy: 'auto',
+        allowWebDeploy: true,
+        requireDeployApproval: false,
+        dryRun: true,
+      });
+      assert.match(dryRes.text, /\[Dry Run\]/);
+      assert.equal((await store.countMessages(OWNER_A)).total, beforeCount);
+      assert.equal((await store.listActivities(OWNER_A)).length, beforeActivityCount);
+
       // Compaction scrubs secrets from rolling summary
       const compacted = await runtime.compactNow(OWNER_A, { trigger: 'manual', keepRecent: 1 });
       assert.equal(compacted.compacted, true);

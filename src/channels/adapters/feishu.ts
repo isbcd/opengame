@@ -737,12 +737,16 @@ export const feishuAdapter: ChannelAdapter = {
       Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v]),
     );
     const encryptKey = channel.credentials.encryptKey?.trim();
-    const signature = lowerHeaders['x-lark-signature'];
-    if (encryptKey && signature) {
-      const ts = lowerHeaders['x-lark-request-timestamp'] ?? '';
-      const nonce = lowerHeaders['x-lark-request-nonce'] ?? '';
-      if (!verifyFeishuSignature(encryptKey, ts, nonce, req.rawBody, signature)) {
-        return { status: 401, body: JSON.stringify({ error: 'Invalid Feishu signature' }) };
+    const expectedToken = channel.credentials.verificationToken?.trim();
+    if (!encryptKey && !expectedToken) {
+      return { status: 401, body: JSON.stringify({ error: 'Feishu webhook verification credentials are not configured.' }) };
+    }
+    const signature = lowerHeaders['x-lark-signature']?.trim() ?? '';
+    if (encryptKey) {
+      const ts = lowerHeaders['x-lark-request-timestamp']?.trim() ?? '';
+      const nonce = lowerHeaders['x-lark-request-nonce']?.trim() ?? '';
+      if (!signature || !ts || !nonce || !verifyFeishuSignature(encryptKey, ts, nonce, req.rawBody, signature)) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid or missing Feishu signature' }) };
       }
     }
 
@@ -765,10 +769,9 @@ export const feishuAdapter: ChannelAdapter = {
       }
     }
 
-    const expectedToken = channel.credentials.verificationToken?.trim();
     if (parsed.type === 'url_verification') {
-      if (expectedToken && (!parsed.token || !timingSafeEqualString(expectedToken, String(parsed.token)))) {
-        return { status: 401, body: JSON.stringify({ error: 'Invalid verification token' }) };
+      if (expectedToken && (typeof parsed.token !== 'string' || !parsed.token || !timingSafeEqualString(expectedToken, parsed.token))) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid or missing verification token' }) };
       }
       return {
         status: 200,
@@ -778,9 +781,9 @@ export const feishuAdapter: ChannelAdapter = {
     }
 
     if (expectedToken) {
-      const headerToken = (parsed.header as { token?: string } | undefined)?.token;
-      if (headerToken && !timingSafeEqualString(expectedToken, headerToken)) {
-        return { status: 401, body: JSON.stringify({ error: 'Invalid verification token' }) };
+      const headerToken = (parsed.header as { token?: unknown } | undefined)?.token ?? parsed.token;
+      if (typeof headerToken !== 'string' || !headerToken || !timingSafeEqualString(expectedToken, headerToken)) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid or missing verification token' }) };
       }
     }
 

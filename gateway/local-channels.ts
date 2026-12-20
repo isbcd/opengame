@@ -8,11 +8,12 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AssetLibrary, libraryId } from './asset-library.ts';
+import { isUuid } from '../shared/project-validation.ts';
+import type { ChannelCreateInput, ChannelSimulateInput, ChannelUpdateInput } from '../shared/channels.ts';
 import { ChannelCredentialCipher } from '../src/channels/crypto.ts';
 import { createChannelGatewayManager, type ChannelGatewayManager } from '../src/channels/gateway-manager.ts';
 import { humanizeWorkerStep, isChinesePrompt } from '../src/channels/interaction.ts';
 import { createChannelRouter } from '../src/channels/router.ts';
-import { createChannelRoutes } from '../src/channels/routes.ts';
 import { createChannelService, type ChannelService } from '../src/channels/service.ts';
 import { createLocalChannelStore } from '../src/channels/stores/local-store.ts';
 import { createLocalChannelCoordinator } from '../src/channels/stores/redis-coord.ts';
@@ -23,7 +24,7 @@ import type {
   ChannelSuperAgentRunner,
   ChannelSuperAgentTurnResult,
 } from '../src/channels/types.ts';
-import type { AuthContext } from '../src/contracts/auth.ts';
+import { CloudError, isCloudError } from '../src/contracts/errors.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { getLocalPersonalAgentPort } from './local-personal-agent.ts';
@@ -121,7 +122,6 @@ async function waitForTurnSettledOrWaiting(
 type LocalChannelRuntime = {
   service: ChannelService;
   gateway: ChannelGatewayManager;
-  app: ReturnType<typeof createChannelRoutes>;
 };
 
 const runtimes = new Map<string, LocalChannelRuntime>();
@@ -313,31 +313,65 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
     publicOrigin: deps.getOrigin(),
   });
 
-  // In local mode, `server.ts` already enforces host/Origin checks; bind a local dev AuthContext.
-  const app = createChannelRoutes({
-    service,
-    auth: async (c, next) => {
-      const authCtx: AuthContext = {
-        workspaceId: LOCAL_OWNER.workspaceId,
-        userId: LOCAL_OWNER.ownerId,
-        role: 'owner',
-        scopes: ['projects:read', 'projects:write', 'mcp:tools'],
-        authMode: 'dev',
-        authMethod: 'dev_bypass',
-        entry: 'web',
-        effectiveWriteAccess: 'writable',
-      };
-      c.set('auth', authCtx);
-      await next();
-    },
-  });
-
-  const entry: LocalChannelRuntime = { service, gateway, app };
+  const entry: LocalChannelRuntime = { service, gateway };
   runtimes.set(rootDir, entry);
   if (process.env.CHANNELS_GATEWAY_ENABLED !== '0' && process.env.CHANNELS_GATEWAY_ENABLED !== 'false') {
     void gateway.start().catch(() => {});
   }
   return entry;
+}
+
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+const MAX_MANAGEMENT_BODY_BYTES = 64 * 1024;
+
+function writeJson(res: ServerResponse, status: number, payload: unknown): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function assertUuidParam(id: string, label = 'channelId'): string {
+  if (!isUuid(id)) {
+    throw new CloudError('INVALID_ARGUMENT', `${label} must be a valid UUID.`, { status: 400 });
+  }
+  return id;
+}
+
+class PayloadTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+async function readBodyCapped(req: IncomingMessage, maxBytes: number, errorMessage: string): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError(errorMessage);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJsonObjectCapped(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  const raw = await readBodyCapped(req, maxBytes, 'Request exceeds 64 KiB.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || '{}');
+  } catch {
+    throw new CloudError('INVALID_ARGUMENT', 'Expected a valid JSON body.', { status: 400 });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON object.', { status: 400 });
+  }
+  return parsed as Record<string, unknown>;
 }
 
 export async function handleLocalChannelsHttp(
@@ -348,40 +382,161 @@ export async function handleLocalChannelsHttp(
   const runtime = getOrCreateRuntime(deps);
   const rawUrl = new URL(req.url || '/', deps.getOrigin());
   const subPath = rawUrl.pathname.replace(/^\/(?:motion|design|cloud)-api\/channels/, '') || '/';
-  const targetUrl = new URL(`${subPath}${rawUrl.search}`, deps.getOrigin());
+  const method = (req.method || 'GET').toUpperCase();
+  const segments = subPath.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
 
-  const headers = new Headers();
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (Array.isArray(v)) {
-      for (const item of v) headers.append(k, item);
-    } else if (typeof v === 'string') {
-      headers.set(k, v);
+  try {
+    // Public webhook ingress: /webhook/:channelId
+    if (segments.length === 2 && segments[0] === 'webhook') {
+      const channelId = segments[1]!;
+      if (!isUuid(channelId)) {
+        writeJson(res, 404, { code: 'NOT_FOUND', error: 'Channel not found.' });
+        return;
+      }
+      const rawBody = method === 'GET' || method === 'HEAD'
+        ? ''
+        : await readBodyCapped(req, MAX_WEBHOOK_BODY_BYTES, 'Webhook payload exceeds 1 MiB.');
+      const headers: Record<string, string | undefined> = {};
+      for (const [key, value] of Object.entries(req.headers)) {
+        headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+      }
+      const query: Record<string, string | undefined> = {};
+      rawUrl.searchParams.forEach((value, key) => {
+        query[key] = value;
+      });
+      const result = await runtime.service.handleWebhook(channelId, {
+        method,
+        headers,
+        query,
+        rawBody,
+      });
+      res.writeHead(result.status, {
+        'Content-Type': 'application/json',
+        ...(result.headers ?? {}),
+        'Cache-Control': 'no-store',
+      });
+      res.end(result.body);
+      return;
     }
-  }
 
-  const method = req.method || 'GET';
-  let body: Uint8Array | undefined;
-  if (method !== 'GET' && method !== 'HEAD') {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    // Authenticated management routes (in local mode server.ts already enforces host/Origin checks).
+    if (segments.length === 0) {
+      if (method === 'GET') {
+        writeJson(res, 200, await runtime.service.list(LOCAL_OWNER));
+        return;
+      }
+      if (method === 'POST') {
+        const body = (await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES)) as unknown as ChannelCreateInput;
+        writeJson(res, 201, await runtime.service.create(LOCAL_OWNER, body));
+        return;
+      }
     }
-    body = Buffer.concat(chunks);
-  }
 
-  const fetchReq = new Request(targetUrl.toString(), {
-    method,
-    headers,
-    ...(body && body.byteLength > 0 ? { body: new Uint8Array(body) } : {}),
-  });
-  const response = await runtime.app.fetch(fetchReq);
-  const outHeaders: Record<string, string> = {};
-  response.headers.forEach((value, key) => {
-    outHeaders[key] = value;
-  });
-  res.writeHead(response.status, outHeaders);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  res.end(bytes);
+    if (segments.length === 1 && segments[0] === 'test' && method === 'POST') {
+      const body = (await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES)) as unknown as ChannelCreateInput;
+      writeJson(res, 200, await runtime.service.testDraft(LOCAL_OWNER, body));
+      return;
+    }
+
+    if (segments.length === 2 && segments[0] === 'wechat' && segments[1] === 'qr' && method === 'POST') {
+      const body = await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES);
+      const session = await runtime.service.startWechatQr(LOCAL_OWNER, {
+        baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+        channelId: typeof body.channelId === 'string' && isUuid(body.channelId) ? body.channelId : undefined,
+      });
+      writeJson(res, 201, { session });
+      return;
+    }
+
+    if (segments.length === 3 && segments[0] === 'wechat' && segments[1] === 'qr' && method === 'GET') {
+      const session = await runtime.service.pollWechatQr(LOCAL_OWNER, segments[2]!);
+      writeJson(res, 200, { session });
+      return;
+    }
+
+    if (segments.length === 1) {
+      const id = assertUuidParam(segments[0]!);
+      if (method === 'GET') {
+        writeJson(res, 200, await runtime.service.get(LOCAL_OWNER, id));
+        return;
+      }
+      if (method === 'PATCH') {
+        const body = (await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES)) as unknown as ChannelUpdateInput;
+        writeJson(res, 200, await runtime.service.update(LOCAL_OWNER, id, body));
+        return;
+      }
+      if (method === 'DELETE') {
+        writeJson(res, 200, await runtime.service.remove(LOCAL_OWNER, id));
+        return;
+      }
+    }
+
+    if (segments.length === 2) {
+      const id = assertUuidParam(segments[0]!);
+      const action = segments[1]!;
+      if (action === 'test' && method === 'POST') {
+        writeJson(res, 200, await runtime.service.testSaved(LOCAL_OWNER, id));
+        return;
+      }
+      if (action === 'reconnect' && method === 'POST') {
+        writeJson(res, 200, await runtime.service.reconnect(LOCAL_OWNER, id));
+        return;
+      }
+      if (action === 'simulate' && method === 'POST') {
+        const body = (await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES)) as unknown as ChannelSimulateInput;
+        writeJson(res, 200, await runtime.service.simulateMessage(LOCAL_OWNER, id, body));
+        return;
+      }
+      if (action === 'sessions' && method === 'GET') {
+        writeJson(res, 200, await runtime.service.listSessions(LOCAL_OWNER, id));
+        return;
+      }
+      if (action === 'messages' && method === 'GET') {
+        writeJson(res, 200, await runtime.service.listMessages(LOCAL_OWNER, id));
+        return;
+      }
+      if (action === 'pairings' && method === 'GET') {
+        writeJson(res, 200, await runtime.service.listPairings(LOCAL_OWNER, id));
+        return;
+      }
+    }
+
+    if (segments.length === 3 && segments[1] === 'pairings' && segments[2] === 'invite' && method === 'POST') {
+      const id = assertUuidParam(segments[0]!);
+      const body = await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES);
+      writeJson(
+        res,
+        201,
+        await runtime.service.createCollaboratorInvite(
+          LOCAL_OWNER,
+          id,
+          typeof body.note === 'string' ? body.note : undefined,
+        ),
+      );
+      return;
+    }
+
+    if (segments.length === 4 && segments[1] === 'pairings' && segments[3] === 'decide' && method === 'POST') {
+      const id = assertUuidParam(segments[0]!);
+      const pairingId = assertUuidParam(segments[2]!, 'pairingId');
+      const body = await readJsonObjectCapped(req, MAX_MANAGEMENT_BODY_BYTES);
+      writeJson(res, 200, await runtime.service.decidePairing(LOCAL_OWNER, id, pairingId, body.approved === true));
+      return;
+    }
+
+    writeJson(res, 404, { code: 'NOT_FOUND', error: 'Channel route not found.' });
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      writeJson(res, 413, { code: 'PAYLOAD_TOO_LARGE', error: err.message });
+      return;
+    }
+    if (isCloudError(err)) {
+      writeJson(res, err.status, err.toJSON());
+      return;
+    }
+    console.error('[channels] Unhandled local route error:', err);
+    writeJson(res, 500, { code: 'INTERNAL_ERROR', error: 'Channel request failed.' });
+  }
 }
 
 export async function closeLocalChannelsFor(rootDir: string): Promise<void> {
