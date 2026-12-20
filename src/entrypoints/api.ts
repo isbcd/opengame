@@ -14,7 +14,7 @@ import { createChannelService, type ChannelService } from '../channels/service.t
 import { createPgChannelStore } from '../channels/stores/pg-store.ts';
 import { createLocalChannelCoordinator, createRedisChannelCoordinator, type ChannelRedisLike } from '../channels/stores/redis-coord.ts';
 import type { ChannelDeployPort, ChannelOwner, ChannelSuperAgentRunner } from '../channels/types.ts';
-import { createLocalPersonalAgentStore } from '../personal-agent/local-store.ts';
+import { createPgPersonalAgentStore } from '../personal-agent/pg-store.ts';
 import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
 import { createHttpLlmBrainPort, resolveEnvLlmConfig } from '../personal-agent/llm-client.ts';
 import { createPersonalAgentRuntime } from '../personal-agent/runtime.ts';
@@ -6225,7 +6225,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     },
   };
   const personalAgentRuntime = createPersonalAgentRuntime({
-    store: createLocalPersonalAgentStore(cloudDataRoot(config)),
+    store: createPgPersonalAgentStore(db),
     sessions: personalAgentSessions,
     deploy: channelDeploy,
     publicOrigin: appOriginUrl.origin,
