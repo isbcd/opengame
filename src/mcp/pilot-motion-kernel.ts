@@ -42,7 +42,7 @@ const CLOUD_GAME_SKILLS = Object.freeze([
     kind: 'skill' as const,
     studio: 'game' as const,
     title: 'OpenDesign',
-    description: 'Unified OpenDesign Kernel v2 interface across Game, Design, and Motion studios.',
+    description: 'Unified OpenDesign Kernel v2 interface for the full-stack AI-native creative suite across Game, Design, Motion, and Media studios.',
   },
 ]);
 

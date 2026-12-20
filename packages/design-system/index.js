@@ -7,7 +7,12 @@ export const designSystemBase = '/design-system';
 export const designSystemAsset = (name) => `${designSystemBase}/${name}`;
 export const brand = Object.freeze({
   productName: 'OpenMotion',
-  website: Object.freeze({ name: 'OpenDesign', tagline: 'Open-Source AI Game & Video Studio' }),
+  website: Object.freeze({
+    name: 'OpenDesign',
+    slogan: 'Open. by design',
+    tagline: 'Open-Source Full-Stack AI-Native Creative Suite',
+    cloudTagline: 'The Full-Stack AI-Native Creative Suite',
+  }),
   editorName: 'OpenDesign',
   editorLogo: Object.freeze({ light: 'opendesign-dark.svg', dark: 'opendesign-light.svg' }),
   productLogo: 'brand/openmotion-logo.svg',

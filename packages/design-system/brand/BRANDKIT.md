@@ -7,7 +7,7 @@
 ## Name and message
 
 - **Name:** OpenMotion. Capital O and M. Command and directory names retain their actual spelling.
-- **Website metadata:** OpenDesign — Open-Source AI Game & Video Studio. Social cards use **OpenDesign — Create with your AI agent**. Keep these titles across interface languages and localize descriptions of open-source AI game and video creation. The shared source is `../metadata.js`; generate both HTML entries with `npm run design:tokens`. Catalogue counts require a verified source; recreation is a workflow, not a guarantee of fidelity or reach.
+- **Website metadata:** OpenDesign — Open-Source Full-Stack AI-Native Creative Suite. Social cards use **OpenDesign — Open. by design | Full-Stack AI-Native Creative Suite**. Keep these titles across interface languages and localize descriptions and keywords around **Open. by design** and the full-stack AI-native creative suite (design, websites, slides, video, audio, and playable games). The shared source is `../metadata.js`; generate both HTML entries with `npm run design:tokens`. Catalogue counts require a verified source; recreation is a workflow, not a guarantee of fidelity or reach.
 - **Central topic:** AI 剪辑 / **AI editing**. Use **AI video editing** for the full category and **AI editing** in concise headings. The core positioning is **The AI-native, open-source CapCut alternative.**
 - **Product headline:** The All-in-One AI-native Studio for AI editing & Motion.
 - **Experience:** Edit videos with your agent. Tell your story.

@@ -3,7 +3,7 @@
   "productName": "OpenDesign",
   "private": true,
   "version": "0.2.1",
-  "description": "OpenMotion cross-platform Electron desktop shell for macOS, Windows, and Linux.",
+  "description": "OpenDesign (Open. by design) — cross-platform Electron desktop client for the open-source full-stack AI-native creative suite.",
   "type": "module",
   "main": "dist/main.mjs",
   "author": "OpenMotion Contributors",

@@ -947,7 +947,7 @@ export function resolveKernelEnvelope(name: string, args: unknown): ResponseEnve
 
 export function kernelInstructions(): string {
   return [
-    'You are connected to OpenDesign (Game, Design, Motion, and Media workspace) via 15 base opendesign_* tools.',
+    'You are connected to OpenDesign (Open. by design — the open-source full-stack AI-native creative suite across Game, Design, Motion, and Media) via 15 base opendesign_* tools.',
     'Before authoring in any studio, read opendesign://workflow/<domain>/start (domain=game|design|motion|media) via resources/read or opendesign_catalog(kind=workflows, action=get, id="<domain>/start").',
     'Always pass explicit studio ("game"|"design"|"motion") on project/file/verify/studio_action calls.',
     'Use opendesign_job_read for approval-free polling, opendesign_job_write for cancel/resume/retry_save, and opendesign_publish for local_market/cloud_web/wechat_minigame releases. When a user asks for a public shareable link (e.g. to send a game or page to teammates), call opendesign_publish(target="cloud_web", action="publish", studio, projectId, requestId) after validation instead of telling them to host locally.',
