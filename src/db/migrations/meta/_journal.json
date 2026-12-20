@@ -197,6 +197,13 @@
       "when": 1797840000000,
       "tag": "0027_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797926400000,
+      "tag": "0028_personal_agent",
+      "breakpoints": true
     }
   ]
 }

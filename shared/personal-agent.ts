@@ -21,6 +21,8 @@ export const MAX_PERSONAL_AGENT_MESSAGES = 200;
 export const DEFAULT_STATE_MESSAGE_PAGE_SIZE = 80;
 export const MAX_PERSONAL_AGENT_COMPACTIONS = 60;
 export const MAX_COMPACTED_DIGEST_CHARS = 3200;
+export const MAX_ARCHIVE_EXPORT_MESSAGES = 5000;
+export const MAX_PERSONAL_AGENT_AUDIT_LOGS = 500;
 export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
 export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
 
@@ -169,6 +171,49 @@ export type PersonalAgentHistoryHit = {
   score: number;
   workerChatId?: string;
   hasArtifacts: boolean;
+};
+
+export type PersonalAgentAuditAction =
+  | 'archive.search'
+  | 'archive.export'
+  | 'message.delete'
+  | 'context.compact'
+  | 'memory.upsert'
+  | 'memory.delete'
+  | 'security.secret_redacted'
+  | 'security.rate_limited'
+  | 'security.injection_flagged';
+
+export type PersonalAgentAuditOutcome = 'allowed' | 'blocked' | 'redacted' | 'error';
+
+export type PersonalAgentAuditEvent = {
+  id: string;
+  action: PersonalAgentAuditAction;
+  actorSource: 'web' | 'channel' | 'agent' | 'system';
+  targetId?: string | null;
+  outcome: PersonalAgentAuditOutcome;
+  detail?: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type PersonalAgentExportResult = {
+  exportedAt: string;
+  totalMessages: number;
+  returnedCount: number;
+  hasMore: boolean;
+  nextAfterMessageId: string | null;
+  redactedSecrets: boolean;
+  messages: PersonalAgentMessage[];
+};
+
+export type PersonalAgentUnifiedRecallResult = {
+  query: string;
+  platform?: string;
+  memories: PersonalAgentMemoryItem[];
+  sessions: ManagedSessionSummary[];
+  compactionChapters: PersonalAgentCompactionSummary[];
+  messages: PersonalAgentHistoryHit[];
+  flaggedInjectionCount: number;
 };
 
 export type PersonalAgentMessageSource = {
