@@ -1,6 +1,6 @@
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
+import { RuntimeEnv, runtimeEnv, type EnvSource } from '../shared/runtime-env.ts';
 
 /**
  * Exceeds the longest legitimate synchronous tool budget (15m 3D/World scripts and 30m video jobs)
@@ -8,8 +8,9 @@ import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
  */
 export const DEFAULT_MCP_RELAY_TIMEOUT_MS = 35 * 60_000;
 
-export function resolveMcpRelayTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  const parsed = Number.parseInt(env.OPENGAME_MCP_RELAY_TIMEOUT_MS ?? '', 10);
+export function resolveMcpRelayTimeoutMs(env?: EnvSource): number {
+  const source = env ? new RuntimeEnv(env) : runtimeEnv;
+  const parsed = Number.parseInt(source.raw('mcpRelayTimeoutMs') ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MCP_RELAY_TIMEOUT_MS;
 }
 
