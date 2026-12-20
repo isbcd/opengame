@@ -1,4 +1,5 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import { OPENDESIGN_BRAND } from '../brand.ts';
 import { verifyDiscordEd25519 } from '../crypto.ts';
 import type {
   ActiveChannelTransport,
@@ -23,6 +24,96 @@ export function stripDiscordMentions(text: string, botUserId?: string): string {
     return text.replace(new RegExp(`<@!?${botUserId}>`, 'g'), '').trim();
   }
   return text.replace(/<@!?\d+>/g, '').trim();
+}
+
+function discordEmbedColor(tone?: OutboundChannelMessage['cardTone']): number {
+  switch (tone) {
+    case 'working':
+      return 0x3b82f6;
+    case 'done':
+      return 0x22c55e;
+    case 'approval':
+      return 0xf59e0b;
+    case 'error':
+      return 0xef4444;
+    default:
+      return 0x6366f1;
+  }
+}
+
+export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
+  embeds?: Array<Record<string, unknown>>;
+  components?: Array<Record<string, unknown>>;
+} {
+  const safeLinks = (message.links ?? [])
+    .filter((link) => /^https?:\/\//i.test(link.url))
+    .slice(0, 4);
+  const safePortals = (message.brandPortals ?? [])
+    .filter((portal) => /^https?:\/\//i.test(portal.url))
+    .slice(0, 6);
+  const hasRichMeta = Boolean(
+    message.forceCard
+    || message.title?.trim()
+    || message.subtitle?.trim()
+    || message.footer?.trim()
+    || safeLinks.length > 0
+    || safePortals.length > 0
+    || message.cardTone,
+  );
+
+  const components: Array<Record<string, unknown>> = [];
+  if (message.actions && message.actions.length > 0) {
+    components.push({
+      type: 1,
+      components: message.actions.slice(0, 5).map((act) => ({
+        type: 2,
+        style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
+        label: act.label.slice(0, 80),
+        custom_id: `${act.kind}:${act.id}`.slice(0, 100),
+      })),
+    });
+  }
+  if (safeLinks.length > 0) {
+    components.push({
+      type: 1,
+      components: safeLinks.map((link) => ({
+        type: 2,
+        style: 5,
+        label: link.label.slice(0, 80),
+        url: link.url,
+      })),
+    });
+  }
+
+  let embeds: Array<Record<string, unknown>> | undefined;
+  if (hasRichMeta) {
+    const descParts: string[] = [];
+    if (message.subtitle?.trim()) {
+      descParts.push(`**${message.subtitle.trim()}**`);
+    }
+    if (safePortals.length > 0) {
+      descParts.push(
+        safePortals
+          .map((p) => `[${p.label.replace(/[\[\]]/g, '').trim()}](${p.url})`)
+          .join(' · '),
+      );
+    }
+    const footerText = message.footer?.trim()
+      ? `${message.footer.trim().slice(0, 140)} · ${OPENDESIGN_BRAND.name}`
+      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineEn}`;
+    embeds = [{
+      author: { name: OPENDESIGN_BRAND.name, url: OPENDESIGN_BRAND.websiteUrl },
+      color: discordEmbedColor(message.cardTone),
+      title: (message.title?.trim() || OPENDESIGN_BRAND.name).slice(0, 256),
+      ...(descParts.length > 0 ? { description: descParts.join('\n').slice(0, 4096) } : {}),
+      footer: { text: footerText.slice(0, 2048) },
+    }];
+  }
+
+  return {
+    ...(embeds ? { embeds } : {}),
+    ...(components.length > 0 ? { components: components.slice(0, 5) } : {}),
+  };
 }
 
 export const discordAdapter: ChannelAdapter = {
@@ -383,24 +474,7 @@ export const discordAdapter: ChannelAdapter = {
       ? message.contextMeta.applicationId
       : channel.credentials.applicationId;
 
-    const components = message.actions && message.actions.length > 0
-      ? [{
-          type: 1,
-          components: message.actions.slice(0, 5).map((act) => ({
-            type: 2,
-            style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
-            label: act.label.slice(0, 80),
-            custom_id: `${act.kind}:${act.id}`.slice(0, 100),
-          })),
-        }]
-      : undefined;
-
-    const embeds = message.links && message.links.length > 0
-      ? [{
-          ...(message.title ? { title: message.title.slice(0, 256) } : {}),
-          description: message.links.map((l) => `[${l.label}](${l.url})`).join('\n').slice(0, 4096),
-        }]
-      : undefined;
+    const { embeds, components } = buildDiscordMessagePayload(message);
 
     if (interactionToken && applicationId) {
       const res = await fetchImpl(
@@ -478,23 +552,7 @@ export const discordAdapter: ChannelAdapter = {
   ): Promise<void> {
     const botToken = channel.credentials.botToken?.trim();
     if (!botToken) return;
-    const components = message.actions && message.actions.length > 0
-      ? [{
-          type: 1,
-          components: message.actions.slice(0, 5).map((act) => ({
-            type: 2,
-            style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
-            label: act.label.slice(0, 80),
-            custom_id: `${act.kind}:${act.id}`.slice(0, 100),
-          })),
-        }]
-      : undefined;
-    const embeds = message.links && message.links.length > 0
-      ? [{
-          ...(message.title ? { title: message.title.slice(0, 256) } : {}),
-          description: message.links.map((l) => `[${l.label}](${l.url})`).join('\n').slice(0, 4096),
-        }]
-      : undefined;
+    const { embeds, components } = buildDiscordMessagePayload(message);
     const bodyPayload: Record<string, unknown> = {
       content: (message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text).slice(0, 2000),
       ...(embeds ? { embeds } : {}),

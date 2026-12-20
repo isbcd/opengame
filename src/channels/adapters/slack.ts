@@ -1,4 +1,5 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import { OPENDESIGN_BRAND } from '../brand.ts';
 import { verifySlackSignature } from '../crypto.ts';
 import type {
   ActiveChannelTransport,
@@ -59,30 +60,31 @@ function parseSlackEvent(
   };
 }
 
-function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<string, unknown>> {
+export function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = [];
-  if (message.title) {
+  blocks.push({
+    type: 'header',
+    text: { type: 'plain_text', text: (message.title?.trim() || OPENDESIGN_BRAND.name).slice(0, 150) },
+  });
+
+  const metaParts: string[] = [];
+  if (message.subtitle?.trim()) metaParts.push(`*${message.subtitle.trim()}*`);
+  if (message.statusLabel?.trim()) metaParts.push(message.statusLabel.trim());
+  if (metaParts.length > 0) {
     blocks.push({
-      type: 'header',
-      text: { type: 'plain_text', text: message.title.slice(0, 150) },
+      type: 'context',
+      elements: [{ type: 'mrkdwn', text: metaParts.join(' · ').slice(0, 300) }],
     });
   }
+
   blocks.push({
     type: 'section',
-    text: { type: 'mrkdwn', text: message.text.slice(0, 3000) },
+    text: { type: 'mrkdwn', text: (message.text || ' ').slice(0, 3000) },
   });
-  const elements: Array<Record<string, unknown>> = [];
-  for (const link of (message.links ?? []).slice(0, 3)) {
-    if (/^https?:\/\//i.test(link.url)) {
-      elements.push({
-        type: 'button',
-        text: { type: 'plain_text', text: link.label.slice(0, 75) },
-        url: link.url,
-      });
-    }
-  }
-  for (const act of (message.actions ?? []).slice(0, 2)) {
-    elements.push({
+
+  const actionElements: Array<Record<string, unknown>> = [];
+  for (const act of (message.actions ?? []).slice(0, 3)) {
+    actionElements.push({
       type: 'button',
       text: { type: 'plain_text', text: act.label.slice(0, 75) },
       action_id: `om_${act.kind}_${act.id}`.slice(0, 200),
@@ -90,9 +92,40 @@ function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<string,
       style: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
     });
   }
-  if (elements.length > 0) {
-    blocks.push({ type: 'actions', elements });
+  for (const link of (message.links ?? []).filter((l) => /^https?:\/\//i.test(l.url)).slice(0, 4)) {
+    actionElements.push({
+      type: 'button',
+      text: { type: 'plain_text', text: link.label.slice(0, 75) },
+      url: link.url,
+    });
   }
+  if (actionElements.length > 0) {
+    blocks.push({ type: 'divider' });
+    for (let i = 0; i < actionElements.length; i += 5) {
+      blocks.push({ type: 'actions', elements: actionElements.slice(i, i + 5) });
+    }
+  }
+
+  const footerParts: string[] = [];
+  if (message.footer?.trim()) footerParts.push(message.footer.trim().slice(0, 220));
+  const safePortals = (message.brandPortals ?? [])
+    .filter((p) => /^https?:\/\//i.test(p.url))
+    .slice(0, 6);
+  if (safePortals.length > 0) {
+    const portalLine = safePortals
+      .map((p) => `<${p.url}|${p.label.replace(/[<>|]/g, '').trim()}>`)
+      .join(' · ');
+    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}> · ${portalLine}`);
+  } else if (message.footer?.trim()) {
+    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}>`);
+  }
+  if (footerParts.length > 0) {
+    blocks.push({
+      type: 'context',
+      elements: [{ type: 'mrkdwn', text: footerParts.join('\n').slice(0, 2000) }],
+    });
+  }
+
   return blocks;
 }
 
@@ -406,7 +439,14 @@ export const slackAdapter: ChannelAdapter = {
         channel: message.chatId,
         text: chunks[i],
         ...(message.threadId ? { thread_ts: message.threadId } : {}),
-        ...(isLast && (message.title || message.links?.length || message.actions?.length)
+        ...(isLast && (
+          message.title
+          || message.subtitle
+          || message.footer
+          || message.links?.length
+          || message.brandPortals?.length
+          || message.actions?.length
+        )
           ? { blocks: buildSlackBlocks({ ...message, text: chunks[i]! }) }
           : {}),
       };

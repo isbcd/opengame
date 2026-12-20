@@ -1164,12 +1164,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     if (/what can you do|who are you|你能做什么|你会做什么|你是谁/i.test(text)) {
       const chineseName = agentName === DEFAULT_PERSONAL_AGENT_NAME ? `${agentName}（欧滴）` : agentName;
       return zh
-        ? `我是 ${chineseName}，你的个人创作助手。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。你可以和我聊想法、让我在后台做任务，也可以连接飞书、微信或 Slack。`
-        : `I'm ${agentName}, your personal creative companion (tracking ${sessionCount} Agent session(s) and ${memoryCount} remembered note(s)). You can chat naturally, ask me to spin up background tasks while we keep talking, or connect messaging apps from the composer.`;
+        ? `我是 ${chineseName}，来自 **OpenDesign**（开源 AI 全栈创作工作台）。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。\n\n我可以帮你：\n• 🎮 **Game Studio / OpenGame**：生成和调优可玩游戏\n• 🎨 **Design Studio**：海报、网站、品牌视觉与 PPT\n• 🎬 **Motion Studio**：视频、动画与音频\n• 🔗 **连接协作**：同步飞书、微信、Slack 等渠道\n\n入口：OpenDesign 云端 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
+        : `I'm ${agentName}, your **OpenDesign** personal creative companion (open-source AI creative studio), tracking ${sessionCount} session(s) and ${memoryCount} note(s).\n\nI can help you create with:\n• 🎮 **Game Studio / OpenGame** — playable 2D/3D games\n• 🎨 **Design Studio** — websites, posters, brands, and decks\n• 🎬 **Motion Studio** — videos, animations, and audio\n• 🔗 **Channels** — Feishu, WeChat, Slack, Discord, QQ, and Telegram\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
     }
     return zh
-      ? `我在！当前有 ${sessionCount} 个 Agent 会话。有什么想让我查进度、记住，或者后台去做的吗？`
-      : `I'm here! Currently tracking ${sessionCount} Agent session(s). Want to check progress, remember something, or spin up a task?`;
+      ? `嗨！我是 **OpenDesign** 的个人创作助手（当前有 ${sessionCount} 个 Agent 会话）。\n\n可以直接让我帮你：\n• 生成海报、网站、视频、音频或可玩小游戏\n• 查看进度、记住偏好，或一键发布分享链接\n\n入口：云端体验 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
+      : `Hello! I'm your **OpenDesign** creative companion (tracking ${sessionCount} Agent session(s)).\n\nAsk me to create posters, websites, videos, audio, or playable games — or check progress and publish live share links.\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
   }
 
   async function dispatchWorkerTask(
@@ -1374,9 +1374,15 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         toolMemoryList(ctx),
       ]);
       toolCalls.push(sessionsRes.toolCall, memoryRes.toolCall);
-      title = profile.name || DEFAULT_PERSONAL_AGENT_NAME;
+      title = `OpenDesign · ${profile.name || DEFAULT_PERSONAL_AGENT_NAME}`;
       text = [
-        `One unified thread across Web and connected messaging apps. Currently managing ${sessionsRes.data.length} session(s) and ${memoryRes.data.items.length} saved note(s).`,
+        `One unified OpenDesign thread across Web and connected messaging apps. Currently managing ${sessionsRes.data.length} session(s) and ${memoryRes.data.items.length} saved note(s).`,
+        '',
+        'Studios & open-source links:',
+        '• Cloud Studio: https://apps.open-design.ai',
+        '• GitHub Open Source: https://github.com/nexu-io/open-design',
+        '• OpenGame: https://github.com/nexu-io/opengame',
+        '• OpenMotion: https://github.com/nexu-io/openmotion',
         '',
         'Quick commands:',
         '• /sessions — list all Agent sessions',
@@ -1390,6 +1396,10 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         '• /recall <query> — search full conversation archive',
         '• /compact [focus] — summarize earlier messages into rolling memory',
       ].join('\n');
+      links = [
+        { label: 'OpenDesign Cloud', url: 'https://apps.open-design.ai' },
+        { label: 'GitHub Open Source', url: 'https://github.com/nexu-io/open-design' },
+      ];
     } else if (intent.kind === 'sessions_list') {
       command = 'sessions';
       const res = await toolSessionsList(ctx);

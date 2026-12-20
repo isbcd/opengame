@@ -1,4 +1,5 @@
 import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
+import { humanizeChannelLinkLabel } from './brand.ts';
 import type {
   ChannelAdapter,
   ChannelReactionHandle,
@@ -114,7 +115,7 @@ export type ChannelInteractionOptions = {
   adapter: ChannelAdapter;
   fetchImpl: typeof fetch;
   dryRun: boolean;
-  onOutboundRecorded?: (message: OutboundChannelMessage, status: 'sent' | 'failed', error?: string) => Promise<void>;
+  onOutboundRecorded?: (message: OutboundChannelMessage, status: 'accepted' | 'sent' | 'failed', error?: string) => Promise<void>;
   ackDelayMs?: number;
   throttleMs?: number;
   typingIntervalMs?: number;
@@ -207,11 +208,20 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     chatId: event.chatId,
     threadId: event.threadId,
     replyToMessageId: event.messageId,
-    title: backgroundTitle || (isZh ? `🌱 ${assistantName} · 正在看你的消息…` : `🌱 ${assistantName} · Working…`),
+    title: backgroundTitle || (isZh ? `🌱 OpenDesign · ${assistantName} 正在处理…` : `🌱 OpenDesign · ${assistantName} working…`),
+    statusLabel: isZh ? '处理中' : 'Working',
     text: buildProgressBody(),
+    footer: isZh ? '进度会自动更新，完成后立刻发给你' : 'Progress updates live here — I\'ll post the result as soon as it\'s ready.',
     cardTone: 'working',
     forceCard: true,
-    ...(backgroundLinks && backgroundLinks.length > 0 ? { links: backgroundLinks } : {}),
+    ...(backgroundLinks && backgroundLinks.length > 0
+      ? {
+          links: backgroundLinks.map((link) => ({
+            label: humanizeChannelLinkLabel(link.label, link.url, isZh, { taskContext: true }),
+            url: link.url,
+          })),
+        }
+      : {}),
     contextMeta: event.contextMeta,
   });
 
@@ -361,7 +371,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     async handOffBackground(initialOutbound: OutboundChannelMessage): Promise<void> {
       if (dryRun || finished) return;
       introText = initialOutbound.text.trim();
-      backgroundTitle = initialOutbound.title || (isZh ? `🌱 ${assistantName} · 正在后台创作中…` : `🌱 ${assistantName} · Creating in background…`);
+      backgroundTitle = initialOutbound.title || (isZh ? `🌱 OpenDesign · ${assistantName} · 正在后台创作中…` : `🌱 OpenDesign · ${assistantName} · Creating in background…`);
       backgroundLinks = initialOutbound.links;
       clearTimer(ackTimer);
       ackTimer = null;
@@ -371,8 +381,8 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
         return;
       }
       try {
-        await adapter.sendMessage(channel, initialOutbound, fetchImpl);
-        await onOutboundRecorded?.(initialOutbound, 'sent');
+        const sendRes = await adapter.sendMessage(channel, initialOutbound, fetchImpl);
+        await onOutboundRecorded?.(initialOutbound, sendRes?.deliveryStage === 'provider_accepted' ? 'accepted' : 'sent');
       } catch (err) {
         await onOutboundRecorded?.(initialOutbound, 'failed', err instanceof Error ? err.message : 'Failed to deliver reply');
       }
@@ -395,12 +405,19 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       const payload: OutboundChannelMessage = {
         ...finalOutbound,
         ...(tone === 'approval' && !finalOutbound.title
-          ? { title: isZh ? `🤔 ${assistantName} · 等你确认` : `🤔 ${assistantName} · Needs your confirmation` }
+          ? { title: isZh ? `🤔 OpenDesign · ${assistantName} · 等你确认` : `🤔 OpenDesign · ${assistantName} · Needs your confirmation` }
+          : {}),
+        ...(tone === 'approval' && !finalOutbound.statusLabel
+          ? { statusLabel: isZh ? '待确认' : 'Confirm' }
+          : {}),
+        ...(tone === 'approval' && !finalOutbound.footer
+          ? { footer: isZh ? '确认后立即继续，取消不会产生费用或改动' : 'Approve to continue, or reject to cancel safely.' }
           : {}),
         cardTone: finalOutbound.cardTone ?? tone,
       };
 
       try {
+        let recordedStatus: 'accepted' | 'sent' = 'sent';
         if (canEdit && progressMessageId) {
           if (finishOpts?.superseded) {
             await adapter.updateMessage!(
@@ -409,26 +426,31 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
               {
                 chatId: event.chatId,
                 threadId: event.threadId,
-                title: isZh ? `✨ ${assistantName} · 已完成` : `✨ ${assistantName} · Done`,
+                title: isZh ? `✨ OpenDesign · ${assistantName} · 已完成` : `✨ OpenDesign · ${assistantName} · Done`,
+                statusLabel: isZh ? '已完成' : 'Done',
                 text: isZh ? '✓ 已完成，完整成果已发送至下方最新消息。' : '✓ Done — result posted below.',
+                footer: isZh ? '点击下方最新卡片查看详情与链接' : 'See the latest message below for full details and links.',
                 cardTone: 'done',
                 forceCard: true,
                 contextMeta: event.contextMeta,
               },
               fetchImpl,
             ).catch(() => {});
-            await adapter.sendMessage(channel, payload, fetchImpl);
+            const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
+            if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';
           } else {
             try {
               await adapter.updateMessage!(channel, progressMessageId, payload, fetchImpl);
             } catch {
-              await adapter.sendMessage(channel, payload, fetchImpl);
+              const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
+              if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';
             }
           }
         } else {
-          await adapter.sendMessage(channel, payload, fetchImpl);
+          const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
+          if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';
         }
-        await onOutboundRecorded?.(payload, 'sent');
+        await onOutboundRecorded?.(payload, recordedStatus);
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : 'Failed to deliver reply';
         await onOutboundRecorded?.(payload, 'failed', errMsg);
@@ -443,8 +465,10 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          title: isZh ? `😥 ${assistantName} · 处理遇到一点问题` : `😥 ${assistantName} · Something went wrong`,
+          title: isZh ? `😥 OpenDesign · ${assistantName} · 处理遇到一点问题` : `😥 OpenDesign · ${assistantName} · Something went wrong`,
+          statusLabel: isZh ? '需处理' : 'Attention',
           text: errorText,
+          footer: isZh ? '可以直接重试，或补充一点细节让我换种方式处理' : 'Try again or share a bit more detail and I\'ll take another approach.',
           cardTone: 'error',
           forceCard: true,
           contextMeta: event.contextMeta,

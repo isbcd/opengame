@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHANNEL_SLASH_COMMANDS,
+  PERSONAL_AGENT_SESSION_ID,
   type ChannelSimulateResult,
 } from '../../shared/channels.ts';
 import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
 import { getChannelAdapter } from './adapters/index.ts';
+import {
+  buildOpenDesignCtaLinks,
+  buildOpenDesignMinimalPortals,
+  buildOpenDesignStudioPortals,
+  humanizeChannelLinkLabel,
+  isGreetingOrCapabilityPrompt,
+  OPENDESIGN_BRAND,
+} from './brand.ts';
 import { generatePairingCode } from './crypto.ts';
-import { createChannelInteraction } from './interaction.ts';
+import { createChannelInteraction, isChinesePrompt } from './interaction.ts';
 import type {
   PersonalAgentChannelPort,
 } from '../personal-agent/types.ts';
@@ -67,6 +76,24 @@ function ownerOf(channel: DecryptedChannel): ChannelOwner {
   return { workspaceId: channel.workspaceId, ownerId: channel.ownerId };
 }
 
+function sanitizeSessionContextMeta(meta?: Record<string, unknown>): Record<string, unknown> | null {
+  if (!meta) return null;
+  const clean: Record<string, unknown> = {};
+  let hasContextToken = false;
+  for (const [k, v] of Object.entries(meta)) {
+    if (k === 'contextToken' && typeof v === 'string' && v.length > 0) {
+      hasContextToken = true;
+      continue;
+    }
+    if (/token|secret|password|key|contextAccountScope|contextPeerId/i.test(k)) continue;
+    clean[k] = v;
+  }
+  if (hasContextToken) {
+    clean.hasContextToken = true;
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
 function absoluteUrl(raw: string | undefined, publicOrigin: string, previewOrigin?: string): string | undefined {
   if (!raw) return undefined;
   if (/^https?:\/\//i.test(raw)) return raw;
@@ -108,9 +135,23 @@ function resolveProjectTargetFromArtifacts(
 }
 
 function buildHiddenInstructions(channel: DecryptedChannel): string {
+  const formatHint = channel.platform === 'feishu'
+    ? 'Format replies cleanly for Feishu interactive cards: lead with the key takeaway, organize details with concise Markdown headings, bullet lists, or compact tables (at most 5 rows), avoid raw image markdown or internal jargon, and end with a helpful next step.'
+    : channel.platform === 'wechat'
+      ? 'Format replies cleanly for mobile WeChat reading: lead with the key takeaway, use short paragraphs, bold keywords, and crisp bullet lists, avoid wide tables, raw image markdown, or CJK italics, and end with a natural next step.'
+      : channel.platform === 'discord'
+        ? 'Format replies cleanly for Discord: lead with the key takeaway, use concise Markdown headings, bullet lists, and fenced code blocks, keep messages scannable under 2000 chars, and end with a helpful next step.'
+        : channel.platform === 'slack'
+          ? 'Format replies cleanly for Slack mrkdwn: lead with the key takeaway, use *bold*, concise bullets, and code blocks, avoid raw HTML or wide tables, and end with a helpful next step.'
+          : channel.platform === 'telegram'
+            ? 'Format replies cleanly for Telegram mobile reading: lead with the key takeaway, use short paragraphs and crisp bullets, avoid wide tables or raw image markdown, and end with a helpful next step.'
+            : channel.platform === 'qq'
+              ? 'Format replies cleanly for QQ mobile reading: lead with the key takeaway, use plain short paragraphs and crisp bullets, avoid wide tables or raw image markdown, and end with a helpful next step.'
+              : 'Keep replies concise, clear, and well-structured for chat apps.';
   return [
-    `You are responding through an external ${channel.platform} bot channel.`,
-    'Keep replies concise, clear, and well-structured for chat apps.',
+    `You are responding as the OpenDesign creative assistant through an external ${channel.platform} bot channel.`,
+    'When greeting users or explaining what you can do, clearly identify yourself as coming from OpenDesign (open-source AI creative studio), highlight OpenDesign studios (Game Studio / OpenGame, Design Studio, Motion Studio, Image, Video & Audio), and naturally mention OpenDesign Cloud (https://apps.open-design.ai) and the open-source GitHub repository (https://github.com/nexu-io/open-design).',
+    formatHint,
     'Use the full suite of available OpenDesign MCP tools (image, video, audio, 3D, website/design, and game creation).',
     'Always present every created or updated deliverable with opendesign_present so preview links and media attachments reach the user.',
     'When the user asks to deploy or share a public link, tell them they can run /deploy right here after the project is ready.',
@@ -122,13 +163,14 @@ function formatArtifactsLinks(
   result: ChannelSuperAgentTurnResult,
   publicOrigin: string,
   previewOrigin?: string,
+  isZh = false,
 ): OutboundLinkItem[] {
   const links: OutboundLinkItem[] = [];
   const seen = new Set<string>();
   const add = (label: string, url: string | undefined) => {
     if (!url || seen.has(url) || !/^https?:\/\//i.test(url)) return;
     seen.add(url);
-    links.push({ label, url });
+    links.push({ label: humanizeChannelLinkLabel(label, url, isZh), url });
   };
 
   for (const art of result.artifacts) {
@@ -168,8 +210,14 @@ function formatArtifactsLinks(
     }
   }
 
-  add('Open in Super Agent', `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}`);
-  return links.slice(0, 6);
+  add(
+    isZh ? '查看 OpenDesign 任务' : 'View OpenDesign Tasks',
+    `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}`,
+  );
+  return buildOpenDesignCtaLinks(publicOrigin, isZh, links, {
+    includeCloud: result.artifacts.length === 0,
+    maxButtons: result.artifacts.length === 0 ? 3 : 4,
+  });
 }
 
 async function resolveMediaForReply(
@@ -241,7 +289,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       });
       if (!dryRun) {
         try {
-          await adapter.sendMessage(channel, msg, fetchImpl);
+          const sendRes = await adapter.sendMessage(channel, msg, fetchImpl);
           await store.recordMessage({
             channelId: channel.id,
             direction: 'outbound',
@@ -249,7 +297,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
             externalSenderId: event.senderId,
             superAgentChatId: superAgentChatId ?? null,
             summary: msg.text.slice(0, 400),
-            status: 'sent',
+            status: sendRes?.deliveryStage === 'provider_accepted' ? 'accepted' : 'sent',
           });
         } catch (error) {
           const errMsg = error instanceof Error ? error.message : 'Failed to deliver reply';
@@ -277,22 +325,29 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     dryRun: boolean,
   ): Promise<OutboundChannelMessage> {
     const baseMeta = event.contextMeta;
+    const isZh = isChinesePrompt(event.text) || isChinesePrompt(result.assistantText);
     if (result.state === 'waiting' && result.approvals.length > 0) {
       const approval = result.approvals[0]!;
       const creditLine = approval.estimatedCredits !== undefined
-        ? `\nEstimated credits: ${approval.estimatedCredits}`
+        ? (isZh ? `\n预计消耗积分：${approval.estimatedCredits}` : `\nEstimated credits: ${approval.estimatedCredits}`)
         : '';
       return {
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Approval required',
-        text: `${approval.title}${approval.target ? ` (${approval.target})` : ''}${creditLine}\n\nReply /approve to continue or /reject to cancel.`,
+        title: isZh ? 'OpenDesign · 待确认' : 'OpenDesign · Confirm',
+        subtitle: approval.target ? approval.target : undefined,
+        statusLabel: isZh ? '待确认' : 'Confirm',
+        cardTone: 'approval',
+        text: isZh
+          ? `${approval.title}${approval.target ? `（${approval.target}）` : ''}${creditLine}\n\n回复 /approve 确认继续，或 /reject 取消。`
+          : `${approval.title}${approval.target ? ` (${approval.target})` : ''}${creditLine}\n\nReply /approve to continue or /reject to cancel.`,
+        footer: isZh ? '确认前不会扣费或修改内容' : 'Nothing runs or changes until you confirm.',
         actions: [
-          { id: approval.id, label: 'Approve', kind: 'approve' },
-          { id: approval.id, label: 'Reject', kind: 'reject' },
+          { id: approval.id, label: isZh ? '确认继续' : 'Confirm', kind: 'approve' },
+          { id: approval.id, label: isZh ? '取消' : 'Cancel', kind: 'reject' },
         ],
-        links: [{ label: 'Open in Super Agent', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
+        links: [{ label: isZh ? '查看任务' : 'View Task', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
         contextMeta: baseMeta,
       };
     }
@@ -302,9 +357,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Task failed',
-        text: result.error || 'Super Agent could not finish this request.',
-        links: [{ label: 'Inspect in Studio', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
+        title: isZh ? 'OpenDesign · 需处理' : 'OpenDesign · Needs Attention',
+        statusLabel: isZh ? '需处理' : 'Attention',
+        cardTone: 'error',
+        text: result.error || (isZh ? '暂时无法完成这个请求。' : 'Could not finish this request.'),
+        footer: isZh ? '可直接重试，或补充更多细节再试一次' : 'Try again or share a bit more detail.',
+        links: [{ label: isZh ? '查看任务' : 'View Task', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
         contextMeta: baseMeta,
       };
     }
@@ -314,15 +372,19 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        text: 'Stopped the current task.',
-        links: [{ label: 'Open in Super Agent', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
+        title: isZh ? 'OpenDesign · 已停止' : 'OpenDesign · Stopped',
+        statusLabel: isZh ? '已停止' : 'Stopped',
+        cardTone: 'info',
+        text: isZh ? '已停止当前任务，随时可以发新想法继续。' : 'Stopped the current task.',
+        links: [{ label: isZh ? '查看任务' : 'View Task', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}` }],
         contextMeta: baseMeta,
       };
     }
 
-    const links = formatArtifactsLinks(result, publicOrigin, previewOrigin);
+    const links = formatArtifactsLinks(result, publicOrigin, previewOrigin, isZh);
     const media = dryRun ? [] : await resolveMediaForReply(deps, owner, result.chatId, result.artifacts);
-    const text = result.assistantText.trim() || 'Done! Check the links below for your outputs.';
+    const text = result.assistantText.trim() || (isZh ? '做好啦！可以点击下方链接查看作品。' : 'Done! Check the links below for your outputs.');
+    const hasArtifacts = result.artifacts.length > 0;
     const hasDeployableProject = result.artifacts.some(
       (a) => (a.kind === 'game-project' || a.kind === 'design-project' || a.kind === 'motion-project') && Boolean(a.projectId),
     );
@@ -330,10 +392,28 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       chatId: event.chatId,
       threadId: event.threadId,
       replyToMessageId: event.messageId,
+      title: hasArtifacts
+        ? (isZh ? 'OpenDesign · 作品已就绪' : 'OpenDesign · Ready')
+        : 'OpenDesign',
+      statusLabel: hasArtifacts ? (isZh ? '已完成' : 'Ready') : (isZh ? '开源' : 'Open Source'),
+      cardTone: hasArtifacts ? 'done' : 'info',
+      subtitle: hasArtifacts
+        ? (isZh
+            ? `已完成 ${result.artifacts.length} 项作品`
+            : `${result.artifacts.length} output${result.artifacts.length === 1 ? '' : 's'} ready`)
+        : (isZh
+            ? `${OPENDESIGN_BRAND.taglineZh} · Game · Design · Motion`
+            : `${OPENDESIGN_BRAND.taglineEn} · Game · Design · Motion`),
+      ...(hasDeployableProject ? {
+        footer: isZh
+          ? '回复 /deploy 可一键发布公开分享链接'
+          : 'Reply /deploy to publish a live share link.',
+      } : {}),
       text,
       links,
+      brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
       ...(media.length > 0 ? { media } : {}),
-      ...(hasDeployableProject ? { actions: [{ id: result.chatId, label: 'Deploy live link', kind: 'deploy' }] } : {}),
+      ...(hasDeployableProject ? { actions: [{ id: result.chatId, label: isZh ? '发布上线' : 'Publish Live', kind: 'deploy' }] } : {}),
       contextMeta: baseMeta,
     };
   }
@@ -401,12 +481,19 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         },
       });
       await store.updatePairingStatus(channel.id, pairing.id, 'used');
+      const isZh = isChinesePrompt(event.text);
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Access granted',
-        text: 'Welcome! You can now chat with Super Agent in this channel. Try /help to see what you can create and deploy.',
+        title: isZh ? 'OpenDesign · 已加入协作' : 'OpenDesign · Access Granted',
+        statusLabel: isZh ? '已授权' : 'Ready',
+        cardTone: 'done',
+        text: isZh
+          ? '欢迎加入 OpenDesign！现在可以直接在这里对话创作、查看进度或发布作品。输入 /help 查看全部产品与玩法。'
+          : 'Welcome to OpenDesign! You can now create, check progress, and publish live links right here. Try /help to explore all studios.',
+        footer: isZh ? '直接发一句话就能开始创作' : 'Send any prompt to start creating.',
+        brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
         contextMeta: event.contextMeta,
       }], dryRun, adapter);
       return { handled: true, command: 'join', replies };
@@ -464,12 +551,19 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
               expiresAt: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
             });
           }
+          const isZh = isChinesePrompt(event.text);
           const replies = await emitReplies(channel, event, [{
             chatId: event.chatId,
             threadId: event.threadId,
             replyToMessageId: event.messageId,
-            title: 'Pairing required',
-            text: `Your pairing code is: ${pairing.code}\n\nAsk the owner to approve it in Studio → Channels (expires in 24 hours).`,
+            title: isZh ? '需要配对确认' : 'Pairing required',
+            subtitle: isZh ? '首次连接安全校验' : 'One-time sender verification',
+            statusLabel: isZh ? '待配对' : 'Pending',
+            cardTone: 'approval',
+            text: isZh
+              ? `你的配对码（pairing code）：${pairing.code}\n\n请让工作区管理员在 Studio → Channels 中审批通过（24 小时内有效）。`
+              : `Your pairing code is: ${pairing.code}\n\nAsk the owner to approve it in Studio → Channels (expires in 24 hours).`,
+            footer: isZh ? '通过后即可直接在这里对话创作' : 'Once approved, send any message to start.',
             contextMeta: event.contextMeta,
           }], dryRun, adapter);
           return { handled: false, ignoredReason: 'pairing_required', replies };
@@ -513,7 +607,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
       const recordOutbound = async (
         msg: OutboundChannelMessage,
-        status: 'sent' | 'failed',
+        status: 'accepted' | 'sent' | 'failed',
         error?: string,
         chatId?: string | null,
       ) => {
@@ -529,15 +623,35 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         });
       };
 
-      const buildPersonalAgentOutbound = async (paRes: {
-        title?: string;
-        text: string;
-        links: Array<{ label: string; url: string }>;
-        artifacts?: ReadonlyArray<ChannelArtifactSummary>;
-        actions: Array<{ id: string; chatId: string; targetId?: string; label: string; kind: string }>;
-        activeWorkerChatId?: string | null;
-        workerResult?: ChannelSuperAgentTurnResult;
-      }): Promise<OutboundChannelMessage> => {
+      const upsertPersonalAgentSession = async (workerChatId?: string | null) => {
+        const sanitized = sanitizeSessionContextMeta(event.contextMeta);
+        await store.upsertSession({
+          channelId: channel.id,
+          externalThreadKey: event.threadKey,
+          externalChatId: event.chatId,
+          externalSenderId: event.senderId,
+          externalSenderName: event.senderName ?? null,
+          superAgentChatId: PERSONAL_AGENT_SESSION_ID,
+          contextMeta: {
+            ...(sanitized ?? {}),
+            routingMode: 'personal_agent',
+            ...(workerChatId ? { activeWorkerChatId: workerChatId } : {}),
+          },
+        }).catch(() => {});
+      };
+
+      const buildPersonalAgentOutbound = async (
+        paRes: {
+          title?: string;
+          text: string;
+          links: Array<{ label: string; url: string }>;
+          artifacts?: ReadonlyArray<ChannelArtifactSummary>;
+          actions: Array<{ id: string; chatId: string; targetId?: string; label: string; kind: string }>;
+          activeWorkerChatId?: string | null;
+          workerResult?: ChannelSuperAgentTurnResult;
+        },
+        assistantName = DEFAULT_PERSONAL_AGENT_NAME,
+      ): Promise<OutboundChannelMessage> => {
         const originBase = publicOrigin.replace(/\/+$/, '');
         const previewBase = (previewOrigin || publicOrigin).replace(/\/+$/, '');
         const resolvedText = originBase
@@ -549,8 +663,16 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
               },
             )
           : paRes.text;
-        const links: OutboundLinkItem[] = paRes.links
-          .map((l) => ({ label: l.label, url: absoluteUrl(l.url, publicOrigin, previewOrigin) ?? l.url }))
+        const isZh = isChinesePrompt(event.text) || isChinesePrompt(resolvedText);
+        const taskContext = paRes.workerResult?.state === 'waiting' || paRes.workerResult?.state === 'failed';
+        const baseLinks: OutboundLinkItem[] = paRes.links
+          .map((l) => {
+            const url = absoluteUrl(l.url, publicOrigin, previewOrigin) ?? l.url;
+            return {
+              label: humanizeChannelLinkLabel(l.label, url, isZh, { taskContext }),
+              url,
+            };
+          })
           .filter((l) => /^https?:\/\//i.test(l.url))
           .slice(0, 4);
         const actions = paRes.actions
@@ -570,13 +692,57 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         const media = !dryRun && mergedArtifacts.length > 0 && targetChatId
           ? await resolveMediaForReply(deps, owner, targetChatId, mergedArtifacts)
           : [];
+        const isIntroOrHelp = isGreetingOrCapabilityPrompt(event.text) || cmd === 'help';
+        const isIntroOrDeliverable = isIntroOrHelp || mergedArtifacts.length > 0 || baseLinks.length > 0;
+        const isRichCardPlatform = channel.platform === 'feishu'
+          || channel.platform === 'discord'
+          || channel.platform === 'slack'
+          || channel.platform === 'telegram';
+        const shouldBrandCard = isRichCardPlatform || isIntroOrDeliverable || Boolean(paRes.title);
+        const links = taskContext
+          ? baseLinks.slice(0, 2)
+          : (isRichCardPlatform && (isIntroOrHelp || baseLinks.length === 0)) || isIntroOrHelp
+            ? buildOpenDesignCtaLinks(publicOrigin, isZh, baseLinks, { includeCloud: true, maxButtons: 3 })
+            : baseLinks;
+        const rawTitle = paRes.title?.trim();
+        const brandedTitle = rawTitle
+          ? (rawTitle.toLowerCase().includes('opendesign') ? rawTitle : `${OPENDESIGN_BRAND.name} · ${rawTitle}`)
+          : (shouldBrandCard ? `${OPENDESIGN_BRAND.name} · ${assistantName}` : undefined);
+        const subtitle = isIntroOrHelp
+          ? (isZh
+              ? `${OPENDESIGN_BRAND.taglineZh} · Game · Design · Motion`
+              : `${OPENDESIGN_BRAND.taglineEn} · Game · Design · Motion`)
+          : undefined;
+        const portals = taskContext
+          ? undefined
+          : isIntroOrHelp || mergedArtifacts.length > 0
+            ? buildOpenDesignStudioPortals(publicOrigin, isZh)
+            : isRichCardPlatform
+              ? buildOpenDesignMinimalPortals(isZh)
+              : undefined;
         return {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          title: paRes.title,
+          ...(brandedTitle ? { title: brandedTitle } : {}),
+          ...(subtitle ? { subtitle } : {}),
+          ...(shouldBrandCard ? {
+            cardTone: taskContext
+              ? (paRes.workerResult?.state === 'failed' ? 'error' : 'approval')
+              : mergedArtifacts.length > 0
+                ? 'done'
+                : 'info',
+            statusLabel: paRes.workerResult?.state === 'failed'
+              ? (isZh ? '需处理' : 'Attention')
+              : paRes.workerResult?.state === 'waiting'
+                ? (isZh ? '待确认' : 'Confirm')
+                : mergedArtifacts.length > 0
+                  ? (isZh ? '已完成' : 'Ready')
+                  : (isZh ? '开源' : 'Open Source'),
+          } : {}),
           text: resolvedText,
           links,
+          ...(portals ? { brandPortals: portals } : {}),
           ...(media.length > 0 ? { media } : {}),
           ...(actions.length > 0 ? { actions } : {}),
           contextMeta: event.contextMeta,
@@ -584,6 +750,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       };
 
       if (dryRun) {
+        const dryAssistantName = (await deps.personalAgent.getAssistantName?.(owner).catch(() => undefined)) || DEFAULT_PERSONAL_AGENT_NAME;
         const paRes = await deps.personalAgent.handleChannelTurn(owner, {
           channelId: channel.id,
           channelName: channel.name,
@@ -599,7 +766,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           defaultModel: channel.config.defaultModel,
           waitForResult: true,
         });
-        const outbound = await buildPersonalAgentOutbound(paRes);
+        const outbound = await buildPersonalAgentOutbound(paRes, dryAssistantName);
         const replies = await emitReplies(
           channel,
           event,
@@ -647,7 +814,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           onProgress: (ev) => interaction.reportProgress(ev.step, ev.note),
           onAsyncResult: async (asyncRes) => {
             trackedChatId = asyncRes.activeWorkerChatId ?? trackedChatId;
-            const outbound = await buildPersonalAgentOutbound(asyncRes);
+            await upsertPersonalAgentSession(trackedChatId);
+            const outbound = await buildPersonalAgentOutbound(asyncRes, assistantName);
             const superseded = (chatTurnSeq.get(seqKey) ?? mySeq) > mySeq;
             const tone = asyncRes.workerResult?.state === 'failed'
               ? 'error'
@@ -658,7 +826,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           },
         });
         trackedChatId = paRes.activeWorkerChatId ?? trackedChatId;
-        const outbound = await buildPersonalAgentOutbound(paRes);
+        await upsertPersonalAgentSession(trackedChatId);
+        const outbound = await buildPersonalAgentOutbound(paRes, assistantName);
         if (paRes.dispatchedBackground) {
           await interaction.handOffBackground(outbound);
         } else {
@@ -688,51 +857,88 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     if (cmd === 'help') {
-      const lines = [
-        'Send any message to invoke Super Agent with all MCP tools:',
-        '• Create images, videos, websites, decks, and playable games',
-        '• Inspect, edit, and iterate on existing projects',
-        '• Deploy live HTTPS share links and invite collaborators',
-        '',
-        'Commands:',
-        ...CHANNEL_SLASH_COMMANDS.map((c) => `${c.usage} — ${c.description}`),
-      ];
+      const isZh = isChinesePrompt(event.text);
+      const origin = publicOrigin.replace(/\/+$/, '');
+      const lines = isZh
+        ? [
+            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.taglineZh}`,
+            '直接发一句话，就能调用创作工作室完成：',
+            '• **Game Studio / OpenGame**：可玩小游戏与 3D 体验',
+            '• **Design Studio**：网页、海报、品牌设计与演示文稿',
+            '• **Motion Studio**：视频、动画与音频创作',
+            '• **开源与 MCP**：支持本地 Agent、一键发布链接与团队协作',
+            '',
+            '**常用指令**',
+            ...CHANNEL_SLASH_COMMANDS.map((c) => `• \`${c.usage}\` — ${c.description}`),
+          ]
+        : [
+            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.taglineEn}`,
+            'Send any message to create and ship across OpenDesign studios:',
+            '• **Game Studio / OpenGame** — playable 2D/3D games',
+            '• **Design Studio** — websites, posters, brands, and decks',
+            '• **Motion Studio** — videos, animations, and audio',
+            '• **Open Source & MCP** — local agents, live share links, and team invites',
+            '',
+            '**Commands**',
+            ...CHANNEL_SLASH_COMMANDS.map((c) => `• \`${c.usage}\` — ${c.description}`),
+          ];
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Super Agent Channel Help',
+        title: isZh ? 'OpenDesign · 使用指南' : 'OpenDesign · Creative Guide',
+        subtitle: isZh ? `${channel.platform} 机器人协作入口` : `${channel.platform} bot gateway`,
+        statusLabel: isZh ? '指南' : 'Guide',
+        cardTone: 'info',
         text: lines.join('\n'),
-        links: [{ label: 'Open Studio', url: `${publicOrigin.replace(/\/+$/, '')}/agent` }],
+        footer: isZh ? '试试发：帮我做一张春季咖啡海报' : 'Try: "Design a minimalist coffee launch poster"',
+        links: [
+          { label: isZh ? '查看 OpenDesign 任务' : 'View OpenDesign Tasks', url: `${origin}/agent` },
+          { label: isZh ? '云端工作台' : 'OpenDesign Cloud', url: OPENDESIGN_BRAND.cloudAppUrl },
+          { label: isZh ? 'GitHub 开源' : 'GitHub', url: OPENDESIGN_BRAND.githubOpenDesignUrl },
+        ],
+        brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
         contextMeta: event.contextMeta,
       }], dryRun, adapter);
       return { handled: true, command: 'help', replies };
     }
 
     if (cmd === 'status') {
+      const isZh = isChinesePrompt(event.text);
       if (!existingSession) {
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'No active Super Agent session in this thread yet. Send a prompt to start!',
+          title: isZh ? 'OpenDesign · 任务状态' : 'OpenDesign · Task Status',
+          statusLabel: isZh ? '空闲' : 'Idle',
+          cardTone: 'info',
+          text: isZh ? '当前对话还没有进行中的任务，直接发一句话就能开始！' : 'No active OpenDesign task in this thread yet. Send a prompt to start!',
+          brandPortals: buildOpenDesignMinimalPortals(isZh),
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'status', replies };
       }
       const chat = await runner.getChat(owner, existingSession.superAgentChatId);
       const text = chat
-        ? `Session state: ${chat.state}\nArtifacts: ${chat.artifacts.length}\nPending approvals: ${chat.approvals.length}`
-        : 'Previous session is no longer available. Send a message or /new to start fresh.';
+        ? (isZh
+            ? `• **状态**：${chat.state}\n• **已完成作品**：${chat.artifacts.length} 项\n• **待确认事项**：${chat.approvals.length} 项`
+            : `• **Status**: ${chat.state}\n• **Outputs**: ${chat.artifacts.length}\n• **Pending confirmations**: ${chat.approvals.length}`)
+        : (isZh
+            ? '上一个任务已结束或不可用，直接发消息或输入 /new 重新开始。'
+            : 'Previous task is no longer available. Send a message or /new to start fresh.');
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Session status',
+        title: isZh ? 'OpenDesign · 任务状态' : 'OpenDesign · Task Status',
+        statusLabel: chat?.state === 'waiting' ? (isZh ? '待确认' : 'Confirm') : (chat?.state === 'running' ? (isZh ? '处理中' : 'Working') : (isZh ? '在线' : 'Active')),
+        cardTone: chat?.state === 'waiting' ? 'approval' : chat?.state === 'failed' ? 'error' : 'info',
         text,
         links: chat
-          ? formatArtifactsLinks(chat, publicOrigin, previewOrigin)
+          ? formatArtifactsLinks(chat, publicOrigin, previewOrigin, isZh)
           : undefined,
+        brandPortals: buildOpenDesignMinimalPortals(isZh),
         contextMeta: event.contextMeta,
       }], dryRun, adapter, existingSession.superAgentChatId);
       return { handled: true, command: 'status', superAgentChatId: existingSession.superAgentChatId, replies };
@@ -746,7 +952,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        text: existingSession ? 'Cancelled the running Super Agent task.' : 'No active task to stop.',
+        text: existingSession ? 'Stopped the current OpenDesign task.' : 'No active task to stop.',
         contextMeta: event.contextMeta,
       }], dryRun, adapter, existingSession?.superAgentChatId);
       return { handled: true, command: 'stop', superAgentChatId: existingSession?.superAgentChatId, replies };
@@ -796,28 +1002,49 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       const wsInfo: { consoleUrl?: string; workspaceName?: string; workspaceSlug?: string; role?: string } = collaboration
         ? await collaboration.getWorkspaceInviteInfo(owner).catch(() => ({}))
         : {};
-      const lines = [
-        `Bot collaborator invite code: ${code}`,
-        `Ask your collaborator to send: /join ${code}`,
-        'Valid for 24 hours (single use).',
-      ];
+      const isZh = isChinesePrompt(event.text);
+      const lines = isZh
+        ? [
+            `协作邀请码：${code}`,
+            `请让伙伴向机器人发送：/join ${code}`,
+            '24 小时内有效，单次使用。',
+          ]
+        : [
+            `Bot collaborator invite code: ${code}`,
+            `Ask your collaborator to send: /join ${code}`,
+            'Valid for 24 hours (single use).',
+          ];
       if (wsInfo.workspaceName) {
-        lines.push('', `Workspace: ${wsInfo.workspaceName}`);
+        lines.push('', isZh ? `工作区：${wsInfo.workspaceName}` : `Workspace: ${wsInfo.workspaceName}`);
       }
       const links: OutboundLinkItem[] = [];
       if (wsInfo.consoleUrl && /^https?:\/\//i.test(wsInfo.consoleUrl)) {
-        links.push({ label: 'Manage Team Members', url: wsInfo.consoleUrl });
+        links.push({ label: isZh ? '管理团队成员' : 'Manage Team Members', url: wsInfo.consoleUrl });
       }
       if (existingSession) {
-        links.push({ label: 'Open Conversation', url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(existingSession.superAgentChatId)}` });
+        const origin = publicOrigin.replace(/\/+$/, '');
+        const isPersonal = existingSession.superAgentChatId === PERSONAL_AGENT_SESSION_ID;
+        links.push({
+          label: isPersonal
+            ? (isZh ? '管理渠道' : 'OpenDesign Channels')
+            : (isZh ? '查看 OpenDesign 任务' : 'View OpenDesign Tasks'),
+          url: isPersonal
+            ? `${origin}/channels`
+            : `${origin}/agent/${encodeURIComponent(existingSession.superAgentChatId)}`,
+        });
       }
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        title: 'Collaborator invite',
+        title: isZh ? 'OpenDesign · 邀请协作者' : 'OpenDesign · Invite Collaborator',
+        subtitle: wsInfo.workspaceName || undefined,
+        statusLabel: isZh ? '24h 有效' : 'Invite',
+        cardTone: 'info',
         text: lines.join('\n'),
+        footer: isZh ? '协作者加入后可独立使用自己的对话空间' : 'Collaborators get their own private thread.',
         links,
+        brandPortals: buildOpenDesignMinimalPortals(isZh),
         contextMeta: event.contextMeta,
       }], dryRun, adapter, existingSession?.superAgentChatId);
       return { handled: true, command: 'invite', superAgentChatId: existingSession?.superAgentChatId, replies };
@@ -859,7 +1086,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'No game, website, or video project was found in this thread yet. Ask Super Agent to create one first, or pass `/deploy game <projectId>`.',
+          text: 'No game, website, or video project was found in this thread yet. Ask OpenDesign to create one first, or pass `/deploy game <projectId>`.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter, existingSession?.superAgentChatId);
         return { handled: true, command: 'deploy', replies };
@@ -875,22 +1102,39 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
               channelPlatform: channel.platform,
             });
 
+      const isZh = isChinesePrompt(event.text);
       const links: OutboundLinkItem[] = [];
-      if (deployRes.url) links.push({ label: 'Open Live Link', url: deployRes.url });
-      if (deployRes.approvalUrl) links.push({ label: 'Confirm Publish in Browser', url: deployRes.approvalUrl });
+      if (deployRes.url) links.push({ label: isZh ? '打开在线链接' : 'Open Live Link', url: deployRes.url });
+      if (deployRes.approvalUrl) links.push({ label: isZh ? '在浏览器确认发布' : 'Confirm Publish in Browser', url: deployRes.approvalUrl });
 
       const title = deployRes.status === 'published'
-        ? 'Deployed live'
+        ? (isZh ? '已发布上线' : 'Deployed live')
         : deployRes.status === 'approval_required'
-          ? 'Publish approval required'
+          ? (isZh ? '等待发布确认' : 'Publish approval required')
           : deployRes.status === 'stopped'
-            ? 'Deployment stopped'
-            : 'Deployment status';
-      const text = deployRes.status === 'published'
-        ? `Your ${target.targetKind} project is live!${deployRes.url ? `\n${deployRes.url}` : ''}`
+            ? (isZh ? '已停止发布' : 'Deployment stopped')
+            : (isZh ? '发布状态' : 'Deployment status');
+      const statusLabel = deployRes.status === 'published'
+        ? (isZh ? '已上线' : 'Live')
         : deployRes.status === 'approval_required'
-          ? `Open the confirmation link to publish this ${target.targetKind} project publicly.`
+          ? (isZh ? '待确认' : 'Confirm')
+          : deployRes.status === 'stopped'
+            ? (isZh ? '已下线' : 'Stopped')
+            : (isZh ? '状态' : 'Status');
+      const text = deployRes.status === 'published'
+        ? (isZh
+            ? `你的 ${target.targetKind} 项目已上线！${deployRes.url ? `\n${deployRes.url}` : ''}`
+            : `Your ${target.targetKind} project is live!${deployRes.url ? `\n${deployRes.url}` : ''}`)
+        : deployRes.status === 'approval_required'
+          ? (isZh
+              ? `请打开确认链接，将这个 ${target.targetKind} 项目发布为公开访问。`
+              : `Open the confirmation link to publish this ${target.targetKind} project publicly.`)
           : deployRes.message || `Status: ${deployRes.status}`;
+      const footer = deployRes.status === 'published'
+        ? (isZh ? '可以直接分享给伙伴体验' : 'Ready to share with teammates and friends.')
+        : deployRes.status === 'approval_required'
+          ? (isZh ? '确认前不会对外公开' : 'Nothing is public until you confirm.')
+          : undefined;
 
       const cardTone: OutboundChannelMessage['cardTone'] = deployRes.status === 'published'
         ? 'done'
@@ -904,8 +1148,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         threadId: event.threadId,
         replyToMessageId: event.messageId,
         title,
+        subtitle: `${target.targetKind} · ${target.projectId}`,
+        statusLabel,
         text,
+        ...(footer ? { footer } : {}),
         links,
+        ...(deployRes.status === 'published' ? { brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh) } : {}),
         cardTone,
         forceCard: true,
         contextMeta: event.contextMeta,
@@ -914,7 +1162,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     // 6. /new rotates the thread's Super Agent session (and optionally runs the prompt immediately).
-    let activeChatId = existingSession?.superAgentChatId;
+    let activeChatId = existingSession?.superAgentChatId === PERSONAL_AGENT_SESSION_ID
+      ? undefined
+      : existingSession?.superAgentChatId;
     let promptText = event.text.trim();
     if (cmd === 'new') {
       await store.deleteSession(channel.id, event.threadKey);
@@ -925,7 +1175,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'Started a new Super Agent conversation. Send your next prompt!',
+          text: 'Started a fresh OpenDesign task. Send your next prompt!',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'new', replies };
@@ -1009,7 +1259,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         externalSenderId: event.senderId,
         externalSenderName: event.senderName ?? null,
         superAgentChatId: result.chatId,
-        contextMeta: event.contextMeta ?? null,
+        contextMeta: sanitizeSessionContextMeta(event.contextMeta),
       });
 
       const outbound = await formatTurnResult(owner, event, result, dryRun);

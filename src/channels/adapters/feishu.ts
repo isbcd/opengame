@@ -6,6 +6,7 @@ import {
   PBBP2_METHOD_CONTROL,
   PBBP2_METHOD_DATA,
 } from '../codecs/feishu-pbbp2.ts';
+import { OPENDESIGN_BRAND } from '../brand.ts';
 import { decryptFeishuPayload, timingSafeEqualString, verifyFeishuSignature } from '../crypto.ts';
 import type {
   ActiveChannelTransport,
@@ -33,7 +34,11 @@ export function clearFeishuTokenCache(): void {
 }
 
 export function stripFeishuMentions(text: string): string {
-  return text.replace(/@_user_\d+/g, '').replace(/\s{2,}/g, ' ').trim();
+  return text
+    .replace(/@_user_\d+/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim();
 }
 
 export async function getFeishuTenantToken(
@@ -193,32 +198,180 @@ function parseFeishuEventPayload(
 
 type UploadedFeishuImage = { imageKey: string; alt: string };
 
+const FEISHU_MAX_MARKDOWN_TABLES = 2;
+const FEISHU_MAX_TABLE_DATA_ROWS = 5;
+
+function isChineseText(text: string): boolean {
+  return /[\u4e00-\u9fff]/.test(text);
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  const cells = splitMarkdownTableRow(trimmed);
+  return cells.length >= 2 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function formatTableAsBullets(headerCells: string[], rows: string[][]): string {
+  return rows
+    .map((cells) => {
+      const first = cells[0]?.trim() || '—';
+      const rest: string[] = [];
+      for (let i = 1; i < Math.max(headerCells.length, cells.length); i += 1) {
+        const value = cells[i]?.trim();
+        if (!value) continue;
+        const label = headerCells[i]?.trim();
+        rest.push(label ? `${label}: ${value}` : value);
+      }
+      return rest.length > 0 ? `• **${first}** — ${rest.join(' · ')}` : `• **${first}**`;
+    })
+    .join('\n');
+}
+
+function enforceFeishuTableLimits(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let inFence = false;
+  let keptTables = 0;
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      out.push(line);
+      i += 1;
+      continue;
+    }
+
+    if (
+      !inFence
+      && line.includes('|')
+      && i + 1 < lines.length
+      && isMarkdownTableSeparator(lines[i + 1]!)
+    ) {
+      const headerCells = splitMarkdownTableRow(line);
+      const sepLine = lines[i + 1]!;
+      const dataLines: string[] = [];
+      let j = i + 2;
+      while (j < lines.length) {
+        const candidate = lines[j]!;
+        if (/^\s*```/.test(candidate) || !candidate.trim() || !candidate.includes('|')) break;
+        dataLines.push(candidate);
+        j += 1;
+      }
+
+      if (dataLines.length > 0) {
+        if (keptTables < FEISHU_MAX_MARKDOWN_TABLES && dataLines.length <= FEISHU_MAX_TABLE_DATA_ROWS) {
+          keptTables += 1;
+          out.push(line, sepLine, ...dataLines);
+        } else {
+          const rows = dataLines.map((rowLine) => splitMarkdownTableRow(rowLine));
+          out.push(formatTableAsBullets(headerCells, rows));
+        }
+        i = j;
+        continue;
+      }
+    }
+
+    out.push(line);
+    i += 1;
+  }
+
+  return out.join('\n');
+}
+
+function rewriteMarkdownImagesOutsideFences(
+  text: string,
+  opts?: { hasUploadedImages?: boolean },
+): string {
+  const parts = (text || '').split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      return part.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, altRaw: string, urlRaw: string) => {
+        const url = urlRaw.trim();
+        const alt = altRaw.trim();
+        if (url.startsWith('img_')) {
+          return full;
+        }
+        const isLocalAsset = url.includes('/motion-api/assets/')
+          || url.includes('/cloud-api/assets/')
+          || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url);
+        if (opts?.hasUploadedImages && isLocalAsset) {
+          return '';
+        }
+        if (/^https?:\/\//i.test(url)) {
+          return `[🖼️ ${alt || '查看图片'}](${url})`;
+        }
+        return `🖼️ ${alt || 'Image'}`;
+      });
+    })
+    .join('');
+}
+
 /**
- * Rewrites Markdown image syntax before placing content into a Feishu interactive card,
- * preventing Feishu ErrCode 11310 ("the card contains images but no image_key is passed in").
+ * Rewrites Markdown image syntax and enforces Feishu Card 2.0 table limits before placing
+ * content into an interactive card, preventing ErrCode 11310 and ErrCode 230099.
  */
 export function sanitizeFeishuCardMarkdown(
   text: string,
   opts?: { hasUploadedImages?: boolean },
 ): string {
-  const rewritten = (text || '').replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, altRaw: string, urlRaw: string) => {
-    const url = urlRaw.trim();
-    const alt = altRaw.trim();
-    if (url.startsWith('img_')) {
-      return full;
+  const imageSafe = rewriteMarkdownImagesOutsideFences(text, opts);
+  const tableSafe = enforceFeishuTableLimits(imageSafe);
+  return tableSafe.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function hasRichFeishuMarkdown(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (/```[\s\S]*?```/.test(raw)) return true;
+  const lines = raw.split('\n');
+  let listLines = 0;
+  let inFence = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
     }
-    const isLocalAsset = url.includes('/motion-api/assets/')
-      || url.includes('/cloud-api/assets/')
-      || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url);
-    if (opts?.hasUploadedImages && isLocalAsset) {
-      return '';
+    if (inFence) continue;
+    if (/^#{1,4}\s+\S/.test(line.trim())) return true;
+    if (/^>\s+\S/.test(line.trim())) return true;
+    if (line.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1]!)) {
+      return true;
     }
-    if (/^https?:\/\//i.test(url)) {
-      return `[🖼️ ${alt || '查看图片'}](${url})`;
+    if (/^(?:[-*•]|\d+\.)\s+\S/.test(line.trim())) {
+      listLines += 1;
+      if (listLines >= 3) return true;
     }
-    return `🖼️ ${alt || 'Image'}`;
-  });
-  return rewritten.replace(/\n{3,}/g, '\n\n').trim();
+  }
+  return false;
+}
+
+export function shouldUseFeishuCard(
+  message: OutboundChannelMessage,
+  uploadedImageCount = 0,
+): boolean {
+  const hasSafeLinks = Boolean(message.links?.some((link) => /^https?:\/\//i.test(link.url)));
+  const hasSafePortals = Boolean(message.brandPortals?.some((link) => /^https?:\/\//i.test(link.url)));
+  return Boolean(
+    message.forceCard
+    || message.title
+    || message.subtitle
+    || message.footer
+    || uploadedImageCount > 0
+    || hasSafeLinks
+    || hasSafePortals
+    || (message.actions && message.actions.length > 0)
+    || hasRichFeishuMarkdown(message.text),
+  );
 }
 
 function feishuHeaderTemplate(tone?: OutboundChannelMessage['cardTone']): string {
@@ -236,6 +389,56 @@ function feishuHeaderTemplate(tone?: OutboundChannelMessage['cardTone']): string
   }
 }
 
+function feishuStatusTag(
+  tone: OutboundChannelMessage['cardTone'],
+  statusLabel: string | undefined,
+  isZh: boolean,
+): { text: string; color: string } | null {
+  const custom = statusLabel?.trim();
+  const color = tone === 'working'
+    ? 'wathet'
+    : tone === 'done'
+      ? 'green'
+      : tone === 'approval'
+        ? 'orange'
+        : tone === 'error'
+          ? 'red'
+          : 'blue';
+  if (custom) {
+    return { text: custom.slice(0, 20), color };
+  }
+  switch (tone) {
+    case 'working':
+      return { text: isZh ? '处理中' : 'Working', color: 'wathet' };
+    case 'done':
+      return { text: isZh ? '已完成' : 'Done', color: 'green' };
+    case 'approval':
+      return { text: isZh ? '待确认' : 'Confirm', color: 'orange' };
+    case 'error':
+      return { text: isZh ? '需处理' : 'Attention', color: 'red' };
+    case 'info':
+      return { text: isZh ? '指南' : 'Info', color: 'blue' };
+    default:
+      return null;
+  }
+}
+
+function feishuDefaultTitle(
+  tone: OutboundChannelMessage['cardTone'],
+  isZh: boolean,
+): string {
+  switch (tone) {
+    case 'working':
+      return isZh ? `${OPENDESIGN_BRAND.name} · 处理中` : `${OPENDESIGN_BRAND.name} · Working`;
+    case 'approval':
+      return isZh ? `${OPENDESIGN_BRAND.name} · 需要确认` : `${OPENDESIGN_BRAND.name} · Needs confirmation`;
+    case 'error':
+      return isZh ? `${OPENDESIGN_BRAND.name} · 处理遇到问题` : `${OPENDESIGN_BRAND.name} · Something went wrong`;
+    default:
+      return OPENDESIGN_BRAND.name;
+  }
+}
+
 function resolveFeishuFileType(filename: string, mimeType: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   const mime = (mimeType || '').toLowerCase();
@@ -248,16 +451,25 @@ function resolveFeishuFileType(filename: string, mimeType: string): string {
   return 'stream';
 }
 
-function buildFeishuCardPayload(
+export function buildFeishuCardPayload(
   message: OutboundChannelMessage,
   uploadedImages: readonly UploadedFeishuImage[] = [],
 ): Record<string, unknown> {
   const sanitizedText = sanitizeFeishuCardMarkdown(message.text, {
     hasUploadedImages: uploadedImages.length > 0,
   });
+  const isZh = isChineseText(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text}`);
+  const hasExplicitTitle = Boolean(message.title?.trim());
+  const resolvedTitle = message.title?.trim() || feishuDefaultTitle(message.cardTone, isZh);
+  const resolvedSubtitle = message.subtitle?.trim()
+    || (!hasExplicitTitle ? (isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn) : undefined);
+  const tag = feishuStatusTag(message.cardTone, message.statusLabel, isZh)
+    ?? (!hasExplicitTitle ? { text: OPENDESIGN_BRAND.name, color: 'blue' } : null);
+
   const elements: Array<Record<string, unknown>> = [
     { tag: 'markdown', content: sanitizedText || ' ' },
   ];
+
   for (const img of uploadedImages) {
     elements.push({
       tag: 'img',
@@ -267,40 +479,122 @@ function buildFeishuCardPayload(
       preview: true,
     });
   }
-  const safeLinks = (message.links ?? []).filter((link) => /^https?:\/\//i.test(link.url));
+
+  const actions = (message.actions ?? []).slice(0, 3);
+  const safeLinks = (message.links ?? []).filter((link) => /^https?:\/\//i.test(link.url)).slice(0, 4);
+
+  if (actions.length > 0 || safeLinks.length > 0) {
+    elements.push({ tag: 'hr' });
+  }
+
+  if (actions.length > 0) {
+    elements.push({
+      tag: 'column_set',
+      flex_mode: 'none',
+      horizontal_spacing: '8px',
+      columns: actions.map((act) => ({
+        tag: 'column',
+        width: 'auto',
+        vertical_align: 'center',
+        elements: [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: act.label.slice(0, 30) },
+            type: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
+            behaviors: [
+              {
+                type: 'callback',
+                value: { kind: act.kind, targetId: act.id, chatId: message.chatId },
+              },
+            ],
+          },
+        ],
+      })),
+    });
+  }
+
   if (safeLinks.length > 0) {
     elements.push({
-      tag: 'action',
-      actions: safeLinks.slice(0, 4).map((link) => ({
-        tag: 'button',
-        text: { tag: 'plain_text', content: link.label.slice(0, 40) },
-        type: 'default',
-        multi_url: { url: link.url, pc_url: link.url, ios_url: link.url, android_url: link.url },
-      })),
-    });
-  }
-  if (message.actions && message.actions.length > 0) {
-    elements.push({
-      tag: 'action',
-      actions: message.actions.slice(0, 3).map((act) => ({
-        tag: 'button',
-        text: { tag: 'plain_text', content: act.label.slice(0, 30) },
-        type: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
-        value: { kind: act.kind, targetId: act.id },
-      })),
-    });
-  }
-  return {
-    config: { wide_screen_mode: true },
-    ...(message.title
-      ? {
-          header: {
-            title: { tag: 'plain_text', content: message.title.slice(0, 80) },
-            template: feishuHeaderTemplate(message.cardTone),
+      tag: 'column_set',
+      flex_mode: 'none',
+      horizontal_spacing: '8px',
+      columns: safeLinks.map((link, idx) => ({
+        tag: 'column',
+        width: 'auto',
+        vertical_align: 'center',
+        elements: [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: link.label.slice(0, 40) },
+            type:
+              idx === 0
+              && actions.length === 0
+              && (message.cardTone === 'done' || message.cardTone === 'approval')
+                ? 'primary'
+                : 'default',
+            behaviors: [
+              {
+                type: 'open_url',
+                default_url: link.url,
+                pc_url: link.url,
+                ios_url: link.url,
+                android_url: link.url,
+              },
+            ],
           },
+        ],
+      })),
+    });
+  }
+
+  const footerLines: string[] = [];
+  const footer = message.footer?.trim();
+  if (footer) {
+    footerLines.push(`<font color='grey'>${footer.slice(0, 220)}</font>`);
+  }
+  const safePortals = (message.brandPortals ?? [])
+    .filter((portal) => /^https?:\/\//i.test(portal.url))
+    .slice(0, 6);
+  if (safePortals.length > 0) {
+    const portalLinks = safePortals
+      .map((portal) => `[${portal.label.replace(/[\[\]]/g, '').trim()}](${portal.url})`)
+      .join(' · ');
+    footerLines.push(`<font color='grey'>${OPENDESIGN_BRAND.name}</font> · ${portalLinks}`);
+  }
+  if (footerLines.length > 0) {
+    elements.push({
+      tag: 'markdown',
+      content: footerLines.join('\n'),
+    });
+  }
+
+  const header: Record<string, unknown> = {
+    title: { tag: 'plain_text', content: resolvedTitle.slice(0, 80) },
+    ...(resolvedSubtitle
+      ? { subtitle: { tag: 'plain_text', content: resolvedSubtitle.slice(0, 100) } }
+      : {}),
+    template: feishuHeaderTemplate(message.cardTone),
+    ...(tag
+      ? {
+          text_tag_list: [
+            {
+              tag: 'text_tag',
+              text: { tag: 'plain_text', content: tag.text },
+              color: tag.color,
+            },
+          ],
         }
       : {}),
-    elements,
+  };
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true, update_multi: true, width_mode: 'fill' },
+    ...(header ? { header } : {}),
+    body: {
+      direction: 'vertical',
+      elements,
+    },
   };
 }
 
@@ -678,13 +972,7 @@ export const feishuAdapter: ChannelAdapter = {
     const { uploadedImages, uploadedFiles } = await uploadFeishuMedia(channel, token, message, fetchImpl);
     let lastMessageId: string | undefined;
 
-    const useCard = Boolean(
-      message.forceCard
-      || message.title
-      || uploadedImages.length > 0
-      || (message.links && message.links.length > 0)
-      || (message.actions && message.actions.length > 0),
-    );
+    const useCard = shouldUseFeishuCard(message, uploadedImages.length);
     if (useCard) {
       const card = buildFeishuCardPayload(message, uploadedImages);
       const body = useReply
@@ -716,10 +1004,30 @@ export const feishuAdapter: ChannelAdapter = {
 
       const fallbackLines: string[] = [];
       if (message.title) fallbackLines.push(message.title);
+      if (message.subtitle) fallbackLines.push(message.subtitle);
       const safeBody = sanitizeFeishuCardMarkdown(message.text, { hasUploadedImages: uploadedImages.length > 0 });
       if (safeBody) fallbackLines.push(safeBody);
-      for (const link of message.links ?? []) {
-        if (/^https?:\/\//i.test(link.url)) fallbackLines.push(`${link.label}: ${link.url}`);
+      const safeFallbackLinks = (message.links ?? []).filter((link) => /^https?:\/\//i.test(link.url));
+      if (safeFallbackLinks.length > 0) {
+        fallbackLines.push(safeFallbackLinks.map((link) => `🔗 ${link.label}: ${link.url}`).join('\n'));
+      }
+      if (message.actions && message.actions.length > 0) {
+        const kinds = new Set(message.actions.map((a) => a.kind));
+        const isZh = isChineseText(`${message.title ?? ''} ${message.text}`);
+        if (kinds.has('approve') && kinds.has('reject')) {
+          fallbackLines.push(isZh ? '👉 回复 /approve 确认继续，或 /reject 取消' : '👉 Reply /approve to continue, or /reject to cancel');
+        } else if (kinds.has('deploy')) {
+          fallbackLines.push(isZh ? '🚀 回复 /deploy 发布在线链接' : '🚀 Reply /deploy to publish a live link');
+        }
+      }
+      if (message.footer?.trim()) fallbackLines.push(message.footer.trim());
+      const safeFallbackPortals = (message.brandPortals ?? [])
+        .filter((portal) => /^https?:\/\//i.test(portal.url) && !safeFallbackLinks.some((l) => l.url === portal.url))
+        .slice(0, 4);
+      if (safeFallbackPortals.length > 0) {
+        fallbackLines.push(
+          `${OPENDESIGN_BRAND.name}\n${safeFallbackPortals.map((p) => `• ${p.label}: ${p.url}`).join('\n')}`,
+        );
       }
       const fallbackText = fallbackLines.join('\n\n').trim() || 'Done.';
       const textChunks = chunkChannelText(fallbackText, 4000);

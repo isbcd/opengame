@@ -1,4 +1,5 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import { OPENDESIGN_BRAND } from '../brand.ts';
 import { signQqWebhookChallenge, verifyQqEd25519 } from '../crypto.ts';
 import type {
   ActiveChannelTransport,
@@ -132,6 +133,92 @@ function parseQqDispatchEvent(
   }
 
   return null;
+}
+
+export function formatQqOutboundText(message: OutboundChannelMessage): string {
+  const hasMetadata = Boolean(
+    message.title?.trim()
+    || message.subtitle?.trim()
+    || message.footer?.trim()
+    || (message.links && message.links.length > 0)
+    || (message.actions && message.actions.length > 0)
+    || (message.brandPortals && message.brandPortals.length > 0),
+  );
+  if (!hasMetadata) {
+    return message.text;
+  }
+
+  const isZh = /[\u4e00-\u9fff]/.test(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text} ${message.footer ?? ''}`);
+  const sections: string[] = [];
+
+  const headerLines: string[] = [];
+  const rawTitle = message.title?.trim();
+  if (rawTitle) {
+    const statusLabel = message.statusLabel?.trim();
+    headerLines.push(statusLabel && !rawTitle.includes(statusLabel) ? `${rawTitle} · ${statusLabel}` : rawTitle);
+  }
+  if (message.subtitle?.trim()) headerLines.push(message.subtitle.trim());
+  if (headerLines.length > 0) sections.push(headerLines.join('\n'));
+
+  const body = (message.text || '').trim();
+  if (body) sections.push(body);
+
+  const safeLinks = (message.links ?? []).filter((l) => /^https?:\/\//i.test(l.url) && !body.includes(l.url));
+  if (safeLinks.length > 0) {
+    const heading = isZh ? '🔗 相关链接' : '🔗 Links';
+    sections.push([heading, ...safeLinks.map((l) => `• ${l.label}: ${l.url}`)].join('\n'));
+  }
+
+  if (message.actions && message.actions.length > 0) {
+    const kinds = new Set(message.actions.map((a) => a.kind));
+    const lowerBody = body.toLowerCase();
+    if (kinds.has('approve') && kinds.has('reject')) {
+      if (!lowerBody.includes('/approve') && !lowerBody.includes('/reject')) {
+        sections.push(
+          isZh
+            ? '👉 回复 /approve 确认继续，或 /reject 取消'
+            : '👉 Reply /approve to continue, or /reject to cancel',
+        );
+      }
+    } else if (kinds.has('deploy') && !lowerBody.includes('/deploy')) {
+      sections.push(
+        isZh
+          ? '🚀 回复 /deploy 一键发布公开链接'
+          : '🚀 Reply /deploy to publish a live share link',
+      );
+    }
+  }
+
+  if (message.footer?.trim()) {
+    sections.push(`💬 ${message.footer.trim()}`);
+  }
+
+  if (message.brandPortals && message.brandPortals.length > 0) {
+    const shown = new Set(safeLinks.map((l) => l.url));
+    const isCanonical = (url: string) =>
+      /^https:\/\/(?:apps\.open-design\.ai|open-design\.ai|github\.com\/nexu-io\/|discord\.com\/)/i.test(url);
+    const uniquePortals = message.brandPortals.filter((p) => {
+      if (!/^https?:\/\//i.test(p.url)) return false;
+      if (body.includes(p.url) || shown.has(p.url)) return false;
+      shown.add(p.url);
+      return true;
+    });
+    const preferred = [
+      ...uniquePortals.filter((p) => isCanonical(p.url)),
+      ...uniquePortals.filter((p) => !isCanonical(p.url) && p.url.startsWith('https://')),
+      ...uniquePortals.filter((p) => !p.url.startsWith('https://')),
+    ].slice(0, 3);
+    if (preferred.length > 0) {
+      const heading = isZh
+        ? `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineZh}`
+        : `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineEn}`;
+      sections.push([heading, ...preferred.map((p) => `• ${p.label}: ${p.url}`)].join('\n'));
+    } else {
+      sections.push(`🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.websiteUrl}`);
+    }
+  }
+
+  return sections.join('\n\n').trim();
 }
 
 export const qqAdapter: ChannelAdapter = {
@@ -362,14 +449,7 @@ export const qqAdapter: ChannelAdapter = {
     const msgId = (typeof message.contextMeta?.msgId === 'string' ? message.contextMeta.msgId : undefined)
       ?? message.replyToMessageId;
 
-    const lines = [
-      ...(message.title ? [message.title] : []),
-      message.text,
-      ...(message.links && message.links.length > 0
-        ? ['', ...message.links.map((l) => `${l.label}: ${l.url}`)]
-        : []),
-    ];
-    const chunks = chunkChannelText(lines.join('\n'), 2000);
+    const chunks = chunkChannelText(formatQqOutboundText(message), 2000);
     if (chunks.length === 0) return {};
 
     const endpoint = scene === 'group'

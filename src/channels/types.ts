@@ -3,6 +3,7 @@ import type {
   ChannelConfig,
   ChannelCredentialsInput,
   ChannelMessageRecord,
+  ChannelMessageStatus,
   ChannelPairingKind,
   ChannelPairingRecord,
   ChannelPairingStatus,
@@ -104,10 +105,14 @@ export type OutboundChannelMessage = {
   threadId?: string;
   replyToMessageId?: string;
   title?: string;
+  subtitle?: string;
+  statusLabel?: string;
+  footer?: string;
   text: string;
   cardTone?: 'working' | 'done' | 'error' | 'approval' | 'info';
   forceCard?: boolean;
   links?: OutboundLinkItem[];
+  brandPortals?: OutboundLinkItem[];
   media?: OutboundMediaItem[];
   actions?: OutboundActionItem[];
   contextMeta?: Record<string, unknown>;
@@ -157,7 +162,7 @@ export type ChannelAdapter = {
     channel: DecryptedChannel,
     message: OutboundChannelMessage,
     fetchImpl?: typeof fetch,
-  ) => Promise<{ messageId?: string }>;
+  ) => Promise<{ messageId?: string; deliveryStage?: 'provider_accepted' | 'sent' }>;
   updateMessage?: (
     channel: DecryptedChannel,
     messageId: string,
@@ -260,7 +265,7 @@ export type ChannelStorePort = {
     externalSenderId?: string | null;
     superAgentChatId?: string | null;
     summary: string;
-    status: 'received' | 'sent' | 'failed' | 'ignored';
+    status: ChannelMessageStatus;
     error?: string | null;
   }) => Promise<ChannelMessageRecord>;
   listMessages: (channelId: string, limit?: number) => Promise<ChannelMessageRecord[]>;

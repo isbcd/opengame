@@ -1,4 +1,5 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import { OPENDESIGN_BRAND } from '../brand.ts';
 import { timingSafeEqualString } from '../crypto.ts';
 import type {
   ActiveChannelTransport,
@@ -125,7 +126,15 @@ function parseTelegramUpdate(
   };
 }
 
-function buildInlineKeyboard(message: OutboundChannelMessage): Record<string, unknown> | undefined {
+function isLoopbackUrl(url: string): boolean {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(url);
+}
+
+function isCanonicalBrandUrl(url: string): boolean {
+  return /^https:\/\/(?:apps\.open-design\.ai|open-design\.ai|github\.com\/nexu-io\/|discord\.com\/)/i.test(url);
+}
+
+export function buildInlineKeyboard(message: OutboundChannelMessage): Record<string, unknown> | undefined {
   const rows: Array<Array<Record<string, unknown>>> = [];
   if (message.actions && message.actions.length > 0) {
     rows.push(
@@ -135,14 +144,90 @@ function buildInlineKeyboard(message: OutboundChannelMessage): Record<string, un
       })),
     );
   }
-  if (message.links && message.links.length > 0) {
-    for (const link of message.links.slice(0, 4)) {
-      if (/^https?:\/\//i.test(link.url)) {
-        rows.push([{ text: link.label.slice(0, 40), url: link.url }]);
-      }
-    }
+  const publicLinks = (message.links ?? [])
+    .filter((link) => /^https?:\/\//i.test(link.url) && !isLoopbackUrl(link.url))
+    .slice(0, 4);
+  for (let i = 0; i < publicLinks.length; i += 2) {
+    rows.push(
+      publicLinks.slice(i, i + 2).map((link) => ({
+        text: link.label.slice(0, 40),
+        url: link.url,
+      })),
+    );
   }
   return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
+export function formatTelegramOutboundText(message: OutboundChannelMessage): string {
+  const hasMetadata = Boolean(
+    message.title?.trim()
+    || message.subtitle?.trim()
+    || message.footer?.trim()
+    || (message.links && message.links.length > 0)
+    || (message.brandPortals && message.brandPortals.length > 0),
+  );
+  if (!hasMetadata) {
+    return message.text;
+  }
+
+  const isZh = /[\u4e00-\u9fff]/.test(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text} ${message.footer ?? ''}`);
+  const sections: string[] = [];
+
+  const headerLines: string[] = [];
+  const rawTitle = message.title?.trim();
+  if (rawTitle) {
+    const statusLabel = message.statusLabel?.trim();
+    headerLines.push(statusLabel && !rawTitle.includes(statusLabel) ? `${rawTitle} · ${statusLabel}` : rawTitle);
+  }
+  if (message.subtitle?.trim()) headerLines.push(message.subtitle.trim());
+  if (headerLines.length > 0) sections.push(headerLines.join('\n'));
+
+  const body = (message.text || '').trim();
+  if (body) sections.push(body);
+
+  const buttonUrls = new Set(
+    (message.links ?? [])
+      .filter((l) => /^https?:\/\//i.test(l.url) && !isLoopbackUrl(l.url))
+      .slice(0, 4)
+      .map((l) => l.url),
+  );
+
+  // Telegram inline URL buttons reject loopback origins; surface those links safely in message text.
+  const loopbackLinks = (message.links ?? [])
+    .filter((l) => /^https?:\/\//i.test(l.url) && isLoopbackUrl(l.url) && !body.includes(l.url));
+  if (loopbackLinks.length > 0) {
+    sections.push(loopbackLinks.map((l) => `🔗 ${l.label}: ${l.url}`).join('\n'));
+  }
+
+  if (message.footer?.trim()) {
+    sections.push(`💬 ${message.footer.trim()}`);
+  }
+
+  if (message.brandPortals && message.brandPortals.length > 0) {
+    const shown = new Set(buttonUrls);
+    for (const l of loopbackLinks) shown.add(l.url);
+    const uniquePortals = message.brandPortals.filter((p) => {
+      if (!/^https?:\/\//i.test(p.url)) return false;
+      if (body.includes(p.url) || shown.has(p.url)) return false;
+      shown.add(p.url);
+      return true;
+    });
+    const preferred = [
+      ...uniquePortals.filter((p) => isCanonicalBrandUrl(p.url)),
+      ...uniquePortals.filter((p) => !isCanonicalBrandUrl(p.url) && !isLoopbackUrl(p.url)),
+      ...uniquePortals.filter((p) => isLoopbackUrl(p.url)),
+    ].slice(0, 3);
+    if (preferred.length > 0) {
+      const heading = isZh
+        ? `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineZh}`
+        : `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineEn}`;
+      sections.push([heading, ...preferred.map((p) => `• ${p.label}: ${p.url}`)].join('\n'));
+    } else {
+      sections.push(`🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.websiteUrl}`);
+    }
+  }
+
+  return sections.join('\n\n').trim();
 }
 
 export const telegramAdapter: ChannelAdapter = {
@@ -337,7 +422,7 @@ export const telegramAdapter: ChannelAdapter = {
       }
     }
 
-    const bodyText = message.title ? `${message.title}\n\n${message.text}` : message.text;
+    const bodyText = formatTelegramOutboundText(message);
     const chunks = chunkChannelText(bodyText, 4096);
     if (chunks.length === 0) return {};
     const replyMarkup = buildInlineKeyboard(message);
@@ -398,7 +483,7 @@ export const telegramAdapter: ChannelAdapter = {
       body: JSON.stringify({
         chat_id: message.chatId,
         message_id: Number(messageId),
-        text: (message.title ? `${message.title}\n\n${message.text}` : message.text).slice(0, 4096),
+        text: formatTelegramOutboundText(message).slice(0, 4096),
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     });
