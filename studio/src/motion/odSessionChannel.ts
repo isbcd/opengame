@@ -114,7 +114,16 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-function broadcastAmrAuthSession(message: { type: 'signed_out'; confirmedAtMs: number } | 'changed'): void {
+type AmrAuthSessionMessage = { type: 'signed_out'; confirmedAtMs: number } | 'changed';
+
+interface AmrSignoutNotificationState {
+  notified: boolean;
+  timedOut: boolean;
+}
+
+function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
+  if (state?.notified) return;
+  if (state) state.notified = true;
   if (!readAmrSignoutConfig()) return;
   if (typeof BroadcastChannel !== 'function') return;
   let target: BroadcastChannel | null = null;
@@ -129,12 +138,15 @@ function broadcastAmrAuthSession(message: { type: 'signed_out'; confirmedAtMs: n
 }
 
 /** Ends the AMR browser session after local Studio logout, when enabled for a trusted merged-site page. */
-export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch): Promise<void> {
+async function signOutMergedSiteAmrSessionInternal(
+  fetcher: typeof fetch,
+  state?: AmrSignoutNotificationState,
+): Promise<void> {
   const config = readAmrSignoutConfig();
   if (!config) return;
   const resolved = await resolveAmrSession(fetcher, config.origin);
   if (resolved.failed) {
-    broadcastAmrAuthSession('changed');
+    broadcastAmrAuthSession('changed', state);
     return;
   }
   if (!resolved.target) return;
@@ -144,28 +156,32 @@ export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch)
     try {
       const response = await postAmrSessionAction(fetcher, config.origin, target);
       if (response.status >= 200 && response.status < 300) {
-        broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() });
+        broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
       }
       if (response.status === 401 || response.status === 404) {
-        broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() });
+        broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
       }
       if (response.status === 409) {
         await resolveAmrSession(fetcher, config.origin);
-        broadcastAmrAuthSession('changed');
+        broadcastAmrAuthSession('changed', state);
         return;
       }
       transientFailure = response.status >= 500;
-      if (!transientFailure) console.warn(`[auth] AMR sign-out rejected (${response.status})`);
+      if (!transientFailure && !state?.timedOut) console.warn(`[auth] AMR sign-out rejected (${response.status})`);
     } catch (error) {
       transientFailure = true;
-      if (attempt === 1) console.warn('[auth] AMR sign-out failed after retry', error);
+      if (attempt === 1 && !state?.timedOut) console.warn('[auth] AMR sign-out failed after retry', error);
     }
     if (!transientFailure) break;
   }
-  if (transientFailure) console.warn('[auth] AMR sign-out unavailable after retry');
-  broadcastAmrAuthSession('changed');
+  if (transientFailure && !state?.timedOut) console.warn('[auth] AMR sign-out unavailable after retry');
+  broadcastAmrAuthSession('changed', state);
+}
+
+export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch): Promise<void> {
+  await signOutMergedSiteAmrSessionInternal(fetcher);
 }
 
 function isMergedSiteAmrSignoutEnabled(): boolean {
@@ -178,12 +194,18 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
   if (!isMergedSiteAmrSignoutEnabled()) return;
+  const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
-    timer = setTimeout(resolve, timeoutMs);
+    timer = setTimeout(() => {
+      state.timedOut = true;
+      console.warn('[auth] AMR sign-out timed out before navigation');
+      broadcastAmrAuthSession('changed', state);
+      resolve();
+    }, timeoutMs);
   });
   try {
-    await Promise.race([signOutMergedSiteAmrSession(fetcher), timeout]);
+    await Promise.race([signOutMergedSiteAmrSessionInternal(fetcher, state), timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }

@@ -329,6 +329,76 @@ it('navigates after the bounded wait and skips the wait when disabled', async ()
   expect(navigate).toHaveBeenCalledWith('disabled');
 });
 
+it('broadcasts one changed notice and warning when navigation wait times out', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let resolveSignout!: (response: Response) => void;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
+  try {
+    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 10);
+    await settle();
+    expect(received).toEqual(['changed']);
+    expect(warn).toHaveBeenCalledOnce();
+    resolveSignout(new Response(null, { status: 204 }));
+    await settle();
+    expect(received).toEqual(['changed']);
+    expect(warn).toHaveBeenCalledOnce();
+  } finally {
+    warn.mockRestore();
+    page.close();
+  }
+});
+
+it.each(['success', 'failure'] as const)('ignores a late AMR sign-out %s after navigation timeout', async outcome => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let finishSignout!: () => void;
+  let failSignout!: () => void;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>((resolve, reject) => {
+      finishSignout = () => resolve(new Response(null, { status: 204 }));
+      failSignout = () => reject(new Error('network down'));
+    }))
+    .mockRejectedValue(new Error('network still down'));
+  try {
+    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 10);
+    await settle();
+    expect(received).toEqual(['changed']);
+    expect(warn).toHaveBeenCalledOnce();
+    if (outcome === 'success') finishSignout();
+    else failSignout();
+    await settle();
+    expect(received).toEqual(['changed']);
+    expect(warn).toHaveBeenCalledOnce();
+  } finally {
+    warn.mockRestore();
+    page.close();
+  }
+});
+
+it('keeps a fast AMR sign-out as one signed_out notice before navigation', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  try {
+    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 100);
+    await settle();
+    expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    page.close();
+  }
+});
+
 it('skips AMR sign-out when account resolve has no current session', async () => {
   useAmrMergedSite();
   const fetcher = vi.fn().mockResolvedValue(Response.json({ current: null }));
