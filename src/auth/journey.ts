@@ -186,3 +186,30 @@ export function emitOidcSessionEstablished(
 ): void {
   emitOidcJourneyStage(emit, 'session_established', journeyId, trackingSuppressed, meta, { accountId, workspaceId });
 }
+
+export function emitOneTapChallengeEntry(
+  emit: AuthJourneyEmitter,
+  trackingSuppressed: boolean,
+  journeyId: string | undefined,
+  attemptId: string,
+): void {
+  if (!trackingSuppressed && journeyId) emit({ journeyId, stage: 'entry_start', transport: 'onetap', attemptId });
+}
+
+export function emitOneTapSessionEstablished(
+  emit: AuthJourneyEmitter,
+  journeyId: string | undefined,
+  hookId: string | undefined,
+  entryId: string | undefined,
+  attemptId: string | undefined,
+  accountId: string,
+  workspaceId: string,
+  config: AppConfig,
+): string | undefined {
+  if (!journeyId) return undefined;
+  emit({ journeyId, stage: 'session_established', transport: 'onetap', ...(hookId ? { hookId } : {}), ...(entryId ? { entryId } : {}), ...(attemptId ? { attemptId } : {}) }, { accountId, workspaceId });
+  const attempt = new OidcAttempt(false);
+  attempt.journeyId = journeyId;
+  attempt.transport = 'onetap';
+  return attempt.probeCookie(config);
+}
