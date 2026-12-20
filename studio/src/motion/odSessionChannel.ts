@@ -1,5 +1,6 @@
 import { readPublicBase } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
+import { postAmrSessionAction, resolveAmrSession } from '../api/amrSession';
 
 interface MetaDocument {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
@@ -13,10 +14,7 @@ interface MetaDocument {
  */
 export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
 const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
-const AMR_SIGNOUT_TIMEOUT_MS = 5_000;
-const AMR_RESOLVE_PATH = ['', 'api', 'auth', 'account', 'resolve'].join('/');
-const AMR_SIGNOUT_PATH = ['', 'api', 'auth', 'sign-out'].join('/');
-const AMR_REVOKE_PATH = ['', 'api', 'auth', 'account', 'revoke'].join('/');
+const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
 
 export type OdSessionChangeReason = 'logout' | 'login' | 'switch';
@@ -98,17 +96,6 @@ export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMe
   return () => target.removeEventListener('message', listener);
 }
 
-interface AmrSessionTarget {
-  readonly appUserId: string;
-  readonly sessionId: string;
-}
-
-interface AmrSessionResponse {
-  readonly current?: unknown;
-  readonly appUserId?: unknown;
-  readonly sessionId?: unknown;
-}
-
 function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   const documentRef = doc ?? globalThis.document as MetaDocument | undefined;
   const base = readPublicBase(documentRef);
@@ -127,10 +114,6 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-function amrUrl(origin: string, path: string): string {
-  return new URL(path, origin + '/').toString();
-}
-
 function broadcastAmrAuthSession(message: { type: 'signed_out'; confirmedAtMs: number } | 'changed'): void {
   if (!readAmrSignoutConfig()) return;
   if (typeof BroadcastChannel !== 'function') return;
@@ -143,46 +126,6 @@ function broadcastAmrAuthSession(message: { type: 'signed_out'; confirmedAtMs: n
   } finally {
     target?.close();
   }
-}
-
-function parseAmrSession(raw: unknown): AmrSessionTarget | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const payload = raw as AmrSessionResponse;
-  const nested = payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
-    ? payload.current as AmrSessionResponse
-    : payload;
-  return typeof nested.appUserId === 'string' && nested.appUserId && typeof nested.sessionId === 'string' && nested.sessionId
-    ? { appUserId: nested.appUserId, sessionId: nested.sessionId }
-    : null;
-}
-
-async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: RequestInit): Promise<Response> {
-  const timeout = AbortSignal.timeout(AMR_SIGNOUT_TIMEOUT_MS);
-  return fetcher(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
-}
-
-async function resolveAmrSession(fetcher: typeof fetch, origin: string): Promise<{ target: AmrSessionTarget | null; failed: boolean }> {
-  try {
-    const response = await fetchWithTimeout(fetcher, amrUrl(origin, AMR_RESOLVE_PATH), {
-      method: 'GET', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' },
-    });
-    if (response.status === 401 || response.status === 404) return { target: null, failed: false };
-    if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
-    return { target: parseAmrSession(await response.json().catch(() => {
-      // fail-open: malformed account data is treated as no current session.
-      return null;
-    })), failed: false };
-  } catch (error) {
-    console.warn('[auth] Failed to resolve AMR session during merged-site logout', error);
-    return { target: null, failed: true };
-  }
-}
-
-async function postAmrSignout(fetcher: typeof fetch, origin: string, path: string, target: AmrSessionTarget): Promise<Response> {
-  return fetchWithTimeout(fetcher, amrUrl(origin, path), {
-    method: 'POST', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ expectedAppUserId: target.appUserId, expectedSessionId: target.sessionId }),
-  });
 }
 
 /** Ends the AMR browser session after local Studio logout, when enabled for a trusted merged-site page. */
@@ -199,7 +142,7 @@ export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch)
   let transientFailure = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await postAmrSignout(fetcher, config.origin, AMR_SIGNOUT_PATH, target);
+      const response = await postAmrSessionAction(fetcher, config.origin, 'sign-out', target);
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() });
         return;
@@ -223,11 +166,32 @@ export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch)
   }
   if (transientFailure) {
     console.warn('[auth] AMR sign-out unavailable, falling back to account revoke');
-    void postAmrSignout(fetcher, config.origin, AMR_REVOKE_PATH, target).catch(error => {
+    void postAmrSessionAction(fetcher, config.origin, 'account-revoke', target).catch(error => {
       console.warn('[auth] AMR account revoke failed during merged-site logout', error);
     });
   }
   broadcastAmrAuthSession('changed');
+}
+
+function isMergedSiteAmrSignoutEnabled(): boolean {
+  return readAmrSignoutConfig() !== null;
+}
+
+/** Wait for the AMR sign-out briefly so page navigation does not abort the browser request. */
+export async function signOutMergedSiteAmrSessionBeforeNavigation(
+  fetcher: typeof fetch = fetch,
+  timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
+): Promise<void> {
+  if (!isMergedSiteAmrSignoutEnabled()) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>(resolve => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  try {
+    await Promise.race([signOutMergedSiteAmrSession(fetcher), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Test hook: close the channel between isolated tests. */

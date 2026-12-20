@@ -9,6 +9,7 @@ import {
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
   signOutMergedSiteAmrSession,
+  signOutMergedSiteAmrSessionBeforeNavigation,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -174,7 +175,10 @@ it('resolves and signs out the AMR session, then broadcasts signed_out', async (
   expect(fetcher.mock.calls[0]?.[0]).toBe('https://vela-api.example.test/api/auth/account/resolve');
   expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', credentials: 'include' });
   expect(fetcher.mock.calls[1]?.[0]).toBe('https://vela-api.example.test/api/auth/sign-out');
-  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }) });
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
+    method: 'POST', credentials: 'include',
+    body: JSON.stringify({ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }),
+  });
   await settle();
   expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
   page.close();
@@ -249,6 +253,53 @@ it('retries network errors and falls back to revoke without blocking logout', as
   expect(warn).toHaveBeenCalled();
   warn.mockRestore();
   page.close();
+});
+
+it('settles AMR sign-out before a navigation callback runs', async () => {
+  useAmrMergedSite();
+  let resolveSignout!: (response: Response) => void;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
+  const navigate = vi.fn();
+  const logout = (async () => {
+    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 100);
+    navigate();
+  })();
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(navigate).not.toHaveBeenCalled();
+  resolveSignout(new Response(null, { status: 204 }));
+  await logout;
+  expect(navigate).toHaveBeenCalledOnce();
+});
+
+it('navigates after the bounded wait and skips the wait when disabled', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}));
+  const navigate = vi.fn();
+  const logout = (async () => {
+    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 20);
+    navigate();
+  })();
+  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  await logout;
+  expect(navigate).toHaveBeenCalledOnce();
+
+  document.head.querySelector('meta[name="openmotion-auth"]')?.remove();
+  useAmrMergedSite(false);
+  const disabledFetch = vi.fn();
+  const immediate = (async () => {
+    await signOutMergedSiteAmrSessionBeforeNavigation(disabledFetch, 1_000);
+    navigate('disabled');
+  })();
+  await immediate;
+  expect(disabledFetch).not.toHaveBeenCalled();
+  expect(navigate).toHaveBeenCalledWith('disabled');
 });
 
 it('skips AMR sign-out when account resolve has no current session', async () => {
