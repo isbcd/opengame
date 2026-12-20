@@ -13,7 +13,7 @@ interface MetaDocument {
  * sessions itself. Nothing is sent or received without the merged host's public base element.
  */
 export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
-const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
+export const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
 const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
 
@@ -114,12 +114,66 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-type AmrAuthSessionMessage = { type: 'signed_out'; confirmedAtMs: number } | 'changed';
+export type AmrAuthSessionMessage =
+  | { readonly type: 'signed_out'; readonly confirmedAtMs: number }
+  | { readonly type: 'signing_out' }
+  | 'changed';
+
+export function isAmrAuthSessionMessage(value: unknown): value is AmrAuthSessionMessage {
+  if (value === 'changed') return true;
+  if (!value || typeof value !== 'object') return false;
+  const message = value as Record<string, unknown>;
+  const keys = Object.keys(message);
+  if (message.type === 'signing_out') return keys.length === 1;
+  return message.type === 'signed_out'
+    && keys.length === 2
+    && typeof message.confirmedAtMs === 'number'
+    && Number.isFinite(message.confirmedAtMs);
+}
+
+/** Calls `onChange` for actionable AMR session notices from another same-origin page. */
+export function subscribeAmrAuthSessionChanges(
+  onChange: (message: Exclude<AmrAuthSessionMessage, { type: 'signing_out' }>) => void,
+): () => void {
+  if (!readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') {
+    return () => {};
+  }
+  let target: BroadcastChannel;
+  try {
+    target = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+  } catch {
+    return () => {};
+  }
+  const listener = (event: MessageEvent) => {
+    if (!isAmrAuthSessionMessage(event.data)
+      || (event.data !== 'changed' && event.data.type === 'signing_out')) {
+      return;
+    }
+    if (amrSignoutInProgress) return;
+    onChange(event.data);
+  };
+  target.addEventListener('message', listener);
+  return () => {
+    target.removeEventListener('message', listener);
+    target.close();
+  };
+}
+
+export function subscribeMergedSessionChanges(onChange: () => void): () => void {
+  const unsubscribeOdSession = subscribeOdSessionChanges(() => onChange());
+  const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(() => onChange());
+  return () => {
+    unsubscribeOdSession();
+    unsubscribeAmrSession();
+  };
+}
 
 interface AmrSignoutNotificationState {
   notified: boolean;
   timedOut: boolean;
 }
+
+let amrSignoutInProgress = false;
 
 function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
   if (state?.notified) return;
@@ -194,6 +248,7 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
   if (!isMergedSiteAmrSignoutEnabled()) return;
+  amrSignoutInProgress = true;
   const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
@@ -208,6 +263,7 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
     await Promise.race([signOutMergedSiteAmrSessionInternal(fetcher, state), timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    amrSignoutInProgress = false;
   }
 }
 

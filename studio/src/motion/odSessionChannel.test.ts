@@ -3,13 +3,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
 import {
+  OD_AUTH_SESSION_CHANNEL_NAME,
   OD_SESSION_CHANNEL_NAME,
   announceOdSessionChange,
+  isAmrAuthSessionMessage,
   isOdSessionChangedMessage,
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
   signOutMergedSiteAmrSession,
   signOutMergedSiteAmrSessionBeforeNavigation,
+  subscribeAmrAuthSessionChanges,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -42,7 +45,7 @@ function useAmrMergedSite(enabled = true): void {
 
 function amrChannel() {
   const received: unknown[] = [];
-  const page = new BroadcastChannel('od-auth-session');
+  const page = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   page.onmessage = event => { received.push(event.data); };
   return { received, page };
 }
@@ -162,6 +165,58 @@ it('keeps AMR calls disabled without the merged-site flag or public base', async
   useAmrMergedSite(false);
   await signOutMergedSiteAmrSession(fetcher);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('receives signed_out and changed AMR notices only on the trusted merged site', async () => {
+  useAmrMergedSite();
+  const notices: unknown[] = [];
+  const unsubscribe = subscribeAmrAuthSessionChanges(message => notices.push(message));
+  const { page } = amrChannel();
+  page.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  page.postMessage('changed');
+  await settle();
+  expect(notices).toEqual([{ type: 'signed_out', confirmedAtMs: 123 }, 'changed']);
+  unsubscribe();
+  page.close();
+});
+
+it('ignores malformed AMR notices and signing_out without a confirmed change', async () => {
+  useAmrMergedSite();
+  const notices: unknown[] = [];
+  const unsubscribe = subscribeAmrAuthSessionChanges(message => notices.push(message));
+  const { page } = amrChannel();
+  for (const message of [
+    { type: 'signing_out' },
+    { type: 'signed_out' },
+    { type: 'signed_out', confirmedAtMs: '123' },
+    { type: 'signed_out', confirmedAtMs: Number.NaN },
+    { type: 'signed_out', confirmedAtMs: Number.POSITIVE_INFINITY },
+    { type: 'signed_out', confirmedAtMs: 123, extra: true },
+    { type: 'other', confirmedAtMs: 123 },
+    null,
+    'changed with extra text',
+  ]) {
+    page.postMessage(message);
+  }
+  await settle();
+  expect(notices).toEqual([]);
+  expect(isAmrAuthSessionMessage({ type: 'signed_out', confirmedAtMs: 123 })).toBe(true);
+  expect(isAmrAuthSessionMessage({ type: 'signing_out' })).toBe(true);
+  expect(isAmrAuthSessionMessage({ type: 'signed_out', confirmedAtMs: Number.NaN })).toBe(false);
+  unsubscribe();
+  page.close();
+});
+
+it('does not subscribe to AMR notices without merged-site passthrough', async () => {
+  const notices: unknown[] = [];
+  const unsubscribe = subscribeAmrAuthSessionChanges(message => notices.push(message));
+  const { page } = amrChannel();
+  page.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  page.postMessage('changed');
+  await settle();
+  expect(notices).toEqual([]);
+  unsubscribe();
+  page.close();
 });
 
 it('resolves and signs out the AMR session, then broadcasts signed_out', async () => {
@@ -396,6 +451,22 @@ it('keeps a fast AMR sign-out as one signed_out notice before navigation', async
   } finally {
     warn.mockRestore();
     page.close();
+  }
+});
+
+it('keeps the local AMR sign-out flow intact when a receiver is subscribed', async () => {
+  useAmrMergedSite();
+  const notices: unknown[] = [];
+  const unsubscribe = subscribeAmrAuthSessionChanges(message => notices.push(message));
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  try {
+    await expect(signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 100)).resolves.toBeUndefined();
+    await settle();
+    expect(notices).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
+  } finally {
+    unsubscribe();
   }
 });
 
