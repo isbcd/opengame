@@ -5,6 +5,8 @@ import type {
   AdapterInboundCallbacks,
   AdapterRuntimeOptions,
   ChannelAdapter,
+  ChannelReactionEmoji,
+  ChannelReactionHandle,
   DecryptedChannel,
   InboundChannelEvent,
   OutboundChannelMessage,
@@ -377,8 +379,20 @@ export const telegramAdapter: ChannelAdapter = {
   ): Promise<void> {
     const botToken = channel.credentials.botToken?.trim();
     if (!botToken) return;
+    if (message.media && message.media.length > 0) {
+      for (const item of message.media.slice(0, 3)) {
+        if (!item.bytes) continue;
+        const method = item.kind === 'video' ? 'sendVideo' : item.kind === 'audio' ? 'sendAudio' : item.kind === 'image' ? 'sendPhoto' : 'sendDocument';
+        const field = item.kind === 'video' ? 'video' : item.kind === 'audio' ? 'audio' : item.kind === 'image' ? 'photo' : 'document';
+        const form = new FormData();
+        form.append('chat_id', message.chatId);
+        if (message.threadId) form.append('message_thread_id', message.threadId);
+        form.append(field, new Blob([new Uint8Array(item.bytes)], { type: item.mimeType }), item.filename);
+        await fetchImpl(telegramApiUrl(botToken, method), { method: 'POST', body: form }).catch(() => {});
+      }
+    }
     const replyMarkup = buildInlineKeyboard(message);
-    await fetchImpl(telegramApiUrl(botToken, 'editMessageText'), {
+    const res = await fetchImpl(telegramApiUrl(botToken, 'editMessageText'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -388,5 +402,54 @@ export const telegramAdapter: ChannelAdapter = {
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!res.ok || (!data.ok && !/message is not modified/i.test(data.description ?? ''))) {
+      throw new Error(data.description || `Telegram editMessageText failed (${res.status})`);
+    }
+  },
+
+  async addReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    emoji: ChannelReactionEmoji,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<ChannelReactionHandle | null> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return null;
+    const glyph = emoji === 'working' ? '👀' : emoji === 'waiting' ? '🤔' : emoji === 'done' ? '👍' : '😢';
+    try {
+      const res = await fetchImpl(telegramApiUrl(botToken, 'setMessageReaction'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: target.chatId,
+          message_id: Number(target.messageId),
+          reaction: [{ type: 'emoji', emoji: glyph }],
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
+      return res.ok && data.ok ? { emoji: glyph } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async removeReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    _handle: ChannelReactionHandle,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return;
+    await fetchImpl(telegramApiUrl(botToken, 'setMessageReaction'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: target.chatId,
+        message_id: Number(target.messageId),
+        reaction: [],
+      }),
+    }).catch(() => {});
   },
 };

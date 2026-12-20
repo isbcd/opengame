@@ -5,6 +5,8 @@ import type {
   AdapterInboundCallbacks,
   AdapterRuntimeOptions,
   ChannelAdapter,
+  ChannelReactionEmoji,
+  ChannelReactionHandle,
   DecryptedChannel,
   InboundChannelEvent,
   OutboundChannelMessage,
@@ -430,7 +432,14 @@ export const slackAdapter: ChannelAdapter = {
   ): Promise<void> {
     const botToken = channel.credentials.botToken?.trim();
     if (!botToken) return;
-    await fetchImpl(`${SLACK_API}/chat.update`, {
+    if (message.media && message.media.length > 0) {
+      for (const item of message.media.slice(0, 3)) {
+        if (item.bytes) {
+          await uploadSlackFile(botToken, message.chatId, message.threadId, item.bytes, item.filename, fetchImpl).catch(() => {});
+        }
+      }
+    }
+    const res = await fetchImpl(`${SLACK_API}/chat.update`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -440,5 +449,54 @@ export const slackAdapter: ChannelAdapter = {
         blocks: buildSlackBlocks(message),
       }),
     });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Slack chat.update failed (${res.status})`);
+    }
+  },
+
+  async addReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    emoji: ChannelReactionEmoji,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<ChannelReactionHandle | null> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return null;
+    const name = emoji === 'working' ? 'eyes' : emoji === 'waiting' ? 'thinking_face' : emoji === 'done' ? 'white_check_mark' : 'warning';
+    try {
+      const res = await fetchImpl(`${SLACK_API}/reactions.add`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel: target.chatId,
+          timestamp: target.messageId,
+          name,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      return res.ok && (data.ok || data.error === 'already_reacted') ? { emoji: name } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async removeReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    handle: ChannelReactionHandle,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return;
+    await fetchImpl(`${SLACK_API}/reactions.remove`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        channel: target.chatId,
+        timestamp: target.messageId,
+        name: handle.emoji,
+      }),
+    }).catch(() => {});
   },
 };

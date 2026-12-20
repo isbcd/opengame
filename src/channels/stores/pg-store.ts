@@ -223,7 +223,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
         botIdentity?: ChannelBotIdentity | null;
       },
     ) {
-      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      const updates: Record<string, unknown> = {};
       if (patch.status !== undefined) updates.status = patch.status;
       if (patch.lastError !== undefined) updates.lastError = patch.lastError;
       if (patch.lastConnectedAt !== undefined) {
@@ -233,6 +233,7 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
         updates.lastEventAt = patch.lastEventAt ? new Date(patch.lastEventAt) : null;
       }
       if (patch.botIdentity !== undefined) updates.botIdentityJson = patch.botIdentity;
+      if (Object.keys(updates).length === 0) return;
       await db.update(channels).set(asUpdate(channels, updates)).where(eq(channels.id, id));
     },
 

@@ -92,12 +92,21 @@ export type OutboundLinkItem = {
   url: string;
 };
 
+export type ChannelReactionEmoji = 'working' | 'waiting' | 'done' | 'error';
+
+export type ChannelReactionHandle = {
+  emoji: string;
+  reactionId?: string;
+};
+
 export type OutboundChannelMessage = {
   chatId: string;
   threadId?: string;
   replyToMessageId?: string;
   title?: string;
   text: string;
+  cardTone?: 'working' | 'done' | 'error' | 'approval' | 'info';
+  forceCard?: boolean;
   links?: OutboundLinkItem[];
   media?: OutboundMediaItem[];
   actions?: OutboundActionItem[];
@@ -158,6 +167,18 @@ export type ChannelAdapter = {
   sendTyping?: (
     channel: DecryptedChannel,
     target: { chatId: string; threadId?: string; contextMeta?: Record<string, unknown> },
+    fetchImpl?: typeof fetch,
+  ) => Promise<void>;
+  addReaction?: (
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    emoji: ChannelReactionEmoji,
+    fetchImpl?: typeof fetch,
+  ) => Promise<ChannelReactionHandle | null>;
+  removeReaction?: (
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    handle: ChannelReactionHandle,
     fetchImpl?: typeof fetch,
   ) => Promise<void>;
 };

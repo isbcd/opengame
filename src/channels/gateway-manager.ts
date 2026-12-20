@@ -14,11 +14,21 @@ import type {
 
 type RunningEntry = {
   channelId: string;
-  updatedAt: string;
+  configSignature: string;
   transport: ActiveChannelTransport;
   abort: AbortController;
   renewTimer: ReturnType<typeof setInterval>;
 };
+
+function transportConfigSignature(channel: DecryptedChannel): string {
+  return JSON.stringify({
+    platform: channel.platform,
+    transport: channel.transport,
+    enabled: channel.enabled,
+    config: channel.config,
+    credentials: channel.credentials,
+  });
+}
 
 type StoredQrSession = {
   workspaceId: string;
@@ -85,8 +95,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     if (closed || channel.transport === 'webhook' || !channel.enabled) return;
     if (channel.platform === 'wechat' && channel.config.wechatMode === 'wecom') return;
 
+    const signature = transportConfigSignature(channel);
     const existing = running.get(channel.id);
-    if (existing && existing.updatedAt === channel.updatedAt) return;
+    if (existing && existing.configSignature === signature) return;
     if (existing) {
       await stopEntry(channel.id, false);
     }
@@ -144,7 +155,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
 
       running.set(channel.id, {
         channelId: channel.id,
-        updatedAt: channel.updatedAt,
+        configSignature: signature,
         transport,
         abort,
         renewTimer,

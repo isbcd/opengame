@@ -267,6 +267,9 @@ export function createChannelService(deps: ChannelServiceDeps) {
         if (targetChannelId) {
           const existing = await store.getByOwner(owner, targetChannelId);
           if (existing) {
+            const nextAllowed = ilinkUserId
+              ? [...new Set([...existing.config.allowedSenders, ilinkUserId])]
+              : existing.config.allowedSenders;
             await store.update(owner, targetChannelId, {
               enabled: true,
               transport: 'polling',
@@ -274,6 +277,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
                 ...existing.config,
                 wechatMode: 'ilink',
                 ilinkBaseUrl: baseUrl,
+                allowedSenders: nextAllowed,
               }),
               credentials: {
                 ...existing.credentials,
@@ -298,7 +302,8 @@ export function createChannelService(deps: ChannelServiceDeps) {
           config: normalizeChannelConfig('wechat', {
             wechatMode: 'ilink',
             ilinkBaseUrl: baseUrl,
-            accessPolicy: 'open',
+            accessPolicy: 'pairing',
+            autoClaimOwner: true,
             allowedSenders: ilinkUserId ? [ilinkUserId] : [],
           }),
           credentials: {

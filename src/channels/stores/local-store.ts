@@ -182,7 +182,6 @@ export function createLocalChannelStore(dataDir: string, cipher: ChannelCredenti
           ...(patch.lastConnectedAt !== undefined ? { lastConnectedAt: patch.lastConnectedAt } : {}),
           ...(patch.lastEventAt !== undefined ? { lastEventAt: patch.lastEventAt } : {}),
           ...(patch.botIdentity !== undefined ? { botIdentity: patch.botIdentity } : {}),
-          updatedAt: new Date().toISOString(),
         };
         await saveChannels(rows);
       });

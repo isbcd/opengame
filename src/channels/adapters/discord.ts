@@ -5,6 +5,8 @@ import type {
   AdapterInboundCallbacks,
   AdapterRuntimeOptions,
   ChannelAdapter,
+  ChannelReactionEmoji,
+  ChannelReactionHandle,
   DecryptedChannel,
   InboundChannelEvent,
   OutboundChannelMessage,
@@ -466,5 +468,100 @@ export const discordAdapter: ChannelAdapter = {
       lastId = data.id;
     }
     return { messageId: lastId };
+  },
+
+  async updateMessage(
+    channel: DecryptedChannel,
+    messageId: string,
+    message: OutboundChannelMessage,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return;
+    const components = message.actions && message.actions.length > 0
+      ? [{
+          type: 1,
+          components: message.actions.slice(0, 5).map((act) => ({
+            type: 2,
+            style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
+            label: act.label.slice(0, 80),
+            custom_id: `${act.kind}:${act.id}`.slice(0, 100),
+          })),
+        }]
+      : undefined;
+    const embeds = message.links && message.links.length > 0
+      ? [{
+          ...(message.title ? { title: message.title.slice(0, 256) } : {}),
+          description: message.links.map((l) => `[${l.label}](${l.url})`).join('\n').slice(0, 4096),
+        }]
+      : undefined;
+    const bodyPayload: Record<string, unknown> = {
+      content: (message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text).slice(0, 2000),
+      ...(embeds ? { embeds } : {}),
+      ...(components ? { components } : {}),
+    };
+    const files = (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3);
+    let res: Response;
+    if (files.length > 0) {
+      const form = new FormData();
+      form.append('payload_json', JSON.stringify(bodyPayload));
+      files.forEach((f, idx) => {
+        form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
+      });
+      res = await fetchImpl(`${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bot ${botToken}` },
+        body: form,
+      });
+    } else {
+      res = await fetchImpl(`${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      });
+    }
+    if (!res.ok) {
+      throw new Error(`Discord edit failed (${res.status})`);
+    }
+  },
+
+  async addReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    emoji: ChannelReactionEmoji,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<ChannelReactionHandle | null> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return null;
+    const glyph = emoji === 'working' ? '👀' : emoji === 'waiting' ? '🤔' : emoji === 'done' ? '✅' : '⚠️';
+    try {
+      const res = await fetchImpl(
+        `${DISCORD_API}/channels/${encodeURIComponent(target.chatId)}/messages/${encodeURIComponent(target.messageId)}/reactions/${encodeURIComponent(glyph)}/@me`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bot ${botToken}` },
+        },
+      );
+      return res.ok ? { emoji: glyph } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async removeReaction(
+    channel: DecryptedChannel,
+    target: { chatId: string; messageId: string; threadId?: string },
+    handle: ChannelReactionHandle,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const botToken = channel.credentials.botToken?.trim();
+    if (!botToken) return;
+    await fetchImpl(
+      `${DISCORD_API}/channels/${encodeURIComponent(target.chatId)}/messages/${encodeURIComponent(target.messageId)}/reactions/${encodeURIComponent(handle.emoji)}/@me`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bot ${botToken}` },
+      },
+    ).catch(() => {});
   },
 };
