@@ -25,26 +25,24 @@
   overflow: hidden;
 }
 
-/* Centered floating Dot-style identity island + quiet top-right utilities over transparent scroll-through header */
+/* Centered Dot-style identity header + quiet top-right utilities in normal flow above the stream */
 .om-pa-topbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 8px 20px 6px;
+  padding: 10px 20px 8px;
   border-bottom: 0;
   background: transparent;
-  pointer-events: none;
   z-index: 5;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-topbar .om-pa-dot-orb {
   width: 56px;
   height: 52px;
-  pointer-events: auto;
 }
 
 .om-pa-identity-stack {
@@ -55,7 +53,6 @@
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  pointer-events: none;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn {
@@ -68,15 +65,18 @@
   padding: 4px 12px;
   border: 0;
   border-radius: var(--motion-radius-xl);
-  background: color-mix(in srgb, var(--motion-bg) 88%, transparent);
+  background: transparent;
   color: var(--motion-text);
-  pointer-events: auto;
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 7%, var(--motion-bg));
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:active {
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:focus {
@@ -148,10 +148,9 @@
   gap: 4px;
   padding: 3px 4px 3px 6px;
   border-radius: var(--motion-radius-pill);
-  background: color-mix(in srgb, var(--motion-bg) 88%, transparent);
+  background: transparent;
   flex-wrap: nowrap;
   flex-shrink: 0;
-  pointer-events: auto;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-top-ch-btn {
@@ -177,6 +176,11 @@
 
 :root[data-motion-ui][data-motion-studio] .om-pa-top-ch-btn:hover {
   background: var(--motion-inset);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-top-ch-btn:active {
+  background: color-mix(in srgb, var(--motion-text) 9%, var(--motion-inset));
   color: var(--motion-text);
 }
 
@@ -216,24 +220,11 @@
 
 @container (max-width: 360px) {
   .om-pa-topbar {
-    padding-top: calc(var(--motion-control) + var(--motion-space-16));
+    padding-top: calc(var(--motion-control) + var(--motion-space-12));
   }
 
   .om-pa-identity-stack {
     max-width: calc(100% - 24px);
-  }
-
-  .om-pa-stream-scroll {
-    padding-top: 152px;
-    scroll-padding-top: 156px;
-  }
-
-  .om-pa-subview-bar {
-    padding-top: 150px;
-  }
-
-  .om-pa-error-bar {
-    margin-top: 150px;
   }
 }
 
@@ -279,7 +270,7 @@
   gap: var(--motion-space-12);
   width: calc(100% - 32px);
   max-width: min(880px, 100%);
-  margin: 112px auto 8px;
+  margin: 6px auto 8px;
   padding: 9px 14px;
   border: 0;
   border-radius: var(--motion-radius-lg);
@@ -310,23 +301,23 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 112px 20px 172px;
-  scroll-padding-top: 116px;
-  scroll-padding-bottom: 176px;
+  padding: 14px 20px 24px;
+  scroll-padding-top: 18px;
+  scroll-padding-bottom: 24px;
   scrollbar-width: none;
   box-sizing: border-box;
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    currentColor 34px,
-    currentColor calc(100% - 36px),
+    currentColor 14px,
+    currentColor calc(100% - 14px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    currentColor 34px,
-    currentColor calc(100% - 36px),
+    currentColor 14px,
+    currentColor calc(100% - 14px),
     transparent 100%
   );
 }
@@ -591,6 +582,11 @@
   border-color: color-mix(in srgb, var(--motion-text) 22%, transparent);
 }
 
+:root[data-motion-ui][data-motion-studio] .om-pa-reaction-pill[data-selected='true']:hover {
+  background: color-mix(in srgb, var(--motion-text) 16%, var(--motion-panel));
+  border-color: color-mix(in srgb, var(--motion-text) 28%, transparent);
+}
+
 :root[data-motion-ui][data-motion-studio] .om-pa-reaction-pill:focus-visible {
   outline: none;
   box-shadow: 0 0 0 1.5px var(--motion-focus);
@@ -656,7 +652,8 @@
   color: var(--motion-text);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-msg-rail-btn[data-active='true'] {
+:root[data-motion-ui][data-motion-studio] .om-pa-msg-rail-btn[data-active='true'],
+:root[data-motion-ui][data-motion-studio] .om-pa-msg-rail-btn[data-popup-open] {
   background: color-mix(in srgb, var(--motion-text) 10%, transparent);
   color: var(--motion-text);
 }
@@ -724,6 +721,10 @@
 
 :root[data-motion-ui][data-motion-studio] .om-pa-tapback-btn[data-selected='true'] {
   background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-tapback-btn[data-selected='true']:hover {
+  background: color-mix(in srgb, var(--motion-text) 20%, transparent);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-tapback-btn:focus-visible,
@@ -954,14 +955,28 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-action-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-text) 14%, transparent);
 }
 
+:root[data-motion-ui][data-motion-studio] .om-pa-action-btn:disabled:not([data-active='true']) {
+  opacity: 0.48;
+  cursor: default;
+}
+
 :root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-tone='primary'] {
   background: var(--motion-action);
+  color: var(--motion-on-action);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-tone='primary']:hover:not(:disabled) {
+  background: var(--motion-action-hover);
   color: var(--motion-on-action);
 }
 
@@ -970,9 +985,16 @@
   color: var(--motion-danger);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-active='true'] {
+:root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-tone='danger']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-danger) 22%, transparent);
+  color: var(--motion-danger);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-active='true'],
+:root[data-motion-ui][data-motion-studio] .om-pa-action-btn[data-active='true']:disabled {
   background: color-mix(in srgb, var(--motion-success) 14%, transparent);
   color: var(--motion-success);
+  opacity: 1;
   cursor: default;
 }
 
@@ -1026,21 +1048,19 @@
   background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset));
 }
 
-/* Bottom centered floating dock: transparent flanks so messages scroll smoothly behind the status pill & composer */
+/* Bottom centered dock in normal flow below the scrollable stream */
 .om-pa-dock {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 4px 20px 14px;
+  padding: 6px 20px 14px;
   background: transparent;
-  pointer-events: none;
   box-sizing: border-box;
-  z-index: 5;
+  z-index: 10;
 }
 
 /* Dot-style dismissible floating channel onboarding banner */
@@ -1114,6 +1134,14 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-banner-cta:hover:not(:disabled) {
+  background: var(--motion-action-hover);
+  color: var(--motion-on-action);
 }
 
 .om-pa-status-pill {
@@ -1169,10 +1197,36 @@
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-status-pill-open:hover {
   background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-status-pill-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: transparent;
+  color: var(--motion-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-status-pill-close:hover {
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-text);
 }
 
 .om-pa-composer-anchor {
@@ -1440,6 +1494,36 @@
   font-size: 10.5px;
   font-weight: var(--motion-weight-semibold);
   cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-attached-action:hover {
+  background: color-mix(in srgb, var(--motion-text) 16%, transparent);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-attached-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: transparent;
+  color: var(--motion-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-attached-close:hover {
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  color: var(--motion-text);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-trigger-key {
@@ -1460,6 +1544,9 @@
   font-weight: var(--motion-weight-semibold);
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-trigger-key:hover {
@@ -1551,7 +1638,7 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-composer-action-btn:hover {
+:root[data-motion-ui][data-motion-studio] .om-pa-composer-action-btn:is(:hover, [data-popup-open]) {
   background: color-mix(in srgb, var(--motion-text) 12%, transparent);
 }
 
@@ -1579,6 +1666,11 @@
 :root[data-motion-ui][data-motion-studio] .om-pa-composer-pill:hover,
 :root[data-motion-ui][data-motion-studio] .om-pa-composer-pill[data-active='true'] {
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-composer-pill[data-active='true']:hover {
+  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
   color: var(--motion-text);
 }
 
@@ -1611,6 +1703,14 @@
   color: var(--motion-on-action);
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-send-circle:hover:not(:disabled) {
+  background: var(--motion-action-hover);
+  color: var(--motion-on-action);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-send-circle:disabled {
@@ -1701,6 +1801,7 @@
   font-size: 12px;
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-ch-manage-btn:hover {
@@ -1845,7 +1946,7 @@
 .om-pa-drawer-tabs-shell {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 3px;
+  padding: 2px;
   border-radius: 12px;
   background: var(--motion-inset);
   overflow: hidden;
@@ -1860,6 +1961,7 @@
   scrollbar-width: none;
   scroll-behavior: smooth;
   gap: 2px;
+  padding: 1px;
   min-width: 0;
   outline: none;
 }
@@ -1927,11 +2029,13 @@
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-drawer-tab:hover {
+:root[data-motion-ui][data-motion-studio] .om-pa-drawer-tab:hover:not([data-active='true']) {
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
   color: var(--motion-text);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-drawer-tab[data-active='true'] {
+:root[data-motion-ui][data-motion-studio] .om-pa-drawer-tab[data-active='true'],
+:root[data-motion-ui][data-motion-studio] .om-pa-drawer-tab[data-active='true']:hover {
   background: var(--motion-panel);
   color: var(--motion-text);
   box-shadow: var(--motion-shadow-sm);
@@ -2000,12 +2104,16 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-pa-activity-row:hover {
+.om-pa-activity-row[data-clickable='true']:hover {
   background: var(--motion-inset);
 }
 
 .om-pa-activity-row[data-focused='true'] {
   background: color-mix(in srgb, var(--motion-channel-feishu) 8%, var(--motion-inset));
+}
+
+.om-pa-activity-row[data-clickable='true'][data-focused='true']:hover {
+  background: color-mix(in srgb, var(--motion-channel-feishu) 12%, var(--motion-inset));
 }
 
 .om-pa-activity-top {
@@ -2027,10 +2135,15 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
+  color: inherit;
   text-align: left;
   cursor: pointer;
   white-space: normal;
   justify-content: flex-start;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-activity-main[data-static='true'] {
+  cursor: default;
 }
 
 .om-pa-activity-more {
@@ -2057,10 +2170,12 @@
   border-radius: 8px;
   background: transparent;
   color: var(--motion-muted);
+  cursor: pointer;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-activity-more-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+:root[data-motion-ui][data-motion-studio] .om-pa-activity-more-btn:is(:hover, :active, [data-popup-open]) {
+  background: transparent;
   color: var(--motion-text);
 }
 
@@ -2088,7 +2203,7 @@
   padding: 0 12px 10px 58px;
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-activity-main:hover:not(:disabled) {
+:root[data-motion-ui][data-motion-studio] .om-pa-activity-main:is(:hover, :active, :focus-visible) {
   background: transparent;
 }
 
@@ -2110,7 +2225,8 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-pa-activity-row:hover .om-pa-activity-icon {
+.om-pa-activity-row[data-clickable='true']:hover .om-pa-activity-icon,
+.om-pa-activity-row[data-focused='true'] .om-pa-activity-icon {
   background: var(--motion-panel);
 }
 
@@ -2562,7 +2678,7 @@
   box-shadow: none;
 }
 
-:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet) .hf-od-field {
+:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet, .om-pa-archive-card) .hf-od-field {
   height: var(--motion-control);
   min-height: var(--motion-control);
   border: 1px solid transparent;
@@ -2572,12 +2688,12 @@
   box-shadow: none;
 }
 
-:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet) .hf-od-field:hover:not(:disabled) {
+:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet, .om-pa-archive-card) .hf-od-field:hover:not(:disabled) {
   border-color: transparent;
   background: color-mix(in srgb, var(--motion-text) 4%, var(--motion-panel));
 }
 
-:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet) .hf-od-field:is(:focus, :focus-visible, :focus-within, [data-popup-open]) {
+:root[data-motion-ui][data-motion-studio] :is(.om-pa-memory-form, .om-pa-sched-sheet, .om-pa-archive-card) .hf-od-field:is(:focus, :focus-visible, :focus-within, [data-popup-open]) {
   border-color: var(--motion-focus);
   background: var(--motion-panel);
   outline: none;
@@ -2619,6 +2735,14 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-save-btn:hover:not(:disabled) {
+  background: var(--motion-action-hover);
+  color: var(--motion-on-action);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-save-btn:disabled {
@@ -2661,14 +2785,82 @@
   text-align: center;
 }
 
+/* Standalone IconButton states inside Personal Agent (exempted from control-states.css wash) */
+:root[data-motion-ui][data-motion-studio] .om-pa-canvas [data-odui-component='icon-button']:not(
+  .om-pa-dot-orb,
+  .om-pa-activity-more-btn,
+  .om-pa-output-btn,
+  .om-pa-archive-hit-delete,
+  .om-pa-msg-rail-btn,
+  .om-pa-tapback-more-btn,
+  .om-pa-reply-bar-close,
+  .om-pa-drawer-tabs-arrow,
+  .om-pa-status-pill-close,
+  .om-pa-attached-close
+) {
+  border: 0;
+  background: transparent;
+  color: var(--motion-muted);
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-canvas [data-odui-component='icon-button']:not(
+  .om-pa-dot-orb,
+  .om-pa-activity-more-btn,
+  .om-pa-output-btn,
+  .om-pa-archive-hit-delete,
+  .om-pa-msg-rail-btn,
+  .om-pa-tapback-more-btn,
+  .om-pa-reply-bar-close,
+  .om-pa-drawer-tabs-arrow,
+  .om-pa-status-pill-close,
+  .om-pa-attached-close
+):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-canvas [data-odui-component='icon-button']:not(
+  .om-pa-dot-orb,
+  .om-pa-activity-more-btn,
+  .om-pa-output-btn,
+  .om-pa-archive-hit-delete,
+  .om-pa-msg-rail-btn,
+  .om-pa-tapback-more-btn,
+  .om-pa-reply-bar-close,
+  .om-pa-drawer-tabs-arrow,
+  .om-pa-status-pill-close,
+  .om-pa-attached-close
+):is([aria-pressed='true'], [data-popup-open]) {
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-memory-item [data-odui-component='icon-button']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-danger) 10%, transparent);
+  color: var(--motion-danger);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-canvas .om-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Unified single-ring keyboard focus rings inside Personal Agent so outlines never stack or clip */
 :root[data-motion-ui][data-motion-studio] :is(
   .om-pa-identity-btn,
   .om-pa-top-ch-btn,
   .om-pa-action-btn,
   .om-pa-chip-btn,
+  .om-pa-back-chat-btn,
+  .om-pa-load-older-btn,
   .om-pa-status-pill-open,
+  .om-pa-status-pill-close,
   .om-pa-attached-action,
+  .om-pa-attached-close,
   .om-pa-trigger-key,
   .om-pa-composer-action-btn,
   .om-pa-composer-pill,
@@ -2681,8 +2873,10 @@
   .om-pa-activity-row,
   .om-pa-activity-main,
   .om-pa-activity-file-chip,
+  .om-pa-archive-hit-row,
   .om-pa-output-title-btn,
   .om-pa-output-source,
+  .om-pa-output-link-btn,
   .om-pa-slash-row,
   .om-pa-connector-row,
   .om-pa-ch-row,
@@ -2715,13 +2909,33 @@
   .om-pa-dot-orb,
   .om-pa-identity-btn,
   .om-pa-top-ch-btn,
+  .om-pa-action-btn,
+  .om-pa-banner-cta,
+  .om-pa-save-btn,
+  .om-pa-send-circle,
+  .om-pa-filter-pill,
+  .om-pa-inline-link-btn,
+  .om-pa-attached-action,
+  .om-pa-attached-close,
+  .om-pa-status-pill-open,
+  .om-pa-status-pill-close,
+  .om-pa-trigger-key,
+  .om-pa-ch-manage-btn,
+  .om-pa-alert-row,
+  .om-pa-persona-chat-btn,
   .om-pa-chip-btn,
   .om-pa-composer-action-btn,
   .om-pa-composer-pill,
   .om-pa-ch-row,
   .om-pa-drawer-tab,
   .om-pa-drawer-tabs-arrow,
-  .om-pa-activity-row {
+  .om-pa-activity-row,
+  .om-pa-activity-more-btn,
+  .om-pa-output-row,
+  .om-pa-output-btn,
+  .om-pa-output-link-btn,
+  .om-pa-archive-hit-wrap,
+  .om-pa-load-older-btn {
     transition: none;
     transform: none;
   }
@@ -2775,6 +2989,7 @@
   color: var(--motion-text);
   text-align: left;
   cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-alert-row:hover {
@@ -2812,7 +3027,7 @@
   width: 100%;
   max-width: min(880px, 100%);
   margin: 0 auto;
-  padding: 110px 20px 6px;
+  padding: 6px 20px 6px;
   box-sizing: border-box;
   flex-shrink: 0;
 }
@@ -2870,6 +3085,8 @@
   border-radius: var(--motion-radius-md);
   background: var(--motion-inset);
   min-width: 0;
+  overflow: hidden;
+  flex-shrink: 0;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -2991,9 +3208,9 @@
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-pa-output-btn:hover,
-.om-pa-output-link-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+:root[data-motion-ui][data-motion-studio] .om-pa-output-btn:is(:hover, :active, [data-popup-open]),
+:root[data-motion-ui][data-motion-studio] .om-pa-output-link-btn:is(:hover, :active, [data-popup-open]) {
+  background: transparent;
   color: var(--motion-text);
 }
 
@@ -3220,10 +3437,23 @@
   font-size: 12px;
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-filter-pill:hover:not([data-active='true']) {
+  background: color-mix(in srgb, var(--motion-text) 9%, var(--motion-inset));
+  color: var(--motion-text);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-filter-pill[data-active='true'] {
   background: var(--motion-action);
+  color: var(--motion-on-action);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-filter-pill[data-active='true']:hover {
+  background: var(--motion-action-hover);
   color: var(--motion-on-action);
 }
 
@@ -3465,6 +3695,14 @@
   font-size: 12px;
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-inline-link-btn:hover {
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-text);
 }
 
 .om-pa-kpi-grid {
@@ -3587,6 +3825,7 @@
   font-size: 12px;
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-persona-chat-btn:hover {
@@ -3996,7 +4235,7 @@
   padding: 6px 0 10px;
 }
 
-.om-pa-load-older-btn {
+:root[data-motion-ui][data-motion-studio] .om-pa-load-older-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -4010,19 +4249,37 @@
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out),
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-pa-load-older-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+:root[data-motion-ui][data-motion-studio] .om-pa-load-older-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-text) 8%, var(--motion-inset));
   color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-load-older-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .om-pa-archive-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.om-pa-archive-card .om-pa-search-wrap {
+  background: var(--motion-panel);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-pa-archive-card .om-pa-search-wrap:hover:not(:focus-within) {
+  background: color-mix(in srgb, var(--motion-text) 3%, var(--motion-panel));
 }
 
 .om-pa-archive-card .om-pa-drawer-hint {
@@ -4054,6 +4311,10 @@
   color: var(--motion-text);
   list-style: none;
   outline: none;
+}
+
+.om-pa-digest-disclosure > summary:hover {
+  color: var(--motion-strong);
 }
 
 .om-pa-digest-disclosure > summary:focus-visible {
@@ -4116,7 +4377,7 @@
   background: color-mix(in srgb, var(--motion-text) 8%, var(--motion-panel));
 }
 
-.om-pa-archive-hit-row {
+:root[data-motion-ui][data-motion-studio] .om-pa-archive-hit-row {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -4128,19 +4389,24 @@
   border-radius: 0;
   background: transparent;
   text-align: left;
+  cursor: pointer;
 }
 
-.om-pa-archive-hit-row:hover,
-.om-pa-archive-hit-delete:hover {
+:root[data-motion-ui][data-motion-studio] .om-pa-archive-hit-row:is(:hover, :active, :focus-visible),
+:root[data-motion-ui][data-motion-studio] .om-pa-archive-hit-delete:is(:hover, :active, :focus-visible) {
   background: transparent;
 }
 
-.om-pa-archive-hit-delete {
+:root[data-motion-ui][data-motion-studio] .om-pa-archive-hit-delete {
   flex-shrink: 0;
+  border: 0;
+  background: transparent;
   color: var(--motion-muted);
+  cursor: pointer;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-pa-archive-hit-delete:hover {
+:root[data-motion-ui][data-motion-studio] .om-pa-archive-hit-delete:hover:not(:disabled) {
   color: var(--motion-danger);
 }
 

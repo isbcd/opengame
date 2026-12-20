@@ -2312,6 +2312,7 @@ export function PersonalAgentPanel({
                     side="top"
                   >
                     <IconButton
+                      className="om-pa-status-pill-close"
                       icon={<RemixIcon name="close-line" size={12} />}
                       aria-label={t('Clear focus')}
                       onClick={() => void handleClearFocus()}
@@ -2396,6 +2397,7 @@ export function PersonalAgentPanel({
                           </Button>
                         )}
                         <IconButton
+                          className="om-pa-attached-close"
                           icon={<RemixIcon name="close-line" size={11} />}
                           aria-label={t('Close')}
                           onClick={() => setAttachedTarget(null)}

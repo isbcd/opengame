@@ -689,6 +689,68 @@ export function PersonalAgentDrawer({
                   const hasUrgent = Boolean(
                     item.chatId && ((session?.pendingApprovalCount ?? 0) > 0 || session?.state === 'running'),
                   );
+                  const mainContent = (
+                    <>
+                      <span className="om-pa-activity-icon" data-kind={item.kind}>
+                        {item.platform ? (
+                          <ChannelPlatformIcon platform={item.platform} size={18} />
+                        ) : (
+                          <RemixIcon
+                            name={
+                              item.kind === 'memory'
+                                ? 'brain-line'
+                                : item.kind === 'schedule'
+                                  ? 'time-line'
+                                  : item.kind === 'publish'
+                                    ? 'global-line'
+                                    : item.kind === 'session'
+                                      ? 'chat-1-line'
+                                      : 'sparkling-line'
+                            }
+                            size={16}
+                          />
+                        )}
+                      </span>
+                      <span className="om-pa-activity-copy">
+                        <span className="om-pa-activity-head">
+                          <span className="om-pa-activity-title">{item.title}</span>
+                          {isFocused && (
+                            <span className="om-pa-activity-current-tag">{t('Current task')}</span>
+                          )}
+                          {item.kind === 'schedule' && (
+                            <span className="om-pa-activity-kind-hint" aria-hidden="true">
+                              <RemixIcon name="time-line" size={12} />
+                            </span>
+                          )}
+                        </span>
+                        <span className="om-pa-activity-meta">
+                          <span className="om-pa-state-dot" data-state={effectiveStatus} aria-hidden="true" />
+                          <span className="om-pa-activity-status-label" data-state={effectiveStatus}>
+                            {t(activityStatusLabel(effectiveStatus))}
+                          </span>
+                          <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                          <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
+                          {originLabel && (
+                            <>
+                              <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                              <span className="om-pa-activity-origin">{originLabel}</span>
+                            </>
+                          )}
+                          {session && session.pendingApprovalCount > 0 && (
+                            <>
+                              <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                              <span className="om-pa-activity-approval-note">
+                                {session.pendingApprovalCount} {t('approval')}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        {summaryText && (
+                          <span className="om-pa-activity-summary">{summaryText}</span>
+                        )}
+                      </span>
+                    </>
+                  );
                   return (
                     <div
                       key={item.id}
@@ -697,74 +759,20 @@ export function PersonalAgentDrawer({
                       data-focused={isFocused ? 'true' : undefined}
                     >
                       <div className="om-pa-activity-top">
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-pa-activity-main"
-                          disabled={!item.chatId}
-                          onClick={() => {
-                            if (item.chatId) onOpenChat(item.chatId);
-                          }}
-                        >
-                          <span className="om-pa-activity-icon" data-kind={item.kind}>
-                            {item.platform ? (
-                              <ChannelPlatformIcon platform={item.platform} size={18} />
-                            ) : (
-                              <RemixIcon
-                                name={
-                                  item.kind === 'memory'
-                                    ? 'brain-line'
-                                    : item.kind === 'schedule'
-                                      ? 'time-line'
-                                      : item.kind === 'publish'
-                                        ? 'global-line'
-                                        : item.kind === 'session'
-                                          ? 'chat-1-line'
-                                          : 'sparkling-line'
-                                }
-                                size={16}
-                              />
-                            )}
-                          </span>
-                          <span className="om-pa-activity-copy">
-                            <span className="om-pa-activity-head">
-                              <span className="om-pa-activity-title">{item.title}</span>
-                              {isFocused && (
-                                <span className="om-pa-activity-current-tag">{t('Current task')}</span>
-                              )}
-                              {item.kind === 'schedule' && (
-                                <span className="om-pa-activity-kind-hint" aria-hidden="true">
-                                  <RemixIcon name="time-line" size={12} />
-                                </span>
-                              )}
-                            </span>
-                            <span className="om-pa-activity-meta">
-                              <span className="om-pa-state-dot" data-state={effectiveStatus} aria-hidden="true" />
-                              <span className="om-pa-activity-status-label" data-state={effectiveStatus}>
-                                {t(activityStatusLabel(effectiveStatus))}
-                              </span>
-                              <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                              <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
-                              {originLabel && (
-                                <>
-                                  <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                                  <span className="om-pa-activity-origin">{originLabel}</span>
-                                </>
-                              )}
-                              {session && session.pendingApprovalCount > 0 && (
-                                <>
-                                  <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                                  <span className="om-pa-activity-approval-note">
-                                    {session.pendingApprovalCount} {t('approval')}
-                                  </span>
-                                </>
-                              )}
-                            </span>
-                            {summaryText && (
-                              <span className="om-pa-activity-summary">{summaryText}</span>
-                            )}
-                          </span>
-                        </Button>
+                        {item.chatId ? (
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="om-pa-activity-main"
+                            onClick={() => onOpenChat(item.chatId!)}
+                          >
+                            {mainContent}
+                          </Button>
+                        ) : (
+                          <div className="om-pa-activity-main" data-static="true">
+                            {mainContent}
+                          </div>
+                        )}
                         {item.chatId && (
                           <span className="om-pa-activity-more">
                             <SharedMenuTrigger
@@ -1345,33 +1353,7 @@ export function PersonalAgentDrawer({
             <div className="om-pa-list">
               {CHANNEL_PLATFORM_CATALOG.map((spec) => {
                 const count = connectedPlatforms.get(spec.id) ?? 0;
-                const handleArchiveSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSearchArchive || archiveSearching) return;
-    const q = archiveQuery.trim();
-    const plat = archivePlatform !== 'all' ? archivePlatform : undefined;
-    if (!q && !plat) {
-      setArchiveHits(null);
-      return;
-    }
-    setArchiveSearching(true);
-    try {
-      const hits = await onSearchArchive(q, plat);
-      setArchiveHits(hits);
-    } finally {
-      setArchiveSearching(false);
-    }
-  };
-
-  const handleArchiveDeleteHit = async (messageId: string) => {
-    if (!onDeleteArchivedMessage) return;
-    const ok = await onDeleteArchivedMessage(messageId);
-    if (ok) {
-      setArchiveHits((prev) => (prev ? prev.filter((h) => h.messageId !== messageId) : prev));
-    }
-  };
-
-  return (
+                return (
                   <Button
                     key={spec.id}
                     variant="plain"

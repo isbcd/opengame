@@ -468,7 +468,14 @@
     "Source filter": "来源筛选",
     "All sources": "全部来源",
     "Web": "网页端",
-    "Delete message": "删除消息"
+    "Delete message": "删除消息",
+    "Inbound": "接收",
+    "Outbound": "发送",
+    "Received": "已收到",
+    "API accepted (delivery unconfirmed)": "接口已接受（客户端送达未确认）",
+    "Sent": "已发送",
+    "Failed": "失败",
+    "Ignored": "已忽略"
   },
   "ja": {
     "Channels": "チャネル",
@@ -939,7 +946,14 @@
     "Source filter": "送信元フィルター",
     "All sources": "すべての送信元",
     "Web": "Web",
-    "Delete message": "メッセージを削除"
+    "Delete message": "メッセージを削除",
+    "Inbound": "受信",
+    "Outbound": "送信",
+    "Received": "受信済み",
+    "API accepted (delivery unconfirmed)": "API 受付済み（端末配信は未確認）",
+    "Sent": "送信済み",
+    "Failed": "失敗",
+    "Ignored": "無視"
   },
   "ko": {
     "Channels": "채널",
@@ -1410,7 +1424,14 @@
     "Source filter": "출처 필터",
     "All sources": "모든 출처",
     "Web": "웹",
-    "Delete message": "메시지 삭제"
+    "Delete message": "메시지 삭제",
+    "Inbound": "수신",
+    "Outbound": "발신",
+    "Received": "수신됨",
+    "API accepted (delivery unconfirmed)": "API 수락됨 (클라이언트 전달 미확인)",
+    "Sent": "전송됨",
+    "Failed": "실패",
+    "Ignored": "무시됨"
   },
   "de": {
     "Channels": "Kanäle",
@@ -1881,7 +1902,14 @@
     "Source filter": "Quellenfilter",
     "All sources": "Alle Quellen",
     "Web": "Web",
-    "Delete message": "Nachricht löschen"
+    "Delete message": "Nachricht löschen",
+    "Inbound": "Eingehend",
+    "Outbound": "Ausgehend",
+    "Received": "Empfangen",
+    "API accepted (delivery unconfirmed)": "Von API akzeptiert (Zustellung unbestätigt)",
+    "Sent": "Gesendet",
+    "Failed": "Fehlgeschlagen",
+    "Ignored": "Ignoriert"
   },
   "fr": {
     "Channels": "Canaux",
@@ -2352,7 +2380,14 @@
     "Source filter": "Filtre de source",
     "All sources": "Toutes les sources",
     "Web": "Web",
-    "Delete message": "Supprimer le message"
+    "Delete message": "Supprimer le message",
+    "Inbound": "Entrant",
+    "Outbound": "Sortant",
+    "Received": "Reçu",
+    "API accepted (delivery unconfirmed)": "Accepté par l’API (livraison non confirmée)",
+    "Sent": "Envoyé",
+    "Failed": "Échoué",
+    "Ignored": "Ignoré"
   },
   "ru": {
     "Channels": "Каналы",
@@ -2823,7 +2858,14 @@
     "Source filter": "Фильтр источника",
     "All sources": "Все источники",
     "Web": "Веб",
-    "Delete message": "Удалить сообщение"
+    "Delete message": "Удалить сообщение",
+    "Inbound": "Входящее",
+    "Outbound": "Исходящее",
+    "Received": "Получено",
+    "API accepted (delivery unconfirmed)": "Принято API (доставка не подтверждена)",
+    "Sent": "Отправлено",
+    "Failed": "Ошибка",
+    "Ignored": "Игнорировано"
   },
   "es": {
     "Channels": "Canales",
@@ -3294,7 +3336,14 @@
     "Source filter": "Filtro de origen",
     "All sources": "Todos los orígenes",
     "Web": "Web",
-    "Delete message": "Eliminar mensaje"
+    "Delete message": "Eliminar mensaje",
+    "Inbound": "Entrante",
+    "Outbound": "Saliente",
+    "Received": "Recibido",
+    "API accepted (delivery unconfirmed)": "Aceptado por la API (entrega sin confirmar)",
+    "Sent": "Enviado",
+    "Failed": "Fallido",
+    "Ignored": "Ignorado"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -3765,7 +3814,14 @@
     "Source filter": "Filtro de origem",
     "All sources": "Todas as origens",
     "Web": "Web",
-    "Delete message": "Excluir mensagem"
+    "Delete message": "Excluir mensagem",
+    "Inbound": "Entrada",
+    "Outbound": "Saída",
+    "Received": "Recebido",
+    "API accepted (delivery unconfirmed)": "Aceito pela API (entrega não confirmada)",
+    "Sent": "Enviado",
+    "Failed": "Falhou",
+    "Ignored": "Ignorado"
   },
   "it": {
     "Channels": "Canali",
@@ -4236,7 +4292,14 @@
     "Source filter": "Filtro sorgente",
     "All sources": "Tutte le sorgenti",
     "Web": "Web",
-    "Delete message": "Elimina messaggio"
+    "Delete message": "Elimina messaggio",
+    "Inbound": "In entrata",
+    "Outbound": "In uscita",
+    "Received": "Ricevuto",
+    "API accepted (delivery unconfirmed)": "Accettato dall’API (consegna non confermata)",
+    "Sent": "Inviato",
+    "Failed": "Non riuscito",
+    "Ignored": "Ignorato"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -4707,6 +4770,13 @@
     "Source filter": "Kaynak filtresi",
     "All sources": "Tüm kaynaklar",
     "Web": "Web",
-    "Delete message": "Mesajı sil"
+    "Delete message": "Mesajı sil",
+    "Inbound": "Gelen",
+    "Outbound": "Giden",
+    "Received": "Alındı",
+    "API accepted (delivery unconfirmed)": "API kabul etti (teslimat doğrulanmadı)",
+    "Sent": "Gönderildi",
+    "Failed": "Başarısız",
+    "Ignored": "Yoksayıldı"
   }
 }

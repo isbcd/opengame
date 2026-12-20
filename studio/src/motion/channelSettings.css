@@ -217,9 +217,16 @@
   color: var(--motion-text);
   text-align: left;
   white-space: normal;
+  cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out),
     box-shadow var(--motion-duration-fast) var(--motion-ease-out),
     transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-channel-tile:disabled {
+  opacity: 0.48;
+  cursor: default;
+  transform: none;
 }
 
 .om-channel-tile[data-platform='feishu'] { background: radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--motion-channel-feishu) 11%, transparent), transparent 64%), var(--motion-inset); }
@@ -507,6 +514,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   box-sizing: border-box;
+  cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -514,8 +522,18 @@
   background: color-mix(in srgb, var(--motion-text) 13%, transparent);
 }
 
+.om-channel-tonal-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
 .om-channel-tonal-btn[data-active='true'] {
   background: color-mix(in srgb, var(--motion-action) 14%, transparent);
+  color: var(--motion-strong);
+}
+
+.om-channel-tonal-btn[data-active='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-action) 20%, transparent);
   color: var(--motion-strong);
 }
 
@@ -536,6 +554,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   box-sizing: border-box;
+  cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -543,11 +562,18 @@
   background: var(--motion-action-hover);
 }
 
+.om-channel-primary-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.om-channel-tonal-btn.om-channel-danger-btn,
 .om-channel-danger-btn {
   color: var(--motion-danger);
   background: color-mix(in srgb, var(--motion-danger) 10%, transparent);
 }
 
+.om-channel-tonal-btn.om-channel-danger-btn:hover:not(:disabled),
 .om-channel-danger-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-danger) 18%, transparent);
 }
@@ -579,6 +605,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   box-sizing: border-box;
+  cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out),
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
@@ -588,7 +615,13 @@
   color: var(--motion-strong);
 }
 
-.om-channel-tab-btn[data-active='true'] {
+.om-channel-tab-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.om-channel-tab-btn[data-active='true'],
+.om-channel-tab-btn[data-active='true']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-text) 10%, transparent);
   color: var(--motion-strong);
 }
@@ -687,6 +720,10 @@
   transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+:root[data-motion-ui][data-motion-studio] .om-channel-input-wrap:hover:not(:focus-within) {
+  background: color-mix(in srgb, var(--motion-text) 3%, var(--motion-panel));
+}
+
 :root[data-motion-ui][data-motion-studio] .om-channel-input-wrap:focus-within {
   border-color: var(--motion-focus);
   outline: none;
@@ -763,9 +800,38 @@
   box-shadow: none;
 }
 
+:root[data-motion-ui][data-motion-studio] .om-channels-page [data-odui-component='icon-button'] {
+  border: 0;
+  background: transparent;
+  color: var(--motion-muted);
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channels-page [data-odui-component='icon-button']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channels-page [data-odui-component='icon-button']:is([aria-pressed='true'], [data-popup-open]) {
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  color: var(--motion-text);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-channels-page .om-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 :root[data-motion-ui][data-motion-studio] :is(
   .om-channel-tile,
   .om-channel-tonal-btn,
+  .om-channel-tab-btn,
+  .om-hub-tab-btn,
+  .om-channel-guide-link,
+  .om-channel-details > summary,
   .om-channel-icon-btn,
   .om-channel-card [data-odui-component='icon-button']
 ):focus-visible {
@@ -1081,7 +1147,8 @@
   background: color-mix(in srgb, var(--motion-text) 7%, transparent);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn[data-active='true'] {
+:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn[data-active='true'],
+:root[data-motion-ui][data-motion-studio] .om-hub-tab-btn[data-active='true']:hover {
   color: var(--motion-text);
   background: color-mix(in srgb, var(--motion-channel-feishu) 14%, var(--motion-inset));
 }

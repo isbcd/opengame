@@ -4,6 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import {
   CHANNEL_PLATFORM_BY_ID,
   CHANNEL_PLATFORM_CATALOG,
+  PERSONAL_AGENT_SESSION_ID,
   type ChannelAccessPolicy,
   type ChannelConfig,
   type ChannelCredentialsInput,
@@ -160,6 +161,37 @@ function statusText(channel: Pick<ChannelSummary, 'status' | 'enabled' | 'transp
   if (channel.status === 'error') return 'Needs attention';
   if (channel.enabled && channel.transport === 'webhook') return 'Ready';
   return 'Paused';
+}
+
+function formatActivityTimestamp(iso?: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
+function formatActivityMessageStatus(
+  message: ChannelMessageRecord,
+  channel: Pick<ChannelSummary, 'platform' | 'config'>,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  if (message.status === 'received') return t('Received');
+  if (message.status === 'accepted') return t('API accepted (delivery unconfirmed)');
+  if (message.status === 'sent') {
+    if (channel.platform === 'wechat' && channel.config.wechatMode !== 'wecom') {
+      return t('API accepted (delivery unconfirmed)');
+    }
+    return t('Sent');
+  }
+  if (message.status === 'failed') return t('Failed');
+  return t('Ignored');
 }
 
 function copyText(text: string): Promise<boolean> {
@@ -1390,18 +1422,36 @@ export function ChannelSettings() {
                     {(sessions[channel.id] ?? []).length === 0 ? (
                       <p className="om-muted">{t('No conversations mapped yet.')}</p>
                     ) : (
-                      (sessions[channel.id] ?? []).map((s) => (
-                        <div className="om-channel-item-row" key={s.externalThreadKey}>
-                          <div className="om-channel-item-main">
-                            <span>{s.externalSenderName || s.externalSenderId}</span>
-                            <span className="om-muted">{s.externalThreadKey}</span>
+                      (sessions[channel.id] ?? []).map((s) => {
+                        const metaText = [s.externalThreadKey, formatActivityTimestamp(s.lastMessageAt)].filter(Boolean).join(' · ');
+                        const isPersonalAgent = s.superAgentChatId === PERSONAL_AGENT_SESSION_ID;
+                        return (
+                          <div className="om-channel-item-row" key={s.externalThreadKey}>
+                            <div className="om-channel-item-main">
+                              <span>{s.externalSenderName || s.externalSenderId}</span>
+                              <span className="om-muted" title={s.lastMessageAt}>{metaText}</span>
+                            </div>
+                            {isPersonalAgent ? (
+                              <a
+                                className="om-channel-link"
+                                href="/channels"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  switchHubTab('personal-agent');
+                                }}
+                              >
+                                <span className="om-ch-icon" data-tone="wechat"><RemixIcon name="external-link-line" size={12} /></span>
+                                {t('Open conversation')}
+                              </a>
+                            ) : (
+                              <a className="om-channel-link" href={`/agent/${encodeURIComponent(s.superAgentChatId)}`}>
+                                <span className="om-ch-icon" data-tone="wechat"><RemixIcon name="external-link-line" size={12} /></span>
+                                {t('Open conversation')}
+                              </a>
+                            )}
                           </div>
-                          <a className="om-channel-link" href={`/agent/${encodeURIComponent(s.superAgentChatId)}`}>
-                            <span className="om-ch-icon" data-tone="wechat"><RemixIcon name="external-link-line" size={12} /></span>
-                            {t('Open conversation')}
-                          </a>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                   <span className="om-channel-toggle-title">{t('Recent messages')}</span>
@@ -1409,14 +1459,22 @@ export function ChannelSettings() {
                     {(messages[channel.id] ?? []).length === 0 ? (
                       <p className="om-muted">{t('No message activity yet.')}</p>
                     ) : (
-                      (messages[channel.id] ?? []).slice(0, 12).map((m) => (
-                        <div className="om-channel-item-row" key={m.id}>
-                          <div className="om-channel-item-main">
-                            <span>{m.summary}</span>
-                            <span className="om-muted">{`${m.direction} · ${m.status}${m.error ? ` · ${m.error}` : ''}`}</span>
+                      (messages[channel.id] ?? []).slice(0, 12).map((m) => {
+                        const metaText = [
+                          m.direction === 'inbound' ? t('Inbound') : t('Outbound'),
+                          formatActivityMessageStatus(m, channel, t),
+                          formatActivityTimestamp(m.createdAt),
+                          m.error ?? '',
+                        ].filter(Boolean).join(' · ');
+                        return (
+                          <div className="om-channel-item-row" key={m.id}>
+                            <div className="om-channel-item-main">
+                              <span>{m.summary}</span>
+                              <span className="om-muted" title={m.createdAt}>{metaText}</span>
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
