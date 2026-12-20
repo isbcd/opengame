@@ -1592,5 +1592,6 @@
   "Marketing Kit": "マーケティングキット",
   "Interrupted": "中断済み",
   "Incomplete": "未完了",
-  "Generation interrupted — no deliverables saved yet": "生成が中断されました — 保存済みの成果物はまだありません"
+  "Generation interrupted — no deliverables saved yet": "生成が中断されました — 保存済みの成果物はまだありません",
+  "Style applied — paste a product URL or upload a product photo to generate…": "スタイル適用済み · 商品URLを貼り付けるか商品画像をアップロードして生成…"
 }

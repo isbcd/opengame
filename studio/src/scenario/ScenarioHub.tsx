@@ -169,6 +169,15 @@ export function ScenarioHub({
   const [heroChannelIdx, setHeroChannelIdx] = useState(0);
   const [heroStyleIdx, setHeroStyleIdx] = useState(0);
   const [heroStyleTemplate, setHeroStyleTemplate] = useState<CuratedAdTemplate | null>(null);
+  const [styleAppliedSeq, setStyleAppliedSeq] = useState(0);
+  const [styleJustApplied, setStyleJustApplied] = useState(false);
+  const stylePulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (stylePulseTimerRef.current !== null) {
+      window.clearTimeout(stylePulseTimerRef.current);
+    }
+  }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
   const [heroDragOver, setHeroDragOver] = useState(false);
   const [heroPhoto, setHeroPhoto] = useState<{
@@ -544,17 +553,20 @@ export function ScenarioHub({
   const applyTemplateStyleToComposer = useCallback((template: CuratedAdTemplate) => {
     setHeroRecreateTarget(null);
     setHeroStyleTemplate(template);
-    const title = t(template.titleEn);
-    toast.showToast(
-      t('Applied "{title}" style — paste a product link or add a photo to generate', { title }),
-      'info',
-      'feedback',
-    );
+    setStyleAppliedSeq(prev => prev + 1);
+    setStyleJustApplied(true);
+    if (stylePulseTimerRef.current !== null) {
+      window.clearTimeout(stylePulseTimerRef.current);
+    }
+    stylePulseTimerRef.current = window.setTimeout(() => {
+      setStyleJustApplied(false);
+      stylePulseTimerRef.current = null;
+    }, 1600);
     hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, [t, toast]);
+  }, []);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     applyTemplateStyleToComposer(payload.template);
@@ -598,6 +610,7 @@ export function ScenarioHub({
               <div
                 className="om-fr-hero-command-bar om-sume-composer-panel"
                 data-drag-over={heroDragOver ? 'true' : undefined}
+                data-style-applied={styleJustApplied ? 'true' : undefined}
                 onDragOver={handleHeroDragOver}
                 onDragLeave={handleHeroDragLeave}
                 onDrop={handleHeroDrop}
@@ -625,7 +638,11 @@ export function ScenarioHub({
                       </span>
                     )}
                     {heroStyleTemplate && (
-                      <span className="om-sume-file-chip om-sume-style-chip">
+                      <span
+                        key={`${heroStyleTemplate.id}-${styleAppliedSeq}`}
+                        className="om-sume-file-chip om-sume-style-chip"
+                        data-just-applied={styleJustApplied ? 'true' : undefined}
+                      >
                         <img
                           src={heroStyleTemplate.poster}
                           alt={t(heroStyleTemplate.titleEn)}
@@ -635,12 +652,18 @@ export function ScenarioHub({
                         <span className="om-sume-file-chip-name">
                           {t('Style · {title}', { title: t(heroStyleTemplate.titleEn) })}
                         </span>
+                        {styleJustApplied && (
+                          <RemixIcon name="check-line" size={12} className="om-sume-style-chip-check" aria-hidden="true" />
+                        )}
                         <Button
                           variant="plain"
                           type="button"
                           className="om-sume-file-chip-remove"
                           aria-label={t('Remove style reference')}
-                          onClick={() => setHeroStyleTemplate(null)}
+                          onClick={() => {
+                            setHeroStyleTemplate(null);
+                            setStyleJustApplied(false);
+                          }}
                         >
                           <RemixIcon name="close-line" size={11} aria-hidden="true" />
                         </Button>
@@ -655,7 +678,9 @@ export function ScenarioHub({
                   className="om-sume-composer-input"
                   value={heroUrl}
                   aria-label={t('Product URL or campaign brief')}
-                  placeholder={t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
+                  placeholder={heroStyleTemplate
+                    ? t('Style applied — paste a product URL or upload a product photo to generate…')
+                    : t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
                   onChange={event => setHeroUrl(event.target.value)}
                   onPaste={handleHeroPaste}
                   onKeyDown={event => {

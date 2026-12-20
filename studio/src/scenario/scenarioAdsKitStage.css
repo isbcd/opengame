@@ -98,6 +98,21 @@
   box-shadow: none;
 }
 
+@keyframes om-sume-composer-applied-pulse {
+  0% {
+    border-color: color-mix(in srgb, var(--motion-strong) 34%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  }
+  100% {
+    border-color: color-mix(in srgb, var(--motion-strong) 18%, transparent);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.om-sume-composer-panel[data-style-applied="true"] {
+  animation: om-sume-composer-applied-pulse 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Top Strip inside Composer: Borderless Recessed Mode Switch + File Token */
 .om-sume-composer-top {
   display: flex;
@@ -158,9 +173,37 @@
   color: color-mix(in srgb, var(--motion-strong) 88%, transparent);
 }
 
+@keyframes om-sume-style-chip-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .om-sume-style-chip {
   max-width: 280px;
   background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+}
+
+.om-sume-style-chip[data-just-applied="true"] {
+  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  animation: om-sume-style-chip-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.om-sume-style-chip-check {
+  color: var(--motion-success);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-sume-composer-panel[data-style-applied="true"],
+  .om-sume-style-chip[data-just-applied="true"] {
+    animation: none;
+  }
 }
 
 .om-sume-file-chip-thumb {
