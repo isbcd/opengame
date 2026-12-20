@@ -132,6 +132,18 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`game-trailer:${owner.workspaceId}:${owner.userId}:${gameId}`}, 0))`);
             await tx.select({ id: jobs.id }).from(jobs).where(gameRows(gameId)).for('update');
             const ended = { runId: jobs.requestId, stage: jobs.stage };
+            // Scoped rows remain as cleanup journals until their staging broker marks them cleaned. Hide every such row
+            // with a deleted timestamp, while preserving a terminal state that was already recorded.
+            await tx.update(jobs).set(asUpdate(jobs, {
+              deletedAt: dbNow,
+              terminalAt: dbNow,
+              updatedAt: dbNow,
+            })).where(and(
+              gameRows(gameId),
+              sql`${jobs.inputPayload}->'trailerStage' is not null`,
+              sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', '') <> 'cleaned'`,
+              sql`${jobs.state} <> 'running'`,
+            ));
             // A run still going ends as cancelled instead of vanishing, so worker-render and operators can tell why it
             // never finished. Keep the terminal state in both columns consumed by job status readers. The row is hidden
             // like the game's other trailer rows; nothing composes or renews it.
@@ -145,7 +157,6 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             })).where(and(
               gameRows(gameId),
               eq(jobs.state, 'running'),
-              sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', '') <> 'cleaned'`,
             )).returning(ended);
             await tx.delete(jobs).where(and(gameRows(gameId),
               sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', 'cleaned') = 'cleaned'`));

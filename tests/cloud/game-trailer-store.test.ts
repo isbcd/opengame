@@ -366,12 +366,44 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       const again = newRun();
       assert.equal((await store.begin(gameId, again)).runId, again.runId, 'a game recreated under the same ID starts afresh');
       assert.deepEqual(await store.remove(gameId), { status: 'cancelled', stage: 'recording' });
+
+      // Scoped cleanup journals are hidden with the game even after their job reached a terminal state. Their state and
+      // result remain unchanged so the cleanup worker can still inspect the original outcome.
+      const scopedDoneGameId = randomUUID();
+      const scopedDone = newRun();
+      await store.begin(scopedDoneGameId, scopedDone);
+      await handle.pool.query(`
+        UPDATE jobs
+        SET state='completed', stage='rendering', terminal_at=now(),
+            result_json=result_json || '{"status":"ready"}'::jsonb,
+            input_payload=jsonb_set(input_payload, '{trailerStage}', '{"phase":"issued"}'::jsonb)
+        WHERE request_id=$1`, [scopedDone.runId]);
+      assert.equal(await store.remove(scopedDoneGameId), undefined, 'a completed scoped journal is hidden but not reported as cancelled');
+      const [scopedDoneRow] = (await handle.pool.query(
+        `SELECT state, result_json->>'status' AS result_status, deleted_at IS NOT NULL AS deleted, terminal_at IS NOT NULL AS terminal FROM jobs WHERE request_id=$1`, [scopedDone.runId])).rows;
+      assert.deepEqual(scopedDoneRow, { state: 'completed', result_status: 'ready', deleted: true, terminal: true });
+
+      // A scoped run that is still recording is cancelled and gets the same terminal result as a normal recording.
+      const scopedLiveGameId = randomUUID();
+      const scopedLive = newRun();
+      await store.begin(scopedLiveGameId, scopedLive);
+      await handle.pool.query(`
+        UPDATE jobs
+        SET stage='recording',
+            input_payload=jsonb_set(input_payload, '{trailerStage}', '{"phase":"recording"}'::jsonb)
+        WHERE request_id=$1`, [scopedLive.runId]);
+      assert.deepEqual(await store.remove(scopedLiveGameId), { status: 'cancelled', stage: 'recording' });
+      const [scopedLiveRow] = (await handle.pool.query(
+        `SELECT state, result_json->>'status' AS result_status, result_json->>'error' AS result_error, deleted_at IS NOT NULL AS deleted, terminal_at IS NOT NULL AS terminal FROM jobs WHERE request_id=$1`, [scopedLive.runId])).rows;
+      assert.deepEqual(scopedLiveRow, {
+        state: 'cancelled', result_status: 'cancelled', result_error: GAME_DELETED_TRAILER_ERROR, deleted: true, terminal: true,
+      });
       const finishedOnly = randomUUID();
       const finished = newRun();
       await store.begin(finishedOnly, finished);
       await store.save(finishedOnly, { ...finished, status: 'ready', progress: 1, videoUrl: '/v.mp4' });
       assert.equal(await store.remove(finishedOnly), undefined, 'deleting a game whose trailer finished reports nothing');
-      assert.equal(logged.length, 2);
+      assert.equal(logged.length, 3);
       const { rows: [{ count }] } = await handle.pool.query(
         `SELECT count(*)::int AS count FROM jobs WHERE workspace_id=$1 AND state='cancelled' AND deleted_at IS NOT NULL`, [owner.workspaceId]);
       assert.equal(count, 2, 'removing the game again leaves earlier cancelled runs alone');
