@@ -78,7 +78,11 @@ it('waits for the AMR sign-out before navigating away', async () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(replace).not.toHaveBeenCalled();
-    expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', keepalive: true });
+    const signoutUrl = 'https://vela-api.example.test/api/auth/sign-out';
+    await vi.waitFor(() => {
+      const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
+      expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
+    });
     resolveSignout(new Response(null, { status: 204 }));
     await logout;
     expect(replace).toHaveBeenCalledOnce();
