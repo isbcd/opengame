@@ -9,9 +9,10 @@ export function checkArtwork(dist) {
   assert.deepEqual(JSON.parse(readFileSync(join(dist, "notices/media.lock.json"), "utf8")), lock);
   const files = readdirSync(dist, { recursive: true });
   const urls = new Set();
+  const videos = new Set(lock.files.filter(file => file.contentType.startsWith("video/")).map(file => file.url));
   const maskSelectors = new Set();
   for (const name of files) {
-    assert.doesNotMatch(name, /\.(?:svg|webp|avif|m4a)$/);
+    assert.doesNotMatch(name, /\.(?:svg|webp|avif|m4a|webm|mp4)$/);
     if (!/\.(?:js|css)$/.test(name)) continue;
     const text = readFileSync(join(dist, name), "utf8");
     if (name.endsWith(".css")) {
@@ -22,8 +23,9 @@ export function checkArtwork(dist) {
         maskSelectors.add(decl.parent.selector);
       });
     }
-    for (const [url] of text.matchAll(/https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[\da-f]+\.(?:svg|webp)/g)) {
-      urls.add(url);
+    // Other catalogs also link videos on this origin. Only the locked promo clips are Game media.
+    for (const [url, extension] of text.matchAll(/https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[\da-f]+\.(svg|webp|webm|mp4)/g)) {
+      if (extension === "svg" || extension === "webp" || videos.has(url)) urls.add(url);
     }
   }
   const selectors = [...maskSelectors].join("\n");

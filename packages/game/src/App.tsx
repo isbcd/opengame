@@ -5,6 +5,7 @@ import { connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { useEffect, useState, type ReactNode } from "react";
 import { createBrowserRouter, Link, useLocation } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { bindGameHost } from "./host/binding";
@@ -12,19 +13,44 @@ import type { GameFeedback } from "./GameWorkspace";
 import { GameHostProvider } from "./host/context";
 import type { BoundGameHost } from "./host/types";
 import { createGameAccount } from "./host/account/session";
+import { createPopupSignIn } from "./host/account/popup";
 import { createGameStorage, gameStorageConfig } from "./host/storage";
 import { hasWorkspaceIntent, restoreDraft } from "./host/account/draft";
 import { createGameTracking } from "./host/tracking";
 import { activeGameProject } from "./host/chrome/projects";
 import { createRuntimeConfig } from "./host/api/config";
 import { createGameApi } from "./host/api";
-import { createGameRoute, knownPage, relativeGamePath } from "./host/router/routes";
+import { createGameRoute, knownPage, legacyGameRedirect, navigateShell, relativeGamePath } from "./host/router/routes";
+import { useGameHost } from "./host/context";
+import { GuestSignInLayer } from "./GuestSignInLayer";
+import { prepareGameEntry } from "./host/router/entry";
 import { gameI18n, isLocale, translate, useI18n } from "./host/i18n";
 import "./mount.css";
 
 function MissingPage() {
   const { t } = useI18n();
   return <main><h1>{t("Page not found")}</h1><Link to="/">{t("Game Studio")}</Link></main>;
+}
+
+// Legacy bookmarks leave like production Studio: play stays in Game, editor and explore leave the mount.
+function LegacyRedirect({ fallback }: { fallback: ReactNode }) {
+  const host = useGameHost();
+  const { pathname, search, hash } = useLocation();
+  const target = legacyGameRedirect(pathname, search, hash);
+  const route = target && "route" in target ? target.route : null;
+  const shell = target && "shell" in target ? target.shell : null;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    const leave = route !== null ? host.route.go(route, { replace: true })
+      : shell !== null ? navigateShell(host, shell, { replace: true }) : null;
+    void leave?.catch(() => {
+      if (active && !host.signal.aborted) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [host, route, shell]);
+  return target && !failed ? null : fallback;
 }
 
 let mounting = false;
@@ -35,6 +61,11 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const doc = el.ownerDocument;
+  const entry = prepareGameEntry(doc.defaultView ?? window, basePath);
+  if (entry.redirect) {
+    doc.location.replace(entry.redirect);
+    return { async unmount() {} };
+  }
   const root = doc.createElement("section");
   const viewport = doc.createElement("div");
   const loading = doc.createElement("div");
@@ -113,8 +144,11 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     // An optional frame update or catalog read must not stall navigation or generation.
     const { projects, models } = withInvokeOptions(sdk, { signal, timeoutMs: 3000 });
     const feedback: GameFeedback = {};
+    const popupSignIn = await createPopupSignIn(ctx.bridge, sdk, signal);
     const account = await createGameAccount({
-      session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"),
+      session, billing, chrome, basePath, signal, billingEnabled: sdk.available("billing@1"), popupSignIn,
+      signInChrome: attempt => withInvokeOptions(sdk, { signal: AbortSignal.any([signal, attempt]) }).chrome,
+      billingReturn: entry.billingReturn,
       onUnavailable(kind) {
         if (feedback.unavailable) feedback.unavailable(kind);
         else feedback.pending = kind;
@@ -155,9 +189,12 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     signal.throwIfAborted();
     const current = route.current();
     // A validated session draft or community intent needs the full workspace.
-    const home = relativeGamePath(current.pathname, basePath) === "/" && !current.search &&
+    const initialPath = relativeGamePath(current.pathname, basePath);
+    const initialRedirect = initialPath && legacyGameRedirect(initialPath, current.search, current.hash);
+    // A bookmark that leaves the mount does not need the workspace chunk.
+    const home = (initialRedirect && "shell" in initialRedirect) || (initialPath === "/" && !current.search &&
       !hasWorkspaceIntent() && !gameStorageConfig.legacyKeys.some(({ area, key, legacy }) =>
-        key === "community.open-target" && storage.read(area, legacy));
+        key === "community.open-target" && storage.read(area, legacy)));
     const Surface = home ? (await import("./GameHome")).GameHome : (await loadWorkspace()).GameWorkspace;
     signal.throwIfAborted();
     const missing = <MissingPage />;
@@ -166,11 +203,12 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       return knownPage(pathname) ? <Surface load={loadWorkspace} feedback={feedback} /> : missing;
     }
     const element = <WorkspaceRoute />;
+    const legacy = <LegacyRedirect fallback={element} />;
     router = createBrowserRouter([
       { index: true, element },
-      { path: "explore", caseSensitive: true, element },
-      { path: "editor/:id", caseSensitive: true, element },
-      { path: "play/:slug", caseSensitive: true, element },
+      { path: "explore", caseSensitive: true, element: legacy },
+      { path: "editor/:id", caseSensitive: true, element: legacy },
+      { path: "play/:slug", caseSensitive: true, element: legacy },
       { path: "*", element: missing },
     ], { basename: basePath, window: doc.defaultView ?? undefined });
     renderer = createRoot(viewport);
@@ -180,6 +218,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
           <gameI18n.I18nProvider initialLocale={isLocale(ctx.locale) ? ctx.locale : undefined}>
             <StudioPortalProvider value={portalRoot}>
               <RouterProvider router={router} />
+              <GuestSignInLayer />
             </StudioPortalProvider>
           </gameI18n.I18nProvider>
         </GameHostProvider>

@@ -17,6 +17,12 @@ function pick(fields: Fields, keys: string[]) {
 
 export function legacyPayload(event: Legacy, fields: Fields): Fields | undefined {
   const { area, element } = fields;
+  if (area === "entitlement_modal" && (
+    (event === "surface_view" && element === "modal") ||
+    (event === "ui_click" && (element === "sign_in" || element === "close_detail"))
+  )) {
+    return { ...surface, ...pick(fields, ["page_name", "area", "element", "hook_id", "entry_id", "gate_reason", "modality"]) };
+  }
   switch (event) {
     case "game_search_result":
       return { ...surface, ...pick(fields, ["search_id", "search_keyword", "query_length", "result_count", "outcome"]) };
@@ -54,7 +60,7 @@ export function legacyKey(event: Legacy, fields: Fields) {
     // Market search sends legacy first. Other producers also use the v2 work scope.
     case "game_search_result": return deterministicV2EventId("search_finished", String(fields.search_id));
     case "web_publish_result": return event + ":" + fields.publish_attempt_id;
-    case "surface_view": return JSON.stringify([event, fields.area, fields.element, fields.game_id, fields.collection_id]);
+    case "surface_view": return JSON.stringify([event, fields.area, fields.element, fields.game_id, fields.collection_id, fields.entry_id]);
   }
 }
 

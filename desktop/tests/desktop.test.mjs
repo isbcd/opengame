@@ -768,7 +768,9 @@ function resolveLocalModule(repoRoot, fromRelPath, specifier) {
 }
 
 function collectTransitiveLocalImports(repoRoot, entrypoints) {
-  const importRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  // Type stripping erases declaration-level `import type` / `export type`, so those need not be staged.
+  // Inline `import { type A } from` still loads its module and is followed.
+  const importRe = /(?:import|export)\s+(?!type[\s{])(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
   const visited = new Set();
   const queue = [...entrypoints];
   while (queue.length > 0) {

@@ -1,3 +1,6 @@
+import { pilotGameToolError } from './tool-errors.ts';
+import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
+import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
 import type { PublishApprovals } from '../../shared/publish-approval.ts';
 import { requireCloudPublishApproval } from '../services/publish-approval.ts';
@@ -76,7 +79,6 @@ import {
   CloudError,
   featureDeferredP2,
   isCloudError,
-  type CloudErrorCode,
 } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import {
@@ -287,35 +289,6 @@ function requireToolScopes(auth: AuthContext, scopes: readonly PatScope[]): void
       });
     }
   }
-}
-
-function cloudCodeForStatus(status: number): CloudErrorCode {
-  switch (status) {
-    case 401: return 'UNAUTHORIZED';
-    case 403: return 'FORBIDDEN';
-    case 404: return 'NOT_FOUND';
-    case 409: return 'REVISION_CONFLICT';
-    case 423: return 'GAME_LOCKED';
-    case 429: return 'RATE_LIMITED';
-    default: return status >= 500 ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT';
-  }
-}
-
-/** Maps a game tool failure (an Error with numeric `status` and optional `code`) to a tool error. */
-function pilotGameToolError(error: unknown): unknown {
-  if (isCloudError(error) || error instanceof ToolInputError || !(error instanceof Error)) return error;
-  const { status, code, applied } = error as Error & { status?: unknown; code?: unknown; applied?: unknown };
-  if (typeof status !== 'number' || !Number.isInteger(status) || status < 400 || status > 599) return error;
-  // 503: the Shelf revision is not visible yet, or the game runtime is busy. Nothing ran; the call can be retried.
-  const retryable = status === 503;
-  return new CloudError(cloudCodeForStatus(status), error.message, {
-    status,
-    applied: typeof applied === 'boolean' ? applied : retryable || status < 500 ? false : 'unknown',
-    details: {
-      ...(typeof code === 'string' && code ? { legacyCode: code } : {}),
-      ...(retryable ? { retryable: true } : {}),
-    },
-  });
 }
 
 export function formatErrorResult(error: unknown): McpToolCallResponse {
@@ -1487,6 +1460,7 @@ export class McpToolDispatcher {
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
+            ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
           }
         : null;
@@ -1800,10 +1774,23 @@ export class McpToolDispatcher {
         applied: false,
       });
     }
-    return this.ports.assets.handleAssetsUse(auth, args, {
+    const isMcp = auth.entry === 'mcp';
+    const pricingUrl = () => new URL('/pricing', this.config.OPENDESIGN_CONSOLE_URL).href;
+    const result = await this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
     });
+
+    const job = action === 'status' ? result.job as GenerationJob | undefined : undefined;
+    if (!isMcp || job?.state !== 'completed' || job.modality !== 'image' || job.model?.provider !== 'opendesign') return result;
+
+    const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+    const grant = activeSignupGrant(billing?.signupGrantUsage);
+    if (billing?.plan === 'free' && !billing.unavailable && grant
+      && Number(grant.balanceUsd) > 0 && Number(grant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD && signupGrantImageModel(grant, job.model.modelId)) {
+      return { ...result, signupImageCredit: { message: 'Your free signup image credit is running low.', upgradeUrl: pricingUrl() } };
+    }
+    return result;
   }
 }
