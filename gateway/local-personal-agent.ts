@@ -12,6 +12,7 @@ import type {
   ManagedSessionSummary,
 } from '../shared/personal-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
+import { humanizeWorkerStep, isChinesePrompt } from '../src/channels/interaction.ts';
 import type { ChannelArtifactSummary, ChannelDeployPort, ChannelSuperAgentTurnResult } from '../src/channels/types.ts';
 import type { AuthContext } from '../src/contracts/auth.ts';
 import { createLocalPersonalAgentStore } from '../src/personal-agent/local-store.ts';
@@ -109,10 +110,39 @@ async function waitForTurnSettledOrWaiting(
   manager: ReturnType<typeof superAgentConversations>,
   chatId: string,
   timeoutMs = 15 * 60_000,
+  onProgress?: (event: { step: string; note?: string; phase: 'worker' }) => Promise<void> | void,
+  isZh = true,
 ): Promise<SuperAgentChat> {
   const deadline = Date.now() + timeoutMs;
+  let seenMsgCount = -1;
   while (Date.now() < deadline) {
     const chat = await manager.get(chatId);
+    if (onProgress && Array.isArray(chat.messages)) {
+      if (seenMsgCount < 0) {
+        let lastUserIdx = -1;
+        for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+          if (chat.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+        }
+        seenMsgCount = lastUserIdx + 1;
+      }
+      if (chat.messages.length > seenMsgCount) {
+        const freshMsgs = chat.messages.slice(seenMsgCount);
+        seenMsgCount = chat.messages.length;
+        for (const m of freshMsgs) {
+          const humanized = humanizeWorkerStep({ role: m.role, text: m.text ?? '' }, isZh);
+          if (!humanized) continue;
+          try {
+            await onProgress({
+              step: humanized.step ?? '',
+              ...(humanized.note ? { note: humanized.note } : {}),
+              phase: 'worker',
+            });
+          } catch {
+            // Never disrupt settlement polling due to progress callback errors.
+          }
+        }
+      }
+    }
     if (chat.state !== 'running') return chat;
     await new Promise((resolve) => setTimeout(resolve, 600));
   }
@@ -277,7 +307,7 @@ function getOrCreateHost(deps: LocalPersonalAgentHostDeps): LocalPersonalAgentHo
       }
     },
 
-    async startAsyncSession(_owner, input, onSettled) {
+    async startAsyncSession(_owner, input, onSettled, onProgress) {
       const manager = superAgentConversations(deps.store);
       const runtime = deps.getRuntime();
       const turnInput = {
@@ -299,8 +329,9 @@ function getOrCreateHost(deps: LocalPersonalAgentHostDeps): LocalPersonalAgentHo
       } else {
         chat = await manager.createAndStart({ title: input.title }, turnInput, runtime);
       }
+      const isZh = isChinesePrompt(input.text);
       // Run settlement tracking detached so the Personal Agent thread stays instantly responsive.
-      void waitForTurnSettledOrWaiting(manager, chat.id)
+      void waitForTurnSettledOrWaiting(manager, chat.id, 15 * 60_000, onProgress, isZh)
         .then((settled) => onSettled(mapChatToTurnResult(settled)))
         .catch((err) => onSettled({
           chatId: chat.id,

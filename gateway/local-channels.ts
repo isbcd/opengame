@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AssetLibrary, libraryId } from './asset-library.ts';
 import { ChannelCredentialCipher } from '../src/channels/crypto.ts';
 import { createChannelGatewayManager, type ChannelGatewayManager } from '../src/channels/gateway-manager.ts';
+import { humanizeWorkerStep, isChinesePrompt } from '../src/channels/interaction.ts';
 import { createChannelRouter } from '../src/channels/router.ts';
 import { createChannelRoutes } from '../src/channels/routes.ts';
 import { createChannelService, type ChannelService } from '../src/channels/service.ts';
@@ -79,10 +80,36 @@ async function waitForTurnSettledOrWaiting(
   manager: ReturnType<typeof superAgentConversations>,
   chatId: string,
   timeoutMs = 15 * 60_000,
+  onProgress?: (label: string) => Promise<void>,
+  isZh = true,
 ): Promise<SuperAgentChat> {
   const deadline = Date.now() + timeoutMs;
+  let seenMsgCount = -1;
   while (Date.now() < deadline) {
     const chat = await manager.get(chatId);
+    if (onProgress && Array.isArray(chat.messages)) {
+      if (seenMsgCount < 0) {
+        let lastUserIdx = -1;
+        for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+          if (chat.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+        }
+        seenMsgCount = lastUserIdx + 1;
+      }
+      if (chat.messages.length > seenMsgCount) {
+        const freshMsgs = chat.messages.slice(seenMsgCount);
+        seenMsgCount = chat.messages.length;
+        for (const m of freshMsgs) {
+          const humanized = humanizeWorkerStep({ role: m.role, text: m.text ?? '' }, isZh);
+          const label = humanized?.step || humanized?.note;
+          if (!label) continue;
+          try {
+            await onProgress(label);
+          } catch {
+            // Non-fatal progress delivery error.
+          }
+        }
+      }
+    }
     if (chat.state !== 'running') {
       return chat;
     }
@@ -144,7 +171,13 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
       } else {
         chat = await manager.createAndStart({ title: input.title }, turnInput, runtime);
       }
-      const settled = await waitForTurnSettledOrWaiting(manager, chat.id);
+      const settled = await waitForTurnSettledOrWaiting(
+        manager,
+        chat.id,
+        15 * 60_000,
+        input.onProgress,
+        isChinesePrompt(input.text),
+      );
       return mapChatToTurnResult(settled);
     },
 

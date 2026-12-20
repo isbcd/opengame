@@ -1,5 +1,5 @@
 /**
- * Composite local Brain driver for Iris (Personal Agent).
+ * Composite local Brain driver for Odi (Personal Agent).
  *
  * Resolution priority:
  * 1. Studio BYOK text LLM configured in `ProviderConnections(store)` (OpenAI / Anthropic / Google).
@@ -128,7 +128,7 @@ function hashInstructions(instructions: string, toolNames: readonly string[]): s
 function formatHistoryForFirstTurn(history: readonly PersonalAgentBrainHistoryTurn[]): string {
   if (history.length === 0) return '';
   const lines = history.map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`);
-  return `<iris_recent_history>\n${lines.join('\n\n')}\n</iris_recent_history>\n\n`;
+  return `<odi_recent_history>\n${lines.join('\n\n')}\n</odi_recent_history>\n\n`;
 }
 
 async function pickCodexFastModel(
@@ -180,7 +180,7 @@ type WarmCodexSession = {
   activeTurn: ActiveCodexTurnHandlers | null;
 };
 
-class CodexIrisBrain {
+class CodexOdiBrain {
   private readonly store: WorkspaceStore;
   private warm: WarmCodexSession | null = null;
   private turnQueue: Promise<unknown> = Promise.resolve();
@@ -215,7 +215,7 @@ class CodexIrisBrain {
     if (current.activeTurn && !current.activeTurn.settled) {
       current.activeTurn.settled = true;
       clearTimeout(current.activeTurn.timer);
-      current.activeTurn.reject(new Error('Codex Iris session closed.'));
+      current.activeTurn.reject(new Error('Codex Odi session closed.'));
       current.activeTurn = null;
     }
     current.rpc.close();
@@ -229,7 +229,7 @@ class CodexIrisBrain {
       if (!turn || turn.settled) {
         session.rpc.send({
           id,
-          result: { contentItems: [{ type: 'inputText', text: JSON.stringify({ error: 'No active Iris turn.' }) }], success: false },
+          result: { contentItems: [{ type: 'inputText', text: JSON.stringify({ error: 'No active Odi turn.' }) }], success: false },
         });
         return;
       }
@@ -253,13 +253,13 @@ class CodexIrisBrain {
     }
 
     if (id !== undefined && (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')) {
-      // Iris acts strictly through her control-plane dynamicTools; never run shell or file mutations.
+      // Odi acts strictly through its control-plane dynamicTools; never run shell or file mutations.
       session.rpc.send({ id, result: { decision: 'decline' } });
       return;
     }
 
     if (id !== undefined) {
-      session.rpc.send({ id, error: { code: -32601, message: 'Unsupported host request in Iris Brain.' } });
+      session.rpc.send({ id, error: { code: -32601, message: 'Unsupported host request in Odi Brain.' } });
       return;
     }
 
@@ -366,7 +366,7 @@ class CodexIrisBrain {
 
     try {
       await rpc.request('initialize', {
-        clientInfo: { name: 'openmotion_iris_brain', title: 'OpenMotion Iris Brain', version: '1.0.0' },
+        clientInfo: { name: 'openmotion_odi_brain', title: 'OpenMotion Odi Brain', version: '1.0.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.send({ method: 'initialized' });
@@ -412,14 +412,14 @@ class CodexIrisBrain {
       if (this.closed) return null;
       const { session, isFresh } = await this.ensureSession(req);
       const historyPrefix = isFresh ? formatHistoryForFirstTurn(req.history) : '';
-      const inputText = `${historyPrefix}<iris_context>\n${req.contextBlock}\n</iris_context>\n\n${req.userText}`;
+      const inputText = `${historyPrefix}<odi_context>\n${req.contextBlock}\n</odi_context>\n\n${req.userText}`;
 
       const text = await new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => {
           if (session.activeTurn && !session.activeTurn.settled) {
             session.activeTurn.settled = true;
             session.activeTurn = null;
-            reject(new Error('Codex Iris turn timed out.'));
+            reject(new Error('Codex Odi turn timed out.'));
             this.teardownWarm();
           }
         }, CODEX_TURN_TIMEOUT_MS);
@@ -483,7 +483,7 @@ export function createLocalPersonalAgentBrain(store: WorkspaceStore): PersonalAg
     () => resolveEnvLlmConfig(process.env),
     fetch,
   );
-  const codexBrain = new CodexIrisBrain(store);
+  const codexBrain = new CodexOdiBrain(store);
 
   return {
     async runTurn(req: PersonalAgentBrainTurnRequest): Promise<PersonalAgentBrainTurnResult | null> {
@@ -492,7 +492,7 @@ export function createLocalPersonalAgentBrain(store: WorkspaceStore): PersonalAg
         const res = await byokHttp.runTurn(req);
         if (res?.text.trim()) return res;
       } catch (err) {
-        console.warn('[iris-brain] BYOK LLM failed, falling back:', err instanceof Error ? err.message : err);
+        console.warn('[odi-brain] BYOK LLM failed, falling back:', err instanceof Error ? err.message : err);
       }
 
       // 2. Env text LLM
@@ -500,7 +500,7 @@ export function createLocalPersonalAgentBrain(store: WorkspaceStore): PersonalAg
         const res = await envHttp.runTurn(req);
         if (res?.text.trim()) return res;
       } catch (err) {
-        console.warn('[iris-brain] Env LLM failed, falling back:', err instanceof Error ? err.message : err);
+        console.warn('[odi-brain] Env LLM failed, falling back:', err instanceof Error ? err.message : err);
       }
 
       // 3. Local signed-in Codex app-server agent
@@ -508,7 +508,7 @@ export function createLocalPersonalAgentBrain(store: WorkspaceStore): PersonalAg
         const res = await codexBrain.runTurn(req);
         if (res?.text.trim()) return res;
       } catch (err) {
-        console.warn('[iris-brain] Local Codex brain failed, falling back:', err instanceof Error ? err.message : err);
+        console.warn('[odi-brain] Local Codex brain failed, falling back:', err instanceof Error ? err.message : err);
       }
 
       return null;
