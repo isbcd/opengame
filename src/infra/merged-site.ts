@@ -29,6 +29,15 @@ import { APP_COMMIT, normalizeAppCommit } from '../../shared/build-info.ts';
 export const MERGED_SITE_ORIGIN_HEADER = 'x-od-public-origin';
 
 /** An unset or empty variable takes the default; the parsed value is always a valid prefix. */
+const booleanEnv = z.preprocess((value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return value;
+  const normalized = value.trim().toLowerCase();
+  if (new Set(['1', 'true', 'yes', 'on']).has(normalized)) return true;
+  if (new Set(['0', 'false', 'no', 'off', '']).has(normalized)) return false;
+  return value;
+}, z.boolean());
+
 const prefixEnv = (fallback: string): z.ZodType<string, string | undefined> => z.preprocess(
   value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.string().trim().default(fallback).refine(isPublicBasePrefix, 'must be a root-relative path prefix such as /studio'),
@@ -47,6 +56,8 @@ export const mergedSiteEnvSchema = {
   /** The build segment is appended per deployment. */
   APP_MERGED_SITE_ASSET_PREFIX: prefixEnv('/studio-assets/game'),
   APP_MERGED_SITE_SESSION_PATH: prefixEnv('/studio'),
+  /** Enables the browser-side AMR console-session sign-out on trusted passthrough pages. */
+  APP_MERGED_SITE_AMR_SIGNOUT: booleanEnv.default(false),
 };
 
 export interface MergedSiteConfig {
@@ -62,6 +73,7 @@ export interface MergedSiteConfig {
   readonly APP_MERGED_SITE_AUTH_PREFIX: string;
   readonly APP_MERGED_SITE_ASSET_PREFIX: string;
   readonly APP_MERGED_SITE_SESSION_PATH: string;
+  readonly APP_MERGED_SITE_AMR_SIGNOUT?: boolean;
 }
 
 export function mergedSiteOrigins(value: string | undefined): string[] {
@@ -134,6 +146,14 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
   if (config.APP_MERGED_SITE_PASSTHROUGH && !isPassthroughGateway(config, request)) return null;
   const announced = request.headers.get(MERGED_SITE_ORIGIN_HEADER)?.trim();
   return announced ? configuredMergedSiteBase(config, announced) : null;
+}
+
+/** Resolve the browser-facing AMR API origin for a trusted merged-site document. */
+export function mergedSiteAmrSignoutMeta(config: MergedSiteConfig & { OPENDESIGN_API_URL?: string }, request: Request): string {
+  const base = resolveMergedSiteBase(config, request);
+  if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_AMR_SIGNOUT || !base || !config.OPENDESIGN_API_URL) return '';
+  const origin = new URL(config.OPENDESIGN_API_URL).origin;
+  return ` data-amr-signout-origin="${origin}" data-amr-signout-enabled="1"`;
 }
 
 /** Never infer a default destination when the old host serves several merged sites. */
