@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
+import { classifyBalanceGateAudience } from '../../../../shared/plan-audience';
 import { directAttributedBillingUrl } from '../../../../shared/product-identity';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
@@ -419,6 +420,9 @@ export function MonetizationGateModal() {
         authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
       }
     : storedHostedAccount;
+  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
+  const isPaidAccount = classifyBalanceGateAudience(accountPlanRaw) === 'paid';
+  const resolvedRecommendedPlan = gate.recommendedPlan ?? (isPlanNotIncluded ? (requiresProPlan ? 'pro' : !isPaidAccount ? 'plus' : undefined) : undefined);
   const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
   const pricingHref = isMediaTopUp
     ? useHostedRechargeHandoff
@@ -434,7 +438,7 @@ export function MonetizationGateModal() {
         hookId,
         studioId: gate.studioId ?? 'unknown',
         modality: gate.modality ?? 'all',
-        ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+        ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
         ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       });
   const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
@@ -449,7 +453,6 @@ export function MonetizationGateModal() {
       { requireAuth: true, persistAuthContext: false, ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
     )
     : pricingHref;
-  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
   const isUltraMediaQuota = isUltra && isMediaQuota;
   const isMax = isMaxPlanTier(accountPlanRaw);
@@ -555,7 +558,7 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
-      ...(gate?.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
       ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
@@ -592,7 +595,7 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
+  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
   const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks

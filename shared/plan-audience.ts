@@ -1,8 +1,8 @@
 /**
- * Shared subscription audience classification for monetization touchpoints (E07 & E16).
+ * Shared subscription audience classification for monetization touchpoints (E07).
  *
- * Pure module with zero DOM or React dependencies so Studio cards, modals, and
- * recovery bars stay aligned on Free/Go vs. Plus/Pro/Max/Ultra/Team audiences.
+ * Pure module with zero DOM or React dependencies so Studio cards and modals
+ * stay aligned on Free/Go vs. Plus/Pro/Max/Ultra/Team audiences.
  */
 
 export type BalanceGateAudience = 'free_or_go' | 'paid';

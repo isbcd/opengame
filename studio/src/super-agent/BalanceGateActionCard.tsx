@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
 import { isEntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -124,6 +124,24 @@ export function BalanceGateActionCard({
     ? { tier: recommendedPlan, ...(billingCycle ? { interval: 'month' as const } : {}) }
     : undefined;
 
+  const rotateTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (rotateTimerRef.current !== null) {
+      window.clearTimeout(rotateTimerRef.current);
+      rotateTimerRef.current = null;
+    }
+  }, []);
+
+  function scheduleRotateEntryId() {
+    if (rotateTimerRef.current !== null) {
+      window.clearTimeout(rotateTimerRef.current);
+    }
+    rotateTimerRef.current = window.setTimeout(() => {
+      rotateTimerRef.current = null;
+      onRotateEntryId();
+    }, 0);
+  }
+
   function handleMorePlansAnchor(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = entryId;
     event.currentTarget.href = campaignPricingUrl(locale, 'balance_gate', clickedId, {
@@ -137,14 +155,14 @@ export function BalanceGateActionCard({
     });
     reportClick('upgrade', 'more_plans', clickedId, plansTarget);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
-    onRotateEntryId();
+    scheduleRotateEntryId();
   }
 
   function handleMorePlansButton() {
     const clickedId = entryId;
     reportClick('upgrade', 'more_plans', clickedId, plansTarget);
     openBalanceGate({
-      reason: 'plan_not_included',
+      reason: isPaid ? 'insufficient_balance' : 'plan_not_included',
       ...(recommendedPlan ? { recommendedPlan } : {}),
       ...(billingCycle ? { billingCycle } : {}),
       pageName: 'creative_studio',
@@ -167,7 +185,7 @@ export function BalanceGateActionCard({
     });
     reportClick('recharge', 'topup', clickedId);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
-    onRotateEntryId();
+    scheduleRotateEntryId();
   }
 
   function handleTopUpButton() {
