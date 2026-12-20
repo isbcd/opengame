@@ -1,0 +1,598 @@
+import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
+import {
+  decodePbbp2Frame,
+  encodePbbp2Frame,
+  getPbbp2Header,
+  PBBP2_METHOD_CONTROL,
+  PBBP2_METHOD_DATA,
+} from '../codecs/feishu-pbbp2.ts';
+import { decryptFeishuPayload, timingSafeEqualString, verifyFeishuSignature } from '../crypto.ts';
+import type {
+  ActiveChannelTransport,
+  AdapterInboundCallbacks,
+  AdapterRuntimeOptions,
+  ChannelAdapter,
+  DecryptedChannel,
+  InboundChannelEvent,
+  OutboundChannelMessage,
+  WebhookHttpInput,
+  WebhookHttpOutput,
+} from '../types.ts';
+
+type CachedToken = { token: string; expiresAt: number };
+const tokenCache = new Map<string, CachedToken>();
+
+export function feishuBaseUrl(domain?: 'feishu' | 'lark'): string {
+  return domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn';
+}
+
+export function clearFeishuTokenCache(): void {
+  tokenCache.clear();
+}
+
+export function stripFeishuMentions(text: string): string {
+  return text.replace(/@_user_\d+/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+export async function getFeishuTenantToken(
+  channel: DecryptedChannel,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const appId = channel.credentials.appId?.trim();
+  const appSecret = channel.credentials.appSecret?.trim();
+  if (!appId || !appSecret) {
+    throw new Error('Feishu App ID and App Secret are required.');
+  }
+  const base = feishuBaseUrl(channel.config.domain);
+  const cacheKey = `${base}:${appId}`;
+  const cached = tokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return cached.token;
+  }
+  const res = await fetchImpl(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    code?: number;
+    msg?: string;
+    tenant_access_token?: string;
+    expire?: number;
+  };
+  if (!res.ok || data.code !== 0 || !data.tenant_access_token) {
+    throw new Error(data.msg || `Feishu auth failed (${res.status})`);
+  }
+  const ttlMs = Math.max(120, Number(data.expire ?? 7200)) * 1000;
+  if (tokenCache.size >= 256) {
+    const firstKey = tokenCache.keys().next().value;
+    if (firstKey) tokenCache.delete(firstKey);
+  }
+  tokenCache.set(cacheKey, {
+    token: data.tenant_access_token,
+    expiresAt: Date.now() + ttlMs,
+  });
+  return data.tenant_access_token;
+}
+
+function parseFeishuContentText(messageType: string | undefined, contentRaw: string | undefined): string {
+  if (!contentRaw) return '';
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(contentRaw) as Record<string, unknown>;
+  } catch {
+    return contentRaw.trim();
+  }
+  if (messageType === 'text' && typeof parsed.text === 'string') {
+    return stripFeishuMentions(parsed.text);
+  }
+  if (messageType === 'post') {
+    const localeBody = (parsed.zh_cn ?? parsed.en_us ?? parsed) as { title?: string; content?: unknown[][] };
+    const lines: string[] = [];
+    if (typeof localeBody.title === 'string' && localeBody.title.trim()) {
+      lines.push(localeBody.title.trim());
+    }
+    if (Array.isArray(localeBody.content)) {
+      for (const row of localeBody.content) {
+        if (!Array.isArray(row)) continue;
+        const rowText = row
+          .map((item) => {
+            if (!item || typeof item !== 'object') return '';
+            const rec = item as { tag?: string; text?: string };
+            return typeof rec.text === 'string' ? rec.text : '';
+          })
+          .join('');
+        if (rowText.trim()) lines.push(rowText.trim());
+      }
+    }
+    return stripFeishuMentions(lines.join('\n'));
+  }
+  return '';
+}
+
+function parseFeishuEventPayload(
+  channel: DecryptedChannel,
+  payload: Record<string, unknown>,
+  botOpenId?: string,
+): InboundChannelEvent | null {
+  const header = payload.header as { event_id?: string; event_type?: string } | undefined;
+  const event = payload.event as Record<string, unknown> | undefined;
+  if (!header || !event) return null;
+
+  if (header.event_type === 'card.action.trigger') {
+    const action = event.action as { value?: Record<string, unknown> } | undefined;
+    const val = action?.value ?? {};
+    const operator = event.operator as { open_id?: string } | undefined;
+    const context = event.context as { open_chat_id?: string; open_message_id?: string } | undefined;
+    const chatId = String(context?.open_chat_id ?? val.chatId ?? '');
+    if (!chatId) return null;
+    const kind = val.kind === 'approve' || val.kind === 'reject' || val.kind === 'deploy' ? val.kind : undefined;
+    return {
+      channelId: channel.id,
+      platform: 'feishu',
+      eventId: String(header.event_id ?? `${Date.now()}`),
+      chatId,
+      threadKey: chatId,
+      messageId: context?.open_message_id,
+      senderId: String(operator?.open_id ?? 'unknown'),
+      chatType: 'dm',
+      isMentioned: true,
+      text: kind === 'approve' ? '/approve' : kind === 'reject' ? '/reject' : kind === 'deploy' ? '/deploy' : '',
+      ...(kind ? { interactionAction: { kind, targetId: typeof val.targetId === 'string' ? val.targetId : undefined } } : {}),
+    };
+  }
+
+  if (header.event_type !== 'im.message.receive_v1') return null;
+
+  const sender = event.sender as {
+    sender_type?: string;
+    sender_id?: { open_id?: string; user_id?: string; union_id?: string };
+  } | undefined;
+  if (sender?.sender_type === 'app') return null;
+
+  const message = event.message as {
+    message_id?: string;
+    root_id?: string;
+    parent_id?: string;
+    chat_id?: string;
+    chat_type?: string;
+    message_type?: string;
+    content?: string;
+    mentions?: Array<{ key?: string; name?: string; id?: { open_id?: string } }>;
+  } | undefined;
+  if (!message?.chat_id || !message.message_id) return null;
+
+  const text = parseFeishuContentText(message.message_type, message.content);
+  if (!text) return null;
+
+  const chatType: 'dm' | 'group' = message.chat_type === 'p2p' ? 'dm' : 'group';
+  const mentions = Array.isArray(message.mentions) ? message.mentions : [];
+  const isMentioned = chatType === 'dm'
+    || (botOpenId
+      ? mentions.some((m) => m.id?.open_id === botOpenId)
+      : mentions.length > 0);
+  const threadId = message.root_id || message.parent_id || undefined;
+  const senderId = sender?.sender_id?.open_id || sender?.sender_id?.user_id || sender?.sender_id?.union_id || 'unknown';
+
+  return {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: header.event_id || message.message_id,
+    chatId: message.chat_id,
+    threadKey: threadId ? `${message.chat_id}:${threadId}` : message.chat_id,
+    threadId,
+    messageId: message.message_id,
+    senderId,
+    chatType,
+    isMentioned,
+    text,
+  };
+}
+
+function buildFeishuCardPayload(message: OutboundChannelMessage): Record<string, unknown> {
+  const elements: Array<Record<string, unknown>> = [
+    { tag: 'markdown', content: message.text },
+  ];
+  if (message.links && message.links.length > 0) {
+    elements.push({
+      tag: 'action',
+      actions: message.links.slice(0, 4).map((link) => ({
+        tag: 'button',
+        text: { tag: 'plain_text', content: link.label.slice(0, 40) },
+        type: 'default',
+        multi_url: { url: link.url, pc_url: link.url, ios_url: link.url, android_url: link.url },
+      })),
+    });
+  }
+  if (message.actions && message.actions.length > 0) {
+    elements.push({
+      tag: 'action',
+      actions: message.actions.slice(0, 3).map((act) => ({
+        tag: 'button',
+        text: { tag: 'plain_text', content: act.label.slice(0, 30) },
+        type: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
+        value: { kind: act.kind, targetId: act.id },
+      })),
+    });
+  }
+  return {
+    config: { wide_screen_mode: true },
+    ...(message.title
+      ? { header: { title: { tag: 'plain_text', content: message.title.slice(0, 80) }, template: 'indigo' } }
+      : {}),
+    elements,
+  };
+}
+
+async function uploadFeishuImage(
+  channel: DecryptedChannel,
+  token: string,
+  bytes: Buffer,
+  filename: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const base = feishuBaseUrl(channel.config.domain);
+  const form = new FormData();
+  form.append('image_type', 'message');
+  form.append('image', new Blob([new Uint8Array(bytes)]), filename);
+  const res = await fetchImpl(`${base}/open-apis/im/v1/images`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const data = (await res.json().catch(() => ({}))) as { code?: number; data?: { image_key?: string } };
+  if (!res.ok || data.code !== 0 || !data.data?.image_key) return null;
+  return data.data.image_key;
+}
+
+export const feishuAdapter: ChannelAdapter = {
+  platform: 'feishu',
+
+  async testConnection(channel: DecryptedChannel, fetchImpl: typeof fetch = fetch): Promise<ChannelTestResult> {
+    try {
+      const token = await getFeishuTenantToken(channel, fetchImpl);
+      const base = feishuBaseUrl(channel.config.domain);
+      const res = await fetchImpl(`${base}/open-apis/bot/v3/info`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: number;
+        msg?: string;
+        bot?: { app_name?: string; open_id?: string };
+      };
+      if (!res.ok || data.code !== 0) {
+        return { ok: false, error: data.msg || `Feishu bot info check failed (${res.status})` };
+      }
+      const botIdentity: ChannelBotIdentity = {
+        ...(data.bot?.open_id ? { botId: data.bot.open_id } : {}),
+        ...(data.bot?.app_name ? { botName: data.bot.app_name } : {}),
+      };
+      return {
+        ok: true,
+        botIdentity,
+        message: botIdentity.botName
+          ? `Connected to ${botIdentity.botName}`
+          : 'Feishu credentials verified.',
+      };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Feishu connection failed.' };
+    }
+  },
+
+  async handleWebhook(
+    channel: DecryptedChannel,
+    req: WebhookHttpInput,
+    callbacks: AdapterInboundCallbacks,
+  ): Promise<WebhookHttpOutput> {
+    let payloadStr = req.rawBody;
+    const lowerHeaders = Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    const encryptKey = channel.credentials.encryptKey?.trim();
+    const signature = lowerHeaders['x-lark-signature'];
+    if (encryptKey && signature) {
+      const ts = lowerHeaders['x-lark-request-timestamp'] ?? '';
+      const nonce = lowerHeaders['x-lark-request-nonce'] ?? '';
+      if (!verifyFeishuSignature(encryptKey, ts, nonce, req.rawBody, signature)) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid Feishu signature' }) };
+      }
+    }
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(payloadStr) as Record<string, unknown>;
+    } catch {
+      return { status: 400, body: JSON.stringify({ error: 'Invalid JSON payload' }) };
+    }
+
+    if (typeof parsed.encrypt === 'string') {
+      if (!encryptKey) {
+        return { status: 400, body: JSON.stringify({ error: 'Encrypt Key is required for encrypted events' }) };
+      }
+      try {
+        payloadStr = decryptFeishuPayload(encryptKey, parsed.encrypt);
+        parsed = JSON.parse(payloadStr) as Record<string, unknown>;
+      } catch {
+        return { status: 401, body: JSON.stringify({ error: 'Failed to decrypt Feishu payload' }) };
+      }
+    }
+
+    const expectedToken = channel.credentials.verificationToken?.trim();
+    if (parsed.type === 'url_verification') {
+      if (expectedToken && (!parsed.token || !timingSafeEqualString(expectedToken, String(parsed.token)))) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid verification token' }) };
+      }
+      return {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge: parsed.challenge }),
+      };
+    }
+
+    if (expectedToken) {
+      const headerToken = (parsed.header as { token?: string } | undefined)?.token;
+      if (headerToken && !timingSafeEqualString(expectedToken, headerToken)) {
+        return { status: 401, body: JSON.stringify({ error: 'Invalid verification token' }) };
+      }
+    }
+
+    const inbound = parseFeishuEventPayload(channel, parsed, channel.botIdentity?.botId);
+    if (inbound) {
+      void callbacks.onInbound(inbound).catch(() => {});
+    }
+    return { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 0 }) };
+  },
+
+  async startTransport(
+    channel: DecryptedChannel,
+    callbacks: AdapterInboundCallbacks,
+    options?: AdapterRuntimeOptions,
+  ): Promise<ActiveChannelTransport> {
+    const fetchImpl = options?.fetchImpl ?? fetch;
+    const appId = channel.credentials.appId?.trim();
+    const appSecret = channel.credentials.appSecret?.trim();
+    if (!appId || !appSecret) {
+      throw new Error('Feishu App ID and App Secret are required for WebSocket mode.');
+    }
+    const base = feishuBaseUrl(channel.config.domain);
+    let stopped = false;
+    let activeWs: WebSocket | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoffMs = 2000;
+    let botOpenId = channel.botIdentity?.botId;
+
+    const clearTimers = () => {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const connect = async () => {
+      if (stopped || options?.signal?.aborted) return;
+      try {
+        await callbacks.onStatus?.('connecting', null);
+        // Resolve bot identity once so group @mentions match reliably.
+        if (!botOpenId) {
+          const check = await feishuAdapter.testConnection(channel, fetchImpl);
+          if (check.ok && check.botIdentity?.botId) {
+            botOpenId = check.botIdentity.botId;
+            await callbacks.onStatus?.('connecting', null, check.botIdentity);
+          }
+        }
+        const endpointRes = await fetchImpl(`${base}/callback/ws/endpoint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', locale: 'zh' },
+          body: JSON.stringify({ AppID: appId, AppSecret: appSecret }),
+        });
+        const endpointData = (await endpointRes.json().catch(() => ({}))) as {
+          code?: number;
+          msg?: string;
+          data?: { URL?: string; ClientConfig?: { PingInterval?: number; ReconnectInterval?: number } };
+        };
+        if (!endpointRes.ok || endpointData.code !== 0 || !endpointData.data?.URL) {
+          throw new Error(endpointData.msg || `Feishu WS endpoint failed (${endpointRes.status})`);
+        }
+        const wsUrl = endpointData.data.URL;
+        const parsedWs = new URL(wsUrl);
+        const serviceId = Number.parseInt(parsedWs.searchParams.get('service_id') ?? '0', 10) || 0;
+        const pingSec = Math.max(15, Number(endpointData.data.ClientConfig?.PingInterval ?? 90));
+
+        if (stopped || options?.signal?.aborted) return;
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+        activeWs = ws;
+
+        ws.addEventListener('open', () => {
+          backoffMs = 2000;
+          void callbacks.onStatus?.('connected', null);
+          pingTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              const ping = encodePbbp2Frame({
+                seqId: 0n,
+                logId: 0n,
+                service: serviceId,
+                method: PBBP2_METHOD_CONTROL,
+                headers: [{ key: 'type', value: 'ping' }],
+              });
+              ws.send(ping);
+            }
+          }, pingSec * 1000);
+          if (typeof (pingTimer as unknown as { unref?: () => void }).unref === 'function') {
+            (pingTimer as unknown as { unref: () => void }).unref();
+          }
+        });
+
+        ws.addEventListener('message', (evt) => {
+          void (async () => {
+            const bytes = evt.data instanceof ArrayBuffer
+              ? new Uint8Array(evt.data)
+              : evt.data instanceof Uint8Array
+                ? evt.data
+                : null;
+            if (!bytes) return;
+            const frame = decodePbbp2Frame(bytes);
+            if (frame.method === PBBP2_METHOD_CONTROL) {
+              return;
+            }
+            if (frame.method === PBBP2_METHOD_DATA) {
+              const msgType = getPbbp2Header(frame, 'type');
+              // Always acknowledge within Feishu's 3-second deadline.
+              const ackBytes = encodePbbp2Frame({
+                ...frame,
+                payload: Buffer.from(JSON.stringify({ code: 200 }), 'utf8'),
+              });
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(ackBytes);
+              }
+              if ((msgType === 'event' || msgType === 'card') && frame.payload) {
+                try {
+                  const json = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>;
+                  const inbound = parseFeishuEventPayload(channel, json, botOpenId);
+                  if (inbound) {
+                    void callbacks.onInbound(inbound).catch(() => {});
+                  }
+                } catch {
+                  // Ignore malformed event payloads.
+                }
+              }
+            }
+          })();
+        });
+
+        ws.addEventListener('close', () => {
+          clearTimers();
+          if (stopped || options?.signal?.aborted) return;
+          void callbacks.onStatus?.('connecting', 'Connection closed; reconnecting...');
+          reconnectTimer = setTimeout(() => {
+            void connect();
+          }, backoffMs);
+          backoffMs = Math.min(60_000, backoffMs * 2);
+        });
+
+        ws.addEventListener('error', () => {
+          void callbacks.onStatus?.('error', 'Feishu WebSocket error');
+        });
+      } catch (error) {
+        clearTimers();
+        if (stopped || options?.signal?.aborted) return;
+        const msg = error instanceof Error ? error.message : 'Feishu WebSocket connection failed';
+        await callbacks.onStatus?.('error', msg);
+        reconnectTimer = setTimeout(() => {
+          void connect();
+        }, backoffMs);
+        backoffMs = Math.min(60_000, backoffMs * 2);
+      }
+    };
+
+    const onAbort = () => {
+      stopped = true;
+      clearTimers();
+      try { activeWs?.close(); } catch { /* noop */ }
+    };
+    options?.signal?.addEventListener('abort', onAbort, { once: true });
+    await connect();
+
+    return {
+      async stop() {
+        stopped = true;
+        options?.signal?.removeEventListener('abort', onAbort);
+        clearTimers();
+        try { activeWs?.close(); } catch { /* noop */ }
+        activeWs = null;
+      },
+    };
+  },
+
+  async sendMessage(
+    channel: DecryptedChannel,
+    message: OutboundChannelMessage,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<{ messageId?: string }> {
+    const token = await getFeishuTenantToken(channel, fetchImpl);
+    const base = feishuBaseUrl(channel.config.domain);
+    const useReply = Boolean(message.replyToMessageId);
+    const endpoint = useReply
+      ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(message.replyToMessageId!)}/reply`
+      : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`;
+
+    let lastMessageId: string | undefined;
+
+    // Upload inline images natively when binary bytes are attached.
+    if (message.media && message.media.length > 0) {
+      for (const item of message.media) {
+        if (item.kind === 'image' && item.bytes) {
+          const imageKey = await uploadFeishuImage(channel, token, item.bytes, item.filename, fetchImpl);
+          if (imageKey) {
+            const imgBody = useReply
+              ? { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) }
+              : { receive_id: message.chatId, msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) };
+            await fetchImpl(endpoint, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(imgBody),
+            }).catch(() => {});
+          }
+        }
+      }
+    }
+
+    const useCard = Boolean(message.title || (message.links && message.links.length > 0) || (message.actions && message.actions.length > 0));
+    if (useCard) {
+      const card = buildFeishuCardPayload(message);
+      const body = useReply
+        ? { msg_type: 'interactive', content: JSON.stringify(card) }
+        : { receive_id: message.chatId, msg_type: 'interactive', content: JSON.stringify(card) };
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: string } };
+      if (!res.ok || data.code !== 0) {
+        throw new Error(data.msg || `Feishu send failed (${res.status})`);
+      }
+      return { messageId: data.data?.message_id };
+    }
+
+    const chunks = chunkChannelText(message.text, 4000);
+    for (const chunk of chunks) {
+      const body = useReply
+        ? { msg_type: 'text', content: JSON.stringify({ text: chunk }) }
+        : { receive_id: message.chatId, msg_type: 'text', content: JSON.stringify({ text: chunk }) };
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: string } };
+      if (!res.ok || data.code !== 0) {
+        throw new Error(data.msg || `Feishu send failed (${res.status})`);
+      }
+      lastMessageId = data.data?.message_id;
+    }
+    return { messageId: lastMessageId };
+  },
+
+  async updateMessage(
+    channel: DecryptedChannel,
+    messageId: string,
+    message: OutboundChannelMessage,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const token = await getFeishuTenantToken(channel, fetchImpl);
+    const base = feishuBaseUrl(channel.config.domain);
+    const card = buildFeishuCardPayload(message);
+    await fetchImpl(`${base}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: JSON.stringify(card) }),
+    });
+  },
+};

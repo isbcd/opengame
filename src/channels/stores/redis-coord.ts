@@ -1,0 +1,140 @@
+import { randomUUID } from 'node:crypto';
+import type { ChannelCoordinatorPort, ChannelSyncMessage } from '../types.ts';
+
+const SYNC_CHANNEL = 'og:channel:sync';
+const LEASE_RENEW_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("PEXPIRE", KEYS[1], ARGV[2])
+else
+  return 0
+end
+`;
+const LEASE_RELEASE_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+else
+  return 0
+end
+`;
+
+export type ChannelRedisLike = {
+  set: (key: string, value: string, ...args: (string | number)[]) => Promise<string | null>;
+  eval: (script: string, numKeys: number, ...args: (string | number)[]) => Promise<unknown>;
+};
+
+export type ChannelEventBusLike = {
+  publish: (channel: string, event: unknown) => Promise<void>;
+  subscribe: (channel: string, listener: (payload: string) => void) => Promise<() => Promise<void>>;
+};
+
+export function createRedisChannelCoordinator(
+  redis: ChannelRedisLike,
+  eventBus: ChannelEventBusLike,
+  instanceId = `ch-${randomUUID()}`,
+): ChannelCoordinatorPort {
+  const leaseKey = (channelId: string) => `og:channel:lease:${channelId}`;
+  const dedupKey = (channelId: string, eventId: string) => `og:channel:dedup:${channelId}:${eventId}`;
+
+  return {
+    instanceId,
+
+    async acquireLease(channelId: string, ttlMs = 45_000): Promise<boolean> {
+      const result = await redis.set(leaseKey(channelId), instanceId, 'PX', ttlMs, 'NX');
+      return result === 'OK';
+    },
+
+    async renewLease(channelId: string, ttlMs = 45_000): Promise<boolean> {
+      const result = await redis.eval(LEASE_RENEW_LUA, 1, leaseKey(channelId), instanceId, ttlMs);
+      return Number(result) === 1;
+    },
+
+    async releaseLease(channelId: string): Promise<void> {
+      await redis.eval(LEASE_RELEASE_LUA, 1, leaseKey(channelId), instanceId).catch(() => {});
+    },
+
+    async claimEventDedup(channelId: string, eventId: string, ttlSec = 300): Promise<boolean> {
+      const result = await redis.set(dedupKey(channelId, eventId), '1', 'EX', ttlSec, 'NX');
+      return result === 'OK';
+    },
+
+    async publishSync(msg: ChannelSyncMessage): Promise<void> {
+      await eventBus.publish(SYNC_CHANNEL, msg).catch(() => {});
+    },
+
+    async subscribeSync(handler: (msg: ChannelSyncMessage) => void): Promise<() => Promise<void>> {
+      return eventBus.subscribe(SYNC_CHANNEL, (raw) => {
+        try {
+          const parsed = JSON.parse(raw) as Partial<ChannelSyncMessage>;
+          if (typeof parsed.channelId === 'string' && (parsed.action === 'reload' || parsed.action === 'stop')) {
+            handler({ channelId: parsed.channelId, action: parsed.action });
+          }
+        } catch {
+          // Ignore malformed sync packets.
+        }
+      });
+    },
+  };
+}
+
+/**
+ * Single-process coordinator for local / desktop mode and deterministic unit tests.
+ */
+export function createLocalChannelCoordinator(instanceId = `local-${randomUUID()}`): ChannelCoordinatorPort {
+  const dedup = new Map<string, number>();
+  const listeners = new Set<(msg: ChannelSyncMessage) => void>();
+  const leases = new Map<string, string>();
+
+  const pruneDedup = (now: number) => {
+    if (dedup.size < 1800) return;
+    for (const [k, exp] of dedup.entries()) {
+      if (exp <= now) dedup.delete(k);
+    }
+    while (dedup.size >= 2000) {
+      const oldest = dedup.keys().next().value;
+      if (!oldest) break;
+      dedup.delete(oldest);
+    }
+  };
+
+  return {
+    instanceId,
+
+    async acquireLease(channelId: string) {
+      const existing = leases.get(channelId);
+      if (existing && existing !== instanceId) return false;
+      leases.set(channelId, instanceId);
+      return true;
+    },
+
+    async renewLease(channelId: string) {
+      return leases.get(channelId) === instanceId;
+    },
+
+    async releaseLease(channelId: string) {
+      if (leases.get(channelId) === instanceId) leases.delete(channelId);
+    },
+
+    async claimEventDedup(channelId: string, eventId: string, ttlSec = 300) {
+      const now = Date.now();
+      pruneDedup(now);
+      const key = `${channelId}:${eventId}`;
+      const existing = dedup.get(key);
+      if (existing && existing > now) return false;
+      dedup.set(key, now + ttlSec * 1000);
+      return true;
+    },
+
+    async publishSync(msg: ChannelSyncMessage) {
+      for (const listener of listeners) {
+        listener(msg);
+      }
+    },
+
+    async subscribeSync(handler: (msg: ChannelSyncMessage) => void) {
+      listeners.add(handler);
+      return async () => {
+        listeners.delete(handler);
+      };
+    },
+  };
+}
