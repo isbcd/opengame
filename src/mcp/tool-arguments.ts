@@ -36,6 +36,8 @@ function safeNumber(value: number, source: string): boolean {
 }
 
 // JSON.parse alone silently keeps the last duplicate key, including escaped spellings of "action".
+// Validate numeric literals from the raw JSON text rather than JSON.parse's 3rd reviver context arg,
+// which is unavailable on Node 22 (engines.node >=22.18.0).
 function parseContainer(text: string, field: string): unknown {
   const kind = text.startsWith('[') ? 'array' : 'object';
   const invalid = () => new ToolInputError(
@@ -44,20 +46,22 @@ function parseContainer(text: string, field: string): unknown {
   let keys = 0;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text, (_key, value, context?: { source?: string }) => {
+    parsed = JSON.parse(text, (_key, value) => {
       if (isArgumentObject(value)) keys += Object.keys(value).length;
-      if (typeof value === 'number' && context?.source && !safeNumber(value, context.source)) {
-        throw new SyntaxError();
-      }
       return value;
     });
   } catch {
     // Never echo the JSON parser's excerpt of the caller's payload.
     throw invalid();
   }
-  // Count only separators outside JSON strings.
-  const separators = text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1;
+  // Strip JSON string literals once so separator counting and numeric-literal checks ignore string contents.
+  const stripped = text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const separators = stripped.split(':').length - 1;
   if (keys !== separators) throw invalid();
+  for (const match of stripped.matchAll(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    const token = match[0];
+    if (!safeNumber(Number(token), token)) throw invalid();
+  }
   return parsed;
 }
 

@@ -101,9 +101,17 @@ describe('MCP argument recovery and failure attribution', () => {
       normalizeArgument({ type: 'object', additionalProperties: { type: 'number' } }, '{"a":0.0000001}'),
       { a: 1e-7 },
     );
-    for (const literal of ['0.000000100000000000000001', '1e-400']) {
+    assert.deepEqual(
+      normalizeArgument(
+        { type: 'object' },
+        '{"note":"1e-400","escaped":"\\"9007199254740993\\"","a":0.0000001}',
+      ),
+      { note: '1e-400', escaped: '"9007199254740993"', a: 1e-7 },
+    );
+    for (const literal of ['0.000000100000000000000001', '1e-400', '9007199254740993']) {
       assert.equal(normalizeArgument({ type: 'number' }, literal), literal);
       assert.throws(() => normalizeArgument({ type: 'object' }, `{"a":${literal}}`), /safe numbers/);
+      assert.throws(() => normalizeArgument({ type: 'array' }, `[${literal}]`), /safe numbers/);
     }
   });
 
