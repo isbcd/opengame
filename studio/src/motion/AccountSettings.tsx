@@ -310,6 +310,8 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
 let pendingMergedSessionSignOut = false;
+let mergedSessionSignOutGeneration = 0;
+let settledMergedSessionSignOutGeneration = 0;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value !== null) pendingMergedSessionSignOut = false;
@@ -626,7 +628,10 @@ function rereadHostedAccount(): void {
 }
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
 subscribeMergedSessionChanges(state => {
-  if (state === 'signed_out') pendingMergedSessionSignOut = true;
+  if (state === 'signed_out') {
+    pendingMergedSessionSignOut = true;
+    mergedSessionSignOutGeneration++;
+  }
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }, {
@@ -782,6 +787,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
     const current = ++request.current;
+    const mergedSignOutGeneration = mergedSessionSignOutGeneration;
     const pending = cloud ? pendingGameLogout() : null;
     const change = hostedAccountChange;
     const stamp: CloudSummaryEpochStamp = {
@@ -857,6 +863,12 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         return DEFAULT_CLOUD_GUEST_ACCOUNT;
       }
       setError(true);
+    } finally {
+      if (mergedSignOutGeneration > settledMergedSessionSignOutGeneration
+        && mergedSignOutGeneration === mergedSessionSignOutGeneration) {
+        settledMergedSessionSignOutGeneration = mergedSignOutGeneration;
+        pendingMergedSessionSignOut = false;
+      }
     }
   }, [cloud, setAccount, updateAccount]);
   useEffect(() => {

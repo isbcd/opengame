@@ -60,6 +60,14 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
     });
     expect(summaryReads()).toBeGreaterThan(before);
     expect(states.at(-1)).toBe('signed-out');
+
+    const afterRejectedReread = summaryReads();
+    hooks.request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+      await settle();
+    });
+    expect(summaryReads()).toBeGreaterThan(afterRejectedReread);
   } finally {
     site.close();
     act(() => root.unmount());
