@@ -513,7 +513,8 @@ export function pilotDesignRuntimeGuidance(params: {
   if (!isDesignTurn) return undefined;
 
   const lines: string[] = [
-    '- **Immediate preview**: Right after writing your first complete `index.html` into `/workspace/projects/<projectId>/`, call `opendesign_present(target="artifact", studio="design", projectId=...)` immediately so the user sees the live preview right away instead of waiting on a blank pane.',
+    '- **Runtime precedence**: This runtime guidance overrides Skill / Task Profile browser-screenshot loops whenever native `prototype_verify` is not in your active tool list.',
+    '- **Immediate preview & project tool contract**: Right after writing your first complete `index.html` into `/workspace/projects/<projectId>/`, call `opendesign_present(target="artifact", studio="design", projectId=...)` immediately so the user sees the live preview right away instead of waiting on a blank pane. For Design projects, `opendesign_project_write` only supports `action="create"` (never call `action="update"` — edit mounted files directly and call `opendesign_present`).',
   ];
   if (params.attachedTemplateIds.length > 0) {
     lines.push(
@@ -531,7 +532,7 @@ export function pilotDesignRuntimeGuidance(params: {
     );
   } else {
     lines.push(
-      '- **Fast bounded verification**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`). Shell runs POSIX `/bin/sh` without `curl` or `file`. When `prototype_verify` is absent, verify HTML/CSS/JS integrity with one fast `node -e` static check (and at most one bounded `timeout 15` headless check only if Chromium starts cleanly on the first try — never retry failed Chromium launches or loop on screenshots; remove any temporary files from the project folder before `opendesign_present`).',
+      '- **Fast verification without manual Chromium loops**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`). Shell runs POSIX `/bin/sh` without `curl` or `file`. When `prototype_verify` is not in your active tool list, verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT launch `/usr/bin/chromium`, write Playwright/CDP scripts, run `fc-list`/`ffmpeg`, or generate/read screenshot JPEGs unless the user explicitly asks for screenshots or PPTX/PDF file export — the live preview pane is the visual review surface.',
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {
