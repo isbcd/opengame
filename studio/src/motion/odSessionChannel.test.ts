@@ -216,7 +216,8 @@ it('re-reads once and clears the last account after a console signed_out notice'
   useAmrMergedSite();
   safeLocalStorage()?.setItem('od.session.lastAccount.v1', 'user-a');
   const changes = vi.fn();
-  const unsubscribe = subscribeMergedSessionChanges(changes);
+  let isSignedOut = false;
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
   const { page } = amrChannel();
   page.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
   await settle();
@@ -229,7 +230,9 @@ it('re-reads once and clears the last account after a console signed_out notice'
 it('dedupes od:session logout and the matching console signed_out notice', async () => {
   useAmrMergedSite();
   const changes = vi.fn();
-  const unsubscribe = subscribeMergedSessionChanges(changes);
+  let isSignedOut = false;
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
+  changes.mockImplementation(() => { isSignedOut = true; });
   const odPage = otherPage().page;
   const amrPage = amrChannel().page;
   odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
@@ -250,6 +253,38 @@ it('applies logout and a quick sign-in as two transitions', async () => {
   await settle();
   safeLocalStorage()?.setItem('od.session.lastAccount.v1', 'user-a');
   page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+  await settle();
+  expect(changes).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  page.close();
+});
+
+it('re-reads after logout, console re-login, and a second logout', async () => {
+  useAmrMergedSite();
+  let isSignedOut = false;
+  const changes = vi.fn(() => { isSignedOut = true; });
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
+  const odPage = otherPage().page;
+  const amrPage = amrChannel().page;
+  odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  await settle();
+  expect(changes).toHaveBeenCalledOnce();
+  isSignedOut = false;
+  amrPage.postMessage({ type: 'signed_out', confirmedAtMs: 456 });
+  await settle();
+  expect(changes).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  odPage.close();
+  amrPage.close();
+});
+
+it('re-reads for every changed notice', async () => {
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = amrChannel().page;
+  page.postMessage('changed');
+  page.postMessage('changed');
   await settle();
   expect(changes).toHaveBeenCalledTimes(2);
   unsubscribe();

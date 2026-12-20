@@ -309,8 +309,10 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
+let pendingMergedSessionSignOut = false;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
+  if (value !== null) pendingMergedSessionSignOut = false;
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
     // A cached summary or focus refresh cannot undo a lane logout.
@@ -623,7 +625,17 @@ function rereadHostedAccount(): void {
   publishHostedAccount(null);
 }
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-subscribeMergedSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
+subscribeMergedSessionChanges(state => {
+  if (state === 'signed_out') pendingMergedSessionSignOut = true;
+  rereadHostedAccount();
+  dispatchPrivateAccountChanged(false, true);
+}, {
+  // rereadHostedAccount publishes null before the async summary refresh settles.
+  // Keep that in-flight sign-out visible so the paired console notice is skipped,
+  // while allowing a real sign-in to make a later logout observable.
+  isSignedOut: () => getHostedAccountState() === 'signed-out'
+    || (pendingMergedSessionSignOut && getHostedAccountState() === null),
+});
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {

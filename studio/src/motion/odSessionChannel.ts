@@ -257,28 +257,22 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
 
 type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
 
-function readLastAccountId(): string | undefined {
-  try {
-    return safeLocalStorage()?.getItem(LAST_ACCOUNT_KEY) ?? undefined;
-  } catch {
-    // fail-open: storage access is optional for transition deduplication.
-    return undefined;
-  }
+interface MergedSessionSubscriptionOptions {
+  /** Returns whether this tab's hosted-account store is already signed out. */
+  isSignedOut?: () => boolean;
 }
 
-function mergedSessionStateKey(state: MergedSessionState): string {
-  if (state === 'signed_out') return state;
-  return `${state}:${readLastAccountId() ?? ''}`;
-}
-
-/** Calls `onChange` once for each merged-host session transition. */
-export function subscribeMergedSessionChanges(onChange: () => void): () => void {
-  let lastAppliedState: string | undefined;
+/** Calls `onChange` for merged-host transitions, deduping only paired sign-out notices. */
+export function subscribeMergedSessionChanges(
+  onChange: (state: MergedSessionState) => void,
+  options: MergedSessionSubscriptionOptions = {},
+): () => void {
   const apply = (state: MergedSessionState) => {
-    const key = mergedSessionStateKey(state);
-    if (key === lastAppliedState) return;
-    lastAppliedState = key;
-    onChange();
+    // A matching od:session logout and od-auth-session signed_out pair describe
+    // one transition. The account store is the source of truth because notices
+    // do not carry an account identity and changed notices are never deduped.
+    if (state === 'signed_out' && options.isSignedOut?.()) return;
+    onChange(state);
   };
   const unsubscribeOdSession = subscribeOdSessionChanges(message => {
     apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed');
