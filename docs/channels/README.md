@@ -1,6 +1,6 @@
 # Bot Channels for Super Agent
 
-Channels let you connect **Feishu / Lark, Discord, WeChat (QR / WeCom), QQ, Telegram, and Slack** bots directly to **Super Agent**, giving your team full access to MCP-powered creation, publishing, and collaboration right inside the chat apps they already use.
+Channels connect **Feishu / Lark, Discord, WeChat (QR / WeCom), QQ, Telegram, and Slack** directly to **Odi** and **OpenDesign Super Agent** (**Open. by design** — the open-source full-stack AI-native creative suite), giving your team full access to design, video, audio, game creation, publishing, and collaboration right inside the chat apps they already use.
 
 ## Architecture Overview
 
@@ -15,8 +15,8 @@ The Channels subsystem synthesizes four established open-source gateway designs 
 
 Channels is a standalone top-level workspace page:
 
-1. **Left sidebar**: Click **Channels** right between **New task** and **Library**.
-2. **Direct URL**: Open `/channels` directly (legacy `/settings/channels` links also resolve to `/channels`).
+1. **Left sidebar**: Click **Channels** in the Workspace sidebar (right above **Library**), or click **Odi** to open your Personal Agent (`/odi`).
+2. **Direct URL**: Open `/channels` for messaging channels and `/odi` for Odi (legacy `/settings/channels`, `/settings/odi`, and `?tab=channels` links automatically redirect to their canonical path).
 
 ## What You Can Do in Chat
 

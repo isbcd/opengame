@@ -23,7 +23,7 @@ Connect a Discord bot to Super Agent for server channels and direct messages. Th
 
 ## 3. Connect in Studio
 
-1. Open `/settings/channels` (or search `discord` in Settings).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar; legacy `/settings/channels` links redirect automatically).
 2. Select **Discord**.
 3. Paste your **Bot Token**.
 4. Click **Test connection** — verify it displays `Connected as @YourBot`.

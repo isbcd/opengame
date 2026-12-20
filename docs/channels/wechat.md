@@ -7,7 +7,7 @@ Connect **Odi** (your Personal Agent) to WeChat in two supported modes:
 
 ## Mode A: Personal WeChat (QR Scan)
 
-1. Open `/channels?tab=channels` (or click **Connect channels** inside Odi).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar, or click **Connect channels** inside Odi at `/odi`).
 2. Select **WeChat** (defaults to **Personal WeChat (QR scan)**) — a login QR code generates automatically right away.
 3. Open WeChat on your phone, scan the QR code, and tap **Confirm**.
 4. Studio polls login status automatically. Once confirmed, the bot credentials are encrypted and saved with owner pairing enabled (`autoClaimOwner`), and direct messages route straight into **Odi** via long polling (`getupdates`).

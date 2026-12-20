@@ -20,7 +20,7 @@ Connect a Feishu (China) or Lark (International) custom app bot to **Odi** (your
 
 ## 3. Connect in Studio
 
-1. Open `/channels?tab=channels` (or click **Connect channels** inside Odi).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar, or click **Connect channels** inside Odi at `/odi`).
 2. Select **Feishu / Lark**.
 3. Choose **Service region**: `Feishu (China)` or `Lark (International)`.
 4. Paste **App ID** and **App Secret** (you can also paste both lines or a JSON snippet directly into **App ID** for automatic filling).

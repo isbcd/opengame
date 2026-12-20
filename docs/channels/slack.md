@@ -38,7 +38,7 @@ settings:
 
 ## 2. Connect in Studio
 
-1. Open `/settings/channels` (or search `slack` in Settings).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar; legacy `/settings/channels` links redirect automatically).
 2. Select **Slack**.
 3. Paste **Bot Token (`xoxb-...`)** and **App Token (`xapp-...`)**.
 4. Click **Test connection** — verifies both `auth.test` and `apps.connections.open`.

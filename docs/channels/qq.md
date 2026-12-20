@@ -13,7 +13,7 @@ Connect an official **QQ Bot API v2** bot (C2C private chats, group `@mentions`,
 
 ## 2. Connect in Studio
 
-1. Open `/settings/channels` (or search `qq` in Settings).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar; legacy `/settings/channels` links redirect automatically).
 2. Select **QQ**.
 3. Enter **App ID** and **App Secret**.
 4. Optional (testing before approval): expand **Advanced settings** and enable **Use QQ sandbox environment** (`sandbox.api.sgroup.qq.com`).

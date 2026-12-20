@@ -11,7 +11,7 @@ Connect a Telegram bot in under 60 seconds using a single **Bot Token** from `@B
 
 ## 2. Connect in Studio
 
-1. Open `/settings/channels` (or search `telegram` in Settings).
+1. Open `/channels` (or click **Channels** in the Workspace sidebar; legacy `/settings/channels` links redirect automatically).
 2. Select **Telegram**.
 3. Paste your **Bot Token**.
 4. Click **Test connection** — verifies `getMe` and displays `@your_bot`.
