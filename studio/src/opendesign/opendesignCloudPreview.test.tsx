@@ -1162,4 +1162,41 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(rewritten).not.toContain('?v=2');
     expect(rewritten).not.toContain('?v=3');
   });
+
+  it('injects a read-only in-memory fetch shim for project JSON/CSV data files in interactive srcdoc while keeping connect-src none', async () => {
+    const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const dataFiles = new Map([
+      ['data.json', { text: '{"gmv":653000000,"title":"NexusPay</script>"}', contentType: 'application/json; charset=utf-8' }],
+    ]);
+    const srcDoc = buildInteractivePreviewSrcDoc(
+      '<html><head></head><body><div id="kpi"></div><script>fetch("./data.json?t=1")</script></body></html>',
+      policy,
+      { dataFiles, entryPath: 'index.html' },
+    );
+    expect(srcDoc).toContain("connect-src 'none'");
+    expect(srcDoc).toContain('data-od-preview-data-shim="1"');
+    expect(srcDoc).not.toContain('NexusPay</script>');
+    expect(srcDoc).toContain('NexusPay\\u003c/script>');
+    // Shim executes before author <script>.
+    expect(srcDoc.indexOf('data-od-preview-data-shim="1"')).toBeLessThan(srcDoc.indexOf('fetch("./data.json?t=1")'));
+
+    // Execute the shim in a mock window and verify fetch('./data.json?t=1') resolves to the inlined JSON
+    // while external HTTPS URLs still delegate to the original fetch.
+    const shimMatch = srcDoc.match(/<script data-od-preview-data-shim="1">([\s\S]*?)<\/script>/);
+    expect(shimMatch).toBeTruthy();
+    const delegated: string[] = [];
+    const fakeWindow: Record<string, unknown> = {
+      fetch: (url: string) => {
+        delegated.push(url);
+        return Promise.reject(new TypeError('blocked by CSP'));
+      },
+    };
+    const runShim = new Function('window', 'Response', 'URL', 'XMLHttpRequest', shimMatch![1]);
+    runShim(fakeWindow, Response, URL, undefined);
+    const localResp = await (fakeWindow.fetch as typeof fetch)('./data.json?cache=no');
+    expect(localResp.status).toBe(200);
+    expect(await localResp.json()).toEqual({ gmv: 653000000, title: 'NexusPay</script>' });
+    await expect((fakeWindow.fetch as typeof fetch)('https://evil.example/data.json')).rejects.toThrow('blocked by CSP');
+    expect(delegated).toEqual(['https://evil.example/data.json']);
+  });
 });

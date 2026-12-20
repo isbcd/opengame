@@ -135,5 +135,41 @@ export async function inlineHtml(
     const uri = attr && await dataUri(entry, attr.value);
     output += attr && uri ? attr.change(' ' + key + '="' + uri + '"') : tag;
   }
-  return output + html.slice(start);
+  const finalOutput = output + html.slice(start);
+  if (!/<script\b/i.test(finalOutput)) return finalOutput;
+
+  const dataMimeTypes: Record<string, string> = {
+    json: 'application/json; charset=utf-8',
+    csv: 'text/csv; charset=utf-8',
+    tsv: 'text/tab-separated-values; charset=utf-8',
+  };
+  const inlinedData: Record<string, { t: string; c: string }> = {};
+  for (const file of files.values()) {
+    const ext = posix.extname(file.path).slice(1).toLowerCase();
+    const mime = dataMimeTypes[ext];
+    if (!mime) continue;
+    const baseName = posix.basename(file.path);
+    if (!finalOutput.includes(baseName) && !finalOutput.includes(file.path)) continue;
+    const buf = await read(file.path);
+    if (buf.byteLength > 4 * 1024 * 1024) continue;
+    inlinedData[file.path.replace(/^\/+/, '')] = { t: buf.toString('utf8'), c: mime };
+  }
+  if (!Object.keys(inlinedData).length) return finalOutput;
+
+  const baseDir = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
+  const safePayload = JSON.stringify({ baseDir, entries: inlinedData })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  const shim = `<script data-od-inlined-data="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function norm(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s)return null;if(/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]?key:null;}var origFetch=typeof window.fetch==='function'?window.fetch.bind(window):null;if(origFetch){window.fetch=function(input,init){var url=typeof input==='string'?input:(input&&typeof input.url==='string'?input.url:(input&&typeof input.href==='string'?input.href:''));var hit=norm(url);if(hit){var rec=map[hit];return Promise.resolve(new Response(rec.t,{status:200,statusText:'OK',headers:{'Content-Type':rec.c}}));}return origFetch(input,init);};}if(typeof XMLHttpRequest==='function'){var X=XMLHttpRequest.prototype;var oOpen=X.open;var oSend=X.send;X.open=function(m,u){this.__odHit=norm(typeof u==='string'?u:String(u||''));return oOpen.apply(this,arguments);};X.send=function(){if(this.__odHit){var rec=map[this.__odHit];var self=this;var deliver=function(){try{Object.defineProperty(self,'readyState',{configurable:true,value:4});Object.defineProperty(self,'status',{configurable:true,value:200});Object.defineProperty(self,'statusText',{configurable:true,value:'OK'});Object.defineProperty(self,'responseText',{configurable:true,value:rec.t});Object.defineProperty(self,'response',{configurable:true,value:self.responseType==='json'?JSON.parse(rec.t):rec.t});}catch(e){}if(typeof self.onreadystatechange==='function')self.onreadystatechange();if(typeof self.onload==='function')self.onload();self.dispatchEvent(new Event('load'));self.dispatchEvent(new Event('loadend'));};Promise.resolve().then(deliver);return;}return oSend.apply(this,arguments);};}})();</script>`;
+  const headOpen = finalOutput.match(/<head\b[^>]*>/i);
+  if (headOpen && headOpen.index !== undefined) {
+    const idx = headOpen.index + headOpen[0].length;
+    return finalOutput.slice(0, idx) + shim + finalOutput.slice(idx);
+  }
+  const firstScript = finalOutput.match(/<script\b/i);
+  if (firstScript && firstScript.index !== undefined) {
+    return finalOutput.slice(0, firstScript.index) + shim + finalOutput.slice(firstScript.index);
+  }
+  return shim + finalOutput;
 }

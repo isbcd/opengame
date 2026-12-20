@@ -1,6 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { findRealTagOffset, HTML_TAG_PATTERNS } from '../../runtime/html-injection-points';
 import { resolveRelativeAssetPath, rootRelativeProjectAssetPath } from '../file-viewer-preview-assets';
+import type { PreviewDataFile } from './usePreviewAssets';
 
 export const STATIC_PREVIEW_STYLE_ATTR = 'data-od-preview-static';
 
@@ -163,16 +164,47 @@ function injectBeforeClose(html: string, snippet: string): string {
     : `${html}${snippet}`;
 }
 
-function injectPreviewStyleAndSingleCsp(body: string, policy: string, includeFallbackCss: boolean): string {
+function buildInlinedDataFetchShimScript(
+  dataFiles: ReadonlyMap<string, PreviewDataFile>,
+  entryPath = 'index.html',
+): string {
+  if (!dataFiles.size) return '';
+  const entries: Record<string, { t: string; c: string }> = {};
+  for (const [filePath, entry] of dataFiles.entries()) {
+    const norm = filePath.replace(/^\/+/, '');
+    if (!norm) continue;
+    entries[norm] = { t: entry.text, c: entry.contentType };
+  }
+  if (!Object.keys(entries).length) return '';
+  const baseDir = entryPath.includes('/') ? entryPath.slice(0, entryPath.lastIndexOf('/') + 1) : '';
+  const safePayload = JSON.stringify({ baseDir, entries })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `<script data-od-preview-data-shim="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function norm(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s)return null;if(/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]?key:null;}var origFetch=typeof window.fetch==='function'?window.fetch.bind(window):null;if(origFetch){window.fetch=function(input,init){var url=typeof input==='string'?input:(input&&typeof input.url==='string'?input.url:(input&&typeof input.href==='string'?input.href:''));var hit=norm(url);if(hit){var rec=map[hit];return Promise.resolve(new Response(rec.t,{status:200,statusText:'OK',headers:{'Content-Type':rec.c}}));}return origFetch(input,init);};}if(typeof XMLHttpRequest==='function'){var X=XMLHttpRequest.prototype;var oOpen=X.open;var oSend=X.send;X.open=function(m,u){this.__odHit=norm(typeof u==='string'?u:String(u||''));return oOpen.apply(this,arguments);};X.send=function(){if(this.__odHit){var rec=map[this.__odHit];var self=this;var deliver=function(){try{Object.defineProperty(self,'readyState',{configurable:true,value:4});Object.defineProperty(self,'status',{configurable:true,value:200});Object.defineProperty(self,'statusText',{configurable:true,value:'OK'});Object.defineProperty(self,'responseText',{configurable:true,value:rec.t});Object.defineProperty(self,'response',{configurable:true,value:self.responseType==='json'?JSON.parse(rec.t):rec.t});}catch(e){}if(typeof self.onreadystatechange==='function')self.onreadystatechange();if(typeof self.onload==='function')self.onload();self.dispatchEvent(new Event('load'));self.dispatchEvent(new Event('loadend'));};Promise.resolve().then(deliver);return;}return oSend.apply(this,arguments);};}})();</script>`;
+}
+
+function injectPreviewStyleAndSingleCsp(
+  body: string,
+  policy: string,
+  includeFallbackCss: boolean,
+  options?: { dataFiles?: ReadonlyMap<string, PreviewDataFile>; entryPath?: string },
+): string {
   const sanitized = stripDocumentCspMetas(body);
   let patchedBody = sanitized;
+  let headPrefix = '';
   if (includeFallbackCss) {
     const styleTag = `<style ${STATIC_PREVIEW_STYLE_ATTR}="1">${STATIC_PREVIEW_FALLBACK_CSS}</style>`;
     patchedBody = injectBeforeClose(sanitized, styleTag);
-  } else if (looksLikeFixedDimensionDeck(sanitized)) {
-    patchedBody = injectBeforeClose(sanitized, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
+  } else {
+    if (options?.dataFiles?.size) {
+      headPrefix = buildInlinedDataFetchShimScript(options.dataFiles, options.entryPath);
+    }
+    if (looksLikeFixedDimensionDeck(sanitized)) {
+      patchedBody = injectBeforeClose(sanitized, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
+    }
   }
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${patchedBody}`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${headPrefix}${patchedBody}`;
 }
 
 export function buildStaticPreviewSrcDoc(body: string, policy: string): string {
@@ -184,8 +216,12 @@ export function buildStaticPreviewSrcDoc(body: string, policy: string): string {
  * without `allow-same-origin`) with a single authoritative CSP so inline and inlined
  * project scripts execute cleanly while remaining origin-isolated from the host app.
  */
-export function buildInteractivePreviewSrcDoc(body: string, policy: string): string {
-  return injectPreviewStyleAndSingleCsp(body, policy, false);
+export function buildInteractivePreviewSrcDoc(
+  body: string,
+  policy: string,
+  options?: { dataFiles?: ReadonlyMap<string, PreviewDataFile>; entryPath?: string },
+): string {
+  return injectPreviewStyleAndSingleCsp(body, policy, false, options);
 }
 
 export interface ProjectScriptRef {

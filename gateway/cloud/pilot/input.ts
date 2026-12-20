@@ -512,7 +512,7 @@ export function pilotDesignRuntimeGuidance(params: {
     && params.attachedTemplateIds.length === 0;
   if (isImageOnlyTurn) {
     return [
-      '- **Cloud sandbox path rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (or place any resized preview inside `_outputs/` and remove the temp copy before finishing).',
+      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (or place any resized preview inside `_outputs/` and remove the temp copy before finishing). Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing.',
     ].join('\n');
   }
 

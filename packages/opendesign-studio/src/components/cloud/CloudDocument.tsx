@@ -1159,11 +1159,23 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     () => (interactivePreview ? projectScripts(markup, path, paths) : []),
     [interactivePreview, markup, path, paths],
   );
+  const dataAssets = useMemo(() => {
+    if (!interactivePreview) return [];
+    const out: string[] = [];
+    for (const item of manifest) {
+      if (out.length >= 16) break;
+      if (!/\.(?:json|csv|tsv)$/i.test(item.path)) continue;
+      if (typeof item.sizeBytes === 'number' && item.sizeBytes > 4 * 1024 * 1024) continue;
+      out.push(item.path);
+    }
+    return out;
+  }, [interactivePreview, manifest]);
   const assets = useMemo(() => [...new Set([
     ...collectPreviewAssetPaths(markup, path, paths).filter(name => paths.has(name)),
     ...sheets.flatMap(sheet => sheet.path ? [sheet.path] : []),
     ...scripts.map(script => script.path),
-  ])], [markup, path, paths, sheets, scripts]);
+    ...dataAssets,
+  ])], [markup, path, paths, sheets, scripts, dataAssets]);
   const syncMarkupBeforeAssetsCommit = useCallback(() => {
     // Flush any 60fps live edits into previewMarkup in the same batch before srcDoc reloads.
     onSyncPreviewMarkupRef.current();
@@ -1461,8 +1473,10 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     ? "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'"
     : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
   const srcDoc = useMemo(
-    () => (interactivePreview ? buildInteractivePreviewSrcDoc(body, policy) : buildStaticPreviewSrcDoc(body, policy)),
-    [interactivePreview, body, policy],
+    () => (interactivePreview
+      ? buildInteractivePreviewSrcDoc(body, policy, { dataFiles: loaded?.dataByPath, entryPath: path })
+      : buildStaticPreviewSrcDoc(body, policy)),
+    [interactivePreview, body, policy, loaded?.dataByPath, path],
   );
 
   return (

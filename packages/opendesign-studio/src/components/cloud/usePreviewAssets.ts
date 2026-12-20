@@ -15,6 +15,18 @@ const rasterTypes = new Set(Object.values(types).filter(type => type.startsWith(
 // (opaque `null` origin) can render project images and fonts without Chromium's cross-partition
 // `blob:` URL block.
 const MAX_INLINE_DATA_URL_BYTES = 32 * 1024 * 1024;
+const MAX_INLINE_TEXT_DATA_BYTES = 4 * 1024 * 1024;
+const textDataTypes: Record<string, string> = {
+  json: 'application/json; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  tsv: 'text/tab-separated-values; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+};
+
+export interface PreviewDataFile {
+  text: string;
+  contentType: string;
+}
 
 function arrayBufferToBase64(bytes: ArrayBuffer): string {
   const view = new Uint8Array(bytes);
@@ -67,6 +79,7 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
     urls: Map<string, string>;
     cssByUrl: Map<string, string>;
     jsByPath: Map<string, string>;
+    dataByPath: Map<string, PreviewDataFile>;
   }>();
   const beforeCommitRef = useRef(beforeCommit);
   beforeCommitRef.current = beforeCommit;
@@ -74,10 +87,12 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
     const controller = new AbortController();
     const { signal } = controller;
     const hints = new Map(manifest.map(file => [file.path, file.contentType?.split(';')[0]?.trim().toLowerCase()]));
+    const sizes = new Map(manifest.map(file => [file.path, file.sizeBytes]));
     const paths = new Set(hints.keys());
     const urls = new Map<string, string>();
     const cssByUrl = new Map<string, string>();
     const jsByPath = new Map<string, string>();
+    const dataByPath = new Map<string, PreviewDataFile>();
     const styles = new Map<string, { text: string; refs: string[] }>();
     const queue: string[] = JSON.parse(key)[2];
     const seen = new Set(queue);
@@ -98,6 +113,13 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
         // Keep local scripts as text for sandboxed srcdoc inlining — never create a same-origin executable blob URL.
         const text = await (await read(name)).text();
         if (!signal.aborted) jsByPath.set(name, text);
+      } else if (Object.hasOwn(textDataTypes, ext)) {
+        const declaredSize = sizes.get(name);
+        if (typeof declaredSize === 'number' && declaredSize > MAX_INLINE_TEXT_DATA_BYTES) return;
+        const text = await (await read(name)).text();
+        if (!signal.aborted && text.length <= MAX_INLINE_TEXT_DATA_BYTES) {
+          dataByPath.set(name, { text, contentType: textDataTypes[ext]! });
+        }
       } else if (ext === 'svg') {
         const text = await (await read(name)).text();
         urls.set(name, 'data:image/svg+xml,' + encodeURIComponent(text).replaceAll("'", '%27'));
@@ -147,8 +169,8 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
         }
       }
       // Only a commit that can change rendered asset URLs needs the caller to flush live edits.
-      if (urls.size > 0 || jsByPath.size > 0) beforeCommitRef.current?.();
-      setLoaded({ key, urls, cssByUrl, jsByPath });
+      if (urls.size > 0 || jsByPath.size > 0 || dataByPath.size > 0) beforeCommitRef.current?.();
+      setLoaded({ key, urls, cssByUrl, jsByPath, dataByPath });
     });
     return () => {
       controller.abort();

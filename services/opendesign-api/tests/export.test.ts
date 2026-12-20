@@ -303,3 +303,19 @@ test('nested stylesheet imports keep media conditions and resolve their own URLs
   assert.ok(nested.includes('url("data:image/png;base64,aW1hZ2U=")'));
   assert.equal(f.read.mock.callCount(), 4);
 });
+
+test('HTML export inlines referenced project data.json for offline live dashboards', async t => {
+  const f = await fixture(t, [
+    { path: 'index.html', data: '<!doctype html><html><head><title>Dash</title></head><body><script>fetch("./data.json")</script></body></html>' },
+    { path: 'data.json', data: '{"gmv":653000000,"note":"</script>"}' },
+    { path: 'unused.json', data: '{"secret":true}' },
+  ]);
+  const res = await f.get('format=html');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('data-od-inlined-data="1"'));
+  assert.ok(html.includes('653000000'));
+  assert.ok(!html.includes('</script>"}'));
+  assert.ok(html.includes('\\u003c/script>'));
+  assert.ok(!html.includes('unused.json'));
+});
