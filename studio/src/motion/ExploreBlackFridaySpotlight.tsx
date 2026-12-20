@@ -6,7 +6,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
 import { postGameAudioState } from './game/gameAudioPref';
-import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
+import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalogRuntime';
 import type { GameGenre } from '../../../shared/game-contract';
 
 const HOVER_PREVIEW_MUTED_AUDIO = { muted: true, volume: 0 } as const;

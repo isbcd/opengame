@@ -12,11 +12,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from 'react';
-import {
-  summarizeSuperAgentChat,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
-  type SuperAgentExternalTaskSummary,
+import type {
+  SuperAgentChat,
+  SuperAgentChatSummary,
+  SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
@@ -33,12 +32,15 @@ import {
 } from './superAgentClient';
 import { useReadTaskResults } from './useReadTaskResults';
 
-export function upsertChatSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
-  const next = list.filter(item => item.id !== chat.id);
-  next.push(summarizeSuperAgentChat(chat));
+function upsertSummaryItem(list: SuperAgentChatSummary[], summary: SuperAgentChatSummary): SuperAgentChatSummary[] {
+  const next = list.filter(item => item.id !== summary.id);
+  next.push(summary);
   next.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
   return next;
 }
+
+const loadSummarizeSuperAgentChat = () =>
+  import('../../../shared/super-agent').then(module => module.summarizeSuperAgentChat);
 
 export function isTaskInProgress({ state }: SuperAgentChatSummary): boolean {
   return state === 'running' || state === 'waiting';
@@ -72,11 +74,13 @@ export function useBackgroundTasksPolling(
           latestById.set(chat.id, chat);
         }
       }
+      const summarize = latestById.size > 0 ? await loadSummarizeSuperAgentChat() : null;
+      if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
       setConversations(previous => {
         const next = previous.map(item => {
           const latest = latestById.get(item.id);
-          return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarizeSuperAgentChat(latest)
+          return summarize && isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
+            ? summarize(latest)
             : item;
         });
         return next.some((item, index) => item !== previous[index]) ? next : previous;
@@ -96,7 +100,7 @@ export type AgentTasksContextValue = {
   externalTasks: SuperAgentExternalTaskSummary[];
   loading: boolean;
   refresh: (options?: { fresh?: boolean }) => void;
-  upsertConversation: (chat: SuperAgentChat) => void;
+  upsertConversation: (chat: SuperAgentChat, summary?: SuperAgentChatSummary) => void;
   removeConversation: (id: string) => void;
   dismissExternalTask: (studio: 'game', projectId: string) => Promise<void>;
   updateConversations: Dispatch<SetStateAction<SuperAgentChatSummary[]>>;
@@ -215,9 +219,18 @@ export function AgentTasksProvider({
 
   useBackgroundTasksPolling(conversations, activeChatId, setConversations, true, owner);
 
-  const upsertConversation = useCallback((chat: SuperAgentChat) => {
+  const upsertConversation = useCallback((chat: SuperAgentChat, summary?: SuperAgentChatSummary) => {
     hasLoadedRef.current = true;
-    setConversations(previous => upsertChatSummary(previous, chat));
+    if (summary) {
+      setConversations(previous => upsertSummaryItem(previous, summary));
+    } else {
+      const opOwner = superAgentCacheOwner();
+      void loadSummarizeSuperAgentChat().then(summarize => {
+        if (mounted.current && superAgentCacheOwner() === opOwner) {
+          setConversations(previous => upsertSummaryItem(previous, summarize(chat)));
+        }
+      });
+    }
     const claimedGameIds = new Set<string>();
     for (const artifact of chat.artifacts) {
       if (artifact.kind === 'game-project' && artifact.projectId) claimedGameIds.add(artifact.projectId);
@@ -243,18 +256,24 @@ export function AgentTasksProvider({
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
     const opOwner = superAgentCacheOwner();
-    const updated = await updateSuperAgentChat(id, { pinned });
+    const [updated, summarize] = await Promise.all([
+      updateSuperAgentChat(id, { pinned }),
+      loadSummarizeSuperAgentChat(),
+    ]);
     if (mounted.current && superAgentCacheOwner() === opOwner) {
-      setConversations(previous => upsertChatSummary(previous, updated.conversation));
+      setConversations(previous => upsertSummaryItem(previous, summarize(updated.conversation)));
     }
     return updated.conversation;
   }, []);
 
   const rename = useCallback(async (id: string, title: string) => {
     const opOwner = superAgentCacheOwner();
-    const updated = await updateSuperAgentChat(id, { title });
+    const [updated, summarize] = await Promise.all([
+      updateSuperAgentChat(id, { title }),
+      loadSummarizeSuperAgentChat(),
+    ]);
     if (mounted.current && superAgentCacheOwner() === opOwner) {
-      setConversations(previous => upsertChatSummary(previous, updated.conversation));
+      setConversations(previous => upsertSummaryItem(previous, summarize(updated.conversation)));
     }
     return updated.conversation;
   }, []);
