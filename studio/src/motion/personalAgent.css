@@ -25,10 +25,12 @@
   overflow: hidden;
 }
 
-/* Centered Dot-style identity header + quiet top-right utilities in normal flow above the stream */
+/* Centered Dot-style floating identity header + quiet top-right utilities with transparent click-through flanks */
 .om-pa-topbar {
-  position: relative;
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   width: 100%;
   box-sizing: border-box;
   display: flex;
@@ -37,7 +39,8 @@
   padding: 10px 20px 8px;
   border-bottom: 0;
   background: transparent;
-  z-index: 5;
+  pointer-events: none;
+  z-index: 12;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-topbar .om-pa-dot-orb {
@@ -53,6 +56,7 @@
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  pointer-events: auto;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn {
@@ -65,18 +69,18 @@
   padding: 4px 12px;
   border: 0;
   border-radius: var(--motion-radius-xl);
-  background: transparent;
+  background: color-mix(in srgb, var(--motion-bg) 78%, transparent);
   color: var(--motion-text);
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 6%, color-mix(in srgb, var(--motion-bg) 88%, transparent));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:active {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 10%, color-mix(in srgb, var(--motion-bg) 92%, transparent));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-identity-btn:focus {
@@ -148,7 +152,8 @@
   gap: 4px;
   padding: 3px 4px 3px 6px;
   border-radius: var(--motion-radius-pill);
-  background: transparent;
+  background: color-mix(in srgb, var(--motion-bg) 80%, transparent);
+  pointer-events: auto;
   flex-wrap: nowrap;
   flex-shrink: 0;
 }
@@ -226,6 +231,16 @@
   .om-pa-identity-stack {
     max-width: calc(100% - 24px);
   }
+
+  .om-pa-stream-scroll {
+    padding-top: 142px;
+    scroll-padding-top: 142px;
+  }
+
+  .om-pa-topbar + .om-pa-subview-bar,
+  .om-pa-topbar + .om-pa-error-bar {
+    margin-top: 140px;
+  }
 }
 
 .om-pa-drawer-trigger-wrap {
@@ -281,12 +296,17 @@
   flex-shrink: 0;
 }
 
+.om-pa-topbar + .om-pa-error-bar {
+  margin-top: 106px;
+}
+
 .om-pa-error-bar + .om-pa-error-bar {
   margin-top: 0;
 }
 
 .om-pa-error-bar + .om-pa-stream-scroll {
   padding-top: 12px;
+  scroll-padding-top: 16px;
 }
 
 .om-pa-error-copy {
@@ -296,28 +316,29 @@
   min-width: 0;
 }
 
-/* Centered single-column reading stream */
+/* Full-bleed centered single-column reading stream gliding behind floating header & dock */
 .om-pa-stream-scroll {
   flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 20px 24px;
-  scroll-padding-top: 18px;
-  scroll-padding-bottom: 24px;
+  padding: 112px 20px 168px;
+  scroll-padding-top: 112px;
+  scroll-padding-bottom: 168px;
   scrollbar-width: none;
   box-sizing: border-box;
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    currentColor 14px,
-    currentColor calc(100% - 14px),
+    currentColor 22px,
+    currentColor calc(100% - 22px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    currentColor 14px,
-    currentColor calc(100% - 14px),
+    currentColor 22px,
+    currentColor calc(100% - 22px),
     transparent 100%
   );
 }
@@ -1006,7 +1027,7 @@
   justify-content: center;
   gap: 18px;
   flex: 1 1 auto;
-  padding: 20px 12px 48px;
+  padding: 12px 12px 24px;
   text-align: center;
 }
 
@@ -1048,19 +1069,22 @@
   background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset));
 }
 
-/* Bottom centered dock in normal flow below the scrollable stream */
+/* Bottom centered floating dock with transparent click-through flanks */
 .om-pa-dock {
-  position: relative;
-  flex-shrink: 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 6px 20px 14px;
+  padding: 0 20px 14px;
   background: transparent;
+  pointer-events: none;
   box-sizing: border-box;
-  z-index: 10;
+  z-index: 12;
 }
 
 /* Dot-style dismissible floating channel onboarding banner */
@@ -3062,6 +3086,10 @@
   flex-shrink: 0;
 }
 
+.om-pa-topbar + .om-pa-subview-bar {
+  margin-top: 106px;
+}
+
 :root[data-motion-ui][data-motion-studio] .om-pa-back-chat-btn {
   display: inline-flex;
   align-items: center;
@@ -3294,9 +3322,23 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 20px 24px;
+  padding: 12px 20px 32px;
   scrollbar-width: none;
   box-sizing: border-box;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentColor 14px,
+    currentColor calc(100% - 14px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentColor 14px,
+    currentColor calc(100% - 14px),
+    transparent 100%
+  );
 }
 
 .om-pa-view-scroll::-webkit-scrollbar {

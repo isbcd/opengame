@@ -7,6 +7,7 @@ import {
   clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
 import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
+import { loadCoveredTemplates } from './useCoveredTemplates';
 import { motionApi } from './useWorkspace';
 import { loadGateway, peekCachedGateway } from './gatewayClient';
 import {
@@ -17,6 +18,7 @@ import {
   peekCachedSuperAgentChat,
 } from '../super-agent/superAgentClient';
 import { setCachedCloudDisklessMode, setCloudAuthHint, isKnownCloudGuest } from '../utils/cloudRuntime';
+import * as platformHost from '../utils/platformHost';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 import type { GenerationJob } from '../../../shared/gateway';
 import type { SuperAgentChat, SuperAgentChatSummary } from '../../../shared/super-agent';
@@ -125,6 +127,33 @@ describe('private account cache invalidation', () => {
 
     setCachedCloudDisklessMode(true);
     expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  });
+
+  it.each(['anonymous', 'first binding', 'workspace switch'])('keeps the public template page during %s', async transition => {
+    if (transition !== 'workspace switch') setPrivateSwrIdentity(null);
+    const epoch = getPrivateCacheEpoch();
+    const items = [{ id: 'public-template' }];
+    fetchMock.mockResolvedValueOnce(Response.json({ items, next: 60, total: 349 }));
+    const display = vi.fn();
+    const pending = loadCoveredTemplates('en', newSignal(), display, { firstPageOnly: true });
+    if (transition !== 'anonymous') {
+      setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+      expect(getPrivateCacheEpoch()).toBeGreaterThan(epoch);
+    }
+    await expect(pending).resolves.toMatchObject({ items });
+    expect(display).toHaveBeenCalledWith(expect.objectContaining({ items }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches private assets for the same user in a different workspace', async () => {
+    const next = { ...list, total: 0 };
+    const load = vi.fn().mockResolvedValueOnce(list).mockResolvedValueOnce(next);
+    await runCachedAssetList({}, load);
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+    expect(peekCachedAssetList({})).toBeUndefined();
+    await runCachedAssetList({}, load);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(peekCachedAssetList({})).toEqual(next);
   });
 
   it('rejects late workspace failures and mutations without clearing or writing the new owner', async () => {
@@ -236,7 +265,25 @@ describe('private account cache invalidation', () => {
     }
   });
 
+  it('keeps the desktop-hosted route in place on confirmed local and remote sign-out', async () => {
+    const desktop = vi.spyOn(platformHost, 'isDesktopApp').mockReturnValue(true);
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
+    try {
+      await signOutHostedAccount({ skipProviderRefresh: true });
+      expect(replace).not.toHaveBeenCalled();
+      const changeKey = 'om:account-change';
+      localStorage.setItem(changeKey, JSON.stringify({ revision: 'desktop-remote-logout', signedOut: true }));
+      window.dispatchEvent(new StorageEvent('storage', { key: changeKey, storageArea: localStorage }));
+      await Promise.resolve();
+      expect(replace).not.toHaveBeenCalled();
+    } finally {
+      replace.mockRestore();
+      desktop.mockRestore();
+    }
+  });
+
   it('adopts a remote identity and clears in-memory caches on remote account events without echoing', async () => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
     await populate();
     const scopeKey = 'om:swr:v1:private-scope';
     const changeKey = 'om:account-change';
@@ -253,11 +300,16 @@ describe('private account cache invalidation', () => {
     expect(isKnownCloudGuest()).toBe(true);
     expect(getHostedAccountState()).toBe('signed-out');
     expectRetired();
+    await Promise.resolve();
+    expect(replace).not.toHaveBeenCalled();
     const logout = JSON.stringify({ revision: 'remote-logout', signedOut: true });
     sendStorage(changeKey, logout);
     expect(getPrivateSwrIdentity()).toBeNull();
     expect(isKnownCloudGuest()).toBe(true);
     expectRetired();
     expect(localStorage.getItem(changeKey)).toBe(logout);
+    await Promise.resolve();
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+    replace.mockRestore();
   });
 });

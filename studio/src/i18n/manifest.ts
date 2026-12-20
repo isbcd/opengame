@@ -67,6 +67,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/template-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/template-search-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/settings-ui.json', namespace: 'settings' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/feedback-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/channels-ui.json', namespace: 'settings' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/auth-recovery-ui.json', namespace: 'core' },
   { kind: 'per-locale-dir', dir: 'studio/src/i18n/mcp-ui', namespace: 'mcp' },
@@ -112,7 +113,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/model-catalog-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/campaign-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/monetization-hooks-ui.json', namespace: 'core' },
-  { kind: 'multi-locale-json', path: 'studio/src/i18n/scenario-ui.json', namespace: 'scenario' },
+  { kind: 'per-locale-dir', dir: 'studio/src/i18n/scenario-ui', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'shared/scenario-media-titles.json', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
 ];
@@ -127,6 +128,17 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  // The top-bar feedback dialog shares these labels with lazy feature modules.
+  'Bilibili', 'Sending…',
+  // Shared by the Design Studio and image creation pickers.
+  'Auto (Recommended)',
+  'Uses {model}',
+  'Image model',
+  'Supports image reference & edit',
+  'Smart',
+  'Parameter settings',
+  'Reset to defaults',
+  'Default parameters',
   'Write to {name}',
   'Needs approval',
   'New updates',
@@ -183,12 +195,14 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Back to my game',
   'Before',
   'Black Friday 50% Off',
+  'Black Friday Promo Kit',
   'Black Friday’s lowest prices of the year! 7 days of unlimited use',
   'Brand Kit',
   'Brand Kit preview',
   'Channels',
   'Build a minigame in minutes',
   'Building your game',
+  'Cancelling…',
   'Check your connection and try again.',
   'Choose a ZIP file up to 500 MB.',
   'Choose a response supported by your model. Timed captions require timestamps; text-only results can still be reviewed and copied.',
@@ -286,13 +300,16 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'HTML design scenarios · built with your MCP Agent',
   'Help',
   'Hot',
+  'Idea to Motion Film',
   'Image {index}',
   'Images ({images}) · Video ({video}) · Audio ({audio})',
   'Import all ({count})',
   'Import help',
   'Import projects',
   'Imported {count} projects as new copies.',
+  'Interactive Code Animation',
   'Keep at least one project outside Trash.',
+  'Landing Page & Launch Kit',
   'Last used',
   'Live artifact',
   'Loading settings…',
@@ -372,6 +389,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Remove the AI look',
   'Rename',
   'Reopen',
+  'Report an issue',
   'Restore project',
   'Retry loading models',
   'Review data and Agent actions',
@@ -475,6 +493,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Write the words you want spoken.',
   'Your OpenDesign account',
   'Your browser didn\'t open — use Continue in browser.',
+  'Your creative tasks will appear here.',
   'Your creative workspace, connected.',
   'Your game',
   'Your game is ready',
@@ -562,22 +581,4 @@ export const LEGACY_ZH_EXTRA_SOURCE_KEYS: readonly string[] = [
   'Recommended',
 ];
 
-/**
- * Deterministic 53-bit double-FNV-1a integer hash (exact JS safe integer).
- * Emitted as sorted delta-encoded numeric literals at build time for zero-bloat
- * `isKnownMessage()` lookups without embedding 7,600+ source strings or
- * alphanumeric tokens in the entry bundle.
- */
-export function hashMessageKey(key: string): number {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < key.length; i++) {
-    const code = key.charCodeAt(i);
-    h1 ^= code;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= code;
-    h2 = Math.imul(h2, 0x85ebca6b);
-    h2 = (h2 << 13) | (h2 >>> 19);
-  }
-  return (h1 >>> 0) * 0x200000 + (h2 & 0x1fffff);
-}
+export { hashMessageKey } from '../../../shared/message-key.ts';

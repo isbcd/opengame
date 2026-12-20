@@ -11,7 +11,7 @@ import type { AuthEnv } from './middleware.ts';
 import { randomBase64Url, sha256Hex, type AuthKeyValueCache, type AuthStore } from './store.ts';
 import {
   amrPilotSessionCacheKey, clearCookie, createBrowserSession, DEFAULT_SESSION_TTL_SEC,
-  oneTapRevokedBindingCacheKey, oneTapSessionBindingCacheKey, parseCookies, readBrowserSessionToken,
+  oneTapRevokedBindingCacheKey, oneTapSessionBindingCacheKey, oneTapSessionProofCacheKey, parseCookies, readBrowserSessionToken,
   revokeBrowserSession, serializeCookie, SESSION_COOKIE_NAME,
 } from './session.ts';
 
@@ -45,7 +45,7 @@ export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined
 
 const email = z.email().max(254);
 const locale = z.string().max(32).optional();
-const turnstileToken = z.string().min(1).max(4096).optional();
+const turnstileToken = z.string().min(1).max(2048).optional();
 const password = z.string().min(1).max(128);
 const schemas = {
   start: z.strictObject({ email, locale, turnstileToken }),
@@ -59,7 +59,7 @@ type Action = keyof typeof schemas;
 
 const providersSchema = z.object({
   providers: z.array(z.enum(['email', 'google', 'github', 'apple'])),
-  turnstile: z.object({ enabled: z.boolean(), siteKey: z.string().optional() }),
+  turnstile: z.object({ enabled: z.boolean(), siteKey: z.string().trim().optional() }),
   googleOneTapClientId: z.string().nullable().optional(),
 });
 const flowSchema = z.object({
@@ -70,13 +70,26 @@ const flowSchema = z.object({
   flowId: z.string().min(1).max(512).optional(),
 });
 const startSchema = z.union([z.object({ kind: z.literal('password') }), flowSchema]);
-// AMR v1 embedded email results have no session proof; billing and console SSO use hosted reauthentication.
+// AMR may sign a session proof for embedded email results, shaped like the One Tap exchange
+// (`sessionProof` plus ISO-8601 `sessionProofExpiresAt`). Results without one still sign in; billing
+// then recovers the proof through the upgrade handoff. A malformed proof never fails the sign-in.
 const resultSchema = z.object({
   ok: z.literal(true),
   authUserId: z.string().min(1).max(128),
   appUserId: z.string().min(1).max(128),
   email, name: z.string().max(512), image: z.string().nullable(), isNewUser: z.boolean(),
+  sessionProof: z.unknown().optional(),
+  sessionProofExpiresAt: z.unknown().optional(),
 });
+const MAX_SESSION_PROOF_LENGTH = 4096;
+function readSessionProof(result: { sessionProof?: unknown; sessionProofExpiresAt?: unknown }) {
+  const proof = typeof result.sessionProof === 'string' ? result.sessionProof.trim() : '';
+  if (!proof || proof.length > MAX_SESSION_PROOF_LENGTH) return null;
+  const expiresAt = typeof result.sessionProofExpiresAt === 'string' && result.sessionProofExpiresAt.trim()
+    ? result.sessionProofExpiresAt.trim()
+    : undefined;
+  return { proof, expiresAt };
+}
 
 const knownErrors = new Set([
   'INVALID_REQUEST', 'EMAIL_FLOW_EXPIRED', 'EMAIL_FLOW_INVALID', 'INVALID_OTP', 'TOO_MANY_ATTEMPTS',
@@ -157,12 +170,19 @@ export function createEmbeddedAuthRoutes(options: {
   rotateIntent: (headers: Headers, cookies: Record<string, string>) => void;
   nextEpoch: () => number;
   loggedOut: (userId: string, epoch: number) => Promise<boolean>;
+  /** Stores an AMR session proof for the new session with the same expiry rules as One Tap. */
+  saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>;
 }) {
   const app = new Hono<AuthEnv>();
   const { config, cache, store, identity, pilot } = options;
   const client = options.client ?? new AmrEmbeddedAuthClient(config);
   const limiter = options.limiter ?? new WindowedRateLimiter();
   const expectedOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
+  // Guests have no account summary. Use the configured public console base, never the internal API origin.
+  const consoleBase = new URL(config.OPENDESIGN_CONSOLE_URL);
+  const forgotPasswordUrl = consoleBase.protocol === 'https:'
+    ? consoleBase.origin + consoleBase.pathname.replace(/\/+$/, '') + '/forgot-password'
+    : undefined;
   const isRevoked = async (hash: string) => Boolean(await cache.get(oneTapRevokedBindingCacheKey(hash)));
   const save = async (hash: string, state: Attempt) => {
     if (await isRevoked(hash)) throw expired();
@@ -206,14 +226,16 @@ export function createEmbeddedAuthRoutes(options: {
     const providers = await client.request('providers', {
       expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp,
     }, {}, providersSchema);
-    // Turnstile-enabled deployments stay on hosted AMR login until the existing CSP and
-    // approved challenge origin have passed the separate security gate.
-    if (providers.providers.includes('email') && !providers.turnstile.enabled) {
+    // The registered AMR service remains the only challenge verifier. Do not
+    // create a native attempt if a required widget cannot be rendered.
+    const embeddedEmailEnabled = providers.providers.includes('email') &&
+      (!providers.turnstile.enabled || Boolean(providers.turnstile.siteKey?.trim()));
+    if (embeddedEmailEnabled) {
       await save(hash, state);
       await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
       c.header('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
     }
-    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled: providers.providers.includes('email') && !providers.turnstile.enabled });
+    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled, forgotPasswordUrl });
   });
   app.post('/cancel', async (c) => {
     const cookies = parseCookies(c.req.header('cookie'));
@@ -304,12 +326,19 @@ export function createEmbeddedAuthRoutes(options: {
         await cache.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(pilotIdentity), DEFAULT_SESSION_TTL_SEC);
         await cache.set(oneTapSessionBindingCacheKey(session.tokenHash), JSON.stringify({ bindingHash: hash, userId: membership.user.id, startedEpoch: state.epoch }), DEFAULT_SESSION_TTL_SEC);
         await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
+        const sessionProof = readSessionProof(result);
+        if (sessionProof && options.saveSessionProof) {
+          // fail-open: the proof is optional; billing recovers a missing one, so it must not fail sign-in.
+          await options.saveSessionProof(session.tokenHash, sessionProof.proof, sessionProof.expiresAt).catch(() => {});
+        }
         if (await canceled()) throw expired();
         const old = readBrowserSessionToken(cookies);
         if (old) await revokeBrowserSession(store, { rawToken: old }, cache);
         if (await canceled()) throw expired();
       } catch (error) {
         await revokeBrowserSession(store, { rawToken: session.token }, cache);
+        // fail-open: the revoked session can no longer present this proof.
+        await cache.del(oneTapSessionProofCacheKey(session.tokenHash)).catch(() => {});
         throw error;
       }
       const headers = new Headers({ 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });

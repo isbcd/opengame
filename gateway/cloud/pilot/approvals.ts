@@ -352,8 +352,12 @@ export class PilotApprovalLoop {
         ) {
           throw unavailable();
         }
+        // Keep the pre-decision approvalsRevision on the locally merged view because the
+        // receipt only carries the decided record; concurrent approvals created, expired,
+        // or removed between the full read and the decision would otherwise fall behind
+        // the incremental poll cursor and be skipped as `unchanged: true`.
         const merged: NormalizedSnapshot = {
-          approvalsRevision: Math.max(snapshot.approvalsRevision, receipt.approvalsRevision),
+          approvalsRevision: snapshot.approvalsRevision,
           consentRevision: typeof receipt.consentRevision === 'number'
             ? Math.max(snapshot.consentRevision, receipt.consentRevision)
             : snapshot.consentRevision,

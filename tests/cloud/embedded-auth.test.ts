@@ -26,10 +26,12 @@ function config(overrides: Record<string, string | undefined> = {}) {
   });
 }
 
-function fixture(handler: (action: string, body: Record<string, unknown>) => Response | Promise<Response>) {
+function fixture(handler: (action: string, body: Record<string, unknown>) => Response | Promise<Response>,
+  turnstile: { enabled: boolean; siteKey?: string } = { enabled: false },
+  saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>) {
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
-  const settings = config();
+  const settings = config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test/cloud/?unused=value#section' });
   const requests: Record<string, unknown>[] = [];
   const client = new AmrEmbeddedAuthClient(settings, async (input, init) => {
     assert.equal(new URL(String(input)).origin, 'https://idp.example.test');
@@ -48,7 +50,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
     assert.match(String(body.browserBindingHash), /^[a-f0-9]{64}$/);
     // Keep only non-sensitive assertion fields from the local fixture.
     requests.push({ action, flowId: body.flowId, attemptId: body.attemptId, email: body.email });
-    if (action === 'providers') return Response.json({ providers: ['email', 'google', 'github'], turnstile: { enabled: false } });
+    if (action === 'providers') return Response.json({ providers: ['email', 'google', 'github'], turnstile });
     return handler(action, body);
   });
   const app = createEmbeddedAuthRoutes({
@@ -62,6 +64,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
     }) as never },
     pilot: { resolveIdentity: async () => ({ actor: 'actor-fixture', workspace: 'workspace-fixture' }) },
     cancelSilent: async () => {}, rotateIntent: () => {}, nextEpoch: () => 1, loggedOut: async () => false,
+    ...(saveSessionProof ? { saveSessionProof } : {}),
   });
   let cookie = '';
   let attemptId = '';
@@ -75,10 +78,18 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
   const begin = async () => {
     const response = await post('begin');
     assert.equal(response.status, 200);
-    cookie = response.headers.getSetCookie()[0]!.split(';')[0]!;
-    assert.match(response.headers.getSetCookie()[0]!, /HttpOnly/);
-    assert.match(response.headers.getSetCookie()[0]!, /Secure/);
-    attemptId = (await response.json()).attemptId;
+    const data = await response.json();
+    const attemptCookie = response.headers.getSetCookie()[0];
+    if (data.embeddedEmailEnabled) {
+      assert.ok(attemptCookie);
+      cookie = attemptCookie.split(';')[0]!;
+      assert.match(attemptCookie, /HttpOnly/);
+      assert.match(attemptCookie, /Secure/);
+    } else {
+      assert.equal(attemptCookie, undefined);
+    }
+    attemptId = data.attemptId;
+    return data;
   };
   const assertSession = async (response: Response) => {
     assert.equal(response.status, 200);
@@ -98,6 +109,66 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(embeddedAuthConfigured(config()), true);
     assert.equal(embeddedAuthConfigured(config({ AMR_EMBEDDED_AUTH_ENABLED: 'false' })), false);
     assert.throws(() => config({ STUDIO_CSP_ENFORCE: 'false' }), /AMR_EMBEDDED_AUTH_ENABLED requires/);
+  });
+
+  it('advertises only the configured hosted recovery path before the user enters an email', async () => {
+    const f = fixture(() => { throw new Error('No email request expected'); });
+    assert.equal((await f.begin()).forgotPasswordUrl, 'https://accounts.example.test/cloud/forgot-password');
+    assert.deepEqual(f.requests.map(request => request.action), ['providers']);
+  });
+
+  it('enables native email with a required site key and forwards fresh challenge tokens only to AMR', async () => {
+    const f = fixture((action, body) => {
+      if (action === 'start') {
+        if (!body.turnstileToken) return Response.json({ code: 'TURNSTILE_REQUIRED' }, { status: 400 });
+        assert.equal(body.turnstileToken, 'fixture-start');
+        return Response.json({ kind: 'password' });
+      }
+      if (body.turnstileToken === 'fixture-rejected') return Response.json({ code: 'TURNSTILE_FAILED' }, { status: 403 });
+      assert.equal(body.turnstileToken, 'fixture-password-check');
+      return Response.json(result);
+    }, { enabled: true, siteKey: 'fixture-site' });
+    assert.deepEqual((await f.begin()).turnstile, { enabled: true, siteKey: 'fixture-site' });
+    const missing = await f.post('start', { email });
+    assert.equal(missing.status, 400);
+    assert.equal((await missing.json()).code, 'TURNSTILE_REQUIRED');
+    const overlong = await f.post('start', { email, turnstileToken: 'x'.repeat(2049) });
+    assert.equal(overlong.status, 400);
+    assert.deepEqual(await (await f.post('start', { email, turnstileToken: 'fixture-start' })).json(), { kind: 'password' });
+    const rejected = await f.post('password', { password: 'fixture-password', turnstileToken: 'fixture-rejected' });
+    assert.equal(rejected.status, 403);
+    assert.equal((await rejected.json()).code, 'TURNSTILE_FAILED');
+    assert.equal(f.store.sessions.size, 0);
+    await f.assertSession(await f.post('password', { password: 'fixture-password', turnstileToken: 'fixture-password-check' }));
+  });
+
+  it('forwards a new resend token with only server-owned flow and email state', async () => {
+    const f = fixture((action, body) => {
+      assert.equal(action, 'start');
+      assert.equal(body.email, email);
+      if (body.flowId) {
+        assert.equal(body.flowId, 'internal-flow');
+        assert.equal(body.turnstileToken, 'fixture-resend');
+        return Response.json({ code: 'TURNSTILE_UNAVAILABLE' }, { status: 503 });
+      }
+      assert.equal(body.turnstileToken, 'fixture-start');
+      return Response.json({ kind: 'register', stage: 'verify', email, needsName: true, flowId: 'internal-flow' });
+    }, { enabled: true, siteKey: 'fixture-site' });
+    await f.begin();
+    assert.equal((await f.post('start', { email, turnstileToken: 'fixture-start' })).status, 200);
+    const error = await f.post('resend', { turnstileToken: 'fixture-resend' });
+    assert.equal(error.status, 503);
+    assert.equal((await error.json()).code, 'TURNSTILE_UNAVAILABLE');
+    assert.equal(f.store.sessions.size, 0);
+    assert.equal((await f.post('resend', { turnstileToken: 'fixture-next' })).status, 409);
+  });
+
+  it('retains hosted recovery without issuing an attempt when a required site key is missing', async () => {
+    for (const siteKey of [undefined, '', '   ']) {
+      const f = fixture(() => { throw new Error('No native request expected'); }, { enabled: true, siteKey });
+      assert.equal((await f.begin()).embeddedEmailEnabled, false);
+      assert.equal((await f.post('start', { email })).status, 409);
+    }
   });
 
   it('logs in a password account, retains rate-limit UX, rejects browser-supplied AMR state and never returns upstream credentials', async () => {
@@ -121,24 +192,28 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal((await f.post('password', { password: 'fixture-password' })).status, 409);
   });
 
-  it('requests explicit hosted reauthentication for billing after a v1 embedded email sign-in', async () => {
+  const billingIdentity = (tickets: string[]) => ({
+    isOneTapConfigured: () => true,
+    verifyAndEnrichAuthContext: async (_store: unknown, auth: object) => ({ ...auth, authUserId: identity.authUserId, appUserId: identity.appUserId }),
+    createOneTapHandoffTicket: async (input: { sessionProof: string }) => {
+      tickets.push(input.sessionProof);
+      return { handoffUrl: 'https://accounts.example.test/handoff?ticket=1' };
+    },
+  }) as unknown as AmrIdentityClient;
+
+  it('recovers billing without a dead end after an embedded email sign-in that returned no session proof', async () => {
     const f = fixture(action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json(result));
     await f.begin();
     await f.post('start', { email });
     const token = await f.assertSession(await f.post('password', { password: 'fixture-password' }));
     assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), null);
 
-    let ticketRequests = 0;
-    const amrIdentity = {
-      isOneTapConfigured: () => true,
-      verifyAndEnrichAuthContext: async (_store: unknown, auth: object) => ({ ...auth, authUserId: identity.authUserId, appUserId: identity.appUserId }),
-      createOneTapHandoffTicket: async () => { ticketRequests += 1; throw new Error('Unexpected billing ticket request'); },
-    } as unknown as AmrIdentityClient;
+    const tickets: string[] = [];
     const app = createAuthRoutes({
-      config: config(), store: f.store, cache: f.cache, amrIdentity,
-      oidc: {} as OidcService,
+      config: config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test' }), store: f.store, cache: f.cache,
+      amrIdentity: billingIdentity(tickets), oidc: {} as OidcService,
     });
-    const url = `${origin}/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1`;
+    const url = `${origin}/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan&requireAuth=1&expectedExternalWorkspaceId=workspace-fixture`;
     const headers = { cookie: `om_session=${token}` };
     const api = await app.request(url, { headers });
     assert.equal(api.status, 401);
@@ -147,19 +222,132 @@ describe('First-party embedded authentication BFF', () => {
     assert.match(body.error, /fresh sign-in before opening billing/);
     assert.match(body.loginUrl, /^\/auth\/login\?prompt=login&returnTo=/);
 
+    // The browser first asks the identity provider without interaction.
     const browser = await app.request(url, { headers: { ...headers, accept: 'text/html' } });
     assert.equal(browser.status, 302);
-    const login = new URL(browser.headers.get('location')!, origin);
-    assert.equal(login.pathname, '/auth/login');
+    const silent = new URL(browser.headers.get('location')!, origin);
+    assert.equal(silent.pathname, '/auth/login');
+    assert.equal(silent.searchParams.get('prompt'), 'none');
+    // An embedded sign-in has no OpenDesign browser session, so the silent attempt misses and one hosted sign-in follows.
+    const silentReturn = new URL(silent.searchParams.get('returnTo')!, origin);
+    silentReturn.searchParams.set('od_sso', 'miss');
+    const afterMiss = await app.request(silentReturn, { headers: { ...headers, accept: 'text/html' } });
+    assert.equal(afterMiss.status, 302);
+    const login = new URL(afterMiss.headers.get('location')!, origin);
     assert.equal(login.searchParams.get('prompt'), 'login');
     const returnTo = new URL(login.searchParams.get('returnTo')!, origin);
     assert.equal(returnTo.pathname, '/auth/upgrade-handoff');
-    assert.equal(returnTo.searchParams.get('targetPath'), '/pricing');
-    assert.equal(returnTo.searchParams.get('reauth'), '1');
+    assert.equal(returnTo.searchParams.get('targetPath'), '/dashboard');
+    assert.equal(returnTo.searchParams.get('expectedExternalWorkspaceId'), 'workspace-fixture');
+    assert.equal(returnTo.searchParams.get('reproof'), 'login');
+    // If that sign-in still produced no proof, the notice appears once instead of starting again.
     const notice = await app.request(returnTo, { headers: { ...headers, accept: 'text/html' } });
     assert.equal(notice.status, 401);
-    assert.match(await notice.text(), /fresh sign-in before opening billing/);
-    assert.equal(ticketRequests, 0);
+    const text = await notice.text();
+    assert.match(text, /fresh sign-in before opening billing/);
+    assert.doesNotMatch(text, /select the intended workspace/);
+    assert.deepEqual(tickets, []);
+  });
+
+  it('stores an AMR session proof returned by embedded email sign-in so billing opens directly', async () => {
+    const saved: Array<{ tokenHash: string; proof: string; expiresAt: string | undefined }> = [];
+    let proofBody: Record<string, unknown> = {
+      sessionProof: ' embedded-proof ', sessionProofExpiresAt: '2099-01-01T00:00:00.000Z',
+    };
+    const f = fixture(
+      action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json({ ...result, ...proofBody }),
+      undefined,
+      async (tokenHash, proof, expiresAt) => {
+        saved.push({ tokenHash, proof, expiresAt });
+        await f.cache.set(oneTapSessionProofCacheKey(tokenHash), proof, 3600);
+      },
+    );
+    await f.begin();
+    await f.post('start', { email });
+    const token = await f.assertSession(await f.post('password', { password: 'fixture-password' }));
+    assert.deepEqual(saved, [{ tokenHash: sha256Hex(token), proof: 'embedded-proof', expiresAt: '2099-01-01T00:00:00.000Z' }]);
+
+    const tickets: string[] = [];
+    const app = createAuthRoutes({
+      config: config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test' }), store: f.store, cache: f.cache,
+      amrIdentity: billingIdentity(tickets), oidc: {} as OidcService,
+    });
+    const billing = await app.request(`${origin}/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan&requireAuth=1&expectedExternalWorkspaceId=workspace-fixture`, {
+      headers: { cookie: `om_session=${token}`, accept: 'text/html' },
+    });
+    assert.equal(billing.status, 302);
+    assert.equal(billing.headers.get('location'), 'https://accounts.example.test/handoff?ticket=1');
+    assert.deepEqual(tickets, ['embedded-proof']);
+
+    // A malformed or missing proof never blocks the sign-in itself.
+    for (const malformed of [{ sessionProof: '' }, { sessionProof: 42 }, { sessionProof: 'x'.repeat(4097) }, {}]) {
+      proofBody = malformed;
+      saved.length = 0;
+      await f.begin();
+      await f.post('start', { email });
+      await f.assertSession(await f.post('password', { password: 'fixture-password' }));
+      assert.deepEqual(saved, []);
+    }
+  });
+
+  it('signs in even when storing the optional proof fails', async () => {
+    const f = fixture(
+      action => action === 'start' ? Response.json({ kind: 'password' }) : Response.json({ ...result, sessionProof: 'embedded-proof' }),
+      undefined,
+      async () => { throw new Error('cache unavailable'); },
+    );
+    await f.begin();
+    await f.post('start', { email });
+    const token = await f.assertSession(await f.post('password', { password: 'fixture-password' }));
+    assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), null);
+  });
+
+  it('stores the embedded proof through the mounted auth routes with the One Tap expiry rules', async t => {
+    for (const [expiresAt, stored] of [
+      [new Date(Date.now() + 10 * 60_000).toISOString(), true],
+      [new Date(Date.now() - 1_000).toISOString(), false],
+    ] as const) {
+      const store = new InMemoryAuthStore();
+      const cache = new InMemoryAuthCache();
+      const fetchMock = t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+        const action = new URL(String(input)).pathname.split('/').at(-1);
+        if (action === 'providers') return Response.json({ providers: ['email'], turnstile: { enabled: false } });
+        if (action === 'start') return Response.json({ kind: 'password' });
+        return Response.json({ ...result, sessionProof: 'mounted-proof', sessionProofExpiresAt: expiresAt });
+      });
+      const amrIdentity = {
+        isOneTapConfigured: () => false,
+        resolveAndProjectLogin: async () => ({
+          membership: await store.projectAmrUserAndWorkspace({
+            oidcSub: identity.authUserId, appUserId: identity.appUserId, email, displayName: identity.name,
+            externalWorkspaceId: 'workspace-fixture', workspaceName: 'Fixture', workspaceType: 'personal', role: 'owner',
+          }),
+          identity,
+        }),
+      } as unknown as AmrIdentityClient;
+      const app = createAuthRoutes({
+        config: config(), store, cache, amrIdentity, oidc: {} as OidcService,
+        amrPilotAuth: { resolveIdentity: async () => ({ actor: 'actor-fixture', workspace: 'workspace-fixture' }) } as never,
+      });
+      let cookie = '';
+      let attemptId = '';
+      const post = (action: string, body: object = {}) => app.request(`${origin}/auth/embedded/${action}`, {
+        method: 'POST', body: JSON.stringify(body), headers: {
+          'content-type': 'application/json', origin, 'sec-fetch-site': 'same-origin',
+          'x-forwarded-for': '192.0.2.1', cookie, 'x-embedded-attempt': attemptId,
+        },
+      });
+      const begin = await post('begin');
+      assert.equal(begin.status, 200);
+      cookie = begin.headers.getSetCookie()[0]!.split(';')[0]!;
+      attemptId = (await begin.json()).attemptId;
+      assert.equal((await post('start', { email })).status, 200);
+      const signedIn = await post('password', { password: 'fixture-password' });
+      assert.equal(signedIn.status, 200);
+      const token = signedIn.headers.getSetCookie().find(value => value.startsWith('om_session='))!.split(';')[0]!.slice('om_session='.length);
+      assert.equal(await cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), stored ? 'mounted-proof' : null);
+      fetchMock.mock.restore();
+    }
   });
 
   it('holds the registration flow identifier server-side through verification and completion', async () => {

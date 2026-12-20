@@ -1,7 +1,9 @@
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { currentGameUrl, replaceGameUrl } from '../../gameHostBoundary/chrome';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from '../swrCache';
 import {
-  useCallback,
-  useEffect,
-  useMemo,
+  useCallback, useEffect, useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -20,6 +22,7 @@ import { Popover } from '../../components/ui/Popover';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useToast } from '../../hooks/useToast';
+import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -52,7 +55,7 @@ import { GameEarningsNews } from './GameEarningsNews';
 import {
   canPromptGameInteractionSignIn,
   isConfirmedCloudGuest,
-  openGameInteractionSignIn,
+  requestInteractionSignIn,
 } from './gameAuthPrompt';
 import {
   apiValueToReaction,
@@ -142,13 +145,13 @@ function renderLikeBurstLayer(burstId: number) {
 // remounting the stage never reopens it, and a missing game never transfers it to another title.
 function consumeNewsDeepLink(gameId: string): boolean {
   if (typeof location === 'undefined') return false;
-  const url = new URL(location.href);
+  const url = currentGameUrl();
   if (url.searchParams.get('info') !== 'news') return false;
   const requested = url.searchParams.get('game');
   if (requested && requested !== gameId) return false;
   url.searchParams.delete('info');
   try {
-    history.replaceState(history.state, '', url);
+    replaceGameUrl(url);
   } catch {
     /* The open card still works when history cannot be rewritten. */
   }
@@ -157,7 +160,7 @@ function consumeNewsDeepLink(gameId: string): boolean {
 
 function readBoolStorage(key: string): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+    return readStorage('local', key) === '1';
   } catch {
     return false;
   }
@@ -165,7 +168,7 @@ function readBoolStorage(key: string): boolean {
 
 function writeBoolStorage(key: string): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, '1');
+    writeStorage('local', key, '1');
   } catch {
     /* ignore storage errors */
   }
@@ -173,7 +176,7 @@ function writeBoolStorage(key: string): void {
 
 function readSessionBool(key: string): boolean {
   try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(key) === '1';
+    return readStorage('session', key) === '1';
   } catch {
     return false;
   }
@@ -181,7 +184,7 @@ function readSessionBool(key: string): boolean {
 
 function writeSessionBool(key: string): void {
   try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, '1');
+    writeStorage('session', key, '1');
   } catch {
     /* ignore */
   }
@@ -221,7 +224,7 @@ export interface GameFeedStageProps {
   nextGames?: readonly GameCard[];
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
-  totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice?: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
@@ -276,7 +279,7 @@ export function GameFeedStage({
   nextGames,
   previousGame,
   canGoPrevious = true,
-  totalPoolCount,
+  libraryCount,
   transitionDirection,
   cycledNotice = false,
   iframeRef,
@@ -440,8 +443,7 @@ export function GameFeedStage({
       postAuthReplayEpochByGameRef.current.clear();
       setAccountEpoch(accountEpochRef.current);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, []);
 
   // Raw cloud catalogue cards cannot be trusted for viewer state because they may carry another
@@ -503,6 +505,7 @@ export function GameFeedStage({
     let cancelled = false;
     const targetGameId = game.id;
     const epochAtStart = accountEpochRef.current;
+    const storageEpoch = getPrivateStorageEpoch();
     const scopeAtStart = getGameReactionUserScope();
     const seqAtStart = reactionOpSeqByGameRef.current.get(targetGameId) ?? 0;
     const cardSyncSeqAtStart = cardSyncSeqByGameRef.current.get(targetGameId) ?? 0;
@@ -525,6 +528,7 @@ export function GameFeedStage({
         // a sibling surface started a reaction request, or an authoritative parent card re-seed landed.
         if (
           cancelled ||
+          !isCurrentPrivateStorageEpoch(storageEpoch) ||
           accountEpochRef.current !== epochAtStart ||
           currentGameIdRef.current !== targetGameId ||
           (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== seqAtStart ||
@@ -560,24 +564,14 @@ export function GameFeedStage({
     };
   }, [accountEpoch, game.id, isCloudMode]);
 
-  // Keep the nudge carousel's GitHub stars live: re-read each refresh window while visible, like the header badge.
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return;
-      void readRepositoryStars().then(value => {
-        if (!cancelled && value !== null) setGithubStars(value);
-      });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
+  // Keep the nudge carousel's GitHub stars live: pause polling in background tabs via shared visibility polling.
+  useVisibilityPolling(
+    async (signal) => {
+      const value = await readRepositoryStars();
+      if (!signal.aborted && value !== null) setGithubStars(value);
+    },
+    { intervalMs: STARS_REFRESH_MS },
+  );
 
   const readyForNudge = !useWarmFramePool || activeLoaded;
 
@@ -644,6 +638,12 @@ export function GameFeedStage({
     };
   }, [audioPref, game.id, iframeRef, useWarmFramePool]);
 
+  const clearFullscreenFallback = useCallback(() => {
+    if (fullscreenFallbackTimerRef.current === null) return;
+    window.clearTimeout(fullscreenFallbackTimerRef.current);
+    fullscreenFallbackTimerRef.current = null;
+  }, []);
+
   useEffect(() => {
     const onFullscreenChange = () => {
       const activeEl = document.fullscreenElement;
@@ -652,10 +652,7 @@ export function GameFeedStage({
         && (activeEl === viewportRef.current || activeEl === stageRootRef.current),
       );
       if (matched) {
-        if (fullscreenFallbackTimerRef.current !== null) {
-          window.clearTimeout(fullscreenFallbackTimerRef.current);
-          fullscreenFallbackTimerRef.current = null;
-        }
+        clearFullscreenFallback();
         setNativeFullscreen(true);
         setFallbackFullscreen(false);
       } else {
@@ -665,12 +662,9 @@ export function GameFeedStage({
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
-      if (fullscreenFallbackTimerRef.current !== null) {
-        window.clearTimeout(fullscreenFallbackTimerRef.current);
-        fullscreenFallbackTimerRef.current = null;
-      }
+      clearFullscreenFallback();
     };
-  }, []);
+  }, [clearFullscreenFallback]);
 
   const dismissNextTip = useCallback(() => {
     setShowNextTip(false);
@@ -759,12 +753,13 @@ export function GameFeedStage({
       const previous = reaction;
       const scopeAtStart = getGameReactionUserScope();
       const epochAtStart = accountEpochRef.current;
+      const storageEpoch = getPrivateStorageEpoch();
 
       const next: GameReactionValue = previous === target ? null : target;
       const desiredApiValue = reactionToApiValue(next);
       const canUseSignInModal = isCloudMode && canPromptGameInteractionSignIn();
       const promptSignInAndReplay = () =>
-        openGameInteractionSignIn({
+        requestInteractionSignIn({
           action: 'game_reaction',
           gameId: targetGameId,
           gameSource: gameSnapshot.source,
@@ -775,6 +770,7 @@ export function GameFeedStage({
             // and bound the new signed-in identity scope. Capture epoch/scope/opSeq/token BEFORE
             // awaiting the write so a concurrent switch, sibling click, or slower hydration cannot collide.
             const resumeEpoch = accountEpochRef.current;
+            const resumeStorageEpoch = getPrivateStorageEpoch();
             const resumeScope = getGameReactionUserScope();
             const resumeSeq = (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) + 1;
             reactionOpSeqByGameRef.current.set(targetGameId, resumeSeq);
@@ -784,7 +780,7 @@ export function GameFeedStage({
               const updated = await gameApi.react(targetGameId, desiredApiValue, gameSnapshot.source, {
                 suppressAuthRecovery: true,
               });
-              if (!mountedRef.current || accountEpochRef.current !== resumeEpoch) {
+              if (!mountedRef.current || !isCurrentPrivateStorageEpoch(resumeStorageEpoch) || accountEpochRef.current !== resumeEpoch) {
                 return;
               }
               const superseded =
@@ -835,6 +831,7 @@ export function GameFeedStage({
               }
               if (
                 !mountedRef.current ||
+                !isCurrentPrivateStorageEpoch(resumeStorageEpoch) ||
                 accountEpochRef.current !== resumeEpoch ||
                 (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== resumeSeq ||
                 (resumeReactionToken !== undefined &&
@@ -884,7 +881,7 @@ export function GameFeedStage({
             suppressAuthRecovery: canUseSignInModal,
           })
           .then(updated => {
-            if (accountEpochRef.current !== epochAtStart) {
+            if (!isCurrentPrivateStorageEpoch(storageEpoch) || accountEpochRef.current !== epochAtStart) {
               return;
             }
             const superseded =
@@ -924,7 +921,14 @@ export function GameFeedStage({
               /* Offline/local mode keeps best-effort localStorage persistence. */
               return;
             }
+            const status = error && typeof error === 'object' && 'status' in error
+              ? Number((error as { status?: unknown }).status) : 0;
+            const currentStorage = isCurrentPrivateStorageEpoch(storageEpoch);
+            // A 401 can itself retire the local scope. Still offer sign-in for
+            // that click, but never restore its former account's reaction.
+            const expiredHere = status === 401 && getPrivateSwrIdentity() === null;
             if (
+              (!currentStorage && !expiredHere) ||
               accountEpochRef.current !== epochAtStart ||
               (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== opSeq ||
               (reactionToken !== undefined &&
@@ -933,11 +937,11 @@ export function GameFeedStage({
               /* A newer click (on either surface) or account switch already superseded this failed mutation. */
               return;
             }
-            const rollback =
+            const rollback = !currentStorage ? null :
               trustCardViewerState && latestGameRef.current.id === targetGameId
                 ? apiValueToReaction(latestGameRef.current.reaction)
                 : previous;
-            if (scopeAtStart) {
+            if (currentStorage && scopeAtStart) {
               writeStoredGameReaction(targetGameId, rollback, undefined, scopeAtStart);
             }
             if (reactionToken !== undefined) {
@@ -950,10 +954,6 @@ export function GameFeedStage({
               setReaction(rollback);
               setLikeBurst(null);
             }
-            const status =
-              error && typeof error === 'object' && 'status' in error
-                ? Number((error as { status?: unknown }).status)
-                : 0;
             if (status === 401) {
               if (canUseSignInModal) {
                 markHostedAccountSignedOut();
@@ -976,10 +976,7 @@ export function GameFeedStage({
   );
 
   const handleToggleFullscreen = useCallback(() => {
-    if (fullscreenFallbackTimerRef.current !== null) {
-      window.clearTimeout(fullscreenFallbackTimerRef.current);
-      fullscreenFallbackTimerRef.current = null;
-    }
+    clearFullscreenFallback();
     const activeFs = document.fullscreenElement;
     if (
       nativeFullscreen
@@ -999,25 +996,26 @@ export function GameFeedStage({
       && typeof target.requestFullscreen === 'function'
       && document.fullscreenEnabled !== false
     ) {
-      try {
-        Promise.resolve(target.requestFullscreen()).catch(() => {
-          setFallbackFullscreen(true);
-        });
-      } catch {
-        setFallbackFullscreen(true);
-        return;
-      }
-      fullscreenFallbackTimerRef.current = window.setTimeout(() => {
-        fullscreenFallbackTimerRef.current = null;
+      // Only the first of rejection or timeout may activate this request's fallback.
+      const activateFallback = () => {
+        if (fullscreenFallbackTimerRef.current !== timer) return;
+        clearFullscreenFallback();
         const currentFs = document.fullscreenElement;
         if (currentFs !== target && currentFs !== stageRootRef.current) {
           setFallbackFullscreen(true);
         }
-      }, 120);
+      };
+      const timer = window.setTimeout(activateFallback, 120);
+      fullscreenFallbackTimerRef.current = timer;
+      try {
+        Promise.resolve(target.requestFullscreen()).catch(activateFallback);
+      } catch {
+        activateFallback();
+      }
       return;
     }
     setFallbackFullscreen(true);
-  }, [fallbackFullscreen, nativeFullscreen]);
+  }, [clearFullscreenFallback, fallbackFullscreen, nativeFullscreen]);
 
   const handleWheelSwitch = useCallback(
     (event: ReactWheelEvent<HTMLElement>) => {
@@ -1349,9 +1347,11 @@ export function GameFeedStage({
               <span className="om-gf-info-badge">
                 {t(game.orientation === 'portrait' ? 'Portrait' : 'Landscape')}
               </span>
-              <span className="om-gf-info-badge">
-                {t('{count} games in library', { count: totalPoolCount })}
-              </span>
+              {libraryCount !== undefined && (
+                <span className="om-gf-info-badge">
+                  {t('{count} games in library', { count: libraryCount })}
+                </span>
+              )}
             </div>
 
             {localizedDesc && <p className="om-gf-info-desc">{localizedDesc}</p>}

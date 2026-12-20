@@ -56,6 +56,8 @@ const entryIdPattern = () => currentProductId() === 'opengame' ? /^opengame-[0-9
 it('builds a Pricing link that carries the 4D od_* attribution without utm_* params', () => {
   const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z')));
   expect(url.origin + url.pathname).toBe('https://open-design.ai/zh/pricing/');
+  expect(new URL(campaignPricingUrl('ja', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z'))).pathname).toBe('/ja/pricing/');
+  expect(new URL(campaignPricingUrl('pt-BR', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z'))).pathname).toBe('/pt-br/pricing/');
   expect(Object.fromEntries(url.searchParams)).toEqual({
     od_origin: currentProductId(),
     od_entry_source: 'bf_banner',
@@ -205,6 +207,42 @@ it('always routes browser cloud OIDC Pricing clicks through /auth/upgrade-handof
   url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
   expect(url.pathname).toBe('/auth/upgrade-handoff');
   expect(url.searchParams.get('requireAuth')).toBe('1');
+});
+
+it('keeps the campaign banner claim in this deployment through the upgrade handoff and binds the active workspace (OPEND-6737)', async () => {
+  setCachedCloudDisklessMode(true);
+  // A signed-out hosted visitor gets the same-origin handoff, which sends guests to this environment's configured Pricing.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'oidc' };
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+  let cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+  let url = new URL(cta.href);
+  expect(url.origin).toBe(window.location.origin);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+  expect(url.searchParams.has('requireAuth')).toBe(false);
+  expect(url.searchParams.has('expectedExternalWorkspaceId')).toBe(false);
+  expect(url.searchParams.get('od_entry_source')).toBe('bf_banner');
+  expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
+
+  // A signed-in click carries the account and its active workspace, also on the address stamped at click time.
+  accountSummaryHook.account = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_banner', activeWorkspace: { externalWorkspaceId: 'ws_active' } };
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+  cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
+  cta.addEventListener('click', event => event.preventDefault());
+  await act(async () => { cta.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  url = new URL(cta.href);
+  expect(url.origin).toBe(window.location.origin);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('requireAuth')).toBe('1');
+  expect(url.searchParams.get('expectedAppUserId')).toBe('usr_banner');
+  expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe(currentProductId() === 'opengame' ? 'ws_active' : null);
+  expect(url.searchParams.get('od_entry_source')).toBe('bf_banner');
+
+  // Local dev auth and non-hosted builds keep the direct Pricing link.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'dev' };
+  render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!.href);
+  expect(url.pathname).toBe('/zh/pricing/');
 });
 
 it('registers every reported campaign event in the closed schema', () => {

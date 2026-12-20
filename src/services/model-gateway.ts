@@ -1,6 +1,7 @@
-import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -50,6 +51,7 @@ export interface GatewayUploadedInput {
 }
 
 export interface GatewaySubmitInput {
+  readonly requireSignupGrant?: boolean;
   readonly jobId: string;
   readonly modality: Modality;
   readonly mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
@@ -76,6 +78,8 @@ export interface GatewayTaskError {
   readonly outcomeUnknown?: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
+  readonly retryAfterMs?: number;
 }
 
 export interface GatewayTaskPollResult {
@@ -93,6 +97,7 @@ export interface GatewayBillingSummary {
   readonly balanceUsd?: string | null;
   readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
+  readonly signupGrantUsage?: SignupGrantUsage;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
 }
@@ -127,6 +132,7 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,
   ): Promise<ReadableStream<Uint8Array>>;
+  getSignupGrantOffer?(signal?: AbortSignal): Promise<SignupGrantOffer | undefined>;
   getBillingSummary?(
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
@@ -168,6 +174,7 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.',
   signup_grant_exhausted: 'No active signup gift remains.',
   signup_grant_expired: 'Your signup gift has expired.',
+  signup_grant_insufficient: 'Your remaining signup gift is not enough for this image. View pricing to continue.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   rate_limited:
@@ -205,11 +212,19 @@ export class GatewayError extends Error {
   readonly outcomeUnknown: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
+  readonly retryAfterMs?: number;
 
   constructor(
     code: string,
     message?: string,
-    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean; upstreamCode?: string } = {},
+    options: {
+      status?: number;
+      retryable?: boolean;
+      outcomeUnknown?: boolean;
+      upstreamCode?: string;
+      retryAfterMs?: number;
+    } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
     this.name = 'GatewayError';
@@ -218,6 +233,7 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.upstreamCode = options.upstreamCode;
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
 
@@ -232,22 +248,32 @@ export function normalizeGatewayErrorCode(code: string): string {
 }
 
 export function classifyGatewayError(
-  { rawCode, status, retryable }: { rawCode?: string; status?: number; retryable?: boolean },
+  {
+    rawCode,
+    status,
+    retryable,
+    retryAfterMs,
+  }: { rawCode?: string; status?: number; retryable?: boolean; retryAfterMs?: number },
   fallbackCode?: string,
 ): GatewayTaskError {
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
   if (status === 408 || status === 504) code = 'upstream_timeout';
-  if (status === 429 && !(code && CONCURRENCY_GATE_ERROR_CODES.has(code))) {
+  if (status === 429 && !(code && (CONCURRENCY_GATE_ERROR_CODES.has(code) || code === 'model_limit_exceeded'))) {
     code = 'rate_limited';
   }
   code ??= defaultGatewayErrorCode(status);
+  const validRetryAfterMs =
+    typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+      ? Math.round(retryAfterMs)
+      : undefined;
   return {
     code,
     message: normalizeGatewayErrorMessage(code, status),
     retryable: retryable ?? false,
     outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
     ...(upstreamCode ? { upstreamCode } : {}),
+    ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),
   };
 }
 
@@ -342,15 +368,19 @@ export function buildGatewayStatus(
     if (cap.selectedModelId) routes[cap.modality] = cap.selectedModelId;
   }
 
-  const grantState = signupGrantState(billing?.signupGrant);
-  const signupGrantCoversLite = billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
+  const usage = billing?.signupGrantUsage;
+  const grantState = usage ? signupUsageState(usage) : signupGrantState(billing?.signupGrant);
+  const signupGrantCoversLite = usage
+    ? Boolean(signupGrantImageModel(usage, NB3_LITE_MODEL))
+    : billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
+  const grantExpiry = usage ? usage.expiresAt : billing?.signupGrant?.expiresAt;
   const nonIncluded = billing?.mediaEntitlement === 'not-included';
   const liteEntitled = billing?.plan === 'go'
     || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
   // Preserve Go's previously authorized Lite route, without unlocking the flagship.
   // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
   const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
-    && ((nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
+    && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId) || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
       || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))).map(model => model.id);
   const reason =
     models.length > 0
@@ -378,7 +408,7 @@ export function buildGatewayStatus(
               ...(nonIncluded ? {
                 signupGrantState: grantState,
                 ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),
-                ...(billing.signupGrant ? { signupGrantExpiresAt: billing.signupGrant.expiresAt } : {}),
+                ...(grantExpiry ? { signupGrantExpiresAt: grantExpiry } : {}),
                 entitledModelIds,
               } : billing.mediaEntitlement === 'unknown' ? { signupGrantState: 'unknown' as const, entitledModelIds } : {}),
             }

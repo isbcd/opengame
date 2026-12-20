@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bundledGames } from './gameCatalog';
 import { validProperties } from '../../../../tracking/core';
 import { studioEvents } from '../../../../tracking/events';
 import { trackMotion } from '../tracking';
@@ -179,6 +180,36 @@ it('shows titles in the reader\'s language', () => {
   expect(document.querySelector('[data-community-item="newest"] .om-game-community-open')!.textContent).toBe('Title newest');
 });
 
+it('uses source initials without probing site favicons and recovers from a broken author image', async () => {
+  const source = make('author', { sourceName: 'GamesIndustry.biz', sourceAvatar: '', gamePlatform: 'steam' });
+  const render = async (item: CommunityFeedItem) => {
+    await act(async () => { root.render(<GameCommunityFeed items={[item]} onCreate={() => {}} />); });
+  };
+  const avatar = () => container.querySelector('[data-community-item="author"] .om-game-community-avatar')!;
+  await render(source);
+  expect(container.querySelector('img[src*="favicon.ico"], img[src=""]')).toBeNull();
+  expect(avatar().textContent).toBe('G');
+  await render({ ...source, sourceAvatar: 'https://example.com/author.jpg' });
+  act(() => avatar().querySelector('img')!.dispatchEvent(new Event('error')));
+  expect(avatar().textContent).toBe('G');
+  await render({ ...source, sourceAvatar: 'https://example.com/updated.jpg' });
+  expect(avatar().querySelector('img')?.getAttribute('src')).toBe('https://example.com/updated.jpg');
+});
+
+it('keeps a visible fallback for missing and failed hot topic images', async () => {
+  click(button('Hot topics'));
+  const thumb = () => container.querySelector('.om-game-community-topic-thumb')!;
+  act(() => thumb().querySelector('img')!.dispatchEvent(new Event('error')));
+  expect(thumb().querySelector('img')).toBeNull();
+  expect(thumb().querySelector('svg')).toBeTruthy();
+  await act(async () => { root.render(<GameCommunityFeed items={[make('other', { topicId: 'steam-rules' })]} onCreate={() => {}} />); });
+  expect(thumb().querySelector('svg')).toBeTruthy();
+  await act(async () => { root.render(<GameCommunityFeed items={items} onCreate={() => {}} />); });
+  act(() => thumb().querySelector('img')!.dispatchEvent(new Event('load')));
+  expect(thumb().querySelector('svg')).toBeNull();
+  expect(thumb().querySelector('img')?.getAttribute('src')).toBe('https://example.com/one.jpg');
+});
+
 it('picks a hot topic to narrow the feed and clears it from the chip', () => {
   click(button('Hot topics'));
   const topic = document.querySelector('.om-game-community-topic')!;
@@ -205,6 +236,32 @@ it('ranks hot posts beside the feed, links them to the original and switches to 
   expect(document.querySelector('.om-game-community-topic')!.textContent).toContain('Steam review queue and new rules');
   const packet = packets().find(row => row.properties.element === 'filter_option' && row.properties.filter_value === 'board-topics')!;
   expect(validProperties(studioEvents, packet.event, packet.properties)).toBe(true);
+});
+
+it('warms a related template on focus and reports the play action only on click', async () => {
+  const game = bundledGames.find(card => !card.multiplayer)!;
+  const play = vi.fn();
+  act(() => root.render(<GameCommunityFeed items={items} games={[game]} onPlayGame={play} />));
+  click(document.querySelector('[data-community-item="newest"] .om-game-community-open')!);
+  const target = document.querySelector<HTMLButtonElement>('[data-related-game] button')!;
+  const opens = () => packets().filter(entry => entry.properties.element === 'open_game');
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ url: null })));
+  try {
+    act(() => target.focus());
+    await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+    const hint = document.head.querySelector<HTMLLinkElement>('link[rel="prefetch"]')!;
+    expect(hint.href).toContain(`/games/${encodeURIComponent(game.id)}/play/index.html`);
+    hint.dispatchEvent(new Event('load'));
+    expect(play).not.toHaveBeenCalled();
+    expect(opens()).toHaveLength(0);
+    click(target);
+    expect(play).toHaveBeenCalledExactlyOnceWith(game);
+    expect(opens()).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it('opens a post inside the tab with related posts and reactions, then returns to the feed', () => {

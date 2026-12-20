@@ -1,5 +1,7 @@
+import { preconnect } from 'react-dom';
+import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getPrivateCacheEpoch } from '../swrCache';
-import { getCachedCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
+import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
 import {
   useCallback,
   useEffect,
@@ -24,7 +26,7 @@ import {
   coverUrl,
   fetchGameLoadStatus,
   genreCovers,
-  gameTrialPath,
+  gameFeedFramePath,
   getCachedGameFrameUrl,
   publicTrialFrameOptions,
   invalidateGamePreviewOriginCache,
@@ -78,14 +80,6 @@ function canPrewarmGame(game: GameCard | null | undefined): game is GameCard {
   if (!game) return false;
   if (game.external || game.source === 'mine') return false;
   return Boolean(game.id && game.playUrl);
-}
-
-function buildSlotRawUrl(game: GameCard, reloadEpoch: number, startMuted: boolean, bridgeToken?: string): string {
-  if (game.external?.url) return game.external.url;
-  const rev = encodeURIComponent(game.updatedAt || String(reloadEpoch));
-  const mutedParam = startMuted ? '&audioStartMuted=1' : '';
-  const path = gameTrialPath(game.id, game.templatePublicationId);
-  return `${path}${game.templatePublicationId ? '&' : '?'}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${rev}&r=${reloadEpoch}&gameStartup=1&omViewportGuard=1&audioBridge=1${mutedParam}`;
 }
 
 function resolveSlotOrientation(
@@ -270,8 +264,8 @@ function GameFeedWarmSlot({
 
   const effectiveReloadEpoch = reloadEpoch + retrySeq;
   const rawUrl = useMemo(
-    () => buildSlotRawUrl(game, effectiveReloadEpoch, startMutedRef.current, bridgeToken),
-    [bridgeToken, effectiveReloadEpoch, game],
+    () => gameFeedFramePath(game, effectiveReloadEpoch, startMutedRef.current),
+    [effectiveReloadEpoch, game],
   );
 
   const publicOptions = publicTrialFrameOptions(game);
@@ -995,13 +989,20 @@ export function GameFeedFramePool({
     onActiveLoadedChange?.(false);
   }, [onActiveBackgroundLoadingChange, onActiveLoadedChange]);
 
-  // Preconnect upcoming external H5 hosts (plus active/next1 game subdomain) so swiping skips DNS + TLS latency.
+  // Preconnect upcoming external H5 hosts (plus active/next1 game subdomain) and the isolated
+  // preview origin so iframe navigations skip cold DNS + TLS handshakes.
   useEffect(() => {
     const upcoming = [activeGame, nextGame, ...(nextGames ?? [])];
+    const previewOrigin = isolatedPreviewOrigin();
+    let warmedPreview = false;
     for (let idx = 0; idx < upcoming.length; idx += 1) {
       const candidate = upcoming[idx];
-      if (candidate?.external?.embeddable) {
+      if (!candidate) continue;
+      if (candidate.external?.embeddable) {
         warmExternalGameOrigins(candidate.external.url, { includeGameSubdomain: idx <= 1 });
+      } else if (!candidate.external && !warmedPreview && previewOrigin && /^https?:\/\//i.test(previewOrigin)) {
+        warmedPreview = true;
+        preconnect(previewOrigin);
       }
     }
   }, [activeGame, nextGame, nextGames]);

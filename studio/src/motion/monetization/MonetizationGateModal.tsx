@@ -13,7 +13,7 @@ import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { workspacePageHref } from '../workspacePageRouting';
 import { yearEndFields } from '../yearEndTracking';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
-import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
+import { campaignPlansAttribution, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { useCloudWebMode } from '../entitlementModalBus';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
@@ -441,6 +441,18 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
         ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
       });
+  const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
+  const primaryHref = useCloudNativeHandoff
+    ? buildCloudSubscriptionUrl(
+      campaignPlansAttribution(source, resolvedEntryId, {
+        hookId,
+        studioId: gate.studioId ?? 'unknown',
+        modality: gate.modality ?? 'all',
+      }),
+      undefined,
+      { requireAuth: true, persistAuthContext: false },
+    )
+    : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
   const isUltraMediaQuota = isUltra && isMediaQuota;
@@ -513,6 +525,31 @@ export function MonetizationGateModal() {
         event.preventDefault();
         void openExternalUrl(pricingHref).catch(() => {});
       }
+      setPollTimedOut(false);
+      setPolling(true);
+      return;
+    }
+    if (useCloudNativeHandoff) {
+      event.currentTarget.href = buildCloudSubscriptionUrl(
+        campaignPlansAttribution(source, activeEntryId, {
+          hookId,
+          studioId: gate?.studioId ?? 'unknown',
+          modality: gate?.modality ?? 'all',
+          ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
+          ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+        }),
+        undefined,
+        { requireAuth: true },
+      );
+      reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
+        ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
+        ...(gate?.modality ? { modality: gate.modality } : {}),
+        ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
+        ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+        entry_id: activeEntryId,
+        destination: 'amr_plans',
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      });
       setPollTimedOut(false);
       setPolling(true);
       return;
@@ -844,7 +881,7 @@ export function MonetizationGateModal() {
               {t('Subscription & usage')}
             </a> : <a
               className="om-mg-primary"
-              href={pricingHref}
+              href={primaryHref}
               target="_blank"
               rel="noopener noreferrer"
               onClick={handleOpenPricing}

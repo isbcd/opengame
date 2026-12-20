@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { gamePortalRoot, getGameRoot } from '../../gameHostBoundary/chrome';
 import type { GameCard } from '../../../../shared/game-contract';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -15,6 +16,7 @@ import {
 } from './gameCommunityFeedData';
 import { CommunityLikeButton, regionLabel } from './GameCommunityFeed';
 import { GameCommunityReactions } from './GameCommunityReactions';
+import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { useCommunityText } from './gameCommunityText';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTracking';
@@ -26,7 +28,7 @@ import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTr
  */
 /** A docked bar renders at the Studio root, so no transformed ancestor shifts its fixed position. */
 function DockedBar({ style, children }: { style?: CSSProperties; children: ReactNode }) {
-  const target = style ? document.querySelector('[data-motion-studio]') ?? document.body : null;
+  const target = style ? gamePortalRoot('studio') : null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
@@ -37,7 +39,7 @@ function useDockedBarStyle(): CSSProperties | undefined {
     let frame = 0;
     const place = () => {
       frame = 0;
-      const dock = document.querySelector<HTMLElement>('.om-sa-dock-slot:not([data-position="inline"]) .om-sa-dock-frame');
+      const dock = getGameRoot().querySelector<HTMLElement>('.om-sa-dock-slot:not([data-position="inline"]) .om-sa-dock-frame');
       const rect = dock?.getBoundingClientRect();
       const floating = rect && rect.height > 0 && rect.top < window.innerHeight;
       const next: CSSProperties | undefined = floating
@@ -52,7 +54,7 @@ function useDockedBarStyle(): CSSProperties | undefined {
     window.addEventListener('resize', schedule);
     // The prompt box changes size and docks or undocks without a scroll (typing, expanding).
     const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
-    observer?.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-position', 'style', 'class'] });
+    observer?.observe(getGameRoot(), { subtree: true, attributes: true, attributeFilter: ['data-position', 'style', 'class'] });
     return () => {
       window.removeEventListener('scroll', schedule, true);
       window.removeEventListener('resize', schedule);
@@ -81,12 +83,14 @@ const sourceTypeLabels: Record<CommunityFeedItem['sourceType'], string> = {
  * One post opened inside the Community tab: its pictures, our summary and the way to the original on the left;
  * games to play right away and related posts on the right. Likes and emoji reactions are OpenGame's own.
  */
-export function GameCommunityDetail({ item, items, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn }: {
+export function GameCommunityDetail({ active = true, item, items, translations, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn, footer }: {
+  active?: boolean;
   signedIn?: boolean;
   onRequireSignIn?: () => void;
   item: CommunityFeedItem;
   /** The whole feed, for related posts. */
   items?: CommunityFeedItem[];
+  translations?: import('./gameCommunityText').CommunityLocalePack;
   /** Playable games to suggest beside the post. */
   games?: GameCard[];
   getGameTitle?: (game: GameCard) => string;
@@ -96,12 +100,14 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   onToggleLike: () => void;
   onCreate?: () => void;
   onPlayGame?: (game: GameCard) => void;
+  footer?: ReactNode;
 }) {
   const { t: translate, locale } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'explore', scene: 'community', studio: 'none', workType: 'none' });
   const t = useMemo<Translate>(() => (key, vars) => translate(key, vars, 'game community'), [translate]);
-  const text = useCommunityText(locale);
+  const text = useCommunityText(locale, translations);
   const relatedPosts = useMemo(() => relatedCommunityPosts(item, items), [item, items]);
+  const intent = useTrialPlayIntent(undefined, active);
   const relatedGames = useMemo(() => relatedCommunityGames(item, games ?? []), [item, games]);
 
   const platform = communityGamePlatformLabels[item.gamePlatform];
@@ -110,6 +116,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
 
   return (
     <div className="om-game-community-layout" data-community-detail={item.id}>
+      <div className="om-game-community-main">
       <article className="om-game-community-post">
         <div className="om-game-community-post-bar">
           <Button variant="plain" type="button" className="om-game-community-action" onClick={onBack}>
@@ -185,6 +192,8 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
         </div>
         </DockedBar>
       </article>
+      {footer}
+      </div>
 
       <aside className="om-game-community-rail">
         {relatedGames.length > 0 && onPlayGame && (
@@ -192,7 +201,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
             <header className="om-game-community-panel-head"><h3>{t('Play a related game')}</h3></header>
             <ul className="om-game-community-games">
               {relatedGames.map((game, index) => (
-                <li key={game.id} className="om-game-community-game" data-related-game={game.id}>
+                <li key={game.id} className="om-game-community-game" data-related-game={game.id} {...intent.bind(game)}>
                   <span className="om-game-community-game-cover">
                     {coverUrl(game) && <img src={coverUrl(game)!} alt="" loading="lazy" decoding="async" />}
                   </span>

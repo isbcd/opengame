@@ -12,6 +12,8 @@ export type LibraryIndexInput = {
   projectId: string;
   revision: string;
   files: readonly ShelfFileEntry[];
+  checkJobId?: string;
+  checkPath?: string;
   /**
    * `game` for files of a game's project; `upload` for files a user attached in a conversation; `generated` for what
    * the Agent made in a conversation's outputs project (OPEND-6755).
@@ -19,6 +21,11 @@ export type LibraryIndexInput = {
   source: 'game' | 'upload' | 'generated';
   game?: { id: string; title: string };
 };
+
+export type ShelfIndexReceipt =
+  | { path: string; status: 'confirmed'; assetId: string; versionId: string }
+  | { path: string; status: 'pending'; jobId: string }
+  | { path: string; status: 'failed'; reason: 'invalid_media' | 'version_unavailable' | 'worker_failed' | 'not_media' | 'deleted' };
 
 export type LibraryIndexer = (input: LibraryIndexInput) => Promise<unknown>;
 
@@ -35,6 +42,8 @@ export type LibraryVersionFile = {
 
 export type LibraryAccess = {
   index: LibraryIndexer;
+  /** Let the media worker index a conversation once Pilot releases its writable mount. */
+  queueCancelledOutputs(projectId: string): Promise<void>;
   /** The Shelf file of a version of this workspace's library; null when there is none or it is not in Shelf. */
   versionFile(assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
 };

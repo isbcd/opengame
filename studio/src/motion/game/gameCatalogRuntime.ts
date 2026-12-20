@@ -3,8 +3,10 @@ import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-s
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from '../swrCache';
-import { apiUrl } from '../../../../shared/api-paths';
-import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
+import { apiRelativePath } from '../../../../shared/api-paths';
+import { gameFetch, gameResourceUrl } from '../../gameHostBoundary/api';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
+import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type CancelledGameTrailer, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
@@ -12,11 +14,7 @@ import { readV2ShareReferral } from '../trackingV2';
 import { injectGameAudioBridgeText } from './gameAudioPref';
 import { isLocalGamePreviewUrl } from '../../../../shared/local-game-preview';
 import type { BrowserPickedElement } from '../../../../shared/browser';
-import {
-  sanitizePickedElement,
-  sanitizePreviewBridgeText,
-  sanitizePreviewPageUrl,
-} from '../../../../shared/preview-bridge';
+import { sanitizePickedElement, sanitizePreviewBridgeText, sanitizePreviewPageUrl } from '../../../../shared/preview-bridge';
 
 export const genreLabels: Record<GameGenre, string> = gameGenreLabels;
 export const styleLabels: Record<GameStyle, string> = { pixel: 'Pixel art', minimal: 'Minimalist', ascii: 'ASCII art', voxel: 'Voxel', anime: 'Anime', '3d': '3D' };
@@ -94,11 +92,11 @@ export function rememberInstruction(id: string, instruction: string) {
     writeSwrCache('private', `${instructionKey}:${id}`, instruction);
     return;
   }
-  try { const all = JSON.parse(localStorage.getItem(instructionKey) || '{}'); all[id] = instruction; localStorage.setItem(instructionKey, JSON.stringify(all)); } catch { /* storage may be unavailable */ }
+  try { const all = JSON.parse(readStorage('local', instructionKey) || '{}'); all[id] = instruction; writeStorage('local', instructionKey, JSON.stringify(all)); } catch { /* storage may be unavailable */ }
 }
 export function storedInstruction(id: string): string | null {
   if (getCachedCloudDisklessMode()) return readSwrCache('private', `${instructionKey}:${id}`);
-  try { return JSON.parse(localStorage.getItem(instructionKey) || '{}')[id] ?? null; } catch { return null; }
+  try { return JSON.parse(readStorage('local', instructionKey) || '{}')[id] ?? null; } catch { return null; }
 }
 
 /** Links that only open on this computer must not be presented as shareable. */
@@ -288,7 +286,7 @@ function applyPreviewOrigin(originHref: string | null, path: string): string {
       preview.searchParams.set(key, value);
     }
     preview.hash = original.hash;
-    return isIsolatedGameFrame(originHref) ? preview.href : `${preview.pathname}${preview.search}${preview.hash}`;
+    return isIsolatedGameFrame(originHref) ? preview.href : gameResourceUrl(`${preview.pathname}${preview.search}${preview.hash}`);
   }
   return path;
 }
@@ -339,6 +337,7 @@ function fetchPreviewOrigin(
   id: string,
   options?: {
     warm?: boolean;
+    speculative?: boolean;
     cacheVersion?: string;
     rev?: string;
     kind?: PreviewUrlKind;
@@ -357,7 +356,7 @@ function fetchPreviewOrigin(
   }
   const cached = previewOriginCache.get(key);
   if (isPreviewEntryFresh(cached)) {
-    if (warm && !previewWarmSent.has(key)) sendPreviewWarmPing(id, rev, kind, templatePublicationId, options?.cacheVersion);
+    if (warm && !options?.speculative && !previewWarmSent.has(key)) sendPreviewWarmPing(id, rev, kind, templatePublicationId, options?.cacheVersion);
     return Promise.resolve({ url: cached.url });
   }
   if (cached) {
@@ -365,7 +364,7 @@ function fetchPreviewOrigin(
   }
   const existing = previewOriginPending.get(key);
   if (existing && !options?.forceRefresh) {
-    if (warm && !previewWarmSent.has(key)) sendPreviewWarmPing(id, rev, kind, templatePublicationId, options?.cacheVersion);
+    if (warm && !options?.speculative && !previewWarmSent.has(key)) sendPreviewWarmPing(id, rev, kind, templatePublicationId, options?.cacheVersion);
     return existing;
   }
   const epoch = previewOriginCacheEpoch;
@@ -373,6 +372,7 @@ function fetchPreviewOrigin(
   let pending!: Promise<PreviewOriginResult>;
   pending = motionApi<{ url: string | null; expiresAt?: string | null }>(
     buildPreviewUrlEndpoint(id, { rev, warm, kind, templatePublicationId }),
+    options?.speculative ? { priority: 'low', suppressAuthRecovery: true, signal: AbortSignal.timeout(15_000) } : undefined,
   )
     .then(({ url, expiresAt }): PreviewOriginResult => {
       const hasRawUrl = typeof url === 'string' && url.trim().length > 0;
@@ -432,6 +432,45 @@ export function publicTrialFrameOptions(game: GameCard) {
     templatePublicationId: game.templatePublicationId,
     cacheVersion: isCloudPreviewRequest() && !game.templatePublicationId ? game.updatedAt : undefined,
   };
+}
+
+export function gameFeedFramePath(game: GameCard, reloadEpoch = 0, startMuted = false): string {
+  if (game.external?.url) return game.external.url;
+  const rev = encodeURIComponent(game.updatedAt || String(reloadEpoch));
+  const mutedParam = startMuted ? '&audioStartMuted=1' : '';
+  const path = gameTrialPath(game.id, game.templatePublicationId);
+  return `${path}${game.templatePublicationId ? '&' : '?'}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${rev}&r=${reloadEpoch}&gameStartup=1&omViewportGuard=1&audioBridge=1${mutedParam}`;
+}
+
+function studioPlayPath(game: GameCard) {
+  return game.templatePublicationId
+    ? gameTrialPath(game.id, game.templatePublicationId)
+    : gameResourceUrl(game.playUrl.replace(/^\/api\//, '/motion-api/'));
+}
+
+export function studioFrameUrl(url: string) {
+  return `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`;
+}
+
+export type TrialPlayer = 'feed' | 'studio';
+
+/** Share the viewer's pending request and signed URL without mounting a player. */
+export async function resolveTrialEntryForPrefetch(game: GameCard, player: TrialPlayer): Promise<string | null> {
+  const options = publicTrialFrameOptions(game);
+  if (!options) return null;
+  const studio = player === 'studio';
+  // Bundled Studio games create a blob on click and have no reusable HTTP entry.
+  if (studio && game.playUrl.startsWith('bundled:')) return null;
+  const path = studio ? studioPlayPath(game) : gameFeedFramePath(game);
+  if (studio && !apiRelativePath(path)?.startsWith(`/games/${encodeURIComponent(game.id)}/play/`)) return null;
+  const epoch = previewOriginCacheEpoch;
+  const result = await fetchPreviewOrigin(game.id, {
+    ...(studio ? { templatePublicationId: extractPublicationFromPath(path) } : options),
+    rev: extractRevisionFromPath(path), warm: true, speculative: true,
+  });
+  if (result.error || epoch !== previewOriginCacheEpoch) return null;
+  const url = applyPreviewOrigin(result.url, path);
+  return studio ? studioFrameUrl(url) : url;
 }
 
 export function prefetchPublicTrialFrame(game: GameCard) {
@@ -505,68 +544,15 @@ export async function resolveGameFrameUrl(
   return path;
 }
 
-export type GameLoadPhase =
-  | 'idle'
-  | 'cached'
-  | 'downloading'
-  | 'verifying'
-  | 'extracting'
-  | 'ready'
-  | 'failed';
-
-export interface GameLoadStatus {
-  id: string;
-  phase: GameLoadPhase;
-  downloadedBytes: number;
-  totalBytes: number;
-  bytesPerSec: number;
-  attempt: number;
-  cached: boolean;
-  error?: string;
-}
-
-/** Read current hosted bundle download/extraction progress without triggering a download. */
-export async function fetchGameLoadStatus(id: string): Promise<GameLoadStatus | null> {
-  if (!id) return null;
-  try {
-    const response = await fetch(apiUrl(`games/${encodeURIComponent(id)}/load-status`), {
-      cache: 'no-store',
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as Partial<GameLoadStatus> | null;
-    if (!data || typeof data.phase !== 'string') return null;
-    return {
-      id: typeof data.id === 'string' ? data.id : id,
-      phase: data.phase,
-      downloadedBytes: Number(data.downloadedBytes) || 0,
-      totalBytes: Number(data.totalBytes) || 0,
-      bytesPerSec: Number(data.bytesPerSec) || 0,
-      attempt: Number(data.attempt) || 0,
-      cached: Boolean(data.cached),
-      ...(typeof data.error === 'string' ? { error: data.error } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Abort and reset any in-progress or failed bundle download so a user retry starts clean. */
-export async function resetGameLoad(id: string): Promise<void> {
-  if (!id) return;
-  try {
-    await fetch(apiUrl(`games/${encodeURIComponent(id)}/load-reset`), { method: 'POST' });
-  } catch {
-    /* Ignore transient reset failures when retrying locally. */
-  }
-}
+export { fetchGameLoadStatus, resetGameLoad, type GameLoadPhase, type GameLoadStatus } from './gameLoadStatus';
 
 export function gameTrialPath(id: string, templatePublicationId?: string) {
-  const path = `/motion-api/games/${encodeURIComponent(id)}/play/index.html`;
+  const path = gameResourceUrl(`/motion-api/games/${encodeURIComponent(id)}/play/index.html`);
   return templatePublicationId ? `${path}?templatePublicationId=${encodeURIComponent(templatePublicationId)}` : path;
 }
 
 export function gameTrialPublication(url?: string) {
-  if (!url || !/^\/(?:motion-api|cloud-api)\/games\//.test(url)) return undefined;
+  if (!url || !apiRelativePath(url)?.startsWith('/games/')) return undefined;
   return new URL(url, 'https://studio.invalid').searchParams.get('templatePublicationId') || undefined;
 }
 
@@ -583,7 +569,7 @@ export async function playableUrl(game: GameCard) {
     if (needsGameService(html)) throw new Error('Start the local game service to play this template.');
     return URL.createObjectURL(new Blob([injectGameAudioBridgeText(html)], { type: 'text/html' }));
   }
-  const path = game.templatePublicationId ? gameTrialPath(game.id, game.templatePublicationId) : game.playUrl.replace(/^\/api\//, '/motion-api/');
+  const path = studioPlayPath(game);
   return game.source === 'template' && !game.multiplayer ? resolveGameFrameUrl(game.id, path) : path;
 }
 
@@ -593,14 +579,15 @@ export async function gameSource(game: GameCard) {
     const { loadBundledGameHtml } = await import('./gameBundledCatalog');
     return (await loadBundledGameHtml(game.id)) ?? '';
   }
-  const response = await fetch(game.playUrl.replace(/^\/api\//, '/motion-api/'));
+  const response = await gameFetch(game.playUrl.replace(/^\/api\//, '/motion-api/'));
   if (!response.ok) throw new Error(String(response.status));
   return response.text();
 }
 
 // A relative cover is a file inside the game folder, served next to the game.
 export const coverUrl = (game: Pick<GameCard, 'id' | 'cover'>) => game.cover && !game.cover.startsWith('/') && !/^(blob|data|https?):/.test(game.cover)
-  ?`/motion-api/games/${encodeURIComponent(game.id)}/play/${game.cover}` : game.cover?.replace(/^\/api\//, '/motion-api/') ?? null;
+  ? gameResourceUrl(`/motion-api/games/${encodeURIComponent(game.id)}/play/${game.cover}`)
+  : game.cover == null ? null : gameResourceUrl(game.cover.replace(/^\/api\//, '/motion-api/'));
 
 export interface GameInteractionSummary {
   id: string;
@@ -811,8 +798,9 @@ export function firstSendRequestId(ref: { current: { id: string; key: string } |
 }
 
 /** Keep the selected publication and retry key together for the lifetime of one copy action. */
-export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublicationId'>) {
-  const { id, templatePublicationId } = game;
+export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublicationId'> & { source?: GameCard['source'] }) {
+  const { id } = game;
+  let resolvedPublicationId = game.templatePublicationId;
   let requestId: string | undefined;
   let previousOptions: string | undefined;
   let result: Promise<GameCreated> | undefined;
@@ -824,10 +812,30 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
       if (signature !== previousOptions) {
         previousOptions = signature;
         result = undefined;
-        requestId = options.requestId ?? (templatePublicationId ? crypto.randomUUID() : undefined);
+        requestId = options.requestId ?? (resolvedPublicationId ? crypto.randomUUID() : undefined);
       }
       if (!result) {
-        const pending = gameApi.remix(id, templatePublicationId ? { ...options, templatePublicationId, requestId } : options);
+        const callSignature = signature;
+        const pending = (async () => {
+          let publicationId = resolvedPublicationId;
+          let callRequestId = requestId;
+          if (!publicationId && getCachedCloudDisklessMode() && game.source !== 'mine') {
+            // Only a successful lookup can confirm that a bundled starter has no publication to pin.
+            const card = await gameApi.cloudCard(id);
+            if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
+              publicationId = card.templatePublicationId;
+              resolvedPublicationId = publicationId;
+              if (!callRequestId) {
+                callRequestId = options.requestId ?? crypto.randomUUID();
+                if (previousOptions === callSignature) requestId = callRequestId;
+              }
+            }
+          }
+          return gameApi.remix(
+            id,
+            publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options,
+          );
+        })();
         result = pending;
         void pending.catch(() => { if (result === pending) result = undefined; });
       }
@@ -887,7 +895,7 @@ export const gameApi = {
     });
   },
   create: (brief: GameBrief) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() })),
-  delete: (id: string) => motionApi<{ deleted: boolean; id: string }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   remix: (id: string, overrides?: GameRemixOptions) =>
     motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() })),
   remixState: (id: string) => motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`),

@@ -1,3 +1,4 @@
+import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { readTrackingRuntimeConfigFromDocument } from '../../../shared/tracking-runtime-config';
@@ -26,7 +27,7 @@ import { gatewayRequest } from './gatewayClient';
 import { SettingsError, SettingsLoading, Toggle } from './settingsPrimitives';
 import { AgentSettings, DefaultAgentCard } from './AgentSettings';
 import { DiagnosticExport } from './DiagnosticExport';
-import { discord } from './CommunityLink';
+import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
 import { SettingsSurfaceBoundary } from './SettingsSurfaceBoundary';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -41,7 +42,7 @@ import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsM
 
 const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
-export function SettingsCenter({ section: requestedSection, onSection: onSectionRaw, onBack, onHome, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; onHome?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
+export function SettingsCenter({ openFreeImages, section: requestedSection, onSection: onSectionRaw, onBack, onHome, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { openFreeImages?: (modelId: string) => void; hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; onHome?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
@@ -77,9 +78,8 @@ export function SettingsCenter({ section: requestedSection, onSection: onSection
     </aside></div></div>
     <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>
-      {section === 'mcp' ? mcp
-        : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
-        : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
+      {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
+        : section === 'account' || section === 'subscription' ? <AccountSettings openFreeImages={openFreeImages} key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
         : section === 'models' && !localAgentsEnabled ? <CloudDefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} openAccount={() => onSection('subscription')} openSignIn={() => onSection('account')} />
         : section === 'models' ? <DefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} />
         : section === 'appearance' ? <AppearanceSettings />
@@ -245,7 +245,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
   const desktopApp = isDesktopApp();
   const cloud = useCloudDisklessMode();
   const updater = useDesktopUpdateState();
-  const communityLinks = [discord];
+  const communityLinks = locale === 'zh-CN' ? [feishu, discord] : [discord, feishu];
   const [version, setVersion] = useState<string | undefined>(() => readBootstrapAppVersion());
   const [versionLoaded, setVersionLoaded] = useState<boolean>(() => Boolean(readBootstrapAppVersion()));
   useEffect(() => {
@@ -301,7 +301,19 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
                 : updater.state?.status === 'error'
                   ? updater.state.message || t('Update check failed')
                   : t('Desktop updates keep OpenMotion and local MCP tools current.');
-  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('Open. by design — the full-stack AI-native creative suite for design, video, audio, and playable games.')}</p>{version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}</section>}
+  return <div className="om-settings-page">
+    <h1 className="om-title">{t(settingsSectionLabel(about ? 'about' : 'help', undefined, undefined, cloud))}</h1>
+    {about && (
+      <section className="om-card om-about-identity">
+        {cloud ? <BrandLogo variant="editor" /> : (
+          <>
+            <h2 className="om-product-brand" aria-label="OpenMotion" />
+            <p className="om-muted">{t('Open. by design — the full-stack AI-native creative suite for design, video, audio, and playable games.')}</p>
+          </>
+        )}
+        {version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}
+      </section>
+    )}
     {about && desktopApp && (
       <section className="om-card om-card-stack">
         <div className="om-runtime-card-head">
@@ -329,7 +341,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
     {!about && <section className="om-card om-resource-links" aria-labelledby="om-community-heading">
       <h2 id="om-community-heading" className="om-subtitle">{t('Community')}</h2>
       {communityLinks.map((link, index) => <a key={link.href} className="om-nav-item om-resource-link" href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSettingsClick('help_resources', 'community', { position: index + 1 })}>
-        <span>{link.platform}</span><RemixIcon name="external-link-line" size={16} />
+        <span>{link === feishu ? t('Feishu group') : link.platform}</span><RemixIcon name="external-link-line" size={16} />
       </a>)}
     </section>}
     {!about && (

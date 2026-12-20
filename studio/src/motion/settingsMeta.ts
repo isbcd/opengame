@@ -42,7 +42,11 @@ export function visibleSettingsCenterSections(
       && (!cloudDiskless || item.id !== 'privacy')
       && (!item.hidden || options?.includeHidden === true || options?.activeSection === item.id),
     )
-    .map(item => (!localAgentsEnabled && item.id === 'models' ? { ...item, label: 'Default models' } : item));
+    .map(item => {
+      if (cloudDiskless && item.id === 'about') return { ...item, label: 'About OpenDesign' };
+      if (!localAgentsEnabled && item.id === 'models') return { ...item, label: 'Default models' };
+      return item;
+    });
 }
 
 export function settingsSectionLabel(

@@ -13,7 +13,8 @@
  */
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent.ts';
-import type { ShelfClient } from './client.ts';
+import { listShelfFilesAt, type ShelfClient, type ShelfFileEntry } from './client.ts';
+import type { LibraryIndexer, ShelfIndexReceipt } from './library-index.ts';
 
 /** The sandbox name of the outputs project. Project IDs never start with `_`. */
 export const OUTPUTS_MOUNT = '_outputs';
@@ -32,6 +33,22 @@ export async function createChatOutputsProject(client: Pick<ShelfClient, 'create
 /** The conversation's outputs project, when one was created. */
 export function chatOutputsShelfProject(chat: Pick<SuperAgentChat, 'remote'> | null | undefined): string | undefined {
   return chat?.remote?.outputsShelfProjectId || undefined;
+}
+
+/** Index one coherent snapshot, leaving hidden project files out of the library. */
+export async function indexChatOutputs(
+  shelf: Pick<ShelfClient, 'list'>,
+  projectId: string,
+  index: LibraryIndexer,
+  committed?: string,
+  onListedFiles?: (files: readonly ShelfFileEntry[]) => void,
+): Promise<ShelfIndexReceipt[]> {
+  const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
+  const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
+  onListedFiles?.(visible);
+  if (!visible.length) return [];
+  const res = await index({ projectId, revision, files: visible, source: 'generated' }) as { receipts?: ShelfIndexReceipt[] } | undefined;
+  return Array.isArray(res?.receipts) ? res.receipts : [];
 }
 
 /** The root key the file panel and file reads use for the outputs project: the conversation's own workspace. */

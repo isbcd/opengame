@@ -252,6 +252,7 @@ export const mediaIngestJobSchemas = {
   inline_video_preview: inlineVideoPreviewPayloadSchema,
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
+  index_chat_outputs: z.object({ workspaceId: uuidSchema, projectId: z.string().min(1).max(128) }),
   library_move: libraryMovePayloadSchema,
   export_archive: exportArchivePayloadSchema,
   library_copy: libraryCopyPayloadSchema,
@@ -388,6 +389,7 @@ export const renderExportJobSchemas = {
   render_thumbnail: renderThumbnailPayloadSchema,
   bake_catalog_filmstrips: bakeCatalogFilmstripsPayloadSchema,
   game_trailer_record: gameTrailerRecordPayloadSchema,
+  game_trailer_scoped: z.object({ workspaceId: uuidSchema, runId: uuidSchema, dispatchId: uuidSchema }).strict(),
 } as const;
 
 export type RenderExportJobName = keyof typeof renderExportJobSchemas;

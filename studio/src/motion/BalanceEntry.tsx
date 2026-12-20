@@ -34,20 +34,24 @@ export function quotaShare(quota?: AccountSummary['quota']) {
   return Math.min(1, Math.max(0, quota.remainingPercent / 100));
 }
 
-/** A circle round the 30px avatar, clockwise from the top. */
-const OUTLINE = 'M15 1.5 A13.5 13.5 0 1 1 14.99 1.5';
+/** A full 360-degree circle round the avatar, clockwise from 12 o'clock. */
+const OUTLINE = 'M15 1.5 A13.5 13.5 0 1 1 14.999 1.5';
+/** Maximum visual arc length so rounded stroke caps leave a crisp 12 o'clock track notch instead of welding shut. */
+const MAX_VISUAL_ARC = 94;
 
-/** Remaining plan credits as a ring round the avatar; laid over it, the ring adds no size of its own. */
+/** Remaining plan credits as a full-circle progress ring round the avatar; laid over it, the ring adds no size of its own. */
 export function BalanceRing({ share }: { share: number }) {
   const percent = Math.round(share * 100);
   const low = share <= 0.25;
+  const visualArc = Math.min(percent, MAX_VISUAL_ARC);
+  const dashOffset = percent > MAX_VISUAL_ARC ? -(100 - MAX_VISUAL_ARC) / 2 : undefined;
   return <svg className={styles.ring} viewBox="0 0 30 30" aria-hidden="true" data-share={percent} data-low={low || undefined}>
     <path className={styles.ringTrack} d={OUTLINE} pathLength={100} />
-    {percent > 0 && <path className={styles.ringFill} data-low={low || undefined} d={OUTLINE} pathLength={100} strokeDasharray={`${percent} 100`} />}
+    {percent > 0 && <path className={styles.ringFill} data-low={low || undefined} d={OUTLINE} pathLength={100} strokeDasharray={`${visualArc} 100`} strokeDashoffset={dashOffset} />}
   </svg>;
 }
 
-/** Signed-in header avatar: a round initial inside the remaining-credits ring. */
+/** Signed-in header avatar: a round initial concentrically framed by the remaining-credits ring. */
 export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
   return <>
     {share !== null && <BalanceRing share={share} />}
@@ -125,10 +129,10 @@ export function YearEndAccountMenuItem({
   if (!shown) return null;
   const source = productCampaignSource('header_pricing');
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-  const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
     ? campaignPricingHref(locale, source, entryId, true, binding)
-    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all' });
+    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all', account });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     const method = interactionMethod(event);
@@ -149,7 +153,7 @@ export function YearEndAccountMenuItem({
     }
     event.currentTarget.href = handoff
       ? campaignPricingHref(locale, source, clickedId, true, { ...binding, persistAuthContext: true })
-      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true });
+      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true, account });
     const report = (destination: UpgradeDestination) => {
       if (trackingPage) {
         reportYearEndClick(trackingPage, 'account_menu', 'open_pricing', {

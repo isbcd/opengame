@@ -11,6 +11,8 @@ import {
   clampSupportingVisualRatio,
   formatSupportingAudioClock,
 } from './SupportingAssetsSection';
+import { resolveLiveMediaStudioId } from './ExecutionTimeline';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 
 const mockUseModelThumbnail = vi.fn((_src?: string, _enabled?: boolean) => ({
   thumbnailUrl: null as string | null,
@@ -453,5 +455,164 @@ describe('SupportingAssetsSection component', () => {
     expect(failedVisual?.getAttribute('data-loading-scheme')).toBeNull();
     expect(failedVisual?.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
     expect(failedVisual?.querySelector('.om-sa-live-visual-stage')).toBeTruthy();
+  });
+
+  it('renders 9 parallel video jobs (4 running + 5 plan-queued) as non-error particle loading cards with the non-blocking upgrade bar, studioId attribution, and zero per-card cancel buttons', async () => {
+    closeMonetizationGate();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('settings/account')) {
+          return Response.json({ state: 'signed-in', plan: 'free', billingUnavailable: false });
+        }
+        return Response.json({});
+      }),
+    );
+
+    expect(resolveLiveMediaStudioId({ projectKind: 'game', intent: 'chat' })).toBe('game');
+    expect(resolveLiveMediaStudioId({ projectKind: 'motion', intent: 'chat' })).toBe('motion');
+    expect(resolveLiveMediaStudioId({ projectKind: undefined, intent: 'video' })).toBe('motion');
+    expect(resolveLiveMediaStudioId({ projectKind: undefined, intent: 'design' })).toBe('design');
+    expect(resolveLiveMediaStudioId({ projectKind: undefined, intent: 'chat' })).toBe('super_agent');
+
+    const nineVideoJobs: SuperAgentLiveMediaJob[] = Array.from({ length: 9 }, (_, idx) => {
+      const isRunning = idx < 4;
+      return {
+        id: `vid-shot-${idx + 1}`,
+        modality: 'video',
+        title: `Shot ${idx + 1}`,
+        state: isRunning ? 'running' : 'queued',
+        stage: isRunning ? 'generating' : 'queued_concurrency',
+        ...(isRunning ? {} : { queueReason: 'concurrency_limit' as const }),
+        concurrencyLimit: 4,
+        startedAt: 1_000 + idx,
+        updatedAt: 2_000 + idx,
+      };
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root!.render(
+          <I18nProvider initialLocale="zh-CN">
+            <LiveMediaShelf
+              jobs={nineVideoJobs}
+              artifacts={[]}
+              studioId="motion"
+              onOpenArtifactId={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        await flush();
+      });
+
+      // All 9 videos render as live loading cards (4 running + 5 queued, 0 failed error cards).
+      expect(container.querySelectorAll('.om-sa-visual-card--live[data-live-state="running"]')).toHaveLength(4);
+      const queuedCards = container.querySelectorAll('.om-sa-visual-card--live[data-live-state="queued"]');
+      expect(queuedCards).toHaveLength(5);
+      expect(container.querySelectorAll('.om-sa-visual-card--live[data-live-state="failed"]')).toHaveLength(0);
+      for (const card of Array.from(queuedCards)) {
+        expect(card.getAttribute('data-loading-scheme')).toBe('particles');
+        expect(card.textContent).toContain('并发排队中，等待空闲槽位…');
+        expect(card.querySelector('button[aria-label*="取消"]')).toBeNull();
+      }
+
+      // Non-blocking upgrade bar sits above the rail with live active/queued counts and forwards studioId.
+      const bar = container.querySelector('[data-testid="concurrency-queue-upgrade-bar"]');
+      expect(bar).not.toBeNull();
+      expect(bar!.textContent).toContain('当前套餐 4 个运行中，5 个排队等待中');
+      expect(bar!.textContent).toContain('升级套餐并行提速');
+
+      const cta = container.querySelector<HTMLButtonElement>('[data-testid="concurrency-queue-upgrade-cta"]');
+      expect(cta).not.toBeNull();
+      await act(async () => {
+        cta!.click();
+      });
+      expect(getMonetizationGateSnapshot()?.studioId).toBe('motion');
+    } finally {
+      closeMonetizationGate();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers a failed visual thumbnail when the artifact URL updates to a post-commit version (OPEND-6755)', async () => {
+    const baseArtifact: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-1:assets/star.png',
+      kind: 'asset-image',
+      title: 'Red Star',
+      url: '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fstar.png&raw=1&v=req-mid-turn',
+      previewUrl: '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fstar.png&raw=1&v=req-mid-turn',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <SupportingAssetsSection
+            assets={[baseArtifact]}
+            onOpenArtifactId={vi.fn()}
+            onOpenInAssets={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const firstImg = container.querySelector<HTMLImageElement>('.om-sa-visual-card-img');
+    expect(firstImg?.getAttribute('src')).toBe(baseArtifact.url);
+
+    // Simulate a mid-turn 404 before Shelf commit.
+    await act(async () => {
+      firstImg!.dispatchEvent(new Event('error'));
+    });
+    await flush();
+    expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
+
+    // Once Pilot commits the turn to Shelf, the artifact URL advances to the committed version.
+    // Simulate a synchronously-complete image on remount to verify the layout effect clears the skeleton immediately.
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');
+    const heightDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalHeight');
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { configurable: true, get: () => 512 });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', { configurable: true, get: () => 512 });
+    try {
+      const committedUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fstar.png&raw=1&v=rev-2';
+      await act(async () => {
+        root!.render(
+          <I18nProvider initialLocale="en">
+            <SupportingAssetsSection
+              assets={[{ ...baseArtifact, url: committedUrl, previewUrl: committedUrl, updatedAt: 2000 }]}
+              onOpenArtifactId={vi.fn()}
+              onOpenInAssets={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await flush();
+
+      const refreshedImg = container.querySelector<HTMLImageElement>('.om-sa-visual-card-img');
+      expect(refreshedImg?.getAttribute('src')).toBe(committedUrl);
+      expect(refreshedImg?.getAttribute('data-loaded')).toBe('true');
+      expect(container.querySelector('.om-sa-visual-skeleton')).toBeNull();
+    } finally {
+      if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, 'complete', completeDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).complete;
+      if (widthDesc) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', widthDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).naturalWidth;
+      if (heightDesc) Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', heightDesc);
+      else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).naturalHeight;
+    }
   });
 });

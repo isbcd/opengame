@@ -1,3 +1,4 @@
+import { aspectRatioLabel } from './showcaseAspectRatio';
 import './nanoBananaHub.css';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -39,16 +40,6 @@ const catalog = catalogData as {
 
 const design = findMediaStudio('design')!;
 const defaultImageDestination = studioDestination(design, 'text-to-image');
-
-function aspectRatioLabel(ratio: number): string {
-  if (ratio <= 0.62) return '9:16';
-  if (ratio <= 0.72) return '2:3';
-  if (ratio <= 0.85) return '3:4';
-  if (ratio <= 1.12) return '1:1';
-  if (ratio <= 1.42) return '4:3';
-  if (ratio <= 1.62) return '3:2';
-  return '16:9';
-}
 
 function columnsForWidth(width: number): number {
   return width >= 1180 ? 4 : width >= 820 ? 3 : width >= 520 ? 2 : 1;
@@ -817,13 +808,23 @@ export function NanoBananaModelHubView({
                       <span>{t('Copy')}</span>
                     </Button>
                   </div>
-                  <textarea
-                    className="om-hub-lightbox-prompt"
-                    aria-label={t('Prompt')}
-                    value={lightboxPrompt}
-                    onChange={event => setLightboxPrompt(event.target.value)}
-                    rows={6}
-                  />
+                  <div
+                    className="om-hub-lightbox-prompt-field"
+                    onMouseDown={event => {
+                      if (event.target === event.currentTarget) {
+                        event.preventDefault();
+                        event.currentTarget.querySelector('textarea')?.focus();
+                      }
+                    }}
+                  >
+                    <textarea
+                      className="om-hub-lightbox-prompt"
+                      aria-label={t('Prompt')}
+                      value={lightboxPrompt}
+                      onChange={event => setLightboxPrompt(event.target.value)}
+                      rows={6}
+                    />
+                  </div>
                 </div>
 
                 <div className="om-hub-lightbox-actions">

@@ -12,8 +12,8 @@ import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
-import type { V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
+import type { V2HookId, V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
 
 function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
   switch (scope) {
@@ -29,6 +29,17 @@ function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
 }
 
 export { newTrackingId };
+
+/** Call only from an explicit click that has no existing impression or click attribution. */
+export function reportSignInClick(hookId: V2HookId | EntitlementHookId, area: V2Area) {
+  const entryId = newTrackingId();
+  const page = getV2ActivePageContext()?.page;
+  if (page) trackV2ElementClicked({
+    page, area, element: 'sign_in', hook_id: normalizeHookId(hookId), entry_id: entryId,
+  });
+  return { hookId, entryId };
+}
+
 type Click = Fields<'ui_click'>;
 /** The page view carries the same shell context as the studio page view, so the funnels segment alike. */
 const shell = (hasProject: boolean) => ({ view_id: newTrackingId(), embedded: embeddedView(), has_project: hasProject });
@@ -260,7 +271,7 @@ export function reportAssetsClick(area: AssetClickArea, element: Click['element'
 /** `studio` is the Design, Cinema or Sound Studio form the generation was submitted from, as catalogue ids. */
 export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success' | 'failure', referenceCount: number, newVersion: boolean,
   studio?: { studio: string; scene: string; model?: string; capabilityId?: string },
-  source?: { hubId?: string; templateId?: string; promptEdited?: boolean }) {
+  source?: { hubId?: string; templateId?: string; promptEdited?: boolean; remixSource?: Fields<'asset_generation_submit_result'>['remix_source'] }) {
   const field = modalityField(modality);
   if (!field.modality) return;
   const rawCap = typeof studio?.capabilityId === 'string' ? studio.capabilityId.trim() : '';
@@ -268,6 +279,7 @@ export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success
   send('asset_generation_submit_result', { ...(studio ? { page_name: 'creative_studio' as const, ...slugField('studio_id', studio.studio), ...slugField('scene_id', studio.scene),
     ...modelFields(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
     ...slugField('hub_id', source?.hubId), ...slugField('template_id', source?.templateId),
+    ...(source?.remixSource ? { remix_source: source.remixSource } : {}),
     ...(typeof source?.promptEdited === 'boolean' ? { prompt_edited: source.promptEdited } : {}) });
 }
 /** Which change an asset write made: only the kind of change, never the new name. */
@@ -374,22 +386,26 @@ const V2_GATE_CLICK_ELEMENTS = {
  * Same page / area as the Execution timeline cards (`chat` / `entitlement_gate`); page `chat` keeps the cards apart
  * from the entitlement gate modal (page `studio`) they open with the same entry.
  */
-export function reportAgentGateViewV2(hookId: EntitlementHookId, entryId: string | undefined) {
+export function reportAgentGateViewV2(
+  hookId: EntitlementHookId,
+  entryId: string | undefined,
+  studio?: NonNullable<Parameters<typeof trackV2ElementViewed>[1]>['studio'],
+) {
   trackV2ElementViewed({
     page: 'chat', area: 'entitlement_gate', element: 'gate',
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game', viewKey: entryId });
+  }, { studio: studio ?? 'game', viewKey: entryId });
 }
 /** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
 export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
-  entryId: string | undefined, options: { recharge?: boolean } = {}) {
+  entryId: string | undefined, options: { recharge?: boolean; studio?: NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'] } = {}) {
   const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
   trackV2ElementClicked({
     page: 'chat', area: 'entitlement_gate', ...v2Element,
     // Only an upgrade opens Pricing; a top-up (recharge) does not navigate there, as in the gate modal.
     ...(v2Element.element === 'upgrade' ? { nav_target: 'pricing' } : {}),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  }, { studio: 'game' });
+  }, { studio: options.studio ?? 'game' });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,

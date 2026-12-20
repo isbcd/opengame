@@ -420,13 +420,18 @@ test('cloud Streamable HTTP guidance describes cloud media import and deferred o
     tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
   });
   const cloudGuide = agentGuide(cloudInfo, 'codex');
+  const grantPolicy = cloudGuide.split('\n').find(line => line.includes('requireSignupGrant=true'))!;
+  assert.doesNotMatch(cloudGuide, /yellow flower/i);
+  for (const token of ['action=inspect', 'eligible model', 'user', 'once', 'unique requestId', 'same jobId', 'signupImageCredit', 'pricing']) {
+    assert.ok(grantPolicy.includes(token), token);
+  }
   assert.ok(cloudGuide.includes(reviewCommentsPrompt({ dataDirectory: cloudInfo.dataDirectory, previewUrl: cloudInfo.previewUrl })));
   for (const token of [
     'https://app.open-design.ai/mcp',
     'prepare_upload',
     'upload_ticket',
     'library_asset',
-    'OpenDesign Model Gateway',
+    'OpenDesign Cloud models',
     'openmotion_media_use',
     'openmotion_assets_use generate',
     'FEATURE_DEFERRED_P2',
@@ -468,6 +473,19 @@ test('Design Studio handbook documents applying a catalog design system with exp
     for (const key of [scenario.title, scenario.description]) {
       assert.ok(values[key]?.trim(), `${locale}: missing ${key}`);
       assert.notEqual(values[key], key, `${locale}: untranslated ${key}`);
+    }
+  }
+});
+
+test('signup credit instructions use the hosted grant-only option and cover recovery in every locale', () => {
+  const scenario = mcpScenarios.find(item => item.id === 'signup-credit')!;
+  assert.match(scenario.prompt, /Generate one yellow flower/);
+  const assets = cloudPhase1Tools('https://example.test').find(tool => tool.name === 'openmotion_assets_use')!;
+  assert.ok(JSON.stringify(assets.inputSchema).includes('requireSignupGrant'));
+  for (const values of Object.values(loadMcpUiTranslations())) {
+    assert.ok(values[scenario.title] && values[scenario.description]);
+    for (const token of ['action=inspect', 'requireSignupGrant=true', 'requestId', 'jobId', 'signupImageCredit']) {
+      assert.ok(values[scenario.prompt]?.includes(token), token);
     }
   }
 });

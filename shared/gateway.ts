@@ -100,6 +100,10 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   nextAttemptAt?: number;
   /** Number of automatic bounded requeues after confirmed server-busy / rate-limit rejections. */
   busyRequeueCount?: number;
+  /** Structured reason why a job is currently waiting in `queued` / `queued_busy`. */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective plan/account concurrency cap observed when the job entered concurrency queueing. */
+  concurrencyLimit?: number;
   /** Timestamp (ms) when the current bounded busy-requeue window started. */
   busyRequeueStartedAt?: number;
   /** Cumulative busy-attempt execution + backoff delay (ms) consumed by this job's own server-busy retries (excludes local queue wait behind other jobs). */
@@ -152,7 +156,8 @@ export function isModelRunnableOnProvider(
       if (model.id !== `opendesign:${NB3_LITE_MODEL}` || !provider.entitledModelIds?.includes(model.id)) return false;
       return provider.plan === 'go' || (provider.plan === 'free'
         && provider.signupGrantState === 'active'
-        && Date.parse(provider.signupGrantExpiresAt ?? '') > Date.now());
+        // Active grants without a deadline omit this field. Reject malformed explicit dates.
+        && (provider.signupGrantExpiresAt === undefined || Date.parse(provider.signupGrantExpiresAt) > Date.now()));
     }
     if (provider.mediaEntitlement === 'unknown' || provider.signupGrantState === 'unknown') {
       return model.id === `opendesign:${NB3_FLAGSHIP_MODEL}` && Boolean(provider.entitledModelIds?.includes(model.id));

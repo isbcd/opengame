@@ -347,7 +347,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string;
+  id: string; runId?: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -376,11 +376,7 @@ export type SuperAgentResourceAttachment = {
   annotation?: SuperAgentBrowserAnnotation;
 };
 
-export function resourceAttachmentKey(
-  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId'>,
-): string {
-  return `${item.kind}:${item.id}:${item.versionId ?? ''}`;
-}
+export { resourceAttachmentKey } from './resourceAttachmentKey.ts';
 
 export function formatAttachmentBytes(bytes?: number): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
@@ -452,8 +448,12 @@ export type SuperAgentLiveMediaJob = {
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
   stage?: string;
+  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
+  concurrencyLimit?: number;
   /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
   startedAt: number;
@@ -557,8 +557,10 @@ export type SuperAgentPlanEntry = {
 };
 
 export type SuperAgentUsage = {
+  /** Inclusive of both cache reads and writes when reported. */
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
   reasoningOutputTokens?: number;
   thoughtTokens?: number;
@@ -1075,6 +1077,12 @@ export type SuperAgentChat = {
   queuedMessages?: SuperAgentQueuedMessage[];
   turnActivity?: SuperAgentTurnActivity;
   lastTurnDurationMs?: number;
+  /** Last turn's provider API time, or measured request time excluding tools and approvals. */
+  modelDurationMs?: number;
+  /** Queued message creation to turn start, only for dequeued messages. */
+  queueDurationMs?: number;
+  /** Turn start through gateway prompt assembly, before runtime dispatch. */
+  prepareDurationMs?: number;
   lastTurnUsage?: SuperAgentUsage;
   /** Cumulative token usage across the active Agent thread, used to compute per-turn deltas. */
   threadUsage?: SuperAgentUsage;

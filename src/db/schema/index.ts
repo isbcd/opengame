@@ -12,5 +12,7 @@ export * from './agent-turns.ts';
 export * from './agent-conversations.ts';
 export * from './design-projects.ts';
 export * from './tracking-v2.ts';
+export * from './user-feedback.ts';
+export * from './scenario-runs.ts';
 export * from './channels.ts';
 export * from './personal-agent.ts';
