@@ -4476,9 +4476,6 @@
     }
   },
   "src/mcp/tool-dispatcher.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 2
     },
@@ -8796,7 +8793,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 8
+      "count": 6
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1

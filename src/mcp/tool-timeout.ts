@@ -124,12 +124,13 @@ export async function runWithMcpToolTimeout<T>(
 
 export function classifyMcpToolError(
   error: unknown,
+  argumentCategory: V2FailureCategory = 'user',
 ): { code: V2ToolFailureCode; category: V2FailureCategory } {
   if (isCloudError(error)) {
     switch (error.code) {
       case 'INVALID_ARGUMENT':
       case 'INVALID_PATH':
-        return { code: 'invalid_arguments', category: 'user' };
+        return { code: 'invalid_arguments', category: argumentCategory };
       case 'NOT_FOUND':
       case 'PROJECT_NOT_FOUND':
       case 'EXPORT_NOT_FOUND':
@@ -150,7 +151,7 @@ export function classifyMcpToolError(
     }
   }
   if (error instanceof ToolInputError) {
-    return { code: 'invalid_arguments', category: 'user' };
+    return { code: 'invalid_arguments', category: argumentCategory };
   }
   if (error instanceof GatewayError) {
     if (error.status === 402) return { code: 'insufficient_balance', category: 'user' };

@@ -64,7 +64,7 @@ import {
   isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { isTrialGameArtifact } from './gamePublish/gamePublishEntry';
-import { useGameFeedController } from '../motion/game/gameFeedEngine';
+import { useGameFeedController, useGameFeedPreload } from '../motion/game/gameFeedEngine';
 import { useRequestedGameDeepLink } from './useRequestedGameDeepLink';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy, startAgentEdit } from '../motion/game/gameSkins';
@@ -2801,10 +2801,8 @@ export function SuperAgentWorkspace({
     ? playedGamesRef.current.get(playingGameId) : undefined;
 
   const [gameLibraryCount, setGameLibraryCount] = useState<number>();
-  const gameFeed = useGameFeedController({
-    enabled: active && viewerStudioMode === 'game',
-    currentGameId: playingGameId,
-  });
+  const gameFeed = useGameFeedController({ enabled: active && viewerStudioMode === 'game', currentGameId: playingGameId });
+  const handlePreloadGameFeed = useGameFeedPreload(preloadArtifactBrowserPane, gameFeed.preparePool);
   const {
     syncExternalGame,
     updateGameRecord,
@@ -4222,7 +4220,7 @@ export function SuperAgentWorkspace({
             latestRemixedGame={latestRemixedGame}
             onSurpriseMe={handleSurpriseMe}
             onGameLibraryCount={setGameLibraryCount}
-            onPreloadGameFeed={() => { ArtifactBrowserPane.preload?.(); void gameFeed.preparePool(); }}
+            onPreloadGameFeed={handlePreloadGameFeed}
             onRetryLoad={() => setChatRetry(value => value + 1)}
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleViewer={() => {
