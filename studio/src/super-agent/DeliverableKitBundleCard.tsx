@@ -21,7 +21,7 @@ function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
 }
 
 /**
- * Activates the unified 1-click Full-Kit Bundle Card when a turn delivers
+ * Activates the unified 1-click Full-Kit Deliverable Sheet when a turn delivers
  * a multi-deliverable kit (e.g. Marketing Studio full kit with a ZIP package
  * or cross-modality landing page + motion video deliverables).
  */
@@ -137,152 +137,138 @@ function DeliverableKitBundleCard({
     onOpenArtifactId(artifact.id);
   }, [onOpenArtifactId, onOpenInDesignStudio, onOpenInMotionStudio]);
 
+  const hasZip = Boolean(zipArtifact?.downloadUrl);
+
   return (
-    <section
-      className="om-sa-kit-bundle"
-      data-kit-bundle-card=""
-      aria-label={t('Full-kit deliverables')}
-    >
-      <header className="om-sa-kit-bundle-head">
-        <div className="om-sa-kit-bundle-status">
-          <span className="om-sa-kit-bundle-dot" aria-hidden="true" />
-          <span className="om-sa-kit-bundle-eyebrow">{t('Full kit ready')}</span>
-          <span className="om-sa-kit-bundle-count">
-            {t('{count} deliverables', { count: totalAssets })}
-          </span>
-        </div>
-        <h3 className="om-sa-kit-bundle-title" title={kitTitle}>{kitTitle}</h3>
-      </header>
+    <div className="om-sa-kit-bundle-host">
+      <section
+        className="om-sa-kit-bundle"
+        data-kit-bundle-card=""
+        data-has-zip={hasZip ? 'true' : 'false'}
+        aria-label={t('Full-kit deliverables')}
+      >
+        <header className="om-sa-kit-bundle-head">
+          <div className="om-sa-kit-bundle-head-copy">
+            <h3 className="om-sa-kit-bundle-title" title={kitTitle}>{kitTitle}</h3>
+            <span className="om-sa-kit-bundle-sub">
+              {t('Full kit · {count} items', { count: totalAssets })}
+            </span>
+          </div>
 
-      {visualThumbs.length > 0 && (
-        <div className="om-sa-kit-bundle-thumbs" aria-label={t('Kit visual previews')}>
-          {visualThumbs.slice(0, 4).map((entry, index) => {
-            const extraCount = index === 3 && visualThumbs.length > 4 ? visualThumbs.length - 4 : 0;
-            return (
-              <Button
-                key={entry.artifact.id}
-                type="button"
-                variant="plain"
-                className="om-sa-kit-bundle-thumb"
-                aria-label={entry.artifact.title}
-                onClick={() => onOpenArtifactId(entry.artifact.id)}
-              >
-                {entry.isVideo ? (
-                  <video src={entry.url} muted playsInline preload="metadata" />
-                ) : (
-                  <img src={entry.url} alt="" loading="lazy" decoding="async" />
-                )}
-                {entry.isVideo && !extraCount && (
-                  <span className="om-sa-kit-bundle-thumb-play" aria-hidden="true">
-                    <RemixIcon name="play-fill" size={10} />
-                  </span>
-                )}
-                {extraCount > 0 && (
-                  <span className="om-sa-kit-bundle-thumb-more">+{extraCount}</span>
-                )}
-              </Button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="om-sa-kit-bundle-list" role="list">
-        {listedDeliverables.map(artifact => {
-          const meta = artifactDeliverableMeta(artifact);
-          const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
-          const isEditable =
-            (artifact.kind === 'design-project' && Boolean(artifact.projectId && onOpenInDesignStudio))
-            || (artifact.kind === 'motion-project' && Boolean(artifact.projectId && onOpenInMotionStudio));
-          return (
-            <div
-              key={artifact.id}
-              role="listitem"
-              className="om-sa-kit-bundle-row"
-              data-kind={artifact.kind}
-              data-artifact-id={artifact.id}
-              data-active={isActive ? 'true' : undefined}
+          {hasZip ? (
+            <Button
+              type="button"
+              variant="plain"
+              size="sm"
+              className="om-sa-kit-bundle-cta"
+              loading={downloadingZip}
+              disabled={downloadingZip}
+              onClick={() => void handleDownloadZip()}
             >
-              <Button
-                type="button"
-                variant="plain"
-                className="om-sa-kit-bundle-row-main"
-                onClick={() => onOpenArtifactId(artifact.id)}
-              >
-                <span className="om-sa-kit-bundle-row-icon" data-tone={meta.tone} aria-hidden="true">
-                  <RemixIcon name={meta.icon} size={15} />
-                </span>
-                <span className="om-sa-kit-bundle-row-copy">
-                  <strong title={artifact.title}>{artifact.title}</strong>
-                  <span>{t(meta.typeLabel)}</span>
-                </span>
-                <span className="om-sa-kit-bundle-row-state">
-                  {isActive ? (
-                    <span className="om-sa-kit-bundle-previewing">
-                      <RemixIcon name="check-line" size={12} aria-hidden="true" />
-                      <span>{t('Previewing')}</span>
-                    </span>
+              <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
+              <span className="om-sa-kit-bundle-cta-full">
+                {downloadingZip ? t('Downloading…') : t('Download ZIP')}
+              </span>
+              <span className="om-sa-kit-bundle-cta-short">
+                {downloadingZip ? t('Downloading…') : 'ZIP'}
+              </span>
+            </Button>
+          ) : editableProject ? (
+            <Button
+              type="button"
+              variant="plain"
+              size="sm"
+              className="om-sa-kit-bundle-cta om-sa-kit-bundle-cta--subtle"
+              onClick={() => handleOpenEditor(editableProject)}
+            >
+              <span className="om-sa-kit-bundle-cta-full">{t('Open editor')}</span>
+              <span className="om-sa-kit-bundle-cta-short">{t('Edit')}</span>
+              <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+            </Button>
+          ) : null}
+        </header>
+
+        {visualThumbs.length > 0 && (
+          <div className="om-sa-kit-bundle-thumbs" aria-label={t('Kit visual previews')}>
+            {visualThumbs.slice(0, 4).map((entry, index) => {
+              const extraCount = index === 3 && visualThumbs.length > 4 ? visualThumbs.length - 4 : 0;
+              return (
+                <Button
+                  key={entry.artifact.id}
+                  type="button"
+                  variant="plain"
+                  className="om-sa-kit-bundle-thumb"
+                  aria-label={entry.artifact.title}
+                  onClick={() => onOpenArtifactId(entry.artifact.id)}
+                >
+                  {entry.isVideo ? (
+                    <video src={entry.url} muted playsInline preload="metadata" />
                   ) : (
-                    <RemixIcon name="arrow-right-s-line" size={15} className="om-sa-kit-bundle-chevron" aria-hidden="true" />
+                    <img src={entry.url} alt="" loading="lazy" decoding="async" />
                   )}
-                </span>
-              </Button>
-              {isEditable && (
+                  {entry.isVideo && !extraCount && (
+                    <span className="om-sa-kit-bundle-thumb-play" aria-hidden="true">
+                      <RemixIcon name="play-fill" size={10} />
+                    </span>
+                  )}
+                  {extraCount > 0 && (
+                    <span className="om-sa-kit-bundle-thumb-more">+{extraCount}</span>
+                  )}
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="om-sa-kit-bundle-list" role="list">
+          {listedDeliverables.map(artifact => {
+            const meta = artifactDeliverableMeta(artifact);
+            const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
+            const isEditable =
+              (artifact.kind === 'design-project' && Boolean(artifact.projectId && onOpenInDesignStudio))
+              || (artifact.kind === 'motion-project' && Boolean(artifact.projectId && onOpenInMotionStudio));
+            return (
+              <div
+                key={artifact.id}
+                role="listitem"
+                className="om-sa-kit-bundle-row"
+                data-kind={artifact.kind}
+                data-artifact-id={artifact.id}
+                data-active={isActive ? 'true' : undefined}
+              >
                 <Button
                   type="button"
                   variant="plain"
-                  className="om-sa-kit-bundle-row-edit"
-                  aria-label={`${t('Open editor')}: ${artifact.title}`}
-                  onClick={() => handleOpenEditor(artifact)}
+                  className="om-sa-kit-bundle-row-main"
+                  onClick={() => onOpenArtifactId(artifact.id)}
                 >
-                  <RemixIcon name="external-link-line" size={13} aria-hidden="true" />
+                  <span className="om-sa-kit-bundle-row-icon" aria-hidden="true">
+                    <RemixIcon name={meta.icon} size={15} />
+                  </span>
+                  <span className="om-sa-kit-bundle-row-name" title={artifact.title}>
+                    {artifact.title}
+                  </span>
+                  <span className="om-sa-kit-bundle-row-kind">
+                    {isActive ? t('Previewing') : t(meta.typeLabel)}
+                  </span>
                 </Button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <footer className="om-sa-kit-bundle-actions">
-        {zipArtifact?.downloadUrl ? (
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            className="om-sa-kit-bundle-primary"
-            loading={downloadingZip}
-            disabled={downloadingZip}
-            onClick={() => void handleDownloadZip()}
-          >
-            <RemixIcon name="download-2-line" size={14} aria-hidden="true" />
-            <span>{downloadingZip ? t('Downloading…') : t('Download full kit (ZIP)')}</span>
-          </Button>
-        ) : primaryProject ? (
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            className="om-sa-kit-bundle-primary"
-            onClick={() => onOpenArtifactId(primaryProject.id)}
-          >
-            <RemixIcon name="eye-line" size={14} aria-hidden="true" />
-            <span>{t('Preview kit')}</span>
-          </Button>
-        ) : null}
-
-        {editableProject && (
-          <Button
-            type="button"
-            variant="plain"
-            size="sm"
-            className="om-sa-kit-bundle-secondary"
-            onClick={() => handleOpenEditor(editableProject)}
-          >
-            <RemixIcon name="layout-line" size={13} aria-hidden="true" />
-            <span>{t('Open editor')}</span>
-          </Button>
-        )}
-      </footer>
-    </section>
+                {isEditable && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-sa-kit-bundle-row-edit"
+                    aria-label={`${t('Open editor')}: ${artifact.title}`}
+                    onClick={() => handleOpenEditor(artifact)}
+                  >
+                    <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
   );
 }
 

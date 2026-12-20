@@ -1542,8 +1542,11 @@
   "Full-channel kit": "Kit multicanale",
   "{count} deliverables": "{count} materiali",
   "Kit visual previews": "Anteprime visive del kit",
-  "Previewing": "In anteprima",
+  "Previewing": "Anteprima",
   "Download full kit (ZIP)": "Scarica tutto il kit (ZIP)",
   "Downloading…": "Download…",
-  "Preview kit": "Anteprima kit"
+  "Preview kit": "Anteprima kit",
+  "Full kit · {count} items": "Kit completo · {count} elementi",
+  "Download ZIP": "Scarica ZIP",
+  "Edit": "Modifica"
 }

@@ -117,9 +117,9 @@ describe('DeliverableKitBundleCard', () => {
 
     const bundle = host.querySelector('[data-kit-bundle-card]');
     expect(bundle).not.toBeNull();
-    expect(bundle?.textContent).toContain('全套产物已就绪');
+    expect(bundle?.textContent).toContain('全套营销产物 · 4 项');
     expect(bundle?.textContent).toContain('White Musk Campaign');
-    expect(bundle?.textContent).toContain('一键下载全套 ZIP');
+    expect(bundle?.textContent).toContain('下载 ZIP');
     expect(bundle?.querySelector('[data-artifact-id="design:p1"]')?.getAttribute('data-active')).toBe('true');
 
     // Clicking a deliverable row previews it in the right pane
@@ -127,8 +127,8 @@ describe('DeliverableKitBundleCard', () => {
     await act(async () => motionRowBtn.click());
     expect(onOpenArtifactId).toHaveBeenCalledWith('motion:m1');
 
-    // Clicking the primary CTA triggers 1-click ZIP download
-    const zipBtn = bundle!.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-primary')!;
+    // Clicking the top CTA triggers 1-click ZIP download
+    const zipBtn = bundle!.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!;
     await act(async () => zipBtn.click());
     expect(downloadSpy).toHaveBeenCalledWith(zipDownloadUrl, 'white-musk-kit.zip');
     expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('white-musk-kit.zip'), 'info');

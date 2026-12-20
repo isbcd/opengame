@@ -1536,8 +1536,11 @@
   "Full-channel kit": "전채널 키트",
   "{count} deliverables": "{count}개 산출물",
   "Kit visual previews": "키트 비주얼 미리보기",
-  "Previewing": "미리보기 중",
+  "Previewing": "미리보기",
   "Download full kit (ZIP)": "전체 키트 다운로드 (ZIP)",
   "Downloading…": "다운로드 중…",
-  "Preview kit": "키트 미리보기"
+  "Preview kit": "키트 미리보기",
+  "Full kit · {count} items": "전체 키트 · {count}개",
+  "Download ZIP": "ZIP 다운로드",
+  "Edit": "편집"
 }

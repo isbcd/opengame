@@ -1541,8 +1541,11 @@
   "Full-channel kit": "Омниканальный кит",
   "{count} deliverables": "{count} материалов",
   "Kit visual previews": "Визуальные превью набора",
-  "Previewing": "В просмотре",
+  "Previewing": "Просмотр",
   "Download full kit (ZIP)": "Скачать весь кит (ZIP)",
   "Downloading…": "Скачивание…",
-  "Preview kit": "Открыть набор"
+  "Preview kit": "Открыть набор",
+  "Full kit · {count} items": "Полный кит · {count} файла",
+  "Download ZIP": "Скачать ZIP",
+  "Edit": "Открыть"
 }

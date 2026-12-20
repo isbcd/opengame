@@ -1542,8 +1542,11 @@
   "Full-channel kit": "All-Channel-Kit",
   "{count} deliverables": "{count} Ergebnisse",
   "Kit visual previews": "Visuelle Kit-Vorschau",
-  "Previewing": "In Vorschau",
+  "Previewing": "Vorschau",
   "Download full kit (ZIP)": "Komplettes Kit herunterladen (ZIP)",
   "Downloading…": "Wird heruntergeladen…",
-  "Preview kit": "Kit ansehen"
+  "Preview kit": "Kit ansehen",
+  "Full kit · {count} items": "Komplett-Kit · {count} Elemente",
+  "Download ZIP": "ZIP laden",
+  "Edit": "Bearbeiten"
 }

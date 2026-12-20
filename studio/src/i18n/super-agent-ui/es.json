@@ -1542,8 +1542,11 @@
   "Full-channel kit": "Kit multicanal",
   "{count} deliverables": "{count} entregables",
   "Kit visual previews": "Vistas previas del kit",
-  "Previewing": "En vista previa",
+  "Previewing": "Viendo",
   "Download full kit (ZIP)": "Descargar kit completo (ZIP)",
   "Downloading…": "Descargando…",
-  "Preview kit": "Ver kit"
+  "Preview kit": "Ver kit",
+  "Full kit · {count} items": "Kit completo · {count} piezas",
+  "Download ZIP": "Descargar ZIP",
+  "Edit": "Editar"
 }

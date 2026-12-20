@@ -1539,5 +1539,8 @@
   "Previewing": "プレビュー中",
   "Download full kit (ZIP)": "全キットを一括ダウンロード (ZIP)",
   "Downloading…": "ダウンロード中…",
-  "Preview kit": "キットをプレビュー"
+  "Preview kit": "キットをプレビュー",
+  "Full kit · {count} items": "フルキット · {count} 件",
+  "Download ZIP": "ZIP を保存",
+  "Edit": "編集"
 }
