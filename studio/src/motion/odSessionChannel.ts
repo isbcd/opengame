@@ -256,6 +256,7 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
 }
 
 type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
+export type MergedSessionSource = 'od-session' | 'od-auth-session';
 
 interface MergedSessionSubscriptionOptions {
   /** Returns whether this tab's hosted-account store is already signed out. */
@@ -264,21 +265,18 @@ interface MergedSessionSubscriptionOptions {
 
 /** Calls `onChange` for merged-host transitions, deduping only paired sign-out notices. */
 export function subscribeMergedSessionChanges(
-  onChange: (state: MergedSessionState) => void,
+  onChange: (state: MergedSessionState, source: MergedSessionSource) => void,
   options: MergedSessionSubscriptionOptions = {},
 ): () => void {
-  const apply = (state: MergedSessionState) => {
-    // A matching od:session logout and od-auth-session signed_out pair describe
-    // one transition. The account store is the source of truth because notices
-    // do not carry an account identity and changed notices are never deduped.
+  const apply = (state: MergedSessionState, source: MergedSessionSource) => {
     if (state === 'signed_out' && options.isSignedOut?.()) return;
-    onChange(state);
+    onChange(state, source);
   };
   const unsubscribeOdSession = subscribeOdSessionChanges(message => {
-    apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed');
+    apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed', 'od-session');
   });
   const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(message => {
-    apply(message === 'changed' ? 'changed' : 'signed_out');
+    apply(message === 'changed' ? 'changed' : 'signed_out', 'od-auth-session');
   });
   return () => {
     unsubscribeOdSession();

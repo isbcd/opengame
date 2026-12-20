@@ -16,7 +16,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges } from './odSessionChannel';
+import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -309,12 +309,12 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
-let pendingMergedSessionSignOut = false;
+let pendingMergedSessionSignOut: { generation: number; source: MergedSessionSource; consumed: boolean } | null = null;
 let mergedSessionSignOutGeneration = 0;
 let settledMergedSessionSignOutGeneration = 0;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
-  if (value !== null) pendingMergedSessionSignOut = false;
+  if (value !== null) pendingMergedSessionSignOut = null;
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
     // A cached summary or focus refresh cannot undo a lane logout.
@@ -626,20 +626,24 @@ function rereadHostedAccount(): void {
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
 }
-// Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-subscribeMergedSessionChanges(state => {
+// Merged host only: the OpenDesign site on the same origin announced a transition.
+subscribeMergedSessionChanges((state, source) => {
   if (state === 'signed_out') {
-    pendingMergedSessionSignOut = true;
+    const pending = pendingMergedSessionSignOut;
+    if (getHostedAccountState() === 'signed-out') return;
+    if (pending && pending.generation === mergedSessionSignOutGeneration && pending.source !== source && !pending.consumed) {
+      pending.consumed = true;
+      return;
+    }
+    pendingMergedSessionSignOut = { generation: ++mergedSessionSignOutGeneration, source, consumed: false };
+  } else {
+    pendingMergedSessionSignOut = null;
     mergedSessionSignOutGeneration++;
   }
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }, {
-  // rereadHostedAccount publishes null before the async summary refresh settles.
-  // Keep that in-flight sign-out visible so the paired console notice is skipped,
-  // while allowing a real sign-in to make a later logout observable.
-  isSignedOut: () => getHostedAccountState() === 'signed-out'
-    || (pendingMergedSessionSignOut && getHostedAccountState() === null),
+  isSignedOut: () => getHostedAccountState() === 'signed-out',
 });
 
 subscribeRemoteAccountChange(change => {
@@ -867,7 +871,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (mergedSignOutGeneration > settledMergedSessionSignOutGeneration
         && mergedSignOutGeneration === mergedSessionSignOutGeneration) {
         settledMergedSessionSignOutGeneration = mergedSignOutGeneration;
-        pendingMergedSessionSignOut = false;
+        pendingMergedSessionSignOut = null;
       }
     }
   }, [cloud, setAccount, updateAccount]);
