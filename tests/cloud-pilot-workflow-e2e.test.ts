@@ -12,7 +12,11 @@ import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { preparePilotAttachments } from '../gateway/cloud/pilot/attachments.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
-import { buildPilotWorkflowContext } from '../gateway/cloud/pilot/workflow-context.ts';
+import {
+  buildPilotWorkflowContext,
+  parseWorkflowSummaryBlock,
+  WORKFLOW_CONTEXT_MAX_BYTES,
+} from '../gateway/cloud/pilot/workflow-context.ts';
 import { writeBackPilotWorkflowTurn } from '../gateway/cloud/pilot/workflow-writeback.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { setLibraryAccess } from '../gateway/cloud/shelf/library-index.ts';
@@ -24,7 +28,7 @@ import { buildScenarioRunProgress } from '../shared/scenario-delivery.ts';
 import { findScenario } from '../shared/scenarios.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
 import { applyChatPatch } from '../shared/super-agent-stream.ts';
-import { WORKFLOW_SUMMARY_FENCE } from '../shared/workflow-summary.ts';
+import { stripWorkflowSummaryFence, WORKFLOW_SUMMARY_FENCE } from '../shared/workflow-summary.ts';
 import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 import { fixture } from './fixtures.ts';
 
@@ -809,4 +813,243 @@ test('PR 1347 seams: design-full-chain accepts aspect, channel packs tailor AIGC
     const savedDetailOnly = (await runs.get(detailOnlyRun.id)).run;
     assert.equal(savedDetailOnly.pool.filter(item => item.stepId === 'detail-page').length, 1);
     assert.equal(buildScenarioRunProgress(savedDetailOnly, scenario, { agentState: 'idle', agentSync: 'verified' }).lifecycle, 'completed');
+  }));
+
+test('cloud e2e: unbound design-full-chain template respects scenarioAccess.designStudioEnabled=false', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const records = createInMemoryScenarioStore();
+  const outputsShelfId = 'shelf-outputs-e2e-design-off';
+  setGameShelfForTesting({
+    async createProject() { return { projectId: outputsShelfId }; },
+    async list() { return { revision: 'rev-design-off-0', entries: [] }; },
+  } as unknown as ShelfClient);
+  setScenarioAccess(store.directory, {
+    records,
+    designStudioEnabled: false,
+    publicOrigin: 'https://studio.example.com',
+  });
+
+  const pilot = startWorkflowPilotServer({
+    turnItems: () => [
+      {
+        type: 'assistant',
+        text: 'Prepared the launch visuals and noted that Design Studio web pages are unavailable here.',
+        calls: [],
+        usage: { input: 6, output: 10, total: 16, cost: 0 },
+        outcome: 'stop',
+      },
+    ],
+  });
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    await withCloudDeploymentMode(async () => {
+      const port = (pilot.server.address() as AddressInfo).port;
+      const client = createPilotClient({
+        PILOT_URLS: `http://127.0.0.1:${port}`,
+        PILOT_TICKET: 'ticket-design-off-e2e',
+      })!;
+      const runtime = {
+        origin: 'http://127.0.0.1:4173',
+        phase1: () => { throw new Error('not used'); },
+        pilotAccess: testPilotAccess(client),
+      };
+      const chat = await service.create({});
+      await service.start(chat.id, {
+        requestId: 'req-e2e-design-off-1',
+        text: 'Launch smart lamp',
+        attachments: [{ id: 'design-full-chain', kind: 'workflow', title: 'Landing Page & Launch Kit' }],
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      assert.equal(pilot.received.length, 1);
+      const sentText = pilot.received[0].text;
+      const match = sentText.match(/<opendesign_workflow_context>\n([\s\S]*?)\n<\/opendesign_workflow_context>/);
+      assert.ok(match);
+      const parsed = JSON.parse(match[1]) as {
+        designStudioAvailable: boolean;
+        unavailableDeliverables?: string[];
+      };
+      assert.equal(parsed.designStudioAvailable, false);
+      assert.deepEqual(parsed.unavailableDeliverables, ['landing-page', 'embed-images']);
+    });
+  } finally {
+    setScenarioAccess(store.directory, undefined);
+    setGameShelfForTesting(null);
+    await service.close();
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('edge cases: compacted storefront omits MP4 video, outer code fences stay intact, info-string/mixed-case summaries parse, and Turn 2 PDP banner routes to detail-page', () =>
+  fixture(async store => {
+    const scenario = findScenario('black-friday')!;
+    const records = createInMemoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+
+    // 1. Under Stage 3/4/5 byte-budget compaction, storefront (sales-film skipped) omits MP4 promo video and preserves (1:1).
+    const hugeStorefrontRun = (await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'edge-huge-storefront',
+      locale: 'zh-CN',
+      brief: {
+        pageUrl: 'https://item.example.com/down-duvet',
+        aspect: '1:1',
+        productName: 'Snowman Goose Down Duvet',
+        brandName: 'SNOWMAN',
+        idea: 'Warm winter down duvet '.repeat(80),
+        productDescription: '95% white goose down, 650g fill weight, breathable cotton shell '.repeat(40),
+        buyerReviews: 'Super warm and lightweight '.repeat(60),
+        visualStyle: 'Quiet Luxury editorial grid '.repeat(10),
+        audience: 'Winter home shoppers '.repeat(10),
+      },
+    })).run;
+    hugeStorefrontRun.steps['sales-film'].status = 'skipped';
+    hugeStorefrontRun.steps.social.status = 'skipped';
+    hugeStorefrontRun.pool = Array.from({ length: 10 }, (_, idx) => ({
+      id: `pool-huge-${idx}`,
+      kind: 'image' as const,
+      ref: {
+        type: 'asset' as const,
+        assetId: `11111111-1111-4111-8111-11111111110${idx}`,
+        versionId: `22222222-2222-4222-8222-22222222220${idx}`,
+      },
+      label: `long-product-reference-photo-angle-${idx}-studio-high-res.png`,
+      source: 'upload' as const,
+      stepId: null,
+      tags: ['product'],
+      pinned: true,
+      addedAt: idx + 1,
+    }));
+    const hugePaths = new Map(
+      hugeStorefrontRun.pool.map(item => [
+        `${item.ref.assetId}:${item.ref.versionId}`,
+        `/workspace/refs/_attachments/.openmotion/attachments/library/${item.ref.assetId}/${item.ref.versionId}/${item.label}`,
+      ]),
+    );
+    const compactedStorefront = buildPilotWorkflowContext({
+      scenario,
+      run: hugeStorefrontRun,
+      designStudioEnabled: true,
+      locale: 'zh-CN',
+      poolAssetPaths: hugePaths,
+    });
+    assert.ok(Buffer.byteLength(compactedStorefront, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES);
+    const compactedParsed = JSON.parse(compactedStorefront.split('\n').slice(1, -1).join('\n')) as { guidance: string[] };
+    assert.ok(!compactedParsed.guidance.some(line => /MP4|promo video/i.test(line)));
+    assert.ok(compactedParsed.guidance.some(line => line.includes('(1:1)') && line.includes('output_role="deliverable"')));
+
+    // 2. CommonMark-aware summary fence scanner preserves outer code blocks & mid-line non-protocol ticks while parsing info-string/mixed-case/4-tick closures.
+    const nestedDoc = 'Example:\n\n````markdown\n```opendesign-workflow-summary\n{"brief":{"productName":"Demo"}}\n```\n````';
+    assert.equal(stripWorkflowSummaryFence(nestedDoc), nestedDoc);
+    assert.equal(parseWorkflowSummaryBlock(nestedDoc, scenario), null);
+    assert.equal(stripWorkflowSummaryFence('Do not type ```open'), 'Do not type ```open');
+    assert.equal(stripWorkflowSummaryFence('Done!```opendesign-work'), 'Done!');
+
+    const fourTickClose = 'Intro.\n\n```opendesign-workflow-summary\n{"brief":{"productName":"Mug"}}\n````\n\nVisible outro!';
+    assert.equal(stripWorkflowSummaryFence(fourTickClose), 'Intro.\n\nVisible outro!');
+    assert.equal(parseWorkflowSummaryBlock(fourTickClose, scenario)?.brief?.productName, 'Mug');
+
+    const infoJsonSuffix = 'Done!\n\n```opendesign-workflow-summary json\n{"brief":{"productName":"Ceramic Mug"}}\n```';
+    assert.equal(stripWorkflowSummaryFence(infoJsonSuffix), 'Done!');
+    assert.equal(parseWorkflowSummaryBlock(infoJsonSuffix, scenario)?.brief?.productName, 'Ceramic Mug');
+
+    const mixedCaseFence = 'Done!\n\n```OpenDesign-Workflow-Summary\n{"brief":{"productName":"Mixed Mug"}}\n```';
+    assert.equal(stripWorkflowSummaryFence(mixedCaseFence), 'Done!');
+    assert.equal(parseWorkflowSummaryBlock(mixedCaseFence, scenario)?.brief?.productName, 'Mixed Mug');
+
+    // 3. Follow-up Turn 2 regeneration: a new PDP banner still routes to `detail-page` while ordinary shots stay on `product-images`.
+    const regenRun = (await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'edge-regen-banner',
+      locale: 'en',
+      brief: { productName: 'Ceramic Mug' },
+    })).run;
+    const HERO_1 = 'eeeeeeee-1111-4111-8111-111111111101';
+    const HERO_1_V = 'ffffffff-1111-4111-8111-111111111101';
+    const BANNER_1 = 'eeeeeeee-1111-4111-8111-111111111102';
+    const BANNER_1_V = 'ffffffff-1111-4111-8111-111111111102';
+    const BANNER_2 = 'eeeeeeee-1111-4111-8111-111111111103';
+    const BANNER_2_V = 'ffffffff-1111-4111-8111-111111111103';
+    const LIFESTYLE_2 = 'eeeeeeee-1111-4111-8111-111111111104';
+    const LIFESTYLE_2_V = 'ffffffff-1111-4111-8111-111111111104';
+    regenRun.pool.push(
+      {
+        id: 'pool-t1-hero',
+        kind: 'image',
+        ref: { type: 'asset', assetId: HERO_1, versionId: HERO_1_V },
+        label: 'hero.png',
+        source: 'agent',
+        stepId: 'product-images',
+        tags: [],
+        pinned: false,
+        addedAt: 100,
+      },
+      {
+        id: 'pool-t1-banner',
+        kind: 'image',
+        ref: { type: 'asset', assetId: BANNER_1, versionId: BANNER_1_V },
+        label: 'pdp-banner.png',
+        source: 'agent',
+        stepId: 'detail-page',
+        tags: [],
+        pinned: false,
+        addedAt: 100,
+      },
+    );
+    await records.save(regenRun);
+    const meta = new Map([
+      [BANNER_2, { versionId: BANNER_2_V, name: 'pdp-banner-v2.png' }],
+      [LIFESTYLE_2, { versionId: LIFESTYLE_2_V, name: 'lifestyle-v2.png' }],
+    ]);
+    const turn2 = await writeBackPilotWorkflowTurn({
+      chat: {
+        id: 'chat-regen-banner',
+        messages: [
+          {
+            id: 'u-t2',
+            role: 'user',
+            text: 'Regenerate PDP banner and a lifestyle shot',
+            createdAt: 300,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: regenRun.id, title: 'Mug Kit' }],
+          },
+          { id: 'a-t2', role: 'assistant', text: 'Updated both.', createdAt: 350 },
+        ],
+        artifacts: [],
+      },
+      directory: store.directory,
+      turnStartedAt: 300,
+      turnUserMessageId: 'u-t2',
+      pilotRequestId: 'req-regen-banner-2',
+      outcomeState: 'idle',
+      turnChangedOutputPaths: new Set(['assets/pdp-banner-v2.png', 'assets/lifestyle-v2.png']),
+      indexedReceipts: [
+        { path: 'assets/pdp-banner-v2.png', status: 'confirmed', assetId: BANNER_2, versionId: BANNER_2_V },
+        { path: 'assets/lifestyle-v2.png', status: 'confirmed', assetId: LIFESTYLE_2, versionId: LIFESTYLE_2_V },
+      ],
+      scenarioAccess: {
+        records,
+        designStudioEnabled: true,
+        publicOrigin: 'https://studio.example.com',
+        resolveAsset: async ({ assetId }) => {
+          const item = meta.get(assetId);
+          if (!item) return null;
+          return {
+            asset: { id: assetId, name: item.name, modality: 'image', currentVersionId: item.versionId, versions: [], tags: [], createdAt: 320, updatedAt: 320, trashed: false } as any,
+            version: { id: item.versionId, number: 1, filename: item.name, mimeType: 'image/png', sizeBytes: 2048, createdAt: 320 } as any,
+          };
+        },
+      },
+    });
+    assert.equal(turn2.addedPoolCount, 2);
+    const savedRegen = (await runs.get(regenRun.id)).run;
+    assert.equal(
+      savedRegen.pool.find(item => item.ref.type === 'asset' && item.ref.assetId === BANNER_2)?.stepId,
+      'detail-page',
+    );
+    assert.equal(
+      savedRegen.pool.find(item => item.ref.type === 'asset' && item.ref.assetId === LIFESTYLE_2)?.stepId,
+      'product-images',
+    );
   }));

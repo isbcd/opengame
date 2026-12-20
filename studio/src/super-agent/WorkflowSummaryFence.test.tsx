@@ -156,4 +156,34 @@ describe('ExecutionTimeline workflow summary fence stripping', () => {
     expect(renderedText).toContain('已生成海报素材');
     expect(renderedText).not.toContain('opendesign-work');
   });
+
+  it('preserves literal opendesign-workflow-summary examples nested inside outer markdown code blocks', () => {
+    const chat = buildChat(
+      [
+        'Protocol example:',
+        '',
+        '````markdown',
+        `\`\`\`${WORKFLOW_SUMMARY_FENCE}`,
+        '{"brief":{"productName":"NestedDocDemo"}}',
+        '```',
+        '````',
+      ].join('\n'),
+      'completed',
+    );
+
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const renderedText = container?.textContent ?? '';
+    expect(renderedText).toContain('Protocol example:');
+    expect(renderedText).toContain('NestedDocDemo');
+  });
 });

@@ -124,9 +124,6 @@ export function assignBlackFridayDetailPosterStep(
     return;
   }
 
-  if (currentRun.pool.some(item => item.stepId === 'detail-page' && item.source !== 'upload')) {
-    return;
-  }
   const productImageEntries = poolEntries.filter(entry => entry.stepId === 'product-images');
   const hasExistingProductImage = currentRun.pool.some(
     item => item.stepId === 'product-images' && item.kind === 'image' && item.source !== 'upload',
@@ -134,7 +131,18 @@ export function assignBlackFridayDetailPosterStep(
   if (productImageEntries.length < 2 && !(hasExistingProductImage && productImageEntries.length >= 1)) {
     return;
   }
+  const hasExistingDetailPoster = currentRun.pool.some(
+    item => item.stepId === 'detail-page' && item.source !== 'upload',
+  );
   const matchedBanner = productImageEntries.find(entry => entry.label && PDP_BANNER_LABEL_RE.test(entry.label));
+  if (hasExistingDetailPoster) {
+    // On follow-up regeneration turns, still route explicitly PDP/banner-named posters to `detail-page`
+    // while leaving ordinary product visuals on `product-images`.
+    if (matchedBanner) {
+      matchedBanner.stepId = 'detail-page';
+    }
+    return;
+  }
   const targetForDetailPoster = matchedBanner ?? productImageEntries[productImageEntries.length - 1];
   if (targetForDetailPoster) {
     targetForDetailPoster.stepId = 'detail-page';

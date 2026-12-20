@@ -295,7 +295,7 @@ import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
-import { createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
+import { cloudScenarioDesignStudioEnabled, createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
@@ -8407,6 +8407,9 @@ export class SuperAgentConversations {
         : {}),
       ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
       ...(createCloudWorkflowRunLookup(this.store.directory) ? { workflowRun: createCloudWorkflowRunLookup(this.store.directory)! } : {}),
+      ...(cloudScenarioDesignStudioEnabled(this.store.directory) !== undefined
+        ? { designStudioEnabled: cloudScenarioDesignStudioEnabled(this.store.directory) }
+        : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);

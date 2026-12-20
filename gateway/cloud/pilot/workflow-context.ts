@@ -13,7 +13,7 @@ import {
   type SocialPlatformId,
 } from '../../../shared/scenarios.ts';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
-import { WORKFLOW_SUMMARY_FENCE } from '../../../shared/workflow-summary.ts';
+import { extractLastWorkflowSummaryBody, WORKFLOW_SUMMARY_FENCE } from '../../../shared/workflow-summary.ts';
 
 export const WORKFLOW_CONTEXT_TAG = 'opendesign_workflow_context';
 export { WORKFLOW_SUMMARY_FENCE };
@@ -255,11 +255,14 @@ function buildEcommerceKitGuidance(options: {
   aspect?: string;
   boundRun: boolean;
 }): string {
-  const parts: string[] = [
-    options.boundRun
-      ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
-      : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
-  ];
+  const hasMediaDeliverable = options.hasActiveProductImages || options.hasActiveDetailPoster || options.hasActiveVideoStep;
+  const parts: string[] = hasMediaDeliverable
+    ? [
+        options.boundRun
+          ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
+          : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
+      ]
+    : [];
   const aspectHint = options.aspect ? ` (${options.aspect})` : '';
   if (options.hasActiveProductImages) {
     if (options.hasActiveDetailPoster) {
@@ -293,6 +296,33 @@ function buildEcommerceKitGuidance(options: {
     'Build an interactive HTML page (studio="design") or editable Motion project (studio="motion") only if the user explicitly asks for an interactive webpage or editable Motion timeline.',
   );
   return `E-commerce AIGC kit: ${parts.join(' ')}`;
+}
+
+function buildCompactEcommerceRule(options: {
+  hasActiveProductImages: boolean;
+  hasActiveDetailPoster: boolean;
+  hasActiveVideoStep: boolean;
+  hasActiveSocialStep: boolean;
+  aspect?: string;
+}): string | null {
+  const deliverables: string[] = [];
+  if (options.hasActiveProductImages && options.hasActiveDetailPoster) {
+    deliverables.push('standalone raster PNG/JPG promo posters/visuals + storefront PDP banner');
+  } else if (options.hasActiveProductImages) {
+    deliverables.push(
+      options.hasActiveVideoStep && !options.hasActiveSocialStep
+        ? '1 raster PNG/JPG cover/anchor frame'
+        : 'standalone raster PNG/JPG promo posters/visuals',
+    );
+  } else if (options.hasActiveDetailPoster) {
+    deliverables.push('a raster PNG/JPG storefront PDP banner');
+  }
+  if (options.hasActiveVideoStep) {
+    deliverables.push('AIGC MP4 promo video(s)');
+  }
+  if (!deliverables.length) return null;
+  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
+  return `E-commerce AIGC kit: Deliver only ${deliverables.join(' and ')}${aspectHint} under /workspace/projects/_outputs/assets/ (output_role="deliverable"); only create HTML/Motion projects if explicitly asked.`;
 }
 
 /**
@@ -485,7 +515,13 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     payload.existingAssets = existingAssets;
   }
   const compactEcommerceRule = isEcommerceMediaKit
-    ? 'E-commerce AIGC kit: Deliver standalone raster PNG/JPG promo posters/visuals and AIGC MP4 promo video(s) under /workspace/projects/_outputs/assets/ (output_role="deliverable"); only create HTML/Motion projects if explicitly asked.'
+    ? buildCompactEcommerceRule({
+        hasActiveProductImages,
+        hasActiveDetailPoster,
+        hasActiveVideoStep,
+        hasActiveSocialStep,
+        aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
+      })
     : null;
   const compactSummaryRule = needsSummarySync
     ? `Silent \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON at end (no intro, auto-hidden) with brief${hasActiveSocialStep ? ' and socialPosts' : ''}.`
@@ -578,18 +614,7 @@ export function parseWorkflowSummaryBlock(
   assistantText: string,
   scenario: ScenarioDefinition,
 ): ParsedWorkflowSummary | null {
-  if (!assistantText || !assistantText.includes(WORKFLOW_SUMMARY_FENCE)) return null;
-  const fenceRe = /(`{3,})[ \t]*opendesign-workflow-summary[ \t]*(?:\r?\n|\s)([\s\S]*?)\1/gi;
-  let match: RegExpExecArray | null;
-  let lastBody: string | null = null;
-  while ((match = fenceRe.exec(assistantText)) !== null) {
-    if (match[2]?.trim()) lastBody = match[2].trim();
-  }
-  if (!lastBody) {
-    // Also recover valid JSON from an unclosed trailing sync fence (e.g. if the closing ticks were omitted).
-    const openMatch = /`{3,}[ \t]*opendesign-workflow-summary[ \t]*(?:\r?\n|\s)([\s\S]+)$/i.exec(assistantText);
-    if (openMatch?.[1]?.trim()) lastBody = openMatch[1].trim();
-  }
+  const lastBody = extractLastWorkflowSummaryBody(assistantText);
   if (!lastBody) return null;
 
   let parsed: unknown;

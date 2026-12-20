@@ -104,6 +104,8 @@ export type PilotAttachmentSources = {
   catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
   /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
   hasDesign?(projectId: string): Promise<boolean>;
+  /** Explicit cloud Design Studio enablement flag for unbound workflow templates (when `hasDesign` is always bound). */
+  designStudioEnabled?: boolean;
   /**
    * A Motion project of this workspace that is not in the trash, by its ID; null when there is none (OPEND-6673).
    * Absent when the deployment keeps no cloud Motion projects.
@@ -348,7 +350,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
         resolved.push({
           kind: 'workflow-template',
           scenario,
-          designStudioEnabled: Boolean(sources.hasDesign),
+          designStudioEnabled: sources.designStudioEnabled ?? Boolean(sources.hasDesign),
         });
         continue;
       }
