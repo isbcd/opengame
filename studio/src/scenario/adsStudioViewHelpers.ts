@@ -186,3 +186,106 @@ export function resolveAssetChannelSpec(item: PoolItem, step: ScenarioStepDefini
     size: '4:5 · 1080×1350',
   };
 }
+
+export function groupScenarioRealOutputs(
+  realOutputsByStep: ({ step: ScenarioStepDefinition } & ReturnType<typeof stepOutputs>)[],
+  run: ScenarioRun | null,
+  poolById: Map<string, PoolItem>,
+) {
+  const videos: {
+    item: PoolItem;
+    step: ScenarioStepDefinition;
+    motionProjectId?: string;
+    isPrimary: boolean;
+  }[] = [];
+  const images: { item: PoolItem; step: ScenarioStepDefinition }[] = [];
+  const audios: { item: PoolItem; step: ScenarioStepDefinition }[] = [];
+  const pages: { item: PoolItem; step: ScenarioStepDefinition }[] = [];
+  const socialPosts: {
+    post: NonNullable<ReturnType<typeof stepOutputs>['posts'][number]>;
+    step: ScenarioStepDefinition;
+    mediaItems: PoolItem[];
+    key: string;
+  }[] = [];
+  const scripts: { text: string; step: ScenarioStepDefinition; key: string }[] = [];
+
+  for (const entry of realOutputsByStep) {
+    const stepState = run?.steps[entry.step.id];
+    const activeIter = stepState?.iterations.find(it => it.id === stepState.activeIterationId);
+    const activePoolIds = new Set(
+      (activeIter?.outputs ?? [])
+        .filter((o): o is { type: 'pool'; poolItemId: string } => o.type === 'pool')
+        .map(o => o.poolItemId),
+    );
+    const motionItem = entry.items.find(item => item.ref.type === 'motion');
+    const stepMotionProjectId =
+      stepState?.links.motionProjectId ??
+      (motionItem?.ref.type === 'motion' ? motionItem.ref.projectId : undefined);
+    const videoAssets = entry.items.filter(item => item.kind === 'video' && item.ref.type === 'asset');
+
+    if (videoAssets.length > 0) {
+      const sortedVideos = [...videoAssets].sort((a, b) => {
+        const aScore = (activePoolIds.has(a.id) ? 2 : 0) + (a.source === 'agent' ? 1 : 0);
+        const bScore = (activePoolIds.has(b.id) ? 2 : 0) + (b.source === 'agent' ? 1 : 0);
+        return bScore - aScore;
+      });
+      sortedVideos.forEach((item, idx) => {
+        videos.push({
+          item,
+          step: entry.step,
+          motionProjectId: idx === 0 ? stepMotionProjectId : undefined,
+          isPrimary: idx === 0,
+        });
+      });
+    } else if (motionItem) {
+      videos.push({
+        item: motionItem,
+        step: entry.step,
+        motionProjectId: stepMotionProjectId,
+        isPrimary: true,
+      });
+    }
+
+    for (const item of entry.items) {
+      if (item.kind === 'video' || item.ref.type === 'motion') continue;
+      if (item.kind === 'audio') {
+        audios.push({ item, step: entry.step });
+      } else if (item.kind === 'text' || item.ref.type === 'text') {
+        let textBody = item.label;
+        const ref = item.ref;
+        if (ref.type === 'text') {
+          const refStep = run?.steps[ref.stepId];
+          const refIter = refStep?.iterations.find(it => it.id === ref.iterationId);
+          const scriptOut = refIter?.outputs.find((o): o is { type: 'script'; text: string } => o.type === 'script');
+          if (scriptOut?.text) textBody = scriptOut.text;
+        }
+        if (textBody.trim()) {
+          scripts.push({ text: textBody.trim(), step: entry.step, key: `${entry.step.id}:pool-text:${item.id}` });
+        }
+      } else if (item.kind === 'page' || item.ref.type === 'design') {
+        pages.push({ item, step: entry.step });
+      } else {
+        images.push({ item, step: entry.step });
+      }
+    }
+
+    entry.posts.forEach((post, idx) => {
+      const mediaItems = (post.mediaPoolItemIds ?? [])
+        .map(id => poolById.get(id))
+        .filter((media): media is PoolItem => Boolean(media));
+      socialPosts.push({
+        post,
+        step: entry.step,
+        mediaItems,
+        key: `${entry.step.id}:post:${post.platform}:${idx}`,
+      });
+    });
+
+    entry.scripts.forEach((text, idx) => {
+      scripts.push({ text, step: entry.step, key: `${entry.step.id}:script:${idx}` });
+    });
+  }
+
+  const totalVisible = videos.length + socialPosts.length + images.length + pages.length + audios.length + scripts.length;
+  return { videos, socialPosts, images, pages, audios, scripts, totalVisible };
+}

@@ -1593,5 +1593,7 @@
   "Interrupted": "Kesintiye uğradı",
   "Incomplete": "Tamamlanmadı",
   "Generation interrupted — no deliverables saved yet": "Üretim kesintiye uğradı — henüz kaydedilmiş çıktı yok",
-  "Style applied — paste a product URL or upload a product photo to generate…": "Stil uygulandı · Üretmek için ürün bağlantısı yapıştırın veya fotoğraf yükleyin…"
+  "Style applied — paste a product URL or upload a product photo to generate…": "Stil uygulandı · Üretmek için ürün bağlantısı yapıştırın veya fotoğraf yükleyin…",
+  "Featured campaign kit": "Öne çıkan kampanya kiti",
+  "More deliverables": "Diğer çıktılar"
 }

@@ -1530,5 +1530,14 @@
   "Generate scenario media": "Senaryo medyası oluştur",
   "Submit transcription": "Transkripsiyonu gönder",
   "Run content batch (may generate paid media)": "İçerik grubunu çalıştır (ücretli medya oluşturabilir)",
-  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)"
+  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)",
+  "Full-kit deliverables": "Tam kit çıktıları",
+  "Full kit ready": "Tam kit hazır",
+  "Full-channel kit": "Çok kanallı kit",
+  "{count} deliverables": "{count} çıktı",
+  "Kit visual previews": "Kit görsel önizlemeleri",
+  "Previewing": "Önizleniyor",
+  "Download full kit (ZIP)": "Tüm kiti indir (ZIP)",
+  "Downloading…": "İndiriliyor…",
+  "Preview kit": "Kiti önizle"
 }

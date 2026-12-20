@@ -1530,5 +1530,14 @@
   "Generate scenario media": "시나리오 미디어 생성 승인",
   "Submit transcription": "전사 제출 승인",
   "Run content batch (may generate paid media)": "콘텐츠 배치 실행 승인(유료 생성이 발생할 수 있음)",
-  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)"
+  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)",
+  "Full-kit deliverables": "풀 키트 산출물 카드",
+  "Full kit ready": "전체 키트 완료",
+  "Full-channel kit": "전채널 키트",
+  "{count} deliverables": "{count}개 산출물",
+  "Kit visual previews": "키트 비주얼 미리보기",
+  "Previewing": "미리보기 중",
+  "Download full kit (ZIP)": "전체 키트 다운로드 (ZIP)",
+  "Downloading…": "다운로드 중…",
+  "Preview kit": "키트 미리보기"
 }

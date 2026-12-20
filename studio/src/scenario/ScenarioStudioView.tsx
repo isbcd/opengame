@@ -1,5 +1,5 @@
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
 import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
@@ -60,6 +60,7 @@ import {
   AUTOSAVE_DELAY_MS,
   briefText,
   formatZipBytes,
+  groupScenarioRealOutputs,
   HANDOFF_POLL_LIMIT_MS,
   HANDOFF_POLL_MS,
   hiddenStudioPresets,
@@ -767,89 +768,10 @@ export function ScenarioStudioView({
     }
   }, [agent.sync, agentTask?.state, run?.id, runProgress.counts.deliverableCount, runProgress.lifecycle]);
 
-  const groupedOutputs = useMemo(() => {
-    const videos: {
-      item: PoolItem;
-      step: ScenarioStepDefinition;
-      motionProjectId?: string;
-      isPrimary: boolean;
-    }[] = [];
-    const images: { item: PoolItem; step: ScenarioStepDefinition }[] = [];
-    const pages: { item: PoolItem; step: ScenarioStepDefinition }[] = [];
-    const socialPosts: {
-      post: NonNullable<ReturnType<typeof stepOutputs>['posts'][number]>;
-      step: ScenarioStepDefinition;
-      mediaItems: PoolItem[];
-      key: string;
-    }[] = [];
-    const scripts: { text: string; step: ScenarioStepDefinition; key: string }[] = [];
-
-    for (const entry of realOutputsByStep) {
-      const stepState = run?.steps[entry.step.id];
-      const activeIter = stepState?.iterations.find(it => it.id === stepState.activeIterationId);
-      const activePoolIds = new Set(
-        (activeIter?.outputs ?? [])
-          .filter((o): o is { type: 'pool'; poolItemId: string } => o.type === 'pool')
-          .map(o => o.poolItemId),
-      );
-      const motionItem = entry.items.find(item => item.ref.type === 'motion');
-      const stepMotionProjectId =
-        stepState?.links.motionProjectId ??
-        (motionItem?.ref.type === 'motion' ? motionItem.ref.projectId : undefined);
-      const videoAssets = entry.items.filter(item => item.kind === 'video' && item.ref.type === 'asset');
-
-      if (videoAssets.length > 0) {
-        const sortedVideos = [...videoAssets].sort((a, b) => {
-          const aScore = (activePoolIds.has(a.id) ? 2 : 0) + (a.source === 'agent' ? 1 : 0);
-          const bScore = (activePoolIds.has(b.id) ? 2 : 0) + (b.source === 'agent' ? 1 : 0);
-          return bScore - aScore;
-        });
-        sortedVideos.forEach((item, idx) => {
-          videos.push({
-            item,
-            step: entry.step,
-            motionProjectId: idx === 0 ? stepMotionProjectId : undefined,
-            isPrimary: idx === 0,
-          });
-        });
-      } else if (motionItem) {
-        videos.push({
-          item: motionItem,
-          step: entry.step,
-          motionProjectId: stepMotionProjectId,
-          isPrimary: true,
-        });
-      }
-
-      for (const item of entry.items) {
-        if (item.kind === 'video' || item.ref.type === 'motion') continue;
-        if (item.kind === 'page' || item.ref.type === 'design') {
-          pages.push({ item, step: entry.step });
-        } else {
-          images.push({ item, step: entry.step });
-        }
-      }
-
-      entry.posts.forEach((post, idx) => {
-        const mediaItems = (post.mediaPoolItemIds ?? [])
-          .map(id => poolById.get(id))
-          .filter((media): media is PoolItem => Boolean(media));
-        socialPosts.push({
-          post,
-          step: entry.step,
-          mediaItems,
-          key: `${entry.step.id}:post:${post.platform}:${idx}`,
-        });
-      });
-
-      entry.scripts.forEach((text, idx) => {
-        scripts.push({ text, step: entry.step, key: `${entry.step.id}:script:${idx}` });
-      });
-    }
-
-    const totalVisible = videos.length + socialPosts.length + images.length + pages.length + scripts.length;
-    return { videos, socialPosts, images, pages, scripts, totalVisible };
-  }, [poolById, realOutputsByStep, run?.steps]);
+  const groupedOutputs = useMemo(
+    () => groupScenarioRealOutputs(realOutputsByStep, run, poolById),
+    [poolById, realOutputsByStep, run],
+  );
 
   const isCompletedShowcase =
     !showReferenceBoard &&
@@ -1721,40 +1643,6 @@ export function ScenarioStudioView({
             const assetChannelSpec = (item: PoolItem, step: ScenarioStepDefinition) =>
               resolveAssetChannelSpec(item, step, t);
 
-            const renderBentoActionRow = (
-              item: PoolItem,
-              editAction: { label: string; onClick: () => void } | null,
-            ) => (
-              <div className="om-ads-card-action-row">
-                {editAction && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    type="button"
-                    onClick={event => {
-                      event.stopPropagation();
-                      editAction.onClick();
-                    }}
-                  >
-                    <RemixIcon name="edit-line" size={12} />
-                    <span>{editAction.label}</span>
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  type="button"
-                  onClick={event => {
-                    event.stopPropagation();
-                    setPreviewPoolItem(item);
-                  }}
-                >
-                  <RemixIcon name="fullscreen-line" size={12} />
-                  <span>{t('Preview')}</span>
-                </Button>
-              </div>
-            );
-
             const realLightboxEntries = [
               ...mapPoolGroupToLightboxEntries(groupedOutputs.videos, true, assetChannelSpec),
               ...mapPoolGroupToLightboxEntries(groupedOutputs.images, false, assetChannelSpec),
@@ -1797,7 +1685,7 @@ export function ScenarioStudioView({
               return (
               <article
                 key={item.id}
-                className="om-ads-video-card om-ads-editorial-output-card"
+                className="om-ads-video-card om-ads-editorial-output-card om-ads-kit-card"
                 data-primary={isPrimary ? 'true' : undefined}
                 role="button"
                 tabIndex={0}
@@ -1811,36 +1699,57 @@ export function ScenarioStudioView({
               >
                 <div className="om-ads-video-stage">
                   <PoolThumb item={item} run={run} size="lg" hoverPreview />
-                  {onOpenStudioScene && (
+                  <div className="om-ads-card-hover-pills">
+                    {motionProjectId ? (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-ed-refine-pill"
+                        onClick={event => {
+                          event.stopPropagation();
+                          void onOpenMotionProject(motionProjectId);
+                        }}
+                      >
+                        <RemixIcon name="movie-line" size={12} />
+                        <span>{t('Edit clip')}</span>
+                      </Button>
+                    ) : onOpenStudioScene ? (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-ed-refine-pill"
+                        data-refine-in-studio="video"
+                        onClick={event => {
+                          event.stopPropagation();
+                          openRealRefine('video', spec.channel, spec.size);
+                        }}
+                      >
+                        <RemixIcon name="movie-line" size={12} />
+                        <span>{t('Edit video')}</span>
+                      </Button>
+                    ) : null}
                     <Button
                       variant="plain"
                       type="button"
                       className="om-ads-ed-refine-pill"
-                      data-refine-in-studio="video"
                       onClick={event => {
                         event.stopPropagation();
-                        openRealRefine('video', spec.channel, spec.size);
+                        openRealMediaPreview(item);
                       }}
                     >
-                      <RemixIcon name="movie-line" size={12} />
-                      <span>{t('Edit video')}</span>
+                      <RemixIcon name="fullscreen-line" size={12} />
+                      <span>{t('Preview')}</span>
                     </Button>
-                  )}
+                  </div>
                   <span className="om-ads-video-play-dot" aria-hidden="true">
-                    <RemixIcon name="play-fill" size={16} />
+                    <RemixIcon name="play-fill" size={15} />
                   </span>
                 </div>
-                <div className="om-ads-video-foot">
+                <div className="om-ads-video-foot om-ads-kit-card-foot">
                   <div className="om-ads-editorial-spec-row">
                     <strong className="om-ads-channel-badge" title={item.label}>{spec.channel}</strong>
                     <span className="om-ads-size-badge" lang="en">{spec.size}</span>
                   </div>
-                  {renderBentoActionRow(
-                    item,
-                    motionProjectId
-                      ? { label: t('Edit clip'), onClick: () => { void onOpenMotionProject(motionProjectId); } }
-                      : null,
-                  )}
                 </div>
               </article>
             );
@@ -1854,15 +1763,34 @@ export function ScenarioStudioView({
               const firstMedia = mediaItems[0] ?? null;
               const sceneLabel = resolveSocialSceneLabel(post.platform, t, post.aspect);
               const sizeLabel = resolveSocialDimension(post.platform, post.aspect);
+              const platformDisplay =
+                ({
+                  instagram: 'Instagram',
+                  tiktok: 'TikTok',
+                  xiaohongshu: t('Xiaohongshu'),
+                  youtube: 'YouTube',
+                  x: 'X',
+                } as Record<string, string>)[post.platform.toLowerCase()] ?? post.platform;
               return (
-                <article key={key} className="om-ads-social-card" data-platform={post.platform}>
-                  <div className="om-ads-social-card-top">
+                <article key={key} className="om-ads-social-card om-ads-editorial-output-card om-ads-kit-card" data-platform={post.platform}>
+                  <div className="om-ads-social-card-top om-ads-kit-social-head">
                     <div className="om-ads-social-platform">
                       <SocialPlatformGlyph platform={post.platform} size="sm" />
-                      <span>{post.platform.toUpperCase()}</span>
-                      {showSceneBadge && <small>{sceneLabel}</small>}
+                      <span>{platformDisplay}</span>
                     </div>
-                    <span className="om-ads-size-badge om-ads-size-badge--inline" lang="en">{sizeLabel}</span>
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      type="button"
+                      className="om-ads-social-copy-ghost"
+                      onClick={event => {
+                        event.stopPropagation();
+                        void copyText(copyBody, post.platform);
+                      }}
+                    >
+                      <RemixIcon name="file-copy-line" size={12} />
+                      <span>{t('Copy caption')}</span>
+                    </Button>
                   </div>
 
                   {mediaItems.length > 0 && (
@@ -1871,11 +1799,11 @@ export function ScenarioStudioView({
                       data-count={mediaItems.length >= 2 ? 'multi' : 'single'}
                       role="button"
                       tabIndex={0}
-                      onClick={() => firstMedia && setPreviewPoolItem(firstMedia)}
+                      onClick={() => firstMedia && openRealMediaPreview(firstMedia)}
                       onKeyDown={event => {
                         if ((event.key === 'Enter' || event.key === ' ') && firstMedia) {
                           event.preventDefault();
-                          setPreviewPoolItem(firstMedia);
+                          openRealMediaPreview(firstMedia);
                         }
                       }}
                     >
@@ -1889,6 +1817,22 @@ export function ScenarioStudioView({
                           )}
                         </div>
                       ))}
+                      {firstMedia && (
+                        <div className="om-ads-card-hover-pills">
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="om-ads-ed-refine-pill"
+                            onClick={event => {
+                              event.stopPropagation();
+                              openRealMediaPreview(firstMedia);
+                            }}
+                          >
+                            <RemixIcon name="fullscreen-line" size={12} />
+                            <span>{t('Preview')}</span>
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1897,35 +1841,17 @@ export function ScenarioStudioView({
                     <p className="om-ads-social-text">{post.text}</p>
                     {post.hashtags && post.hashtags.length > 0 && (
                       <div className="om-ads-social-tags">
-                        {post.hashtags.map((tag, i) => (
+                        {post.hashtags.slice(0, 3).map((tag, i) => (
                           <span key={`${tag}-${i}`}>{tag.startsWith('#') ? tag : `#${tag}`}</span>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  <div className="om-ads-social-foot">
-                    <div className="om-ads-card-action-row">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        onClick={() => void copyText(copyBody, post.platform)}
-                      >
-                        <RemixIcon name="file-copy-line" size={12} />
-                        <span>{t('Copy caption')}</span>
-                      </Button>
-                      {firstMedia && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          type="button"
-                          onClick={() => setPreviewPoolItem(firstMedia)}
-                        >
-                          <RemixIcon name="fullscreen-line" size={12} />
-                          <span>{t('Preview')}</span>
-                        </Button>
-                      )}
+                  <div className="om-ads-kit-card-foot">
+                    <div className="om-ads-editorial-spec-row">
+                      <strong className="om-ads-channel-badge">{showSceneBadge ? sceneLabel : platformDisplay}</strong>
+                      <span className="om-ads-size-badge" lang="en">{sizeLabel}</span>
                     </div>
                   </div>
                 </article>
@@ -1940,7 +1866,7 @@ export function ScenarioStudioView({
               return (
                 <article
                   key={item.id}
-                  className="om-ads-photo-card om-ads-editorial-output-card"
+                  className="om-ads-photo-card om-ads-editorial-output-card om-ads-kit-card"
                   data-item-kind={item.kind}
                   role="button"
                   tabIndex={0}
@@ -1954,23 +1880,25 @@ export function ScenarioStudioView({
                 >
                   <div className="om-ads-photo-stage" data-item-kind={item.kind}>
                     <PoolThumb item={item} run={run} size="lg" hoverPreview />
-                    {onOpenStudioScene && (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-ads-ed-refine-pill"
-                        data-refine-in-studio="image"
-                        onClick={event => {
-                          event.stopPropagation();
-                          openRealRefine('image', spec.channel, spec.size);
-                        }}
-                      >
-                        <RemixIcon name="edit-line" size={12} />
-                        <span>{t('Edit image')}</span>
-                      </Button>
-                    )}
+                    <div className="om-ads-card-hover-pills">
+                      {onOpenStudioScene && (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-ads-ed-refine-pill"
+                          data-refine-in-studio="image"
+                          onClick={event => {
+                            event.stopPropagation();
+                            openRealRefine('image', spec.channel, spec.size);
+                          }}
+                        >
+                          <RemixIcon name="edit-line" size={12} />
+                          <span>{t('Edit image')}</span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div className="om-ads-photo-foot om-ads-editorial-spec-row">
+                  <div className="om-ads-photo-foot om-ads-kit-card-foot om-ads-editorial-spec-row">
                     <strong className="om-ads-channel-badge" title={item.label}>{spec.channel}</strong>
                     <span className="om-ads-size-badge" lang="en">{spec.size}</span>
                   </div>
@@ -1980,13 +1908,13 @@ export function ScenarioStudioView({
 
             const renderPageCard = (
               { item, step }: (typeof groupedOutputs.pages)[number],
-              showTypeBadge: boolean,
+              _showTypeBadge: boolean,
             ) => {
               const spec = assetChannelSpec(item, step);
               return (
               <article
                 key={item.id}
-                className="om-ads-page-card om-ads-editorial-output-card"
+                className="om-ads-page-card om-ads-editorial-output-card om-ads-kit-card"
                 role="button"
                 tabIndex={0}
                 onClick={() => openRealMediaPreview(item)}
@@ -1997,79 +1925,155 @@ export function ScenarioStudioView({
                   }
                 }}
               >
-                <div className="om-ads-page-chrome" aria-hidden="true">
+                <div className="om-ads-page-chrome om-ads-kit-page-chrome" aria-hidden="true">
                   <span className="om-ads-page-dots"><i /><i /><i /></span>
                   <span className="om-ads-page-url">{values.productName?.trim() || item.label}</span>
-                  {showTypeBadge && (
-                    <span className="om-ads-page-spec-group">
-                      <span className="om-ads-page-chip">{spec.channel}</span>
-                      <span className="om-ads-size-badge om-ads-size-badge--inline" lang="en">{spec.size}</span>
-                    </span>
-                  )}
                 </div>
                 <div className="om-ads-page-stage">
                   <PoolThumb item={item} run={run} size="lg" hoverPreview />
-                  {item.ref.type === 'design' ? (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-ads-ed-refine-pill"
-                      onClick={event => {
-                        event.stopPropagation();
-                        if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
-                      }}
-                    >
-                      <RemixIcon name="arrow-right-up-line" size={12} aria-hidden="true" />
-                      <span>{t('Edit layout')}</span>
-                    </Button>
-                  ) : onOpenStudioScene ? (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-ads-ed-refine-pill"
-                      data-refine-in-studio="image"
-                      onClick={event => {
-                        event.stopPropagation();
-                        openRealRefine('image', spec.channel, spec.size);
-                      }}
-                    >
-                      <RemixIcon name="edit-line" size={12} aria-hidden="true" />
-                      <span>{t('Edit image')}</span>
-                    </Button>
-                  ) : null}
+                  <div className="om-ads-card-hover-pills">
+                    {item.ref.type === 'design' ? (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-ed-refine-pill"
+                        onClick={event => {
+                          event.stopPropagation();
+                          if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
+                        }}
+                      >
+                        <RemixIcon name="arrow-right-up-line" size={12} aria-hidden="true" />
+                        <span>{t('Edit layout')}</span>
+                      </Button>
+                    ) : onOpenStudioScene ? (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-ed-refine-pill"
+                        data-refine-in-studio="image"
+                        onClick={event => {
+                          event.stopPropagation();
+                          openRealRefine('image', spec.channel, spec.size);
+                        }}
+                      >
+                        <RemixIcon name="edit-line" size={12} aria-hidden="true" />
+                        <span>{t('Edit image')}</span>
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="om-ads-page-foot">
-                  <strong title={item.label}>{item.label}</strong>
+                <div className="om-ads-page-foot om-ads-kit-card-foot">
+                  <div className="om-ads-editorial-spec-row">
+                    <strong className="om-ads-channel-badge" title={item.label}>{spec.channel}</strong>
+                    <span className="om-ads-size-badge" lang="en">{spec.size}</span>
+                  </div>
                 </div>
               </article>
             );
             };
 
-            // Unified Bento order for "全部": pairs primary Video + 2-col Landing Page + Social/2nd Video
-            // cleanly across Row 1 (filling 4/4 columns), followed immediately by Product Visuals & remaining posts.
-            const allBentoNodes: ReactNode[] = [];
-            if (outputFilterTab === 'all') {
-              const primaryVideo = groupedOutputs.videos[0] ?? null;
-              const extraVideos = groupedOutputs.videos.slice(1);
-              const primaryPage = groupedOutputs.pages[0] ?? null;
-              const extraPages = groupedOutputs.pages.slice(1);
-              const leadSocial = extraVideos.length === 0 ? (groupedOutputs.socialPosts[0] ?? null) : null;
-              const remainingSocials = leadSocial ? groupedOutputs.socialPosts.slice(1) : groupedOutputs.socialPosts;
+            const renderAudioStripCard = ({ item, step }: (typeof groupedOutputs.audios)[number]) => {
+              const spec = assetChannelSpec(item, step);
+              const audioUrl = item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
+              return (
+                <article key={item.id} className="om-ads-audio-strip-card">
+                  <div className="om-ads-audio-strip-meta">
+                    <span className="om-ads-audio-strip-icon" aria-hidden="true">
+                      <RemixIcon name="music-2-line" size={15} />
+                    </span>
+                    <div className="om-ads-audio-strip-copy">
+                      <strong title={item.label}>{item.label || spec.channel}</strong>
+                      <span>{spec.channel}</span>
+                    </div>
+                  </div>
+                  {audioUrl ? (
+                    <audio
+                      className="om-ads-audio-strip-player"
+                      controls
+                      preload="metadata"
+                      src={audioUrl}
+                    />
+                  ) : null}
+                </article>
+              );
+            };
 
-              if (primaryVideo) allBentoNodes.push(renderVideoCard(primaryVideo));
-              if (primaryPage) allBentoNodes.push(renderPageCard(primaryPage, true));
-              for (const entry of extraVideos) allBentoNodes.push(renderVideoCard(entry));
-              if (leadSocial) allBentoNodes.push(renderSocialCard(leadSocial, true));
-              for (const entry of groupedOutputs.images) allBentoNodes.push(renderPhotoCard(entry, true));
-              for (const entry of remainingSocials) allBentoNodes.push(renderSocialCard(entry, true));
-              for (const entry of extraPages) allBentoNodes.push(renderPageCard(entry, true));
-            }
+            const primaryVideo = groupedOutputs.videos[0] ?? null;
+            const extraVideos = groupedOutputs.videos.slice(1);
+            const primaryPage = groupedOutputs.pages[0] ?? null;
+            const extraPages = groupedOutputs.pages.slice(1);
+            const leadSocial = groupedOutputs.socialPosts[0] ?? null;
+            const remainingSocials = groupedOutputs.socialPosts.slice(1);
+            const heroCount = Number(Boolean(primaryVideo)) + Number(Boolean(primaryPage)) + Number(Boolean(leadSocial));
+            const heroLayoutKey =
+              primaryVideo && primaryPage && leadSocial
+                ? 'trio'
+                : primaryPage && (primaryVideo || leadSocial)
+                  ? 'duo-wide'
+                  : heroCount === 2
+                    ? 'duo'
+                    : 'single';
 
             return (
               <div className="om-ads-delivery-sections" data-delivery-showcase="">
                 {outputFilterTab === 'all' ? (
-                  <div className="om-ads-all-bento" data-all-bento="">
-                    {allBentoNodes}
+                  <div className="om-ads-editorial-board-stack" data-all-bento="">
+                    {heroCount > 0 && (
+                      <section className="om-ads-board-section" aria-label={t('Featured campaign kit')}>
+                        <header className="om-ads-board-section-head">
+                          <h3>{t('Featured campaign kit')}</h3>
+                          <span className="om-ads-board-section-count">{heroCount}</span>
+                        </header>
+                        <div className="om-ads-editorial-hero-trio" data-hero-layout={heroLayoutKey}>
+                          {primaryVideo && renderVideoCard(primaryVideo)}
+                          {primaryPage && renderPageCard(primaryPage, true)}
+                          {leadSocial && renderSocialCard(leadSocial, true)}
+                        </div>
+                      </section>
+                    )}
+
+                    {groupedOutputs.images.length > 0 && (
+                      <section className="om-ads-board-section" aria-label={t('Product Visuals')}>
+                        <header className="om-ads-board-section-head">
+                          <h3>{t('Product Visuals')}</h3>
+                          <span className="om-ads-board-section-count">{groupedOutputs.images.length}</span>
+                        </header>
+                        <div
+                          className="om-ads-editorial-photo-strip"
+                          data-cols={groupedOutputs.images.length <= 4 ? String(groupedOutputs.images.length) : '5'}
+                        >
+                          {groupedOutputs.images.map(entry => renderPhotoCard(entry, true))}
+                        </div>
+                      </section>
+                    )}
+
+                    {groupedOutputs.audios.length > 0 && (
+                      <section className="om-ads-board-section" aria-label={t('Audio')}>
+                        <header className="om-ads-board-section-head">
+                          <h3>{t('Audio')}</h3>
+                          <span className="om-ads-board-section-count">{groupedOutputs.audios.length}</span>
+                        </header>
+                        <div className="om-ads-audio-strip-list">
+                          {groupedOutputs.audios.map(entry => renderAudioStripCard(entry))}
+                        </div>
+                      </section>
+                    )}
+
+                    {(extraVideos.length > 0 || remainingSocials.length > 0 || extraPages.length > 0) && (
+                      <section className="om-ads-board-section" aria-label={t('More deliverables')}>
+                        <header className="om-ads-board-section-head">
+                          <h3>{t('More deliverables')}</h3>
+                          <span className="om-ads-board-section-count">
+                            {extraVideos.length + remainingSocials.length + extraPages.length}
+                          </span>
+                        </header>
+                        <div className="om-ads-all-bento">
+                          {extraVideos.map(entry => renderVideoCard(entry))}
+                          {remainingSocials.map(entry => renderSocialCard(entry, true))}
+                          {extraPages.map(entry => renderPageCard(entry, true))}
+                        </div>
+                      </section>
+                    )}
                   </div>
                 ) : (
                   <>

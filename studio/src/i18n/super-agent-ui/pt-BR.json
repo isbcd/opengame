@@ -1536,5 +1536,14 @@
   "Generate scenario media": "Gerar mídia do cenário",
   "Submit transcription": "Enviar transcrição",
   "Run content batch (may generate paid media)": "Executar lote de conteúdo (pode gerar mídia paga)",
-  "Run or enable automation (may generate paid media)": "Executar ou ativar automação (pode gerar mídia paga)"
+  "Run or enable automation (may generate paid media)": "Executar ou ativar automação (pode gerar mídia paga)",
+  "Full-kit deliverables": "Entregas do kit completo",
+  "Full kit ready": "Kit completo pronto",
+  "Full-channel kit": "Kit multicanal",
+  "{count} deliverables": "{count} entregas",
+  "Kit visual previews": "Prévias visuais do kit",
+  "Previewing": "Visualizando",
+  "Download full kit (ZIP)": "Baixar kit completo (ZIP)",
+  "Downloading…": "Baixando…",
+  "Preview kit": "Visualizar kit"
 }

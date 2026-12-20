@@ -1593,5 +1593,7 @@
   "Interrupted": "중단됨",
   "Incomplete": "미완료",
   "Generation interrupted — no deliverables saved yet": "생성이 중단되었습니다 — 아직 저장된 산출물이 없습니다",
-  "Style applied — paste a product URL or upload a product photo to generate…": "스타일 적용됨 · 상품 링크를 붙여넣거나 상품 이미지를 업로드해 생성하세요…"
+  "Style applied — paste a product URL or upload a product photo to generate…": "스타일 적용됨 · 상품 링크를 붙여넣거나 상품 이미지를 업로드해 생성하세요…",
+  "Featured campaign kit": "핵심 캠페인 조합",
+  "More deliverables": "추가 산출물"
 }
