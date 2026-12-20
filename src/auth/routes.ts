@@ -58,6 +58,7 @@ import {
   OIDC_TX_COOKIE_NAME,
   ONETAP_CTX_COOKIE_NAME,
   ONETAP_CTX_COOKIE_PREFIX,
+  ONETAP_JOURNEY_COOKIE_PREFIX,
   ONETAP_CTX_TTL_SEC,
   SESSION_COOKIE_NAME,
   clearCookie,
@@ -69,6 +70,7 @@ import {
   oidcIdTokenCacheKey,
   amrPilotSessionCacheKey,
   oneTapChallengeCookieName,
+  oneTapJourneyCookieName,
   oneTapRevokedBindingCacheKey,
   oneTapSessionBindingCacheKey,
   oneTapSessionProofCacheKey,
@@ -608,6 +610,31 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   const trackingAttestationSecret = resolveTrackingAttestationSecret(deps.config);
 
   const emitJourneyStage = authJourney.createAuthJourneyEmitter(deps.cloudTracking);
+  const encodeOneTapJourneyCookie = (challengeId: string, journeyId: string, attemptId: string): string => {
+    const payload = Buffer.from(JSON.stringify({ journeyId, attemptId }), 'utf8').toString('base64url');
+    const mac = createHmac('sha256', trackingAttestationSecret)
+      .update(`onetap-journey:${challengeId}:${payload}`).digest('base64url');
+    return `${payload}.${mac}`;
+  };
+  const decodeOneTapJourneyCookie = (challengeId: string, value: string): { journeyId?: string; attemptId?: string } => {
+    const [payload, mac] = value.split('.');
+    if (!payload || !mac) return {};
+    const expectedMac = createHmac('sha256', trackingAttestationSecret)
+      .update(`onetap-journey:${challengeId}:${payload}`).digest('base64url');
+    if (!timingSafeStringEqual(mac, expectedMac)) return {};
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+        journeyId?: unknown;
+        attemptId?: unknown;
+      };
+      return {
+        ...(typeof parsed.journeyId === 'string' && isUuid(parsed.journeyId) ? { journeyId: parsed.journeyId } : {}),
+        ...(typeof parsed.attemptId === 'string' ? { attemptId: parsed.attemptId } : {}),
+      };
+    } catch {
+      return {};
+    }
+  };
 
   // Server-side AMR Motion sessionProof store (keyed by session tokenHash) required by
   // AMR /api/internal/auth/one-tap/handoff-ticket so Motion proves AMR actually authenticated
@@ -1257,8 +1284,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       ([name, value]) =>
         Boolean(value) && (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)),
     );
+    const oneTapJourneyCookieEntries = Object.entries(cookies).filter(
+      ([name]) => name.startsWith(ONETAP_JOURNEY_COOKIE_PREFIX),
+    );
 
-    if (rawSession || oneTapCookieEntries.length > 0 || deps.config.AUTH_MODE === 'oidc') {
+    if (rawSession || oneTapCookieEntries.length > 0 || oneTapJourneyCookieEntries.length > 0 || deps.config.AUTH_MODE === 'oidc') {
       if (!verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
         return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
       }
@@ -1311,6 +1341,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         headers.append('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
       }
     }
+    for (const [cookieName] of oneTapJourneyCookieEntries) {
+      headers.append('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
+    }
 
     if (cachedIdToken && deps.config.AUTH_MODE === 'oidc' && deps.oidc) {
       await deps.oidc.endSession(cachedIdToken);
@@ -1345,7 +1378,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   app.use('/motion-api/account/summary', async (c, next) => {
     await next();
     if (c.req.method !== 'GET' || c.req.header('authorization')) return;
-    const clearProbe = finishOidcProbe(deps.config, parseCookies(c.req.header('cookie')), c.res.ok);
+    const clearProbe = finishOidcProbe(deps.config, parseCookies(c.req.header('cookie')), c.res.ok, emitJourneyStage);
     if (clearProbe) c.header('Set-Cookie', clearProbe, { append: true });
   });
 
@@ -1393,6 +1426,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         await deps.cache.del(explicitChallengeKey(sha256Hex(value)));
         c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
       }
+      c.header('Set-Cookie', clearCookie(oneTapJourneyCookieName(challengeId), secureCookie, '/auth'));
       return c.body(null, 204);
     });
 
@@ -1413,6 +1447,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
         }
       }
+      c.header('Set-Cookie', clearCookie(oneTapJourneyCookieName(challengeId), secureCookie, '/auth'));
       return c.body(null, 204);
     });
 
@@ -1476,7 +1511,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
 
       const challengeTrackingSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1' || c.req.query('tracking') === 'off';
-      authJourney.emitOneTapChallengeEntry(emitJourneyStage, challengeTrackingSuppressed, attemptId);
+      const journeyId = challengeTrackingSuppressed ? undefined : randomUUID();
+      authJourney.emitOneTapChallengeEntry(emitJourneyStage, challengeTrackingSuppressed, journeyId, attemptId);
 
       // Issue an isolated per-challenge binding cookie (Path=/auth) so concurrent cookieless tabs
       // never overwrite each other's challenge bindings, while /auth/logout can revoke all active bindings.
@@ -1508,6 +1544,19 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             maxAgeSec: ONETAP_CTX_TTL_SEC,
           }),
         );
+        if (journeyId) {
+          headers.append('Set-Cookie', serializeCookie(
+            oneTapJourneyCookieName(challenge.challengeId),
+            encodeOneTapJourneyCookie(challenge.challengeId, journeyId, attemptId),
+            {
+              httpOnly: true,
+              secure: secureCookie,
+              sameSite: 'Lax',
+              path: '/auth',
+              maxAgeSec: ONETAP_CTX_TTL_SEC,
+            },
+          ));
+        }
         return new Response(
           JSON.stringify({
             challengeId: challenge.challengeId,
@@ -1575,13 +1624,23 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
       const cookies = parseCookies(c.req.header('cookie'));
       const challengeCookieName = oneTapChallengeCookieName(challengeId);
+      const journeyCookieName = oneTapJourneyCookieName(challengeId);
       const perChallengeToken = cookies[challengeCookieName];
       const legacyToken = cookies[ONETAP_CTX_COOKIE_NAME];
       const ctxToken = perChallengeToken || legacyToken;
       const matchedCookieName = perChallengeToken ? challengeCookieName : ONETAP_CTX_COOKIE_NAME;
       const matchedCookiePath = perChallengeToken ? '/auth' : '/auth/one-tap';
+      let journeyId: string | undefined;
+      let challengeAttemptId: string | undefined;
+      const journeyCookie = cookies[journeyCookieName];
+      if (journeyCookie) {
+        const payload = decodeOneTapJourneyCookie(challengeId, journeyCookie);
+        journeyId = payload.journeyId;
+        challengeAttemptId = sanitizeV2EntityId(payload.attemptId);
+      }
       if (!ctxToken || !ctxToken.trim()) {
         c.header('Set-Cookie', clearCookie(challengeCookieName, secureCookie, '/auth'));
+        c.header('Set-Cookie', clearCookie(journeyCookieName, secureCookie, '/auth'));
         return c.json(
           {
             code: 'CHALLENGE_INVALID',
@@ -1669,6 +1728,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       // AMR's v2 signin_finished validator strictly requires `entry_id` whenever `hook_id` is sent.
       const v2EntryId = explicitV2EntryId ?? (v2HookId ? randomUUID() : undefined);
       const v2AttemptId =
+        challengeAttemptId ??
         sanitizeV2EntityId(typeof rawBody.attemptId === 'string' ? rawBody.attemptId : undefined) ??
         sanitizeV2EntityId(c.req.header(V2_HEADER_NAMES.attemptId));
       const v2Studio = c.req.header(V2_HEADER_NAMES.studio)
@@ -1870,11 +1930,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
         if (!dntSuppressed) {
           const probeCookie = authJourney.emitOneTapSessionEstablished(
-            emitJourneyStage, sanitizeV2Uuid(v2AttemptId), v2HookId, v2EntryId, v2AttemptId,
+            emitJourneyStage, journeyId, v2HookId, v2EntryId, v2AttemptId,
             membership.user.id, membership.workspace.id, deps.config,
           );
           if (probeCookie) headers.append('Set-Cookie', probeCookie);
         }
+        headers.append('Set-Cookie', clearCookie(journeyCookieName, secureCookie, '/auth'));
 
         return new Response(
           JSON.stringify({

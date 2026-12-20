@@ -178,6 +178,7 @@ import {
   PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
 import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
+import { createAuthJourneyEmitter } from '../auth/journey.ts';
 import { intersectScopesWithRole } from '../auth/store.ts';
 import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { timingSafeStringEqual } from '../auth/store.ts';
@@ -3360,6 +3361,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     getRequestContext: lensRequestContextProvider(lens),
     ...deps.trackingOptions,
   });
+  const emitJourneyStage = createAuthJourneyEmitter(cloudTracking);
   const workUsableMilestones = new WorkUsableMilestoneService(db);
   const turnColdArchive = new TurnColdArchiveService({
     enabled: config.APP_TRACKING_COLD_ARCHIVE_ENABLED,
@@ -6444,7 +6446,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
-      const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
+      const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession, emitJourneyStage);
       const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
       const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {

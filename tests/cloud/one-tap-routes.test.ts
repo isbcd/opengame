@@ -20,6 +20,7 @@ import {
   createPat,
   oidcIdTokenCacheKey,
   oneTapChallengeCookieName,
+  oneTapJourneyCookieName,
   oneTapSessionProofCacheKey,
   type AuthEnv,
 } from '../../src/auth/index.ts';
@@ -1927,6 +1928,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     const amrUsers: Record<string, { authUserId: string; appUserId: string; wsId: string; email: string }> = {
       tok_A: { authUserId: 'ba_uA', appUserId: 'usr_app_A', wsId: 'ws_uA', email: 'a@example.com' },
       tok_B: { authUserId: 'ba_uB', appUserId: 'usr_app_B', wsId: 'ws_uB', email: 'b@example.com' },
+      tok_C: { authUserId: 'ba_uC', appUserId: 'usr_app_C', wsId: 'ws_uC', email: 'c@example.com' },
     };
     let seq = 0;
 
@@ -2009,18 +2011,24 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
         trackingOptions: { posthogFetch: sink.posthogFetch },
       });
 
-      const loginOneTap = async (idToken: 'tok_A' | 'tok_B') => {
+      const loginOneTap = async (idToken: keyof typeof amrUsers, attemptId?: string) => {
         const cRes = await app.request('/auth/one-tap/challenge', {
           method: 'POST',
           headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-          body: JSON.stringify({ attemptId: `att-${idToken}` }),
+          body: JSON.stringify(attemptId === undefined ? {} : { attemptId }),
         });
         const cBody = (await cRes.json()) as { challengeId: string };
         const cName = oneTapChallengeCookieName(cBody.challengeId);
         const cTok = extractCookieValue(cRes.headers.getSetCookie(), cName)!;
+        const journeyName = oneTapJourneyCookieName(cBody.challengeId);
+        const journeyToken = extractCookieValue(cRes.headers.getSetCookie(), journeyName)!;
         const exRes = await app.request('/auth/one-tap', {
           method: 'POST',
-          headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: `${cName}=${cTok}` },
+          headers: {
+            Origin: PUBLIC_ORIGIN,
+            'content-type': 'application/json',
+            Cookie: `${cName}=${cTok}; ${journeyName}=${journeyToken}`,
+          },
           body: JSON.stringify({ challengeId: cBody.challengeId, idToken }),
         });
         assert.equal(exRes.status, 200);
@@ -2089,7 +2097,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(await postBatch(null, [guestPrompt], guestDeviceA), 1);
 
       // 2. After One Tap login as A, the live session (not the browser) names the account.
-      const sessionA = await loginOneTap('tok_A');
+      const sessionA = await loginOneTap('tok_A', 'att-tok_A');
       const clickA = click();
       assert.equal(await postBatch(sessionA, [clickA], guestDeviceA), 1);
 
@@ -2101,7 +2109,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       );
 
       // 4. Switching to account B attributes B's events to B.
-      const sessionB = await loginOneTap('tok_B');
+      const sessionB = await loginOneTap('tok_B', 'att-tok_B');
       const clickB = click();
       assert.equal(await postBatch(sessionB, [clickB], guestDeviceA), 1);
 
@@ -2114,8 +2122,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const promptAfterLogout = promptViewed('entry-after-logout');
       assert.equal(await postBatch(sessionB, [promptAfterLogout], guestDeviceC), 1);
 
+      // Omitting attemptId exercises the server-generated attempt while keeping its journey UUID bound
+      // across entry_start and session_established.
+      await loginOneTap('tok_C');
+
       await cloudTracking.shutdown({ timeoutMs: 2000 });
-      assert.equal(sink.events.length, 4);
+      assert.equal(sink.events.length, 10);
       const sent = sink.propertiesById();
       assert.equal(sent.get(guestPrompt.event_id)?.distinct_id, guestDeviceA);
       assert.equal(sent.get(guestPrompt.event_id)?.account_id, null);
@@ -2125,6 +2137,24 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(sent.get(promptAfterLogout.event_id)?.distinct_id, guestDeviceC);
       assert.equal(sent.get(promptAfterLogout.event_id)?.account_id, null);
       assert.doesNotMatch(JSON.stringify(sink.events), /usr_spoofed_victim|app_user_id/);
+      const journeyEvents = sink.events.filter(event => event.event === 'auth_journey_stage_reached');
+      assert.equal(journeyEvents.length, 6);
+      const journeyById = new Map<string, typeof journeyEvents>();
+      for (const event of journeyEvents) {
+        const journeyId = String(event.properties.journey_id);
+        const grouped = journeyById.get(journeyId) ?? [];
+        grouped.push(event);
+        journeyById.set(journeyId, grouped);
+      }
+      assert.equal(journeyById.size, 3);
+      for (const events of journeyById.values()) {
+        assert.deepEqual(events.map(event => event.properties.stage).sort(), ['entry_start', 'session_established']);
+      }
+      const attempts = journeyEvents.map(event => String(event.properties.attempt_id));
+      assert.deepEqual(attempts.filter(attempt => attempt.startsWith('att-')).sort(), ['att-tok_A', 'att-tok_A', 'att-tok_B', 'att-tok_B']);
+      const generatedAttempt = attempts.find(attempt => !attempt.startsWith('att-'));
+      assert.match(generatedAttempt ?? '', /^[a-f0-9-]{36}$/);
+      assert.equal(attempts.filter(attempt => attempt === generatedAttempt).length, 2);
 
       // Item 13: Studio main HTML reports GIS policy, denies framing and enforces Permissions-Policy and compatible COOP
       const htmlRes = await app.request('/');

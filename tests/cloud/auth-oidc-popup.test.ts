@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { Hono } from 'hono';
@@ -21,6 +24,10 @@ import {
 import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
+import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
+import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import type { StoragePort } from '../../src/contracts/storage.ts';
+import type { Database } from '../../src/db/client.ts';
 
 function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
   return parseConfig({
@@ -114,7 +121,9 @@ async function createOidcHarness(options: { motionLane?: boolean; failTokenExcha
   }
 
   return {
-    app, config, store, cache, startLogin, authorizeLogin, getLatestIdToken: () => latestIdToken,
+    app, config, store, cache, oidc, startLogin, authorizeLogin,
+    setLatestNonce(value: string) { latestNonce = value; },
+    getLatestIdToken: () => latestIdToken,
     selectSubject(value: string) { subject = value; },
   };
 }
@@ -866,6 +875,67 @@ describe('Hosted OIDC failure responses stay as users saw them before diagnostic
 });
 
 describe('Auth journey instrumentation', () => {
+  it('emits first_probe_succeeded once when the HTML fallback consumes the callback marker', async t => {
+    const { config, store, cache, oidc, setLatestNonce } = await createOidcHarness();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-oidc-probe-'));
+    await mkdir(path.join(tmpRoot, 'studio/build'), { recursive: true });
+    await writeFile(path.join(tmpRoot, 'studio/build/index.html'), '<!doctype html><html><head></head><body>Studio</body></html>');
+    t.after(async () => rm(tmpRoot, { recursive: true, force: true }));
+
+    const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
+    const { app, cloudTracking } = createApiApp({
+      config,
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: {} as ApiQueuesPort,
+      eventBus: {} as ApiEventBusPort,
+      authStore: store,
+      authCache: cache,
+      oidc,
+      gateway: new MockModelGateway(),
+      runtimeRoot: tmpRoot,
+      trackingEnv: {
+        APP_TRACKING_ENABLED: '1',
+        APP_POSTHOG_TOKEN: 'phc_test_fixture',
+        APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+        APP_TRACKING_ENV: 'test',
+        APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
+      },
+      trackingOptions: {
+        posthogFetch: async (_input, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { batch?: Array<{ event: string; properties: Record<string, unknown> }> };
+          events.push(...(body.batch ?? []));
+          return Response.json({ status: 1 });
+        },
+      },
+    });
+    t.after(() => cloudTracking.shutdown({ timeoutMs: 2000 }));
+
+    const login = await app.request('/auth/login?returnTo=%2Fexplore');
+    assert.equal(login.status, 302);
+    const authorize = new URL(login.headers.get('location')!);
+    setLatestNonce(authorize.searchParams.get('nonce')!);
+    const state = authorize.searchParams.get('state')!;
+    const txCookie = extractCookieValue(login.headers.getSetCookie(), 'om_oidc_tx');
+    assert.ok(txCookie);
+    const callback = await app.request(`/auth/callback?code=ok&state=${state}`, {
+      headers: { Cookie: `om_oidc_tx=${txCookie}` },
+    });
+    assert.equal(callback.status, 302);
+    const probeCookie = callback.headers.getSetCookie().find(header => header.startsWith('om_oidc_probe='))?.split(';')[0];
+    const sessionCookie = callback.headers.getSetCookie().find(header => header.startsWith(`${SESSION_COOKIE_NAME}=`))?.split(';')[0];
+    assert.ok(probeCookie);
+    assert.ok(sessionCookie);
+
+    const html = await app.request('/explore', { headers: { Cookie: `${sessionCookie}; ${probeCookie}` } });
+    assert.equal(html.status, 200);
+    assert.match(html.headers.get('set-cookie') ?? '', /om_oidc_probe=.*Max-Age=0/);
+
+    await cloudTracking.shutdown({ timeoutMs: 2000 });
+    const probes = events.filter(event => event.event === 'auth_journey_stage_reached' && event.properties.stage === 'first_probe_succeeded');
+    assert.equal(probes.length, 1);
+  });
+
   it('propagates one journey id from OIDC begin into the transaction record', async () => {
     const cache = new InMemoryAuthCache();
     const oidc = new OidcService({

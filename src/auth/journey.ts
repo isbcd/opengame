@@ -4,7 +4,7 @@ import { sanitizeHookId } from '../cloud-tracking-identifiers.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { finishOidcProbe, OidcAttempt, type OidcProbeJourneyEvent } from './oidc-diagnostics.ts';
-import { sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
+import { sanitizeV2EntityId, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
 import type { OidcJourneyStage, OidcJourneyStageEvent, VerifiedOidcTransaction } from './oidc.ts';
 
 export type AuthJourneyEmitter = (
@@ -47,6 +47,7 @@ export function emitAuthJourneyStage(
 ): void {
   if (!tracking || !isUuid(event.journeyId)) return;
   const hookId = sanitizeHookId(event.hookId);
+  const attemptId = sanitizeV2EntityId(event.attemptId);
   tracking.trackAuthJourneyStage(
     {
       ...(context.accountId ? { accountId: context.accountId } : {}),
@@ -60,7 +61,7 @@ export function emitAuthJourneyStage(
       transport: event.transport,
       ...(hookId ? { hook_id: hookId } : {}),
       ...(event.entryId ? { entry_id: event.entryId } : {}),
-      ...(event.attemptId && isUuid(event.attemptId) ? { attempt_id: event.attemptId } : {}),
+      ...(attemptId ? { attempt_id: attemptId } : {}),
     },
   );
 }
@@ -160,9 +161,10 @@ export function appendAuthJourneyProbe(
 export function emitOneTapChallengeEntry(
   emit: AuthJourneyEmitter,
   trackingSuppressed: boolean,
+  journeyId: string | undefined,
   attemptId: string,
 ): void {
-  if (!trackingSuppressed) emitOneTapEntry(emit, sanitizeV2Uuid(attemptId), attemptId);
+  if (!trackingSuppressed) emitOneTapEntry(emit, journeyId, attemptId);
 }
 
 export function finishAuthJourneyProbe(
