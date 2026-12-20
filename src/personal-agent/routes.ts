@@ -1,0 +1,299 @@
+/**
+ * Hono HTTP routes for the Personal Agent control plane.
+ *
+ * Mounted at both `/cloud-api/personal-agent` and `/motion-api/personal-agent`
+ * (and `/api/personal-agent` inside local `server.ts`).
+ */
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import {
+  isPersonalAgentMemoryScope,
+  type PersonalAgentBriefFeedback,
+  type PersonalAgentScheduleCadence,
+  type PersonalAgentScheduleKind,
+  type PersonalAgentScheduleStatus,
+  type PersonalAgentSessionAction,
+} from '../../shared/personal-agent.ts';
+import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
+import { hasMinRole, hasScope } from '../contracts/auth.ts';
+import { CloudError, isCloudError } from '../contracts/errors.ts';
+import type { RateLimiter } from '../infra/redis.ts';
+import type { PersonalAgentRuntime } from './runtime.ts';
+
+function requireRead(c: Context<AuthEnv>) {
+  const auth = getAuthContext(c);
+  if (!hasScope(auth, 'projects:read')) {
+    throw new CloudError('FORBIDDEN', 'Read scope is required to view Personal Agent.', { status: 403 });
+  }
+  return { workspaceId: auth.workspaceId, ownerId: auth.userId };
+}
+
+function requireWrite(c: Context<AuthEnv>) {
+  const auth = getAuthContext(c);
+  if (!hasScope(auth, 'projects:write')) {
+    throw new CloudError('FORBIDDEN', 'Write scope is required to interact with Personal Agent.', { status: 403 });
+  }
+  if (!hasMinRole(auth, 'editor')) {
+    throw new CloudError('FORBIDDEN', 'Editor role or higher is required.', { status: 403 });
+  }
+  if (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable') {
+    throw new CloudError('FORBIDDEN', 'Workspace is currently read-only.', { status: 403 });
+  }
+  return { workspaceId: auth.workspaceId, ownerId: auth.userId };
+}
+
+async function readJsonObject(c: Context<AuthEnv>): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse((await c.req.text()) || '{}');
+  } catch {
+    throw new CloudError('INVALID_ARGUMENT', 'Expected a valid JSON body.', { status: 400 });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON object.', { status: 400 });
+  }
+  return parsed as Record<string, unknown>;
+}
+
+const ALLOWED_SESSION_ACTIONS: ReadonlySet<PersonalAgentSessionAction> = new Set([
+  'focus',
+  'inspect',
+  'send',
+  'stop',
+  'approve',
+  'reject',
+  'deploy',
+]);
+
+export type PersonalAgentRoutesDeps = {
+  runtime: PersonalAgentRuntime;
+  auth: MiddlewareHandler<AuthEnv>;
+  rateLimiter?: Pick<RateLimiter, 'consume'>;
+};
+
+export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<AuthEnv> {
+  const app = new Hono<AuthEnv>();
+
+  app.onError((err, c) => {
+    if (isCloudError(err)) {
+      return c.json(err.toJSON(), err.status as ContentfulStatusCode);
+    }
+    const message = err instanceof Error ? err.message : 'Unexpected server error';
+    return c.json({ error: { code: 'INTERNAL', message } }, 500);
+  });
+
+  app.use('*', deps.auth);
+  app.use('*', bodyLimit({ maxSize: 256 * 1024 }));
+
+  app.get('/', async (c) => {
+    const owner = requireRead(c);
+    return c.json(await deps.runtime.getState(owner));
+  });
+
+  app.patch('/profile', async (c) => {
+    const owner = requireWrite(c);
+    const body = await readJsonObject(c);
+    const name = typeof body.name === 'string' ? body.name : undefined;
+    const activeWorkerChatId = body.activeWorkerChatId === null
+      ? null
+      : typeof body.activeWorkerChatId === 'string'
+        ? body.activeWorkerChatId
+        : undefined;
+    const paused = typeof body.paused === 'boolean' ? body.paused : undefined;
+    const persona = typeof body.persona === 'string' ? body.persona.slice(0, 2000) : undefined;
+    const proactivePushEnabled = typeof body.proactivePushEnabled === 'boolean'
+      ? body.proactivePushEnabled
+      : undefined;
+    return c.json(await deps.runtime.updateProfile(owner, {
+      name,
+      activeWorkerChatId,
+      paused,
+      persona,
+      proactivePushEnabled,
+    }));
+  });
+
+  app.get('/activities', async (c) => {
+    const owner = requireRead(c);
+    return c.json({ activities: await deps.runtime.listActivities(owner) });
+  });
+
+  app.get('/schedules', async (c) => {
+    const owner = requireRead(c);
+    return c.json({ schedules: await deps.runtime.listSchedules(owner) });
+  });
+
+  app.post('/schedules', async (c) => {
+    const owner = requireWrite(c);
+    const body = await readJsonObject(c);
+    const cadenceValues = new Set<PersonalAgentScheduleCadence>(['once', 'hourly', 'daily', 'weekly']);
+    const kindValues = new Set<PersonalAgentScheduleKind>(['briefing', 'creative_task', 'check_in', 'reminder']);
+    const cadence = typeof body.cadence === 'string' && cadenceValues.has(body.cadence as PersonalAgentScheduleCadence)
+      ? body.cadence as PersonalAgentScheduleCadence
+      : undefined;
+    const kind = typeof body.kind === 'string' && kindValues.has(body.kind as PersonalAgentScheduleKind)
+      ? body.kind as PersonalAgentScheduleKind
+      : undefined;
+    const state = await deps.runtime.createSchedule(owner, {
+      presetId: typeof body.presetId === 'string' ? body.presetId : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      description: typeof body.description === 'string' ? body.description : undefined,
+      prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+      kind,
+      cadence,
+      scheduleLabel: typeof body.scheduleLabel === 'string' ? body.scheduleLabel : undefined,
+    });
+    return c.json(state, 201);
+  });
+
+  app.patch('/schedules/:id', async (c) => {
+    const owner = requireWrite(c);
+    const id = c.req.param('id');
+    const body = await readJsonObject(c);
+    const statusValues = new Set<PersonalAgentScheduleStatus>(['active', 'paused', 'completed']);
+    const cadenceValues = new Set<PersonalAgentScheduleCadence>(['once', 'hourly', 'daily', 'weekly']);
+    const status = typeof body.status === 'string' && statusValues.has(body.status as PersonalAgentScheduleStatus)
+      ? body.status as PersonalAgentScheduleStatus
+      : undefined;
+    const cadence = typeof body.cadence === 'string' && cadenceValues.has(body.cadence as PersonalAgentScheduleCadence)
+      ? body.cadence as PersonalAgentScheduleCadence
+      : undefined;
+    const state = await deps.runtime.updateSchedule(owner, id, {
+      title: typeof body.title === 'string' ? body.title : undefined,
+      description: typeof body.description === 'string' ? body.description : undefined,
+      prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+      scheduleLabel: typeof body.scheduleLabel === 'string' ? body.scheduleLabel : undefined,
+      status,
+      cadence,
+    });
+    return c.json(state);
+  });
+
+  app.post('/schedules/:id/run', async (c) => {
+    const owner = requireWrite(c);
+    const id = c.req.param('id');
+    return c.json(await deps.runtime.runScheduleNow(owner, id));
+  });
+
+  app.delete('/schedules/:id', async (c) => {
+    const owner = requireWrite(c);
+    const id = c.req.param('id');
+    return c.json(await deps.runtime.deleteSchedule(owner, id));
+  });
+
+  app.post('/briefs/:id/feedback', async (c) => {
+    const owner = requireWrite(c);
+    const id = c.req.param('id');
+    const body = await readJsonObject(c);
+    const feedback = body.feedback === 'up' || body.feedback === 'down' || body.feedback === 'dismiss'
+      ? body.feedback as PersonalAgentBriefFeedback
+      : undefined;
+    if (!feedback) {
+      throw new CloudError('INVALID_ARGUMENT', 'feedback must be up, down, or dismiss.', { status: 400 });
+    }
+    return c.json(await deps.runtime.recordBriefFeedback(owner, id, feedback));
+  });
+
+  app.post('/turns', async (c) => {
+    const owner = requireWrite(c);
+    if (deps.rateLimiter) {
+      const ok = await deps.rateLimiter.consume(`pa-turn:${owner.workspaceId}:${owner.ownerId}`, 60, 60);
+      if (!ok.allowed) {
+        throw new CloudError('RATE_LIMITED', 'Too many requests. Try again in a moment.', { status: 429 });
+      }
+    }
+    const body = await readJsonObject(c);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) {
+      throw new CloudError('INVALID_ARGUMENT', 'Message text is required.', { status: 400 });
+    }
+    const policy = body.paidGenerationPolicy === 'ask' || body.paidGenerationPolicy === 'forbid'
+      ? body.paidGenerationPolicy
+      : 'auto';
+    const result = await deps.runtime.handleTurn(owner, {
+      text: text.slice(0, 8000),
+      activeWorkerChatId: body.activeWorkerChatId === null
+        ? null
+        : typeof body.activeWorkerChatId === 'string'
+          ? body.activeWorkerChatId
+          : undefined,
+      replyToMessageId: typeof body.replyToMessageId === 'string' && body.replyToMessageId.trim()
+        ? body.replyToMessageId.trim()
+        : undefined,
+      model: typeof body.model === 'string' ? body.model : undefined,
+      paidGenerationPolicy: policy,
+    }, { kind: 'web' });
+    return c.json({
+      userMessage: result.userMessage,
+      assistantMessage: result.assistantMessage,
+      state: result.state,
+    });
+  });
+
+  app.get('/sessions', async (c) => {
+    const owner = requireRead(c);
+    return c.json({ sessions: await deps.runtime.listSessions(owner) });
+  });
+
+  app.get('/sessions/:chatId', async (c) => {
+    const owner = requireRead(c);
+    const chatId = c.req.param('chatId');
+    const detail = await deps.runtime.inspectSession(owner, chatId);
+    if (!detail) {
+      throw new CloudError('NOT_FOUND', 'Session not found.', { status: 404 });
+    }
+    return c.json({ session: detail });
+  });
+
+  app.post('/sessions/:chatId/action', async (c) => {
+    const owner = requireWrite(c);
+    const chatId = c.req.param('chatId');
+    const body = await readJsonObject(c);
+    const action = typeof body.action === 'string' ? body.action as PersonalAgentSessionAction : undefined;
+    if (!action || !ALLOWED_SESSION_ACTIONS.has(action)) {
+      throw new CloudError('INVALID_ARGUMENT', 'Unsupported session action.', { status: 400 });
+    }
+    const state = await deps.runtime.runSessionAction(owner, chatId, {
+      action,
+      text: typeof body.text === 'string' ? body.text : undefined,
+      approvalId: typeof body.approvalId === 'string' ? body.approvalId : undefined,
+    });
+    return c.json(state);
+  });
+
+  app.get('/memories', async (c) => {
+    const owner = requireRead(c);
+    return c.json(await deps.runtime.listMemories(owner));
+  });
+
+  app.put('/memories', async (c) => {
+    const owner = requireWrite(c);
+    const body = await readJsonObject(c);
+    if (!isPersonalAgentMemoryScope(body.scope)) {
+      throw new CloudError('INVALID_ARGUMENT', 'scope must be user_profile or working_memory.', { status: 400 });
+    }
+    const key = typeof body.key === 'string' ? body.key : '';
+    const content = typeof body.content === 'string' ? body.content : '';
+    return c.json(await deps.runtime.upsertMemory(owner, { scope: body.scope, key, content }));
+  });
+
+  app.delete('/memories/:id', async (c) => {
+    const owner = requireWrite(c);
+    const id = c.req.param('id');
+    return c.json(await deps.runtime.deleteMemory(owner, id));
+  });
+
+  app.post('/messages/:messageId/reactions', async (c) => {
+    const owner = requireWrite(c);
+    const messageId = c.req.param('messageId');
+    const body = await readJsonObject(c);
+    const emoji = typeof body.emoji === 'string' ? body.emoji.trim() : '';
+    if (!emoji) {
+      throw new CloudError('INVALID_ARGUMENT', 'emoji is required.', { status: 400 });
+    }
+    return c.json(await deps.runtime.toggleMessageReaction(owner, messageId, emoji));
+  });
+
+  return app;
+}
