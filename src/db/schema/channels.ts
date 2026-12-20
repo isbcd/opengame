@@ -14,6 +14,7 @@ import {
 import type {
   ChannelBotIdentity,
   ChannelConfig,
+  ChannelMessageStatus,
   ChannelPairingKind,
   ChannelPairingStatus,
   ChannelPlatform,
@@ -115,7 +116,7 @@ export const channelMessages = pgTable(
     externalSenderId: text('external_sender_id'),
     superAgentChatId: text('super_agent_chat_id'),
     summary: text('summary').notNull(),
-    status: text('status').$type<'received' | 'sent' | 'failed' | 'ignored'>().notNull(),
+    status: text('status').$type<ChannelMessageStatus>().notNull(),
     error: text('error'),
     createdAt: createdAt(),
   },

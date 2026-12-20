@@ -348,6 +348,10 @@ export type ChannelPairingRecord = {
   updatedAt: string;
 };
 
+export const PERSONAL_AGENT_SESSION_ID = 'personal-agent';
+
+export type ChannelMessageStatus = 'received' | 'accepted' | 'sent' | 'failed' | 'ignored';
+
 export type ChannelMessageRecord = {
   id: string;
   channelId: string;
@@ -357,7 +361,7 @@ export type ChannelMessageRecord = {
   externalSenderId: string | null;
   superAgentChatId: string | null;
   summary: string;
-  status: 'received' | 'sent' | 'failed' | 'ignored';
+  status: ChannelMessageStatus;
   error: string | null;
   createdAt: string;
 };
