@@ -17,6 +17,8 @@ import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
 import { readGithubStars } from './gateway/github-stars.ts';
 import { triggersFor } from './gateway/triggers.ts';
+import { closeLocalChannelsFor, handleLocalChannelsHttp } from './gateway/local-channels.ts';
+import { closeLocalPersonalAgentFor, handleLocalPersonalAgentHttp } from './gateway/local-personal-agent.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
 import { closeDesignDeployFor } from './gateway/design-deploy.ts';
@@ -737,7 +739,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       /^\/(?:motion|design|cloud)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath)
       && ((typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
         || typeof req.headers['x-openmotion-signature'] === 'string');
-    if (!['GET', 'HEAD'].includes(req.method || '') && !isBridgeDaemonRoute && !isTriggerWebhookRoute && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
+    const isChannelWebhookRoute =
+      /^\/(?:motion|design|cloud)-api\/channels\/webhook\/[a-f0-9-]{36}$/.test(rawPath);
+    if (!['GET', 'HEAD'].includes(req.method || '') && !isBridgeDaemonRoute && !isTriggerWebhookRoute && !isChannelWebhookRoute && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
       return json(res, 403, { error: '仅允许当前预览页面发起修改' });
     }
     const projectHeader = req.headers['x-opendesign-project-id'];
@@ -971,6 +975,22 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         }
       }
       return json(res, 404, { error: 'Content batch endpoint not found' });
+    }
+    if (motionRequest && url.pathname.startsWith('/api/channels')) {
+      return handleLocalChannelsHttp(req, res, {
+        store,
+        getOrigin: () => originUrl,
+        getRuntime: () => superAgentRuntimeFor(store, context, originUrl, pilotAccess),
+        getAccount: () => gatewayFor(store, context.tracking).account,
+      });
+    }
+    if (motionRequest && url.pathname.startsWith('/api/personal-agent')) {
+      return handleLocalPersonalAgentHttp(req, res, {
+        store,
+        getOrigin: () => originUrl,
+        getRuntime: () => superAgentRuntimeFor(store, context, originUrl, pilotAccess),
+        getAccount: () => gatewayFor(store, context.tracking).account,
+      });
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
@@ -2605,6 +2625,8 @@ export async function startServer(store = sharedStore, port = runtimeEnv.number(
       await mcpHttpFor(store).close();
       await contentBatchesFor(store).close();
       await triggersFor(store).close();
+      await closeLocalChannelsFor(rootDir);
+      await closeLocalPersonalAgentFor(rootDir);
       closeLocalAgentsFor(rootDir);
       closeWebPublishFor(rootDir);
       closeDesignDeployFor(rootDir);

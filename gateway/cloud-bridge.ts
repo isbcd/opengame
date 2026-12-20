@@ -63,7 +63,9 @@ import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices }
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
+import type { ManagedSessionDetail, ManagedSessionProjectKind, ManagedSessionSummary } from '../shared/personal-agent.ts';
 import type { WorkspaceStore } from '../workspace.ts';
+import { conversationDigest } from './conversation-digest.ts';
 
 type ServerModule = typeof import('../server.ts');
 type WorkspaceModule = typeof import('../workspace.ts');
@@ -246,6 +248,60 @@ export type CloudBridge = {
     claims: PilotTurnClaims,
     call: { gameId: string; paths?: readonly string[]; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
   ): Promise<Record<string, unknown>>;
+  /** Runs one Super Agent turn programmatically on behalf of a messaging channel user. */
+  runChannelSuperAgentTurn(
+    owner: CloudDataOwner,
+    session: AmrPilotSession | undefined,
+    input: {
+      chatId?: string;
+      title: string;
+      text: string;
+      hiddenInstructions?: string;
+      requestId: string;
+      model?: string;
+      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+    },
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<{
+    chatId: string;
+    state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled';
+    assistantText: string;
+    error?: string;
+    artifacts: Array<{
+      id: string;
+      kind: string;
+      title?: string;
+      projectId?: string;
+      assetId?: string;
+      versionId?: string;
+      sessionId?: string;
+      jobId?: string;
+      url?: string;
+      previewUrl?: string;
+      downloadUrl?: string;
+      mimeType?: string;
+    }>;
+    approvals: Array<{
+      id: string;
+      title: string;
+      target?: string;
+      estimatedCredits?: number;
+    }>;
+  }>;
+  stopChannelSuperAgentTurn(owner: CloudDataOwner, chatId: string): Promise<void>;
+  answerChannelSuperAgentApproval(
+    owner: CloudDataOwner,
+    chatId: string,
+    approvalId: string,
+    accepted: boolean,
+  ): Promise<ReturnType<CloudBridge['runChannelSuperAgentTurn']> extends Promise<infer R> ? R : never>;
+  getChannelSuperAgentChat(
+    owner: CloudDataOwner,
+    chatId: string,
+  ): Promise<(ReturnType<CloudBridge['runChannelSuperAgentTurn']> extends Promise<infer R> ? R : never) | null>;
+  listChannelSuperAgentChats(owner: CloudDataOwner): Promise<ManagedSessionSummary[]>;
+  inspectChannelSuperAgentChat(owner: CloudDataOwner, chatId: string): Promise<ManagedSessionDetail | null>;
+  renameChannelSuperAgentChat(owner: CloudDataOwner, chatId: string, title: string): Promise<boolean>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -669,6 +725,272 @@ export async function createCloudBridge(
     async indexGameAssets(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.indexGameAssets(claims, call);
+    },
+    async runChannelSuperAgentTurn(owner, session, input, trackingActor) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const manager = superAgent.superAgentConversations(store);
+      const runtime = server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization?.access(session));
+      const mapChat = (chat: import('../shared/super-agent.ts').SuperAgentChat) => {
+        let lastUserIdx = -1;
+        for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+          if (chat.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+        }
+        const assistantText = chat.messages
+          .slice(lastUserIdx + 1)
+          .filter((m) => m.role === 'assistant' && m.text.trim().length > 0)
+          .map((m) => m.text.trim())
+          .join('\n\n')
+          .trim();
+        return {
+          chatId: chat.id,
+          state: chat.state,
+          assistantText,
+          error: chat.error,
+          artifacts: chat.artifacts.map((art) => ({
+            id: art.id,
+            kind: art.kind,
+            title: art.title,
+            projectId: art.projectId,
+            assetId: art.assetId,
+            versionId: art.versionId,
+            sessionId: art.sessionId,
+            jobId: art.jobId,
+            url: art.url,
+            previewUrl: art.previewUrl,
+            downloadUrl: art.downloadUrl,
+            mimeType: art.mimeType,
+          })),
+          approvals: (chat.approvals ?? []).map((a) => ({
+            id: a.id,
+            title: a.title,
+            target: a.target,
+            estimatedCredits: a.estimatedCredits,
+          })),
+        };
+      };
+      const waitSettled = async (chatId: string) => {
+        const deadline = Date.now() + 15 * 60_000;
+        while (!closing && Date.now() < deadline) {
+          const current = await manager.get(chatId);
+          if (current.state !== 'running') return mapChat(current);
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        return mapChat(await manager.get(chatId));
+      };
+      const turnInput = {
+        text: input.text,
+        hiddenInstructions: input.hiddenInstructions,
+        requestId: input.requestId,
+        model: input.model,
+        paidGenerationPolicy: input.paidGenerationPolicy,
+        interactionTrack: 'direct' as const,
+        supportsChoiceCard: false,
+      };
+      const resolvedActor = trackingActor ?? await ensureOwnerTrackingActor(owner, store.directory);
+      const started = await runWithCloudTrackingActor(resolvedActor, store.directory, async () => {
+        if (input.chatId) {
+          try {
+            return await manager.start(input.chatId, turnInput, runtime);
+          } catch {
+            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+          }
+        }
+        return manager.createAndStart({ title: input.title }, turnInput, runtime);
+      });
+      return waitSettled(started.id);
+    },
+    async stopChannelSuperAgentTurn(owner, chatId) {
+      if (!isCloudDataOwner(owner)) return;
+      const store = await storeFor(owner);
+      await superAgent.superAgentConversations(store).stop(chatId, undefined, 'cancelled', { userCancelled: true });
+    },
+    async answerChannelSuperAgentApproval(owner, chatId, approvalId, accepted) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const manager = superAgent.superAgentConversations(store);
+      await manager.answer(chatId, approvalId, accepted, false);
+      const deadline = Date.now() + 15 * 60_000;
+      let chat = await manager.get(chatId);
+      while (!closing && chat.state === 'running' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        chat = await manager.get(chatId);
+      }
+      let lastUserIdx = -1;
+      for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+        if (chat.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+      }
+      const assistantText = chat.messages
+        .slice(lastUserIdx + 1)
+        .filter((m) => m.role === 'assistant' && m.text.trim().length > 0)
+        .map((m) => m.text.trim())
+        .join('\n\n')
+        .trim();
+      return {
+        chatId: chat.id,
+        state: chat.state,
+        assistantText,
+        error: chat.error,
+        artifacts: chat.artifacts.map((art) => ({
+          id: art.id,
+          kind: art.kind,
+          title: art.title,
+          projectId: art.projectId,
+          assetId: art.assetId,
+          versionId: art.versionId,
+          sessionId: art.sessionId,
+          jobId: art.jobId,
+          url: art.url,
+          previewUrl: art.previewUrl,
+          downloadUrl: art.downloadUrl,
+          mimeType: art.mimeType,
+        })),
+        approvals: (chat.approvals ?? []).map((a) => ({
+          id: a.id,
+          title: a.title,
+          target: a.target,
+          estimatedCredits: a.estimatedCredits,
+        })),
+      };
+    },
+    async getChannelSuperAgentChat(owner, chatId) {
+      if (!isCloudDataOwner(owner)) return null;
+      const store = await storeFor(owner);
+      try {
+        const chat = await superAgent.superAgentConversations(store).get(chatId);
+        let lastUserIdx = -1;
+        for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+          if (chat.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+        }
+        const assistantText = chat.messages
+          .slice(lastUserIdx + 1)
+          .filter((m) => m.role === 'assistant' && m.text.trim().length > 0)
+          .map((m) => m.text.trim())
+          .join('\n\n')
+          .trim();
+        return {
+          chatId: chat.id,
+          state: chat.state,
+          assistantText,
+          error: chat.error,
+          artifacts: chat.artifacts.map((art) => ({
+            id: art.id,
+            kind: art.kind,
+            title: art.title,
+            projectId: art.projectId,
+            assetId: art.assetId,
+            versionId: art.versionId,
+            sessionId: art.sessionId,
+            jobId: art.jobId,
+            url: art.url,
+            previewUrl: art.previewUrl,
+            downloadUrl: art.downloadUrl,
+            mimeType: art.mimeType,
+          })),
+          approvals: (chat.approvals ?? []).map((a) => ({
+            id: a.id,
+            title: a.title,
+            target: a.target,
+            estimatedCredits: a.estimatedCredits,
+          })),
+        };
+      } catch {
+        return null;
+      }
+    },
+    async listChannelSuperAgentChats(owner) {
+      if (!isCloudDataOwner(owner)) return [];
+      const store = await storeFor(owner);
+      const manager = superAgent.superAgentConversations(store);
+      const summaries = await manager.list();
+      return Promise.all(
+        summaries.slice(0, 40).map(async (s) => {
+          try {
+            const chat = await manager.get(s.id);
+            const mapKind = (k: string): ManagedSessionProjectKind | undefined =>
+              k === 'game-project' ? 'game' : k === 'design-project' ? 'design' : k === 'motion-project' ? 'motion' : undefined;
+            const latestArt = [...chat.artifacts].reverse().find((a) => mapKind(a.kind) && a.projectId) ?? chat.artifacts.at(-1);
+            const lastMsg = [...chat.messages].reverse().find((m) => (m.role === 'assistant' || m.role === 'user') && m.text.trim().length > 0);
+            const projectKind = latestArt ? mapKind(latestArt.kind) : undefined;
+            return {
+              chatId: chat.id,
+              title: chat.title || 'Untitled session',
+              state: chat.state,
+              updatedAt: new Date(chat.updatedAt || Date.now()).toISOString(),
+              messageCount: chat.messages.filter((m) => m.role !== 'tool' && m.role !== 'reasoning').length,
+              artifactCount: chat.artifacts.length,
+              pendingApprovalCount: chat.approvals?.length ?? 0,
+              ...(latestArt?.title ? { latestArtifactTitle: latestArt.title } : {}),
+              ...(projectKind && latestArt?.projectId ? { latestProjectKind: projectKind, latestProjectId: latestArt.projectId } : {}),
+              ...(lastMsg ? { previewText: lastMsg.text.replace(/\s+/g, ' ').trim().slice(0, 140) } : {}),
+            } satisfies ManagedSessionSummary;
+          } catch {
+            return {
+              chatId: s.id,
+              title: s.title || 'Untitled session',
+              state: s.state,
+              updatedAt: new Date(s.updatedAt || Date.now()).toISOString(),
+              messageCount: s.messageCount,
+              artifactCount: s.artifactCount,
+              pendingApprovalCount: 0,
+            } satisfies ManagedSessionSummary;
+          }
+        }),
+      );
+    },
+    async inspectChannelSuperAgentChat(owner, chatId) {
+      if (!isCloudDataOwner(owner)) return null;
+      const store = await storeFor(owner);
+      try {
+        const chat = await superAgent.superAgentConversations(store).get(chatId);
+        const mapKind = (k: string): ManagedSessionProjectKind | undefined =>
+          k === 'game-project' ? 'game' : k === 'design-project' ? 'design' : k === 'motion-project' ? 'motion' : undefined;
+        const latestArt = [...chat.artifacts].reverse().find((a) => mapKind(a.kind) && a.projectId) ?? chat.artifacts.at(-1);
+        const lastMsg = [...chat.messages].reverse().find((m) => (m.role === 'assistant' || m.role === 'user') && m.text.trim().length > 0);
+        const projectKind = latestArt ? mapKind(latestArt.kind) : undefined;
+        return {
+          chatId: chat.id,
+          title: chat.title || 'Untitled session',
+          state: chat.state,
+          updatedAt: new Date(chat.updatedAt || Date.now()).toISOString(),
+          messageCount: chat.messages.filter((m) => m.role !== 'tool' && m.role !== 'reasoning').length,
+          artifactCount: chat.artifacts.length,
+          pendingApprovalCount: chat.approvals?.length ?? 0,
+          ...(latestArt?.title ? { latestArtifactTitle: latestArt.title } : {}),
+          ...(projectKind && latestArt?.projectId ? { latestProjectKind: projectKind, latestProjectId: latestArt.projectId } : {}),
+          ...(lastMsg ? { previewText: lastMsg.text.replace(/\s+/g, ' ').trim().slice(0, 140) } : {}),
+          digest: conversationDigest(chat),
+          artifacts: chat.artifacts.map((art) => ({
+            id: art.id,
+            kind: art.kind,
+            title: art.title,
+            projectId: art.projectId,
+            url: art.url,
+            previewUrl: art.previewUrl,
+            downloadUrl: art.downloadUrl,
+          })),
+          approvals: (chat.approvals ?? []).map((a) => ({
+            id: a.id,
+            title: a.title,
+            target: a.target,
+            estimatedCredits: a.estimatedCredits,
+          })),
+        };
+      } catch {
+        return null;
+      }
+    },
+    async renameChannelSuperAgentChat(owner, chatId, title) {
+      if (!isCloudDataOwner(owner)) return false;
+      const store = await storeFor(owner);
+      try {
+        await superAgent.superAgentConversations(store).update(chatId, { title });
+        return true;
+      } catch {
+        return false;
+      }
     },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);
