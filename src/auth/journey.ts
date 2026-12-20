@@ -118,6 +118,9 @@ export function captureOidcTransactionJourney(
   meta: VerifiedOidcTransaction,
 ): void {
   attempt.journeyId = meta.journeyId;
+  attempt.hookId = meta.hookId;
+  attempt.entryId = meta.entryId;
+  attempt.attemptId = meta.attemptId;
   attempt.trackingSuppressed = meta.trackingSuppressed;
   attempt.transport = meta.transport;
   emitOidcJourneyStage(emit, 'callback_received', meta.journeyId, meta.trackingSuppressed, meta);

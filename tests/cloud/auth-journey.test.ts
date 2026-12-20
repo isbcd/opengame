@@ -199,6 +199,57 @@ describe('Auth journey instrumentation', () => {
     assert.equal(transaction.journeyId, journeyId);
   });
 
+  it('preserves metadata across all silent OIDC journey stages without URL attempt_id', async () => {
+    const stages: Array<Record<string, unknown>> = [];
+    const tracking = { trackAuthJourneyStage: (_actor: unknown, props: Record<string, unknown>) => { stages.push(props); return true; } } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'>;
+    const harness = await createOidcHarness({ cloudTracking: tracking });
+    const login = await harness.app.request('/auth/login?prompt=none&returnTo=/auth/silent-complete&hook_id=silent_sync');
+    const authorize = new URL(login.headers.get('location')!);
+    assert.equal(authorize.searchParams.has('attempt_id'), false);
+    harness.setLatestNonce(authorize.searchParams.get('nonce')!);
+    const state = authorize.searchParams.get('state')!;
+    const callback = await harness.app.request(`/auth/callback?code=ok&state=${state}`, { headers: { Cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') } });
+    const expected = ['entry_start', 'oidc_begin', 'callback_received', 'code_exchanged', 'session_established'];
+    const selected = expected.map(stage => stages.find(event => event.stage === stage));
+    assert.ok(selected.every(Boolean));
+    const journeyId = selected[0]!.journey_id;
+    const entryId = selected[0]!.entry_id;
+    const attemptId = selected[0]!.attempt_id;
+    assert.match(String(journeyId), /^[0-9a-f-]{36}$/);
+    assert.equal(selected[0]!.hook_id, 'other_hook');
+    assert.match(String(entryId), /^[0-9a-f-]{36}$/);
+    assert.match(String(attemptId), /^[0-9a-f-]{36}$/);
+    for (const event of selected) {
+      assert.equal(event!.journey_id, journeyId);
+      assert.equal(event!.hook_id, 'other_hook');
+      assert.equal(event!.entry_id, entryId);
+      assert.equal(event!.attempt_id, attemptId);
+    }
+    const probeHeader = callback.headers.getSetCookie().find(value => value.startsWith('om_oidc_probe='));
+    assert.ok(probeHeader);
+    const probeEvents: Array<Record<string, unknown>> = [];
+    finishOidcProbe(
+      harness.config,
+      { om_oidc_probe: extractCookieValue([probeHeader], 'om_oidc_probe')! },
+      true,
+      event => probeEvents.push(event),
+    );
+    assert.deepEqual(probeEvents, [{
+      journeyId,
+      stage: 'first_probe_succeeded',
+      transport: 'oidc_silent',
+      hookId: 'other_hook',
+      entryId,
+      attemptId,
+    }]);
+    const interactiveStages: Array<Record<string, unknown>> = [];
+    const interactive = await createOidcHarness({ cloudTracking: { trackAuthJourneyStage: (_actor: unknown, props: Record<string, unknown>) => { interactiveStages.push(props); return true; } } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'> });
+    const regular = await interactive.app.request('/auth/login?returnTo=/explore&hook_id=header_signin&entry_id=33333333-3333-4333-8333-333333333333');
+    assert.equal(regular.status, 302);
+    assert.equal(new URL(regular.headers.get('location')!).searchParams.has('attempt_id'), true);
+    assert.equal(interactiveStages.find(event => event.stage === 'oidc_begin')?.hook_id, 'header_signin');
+  });
+
   it('emits session_established only after a silent grant remains valid', async t => {
     const completeSilent = async (expireGrant: boolean) => {
       const stages: Array<Record<string, unknown>> = [];

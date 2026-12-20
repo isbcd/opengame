@@ -894,6 +894,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...journey,
         ...(previous ? { previousUserId: previous.auth.userId } : {}),
         prompt: switchAccount ? 'login' : prompt,
+        journeyMetadata: { hookId, entryId, attemptId: v2Handoff.attempt_id },
         ...(silent ? { statePrefix: SILENT_SIGNIN_STATE_PREFIX } : { v2Handoff }),
       });
       if (silent) {

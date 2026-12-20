@@ -308,6 +308,7 @@ export class OidcService {
       popupAttemptId?: string;
       previousUserId?: string;
       v2Handoff?: Record<string, string>;
+      journeyMetadata?: { hookId?: string; entryId?: string; attemptId?: string };
       trackingSuppressed?: boolean;
       journeyId?: string;
       transport?: V2AuthJourneyTransport;
@@ -334,9 +335,9 @@ export class OidcService {
       ...(options.popup ? { popup: true } : {}),
       ...(options.previousUserId ? { previousUserId: options.previousUserId } : {}),
       ...(options.popup && options.popupAttemptId ? { popupAttemptId: options.popupAttemptId } : {}),
-      attemptId: options.v2Handoff?.attempt_id,
-      hookId: options.v2Handoff?.hook_id,
-      entryId: options.v2Handoff?.entry_id,
+      attemptId: options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id,
+      hookId: options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id,
+      entryId: options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id,
       journeyId: options.journeyId,
       transport: options.transport ?? 'oidc_redirect',
       trackingSuppressed: options.trackingSuppressed,
@@ -348,9 +349,9 @@ export class OidcService {
         journeyId: options.journeyId,
         stage: 'oidc_begin',
         transport: options.transport ?? 'oidc_redirect',
-        ...(options.v2Handoff?.hook_id ? { hookId: options.v2Handoff.hook_id } : {}),
-        ...(options.v2Handoff?.entry_id ? { entryId: options.v2Handoff.entry_id } : {}),
-        ...(options.v2Handoff?.attempt_id ? { attemptId: options.v2Handoff.attempt_id } : {}),
+        ...(options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id ? { hookId: options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id } : {}),
+        ...(options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id ? { entryId: options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id } : {}),
+        ...(options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id ? { attemptId: options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id } : {}),
       });
     }
 
