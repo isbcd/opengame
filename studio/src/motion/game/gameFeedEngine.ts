@@ -288,7 +288,9 @@ export function useGameFeedController({
     ]).then(([catalog, , bundledResult]) => {
       if (request !== generation.current) return;
       const games = catalog.status === 'fulfilled' && Array.isArray(catalog.value?.games) ? catalog.value.games : null;
-      const bundled = bundledResult.status === 'fulfilled' ? bundledResult.value : [];
+      const bundled = bundledResult.status === 'fulfilled' && bundledResult.value.length > 0
+        ? bundledResult.value
+        : initialLocalFeedTemplates;
       const merged = mergeCatalogIntoPool(games, bundled, [...communityGames, ...getExternalPlayableGamesSnapshot()]);
       poolIndexRef.current = indexGameFeedPool(merged);
       setPoolGames(merged);
