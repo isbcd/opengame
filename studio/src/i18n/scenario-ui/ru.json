@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "Изображения товара, страницы, клипы поддерживаемой длины и черновики постов на основе подтверждённых фактов",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "Подтвердите данные товара вручную. Создавайте локальные страницы и черновики постов; для генерации медиа нужны поддерживаемая модель и достаточный баланс. Длинные видео собирайте в Motion.",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "Создавайте локальные черновики постов только из предоставленных фактов. Перед публикацией проверьте текст, ссылки и предложения.",
-  "Ads Studio": "Рекламная студия",
+  "Ads Studio": "Студия маркетинга",
   "Product Launch Studio": "Запуск продукта",
   "Explore, generate, and refine": "Создавайте и улучшайте",
   "full-stack ad campaigns": "полный пакет рекламы",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "Баннер магазина",
   "PDP Detail Shot": "Детальный кадр карточки",
   "IG / Social Lifestyle": "IG / Лайфстайл соцсети",
-  "Amazon / Shopify Hero": "Главное фото Amazon / Shopify"
+  "Amazon / Shopify Hero": "Главное фото Amazon / Shopify",
+  "Marketing Studio": "Студия маркетинга",
+  "Drop a product photo, get a full-channel marketing kit": "Одно фото товара — полный маркетинговый кит",
+  "Marketing templates": "Шаблоны маркетинга",
+  "Marketing Studio · {channel}": "Студия маркетинга · {channel}",
+  "Marketing Studio Quick Start": "Быстрый старт Студии маркетинга",
+  "Create a \"{channel}\" marketing kit based on this product photo": "Создай маркетинговый набор «{channel}» по этому фото товара",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "Пока нет сохранённых материалов · Вернитесь в Студию маркетинга со ссылкой или фото",
+  "6-piece full-channel marketing kit showcase": "Витрина омниканального маркетингового набора из 6 форматов",
+  "6-piece kit": "Набор из 6 форматов",
+  "Marketing Kit": "Маркетинг-кит",
+  "Interrupted": "Прервано",
+  "Incomplete": "Не завершено",
+  "Generation interrupted — no deliverables saved yet": "Генерация прервана — сохранённых материалов пока нет"
 }

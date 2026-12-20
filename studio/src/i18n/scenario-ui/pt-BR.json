@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "Imagens, páginas de produto, clipes com duração compatível e rascunhos sociais com fatos confirmados",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "Confirme manualmente os dados do produto. Crie páginas locais e rascunhos sociais; a geração de mídia exige modelo compatível e saldo suficiente. Monte vídeos mais longos no Motion.",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "Crie rascunhos sociais locais apenas com fatos fornecidos. Revise textos, links e ofertas antes de publicar.",
-  "Ads Studio": "Estúdio de anúncios",
+  "Ads Studio": "Estúdio de marketing",
   "Product Launch Studio": "Lançamento",
   "Explore, generate, and refine": "Explore, gere e refine",
   "full-stack ad campaigns": "campanhas publicitárias completas",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "Banner da loja",
   "PDP Detail Shot": "Foto de detalhe PDP",
   "IG / Social Lifestyle": "IG / Lifestyle social",
-  "Amazon / Shopify Hero": "Imagem principal Amazon / Shopify"
+  "Amazon / Shopify Hero": "Imagem principal Amazon / Shopify",
+  "Marketing Studio": "Estúdio de marketing",
+  "Drop a product photo, get a full-channel marketing kit": "Uma foto do produto, um kit de marketing completo",
+  "Marketing templates": "Modelos de marketing",
+  "Marketing Studio · {channel}": "Estúdio de marketing · {channel}",
+  "Marketing Studio Quick Start": "Início rápido do Estúdio de marketing",
+  "Create a \"{channel}\" marketing kit based on this product photo": "Crie um kit de marketing \"{channel}\" com base nesta foto",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "Sem materiais salvos · Volte ao Estúdio de marketing com um link ou foto do produto",
+  "6-piece full-channel marketing kit showcase": "Vitrine de kit de marketing multicanal de 6 peças",
+  "6-piece kit": "Kit de 6 peças",
+  "Marketing Kit": "Kit de marketing",
+  "Interrupted": "Interrompido",
+  "Incomplete": "Incompleto",
+  "Generation interrupted — no deliverables saved yet": "Geração interrompida — ainda não há entregas salvas"
 }

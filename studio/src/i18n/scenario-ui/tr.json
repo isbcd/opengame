@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "Doğrulanmış bilgilerden ürün görselleri, detay sayfaları, modelin desteklediği uzunlukta klipler ve sosyal taslaklar",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "Ürün bilgilerini elle doğrulayın. Yerel başlangıç sayfaları ve sosyal taslaklar oluşturun; medya üretimi desteklenen model ve yeterli bakiye gerektirir. Uzun videoları Motion içinde birleştirin.",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "Yalnızca sağlanan bilgilerle yerel sosyal taslaklar oluşturun. Yayınlamadan önce metinleri, bağlantıları ve teklifleri inceleyin.",
-  "Ads Studio": "Reklam Stüdyosu",
+  "Ads Studio": "Pazarlama Stüdyosu",
   "Product Launch Studio": "Ürün Lansmanı",
   "Explore, generate, and refine": "Keşfet, üret ve geliştir",
   "full-stack ad campaigns": "eksiksiz reklam kampanyaları",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "Mağaza bannerı",
   "PDP Detail Shot": "Ürün detay görseli",
   "IG / Social Lifestyle": "IG / Sosyal yaşam tarzı",
-  "Amazon / Shopify Hero": "Amazon / Shopify Ana Görsel"
+  "Amazon / Shopify Hero": "Amazon / Shopify Ana Görsel",
+  "Marketing Studio": "Pazarlama Stüdyosu",
+  "Drop a product photo, get a full-channel marketing kit": "Tek ürün fotoğrafıyla tüm kanallara pazarlama kiti",
+  "Marketing templates": "Pazarlama şablonları",
+  "Marketing Studio · {channel}": "Pazarlama Stüdyosu · {channel}",
+  "Marketing Studio Quick Start": "Pazarlama Stüdyosu Hızlı Başlangıç",
+  "Create a \"{channel}\" marketing kit based on this product photo": "Bu ürün fotoğrafına göre \"{channel}\" pazarlama kiti oluştur",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "Kayıtlı materyal yok · Link veya ürün fotoğrafıyla üretmek için Pazarlama Stüdyosu'na dönün",
+  "6-piece full-channel marketing kit showcase": "6 parçalı çok kanallı pazarlama kiti vitrini",
+  "6-piece kit": "6 parçalı kit",
+  "Marketing Kit": "Pazarlama Kiti",
+  "Interrupted": "Kesintiye uğradı",
+  "Incomplete": "Tamamlanmadı",
+  "Generation interrupted — no deliverables saved yet": "Üretim kesintiye uğradı — henüz kaydedilmiş çıktı yok"
 }

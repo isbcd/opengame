@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "Immagini, pagine prodotto, clip di durata supportata e bozze social da dati confermati",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "Conferma manualmente i dati del prodotto. Crea pagine locali e bozze social; i media richiedono un modello supportato e saldo sufficiente. Assembla video più lunghi in Motion.",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "Crea bozze social locali solo con i dati forniti. Verifica testi, link e offerte prima di pubblicare.",
-  "Ads Studio": "Studio annunci",
+  "Ads Studio": "Studio di marketing",
   "Product Launch Studio": "Lancio prodotto",
   "Explore, generate, and refine": "Esplora, genera e rifinisci",
   "full-stack ad campaigns": "campagne pubblicitarie complete",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "Banner negozio",
   "PDP Detail Shot": "Dettaglio scheda prodotto",
   "IG / Social Lifestyle": "IG / Lifestyle social",
-  "Amazon / Shopify Hero": "Immagine hero Amazon / Shopify"
+  "Amazon / Shopify Hero": "Immagine hero Amazon / Shopify",
+  "Marketing Studio": "Studio di marketing",
+  "Drop a product photo, get a full-channel marketing kit": "Una foto prodotto, un kit di marketing completo",
+  "Marketing templates": "Modelli di marketing",
+  "Marketing Studio · {channel}": "Studio di marketing · {channel}",
+  "Marketing Studio Quick Start": "Avvio rapido Studio di marketing",
+  "Create a \"{channel}\" marketing kit based on this product photo": "Crea un kit di marketing \"{channel}\" da questa foto prodotto",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "Nessun asset salvato · Torna in Studio di marketing con un link o una foto prodotto",
+  "6-piece full-channel marketing kit showcase": "Vetrina del kit di marketing multicanale da 6 pezzi",
+  "6-piece kit": "Kit da 6 pezzi",
+  "Marketing Kit": "Kit di marketing",
+  "Interrupted": "Interrotto",
+  "Incomplete": "Incompleto",
+  "Generation interrupted — no deliverables saved yet": "Generazione interrotta — nessun materiale salvato finora"
 }

@@ -265,7 +265,7 @@ export function AdsHeroKitStage({
           data-phase={expanded ? 'expanded' : 'stacked'}
           data-pinned={pinned ? 'true' : undefined}
           role="region"
-          aria-label={t('6-piece full-channel ad kit showcase')}
+          aria-label={t('6-piece full-channel marketing kit showcase')}
           onMouseEnter={handleEnter}
           onMouseLeave={handleLeave}
         >

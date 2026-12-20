@@ -271,6 +271,33 @@ export function AdsTemplateCollection({
     return chunkIntoJustifiedRows(formatted);
   }, [currentItems]);
 
+  const curatedNavEntries = useMemo(
+    () =>
+      currentItems
+        .filter((item): item is Extract<UnifiedCollectionItem, { kind: 'curated' }> => item.kind === 'curated')
+        .map(item => ({
+          template: item.curated,
+          aspect: resolveItemFormat(item).ratio,
+        })),
+    [currentItems],
+  );
+
+  const recreateIndex = recreateTarget
+    ? curatedNavEntries.findIndex(entry => entry.template.id === recreateTarget.template.id)
+    : -1;
+
+  const handleStepRecreate = useCallback(
+    (delta: -1 | 1) => {
+      if (curatedNavEntries.length <= 1 || recreateIndex < 0) return;
+      const nextIndex = (recreateIndex + delta + curatedNavEntries.length) % curatedNavEntries.length;
+      const nextEntry = curatedNavEntries[nextIndex];
+      if (nextEntry) {
+        setRecreateTarget({ template: nextEntry.template, aspect: nextEntry.aspect });
+      }
+    },
+    [curatedNavEntries, recreateIndex],
+  );
+
   const handleOpenCurated = (item: CuratedAdTemplate, format: TemplateFormatSpec, position: number) => {
     reportAdsClick('ads_templates', 'open_template', {
       templateId: item.id,
@@ -489,6 +516,9 @@ export function AdsTemplateCollection({
           draft={templateDraft}
           template={recreateTarget.template}
           initialAspect={recreateTarget.aspect}
+          currentIndex={recreateIndex >= 0 ? recreateIndex : undefined}
+          totalCount={curatedNavEntries.length > 0 ? curatedNavEntries.length : undefined}
+          onStep={curatedNavEntries.length > 1 ? handleStepRecreate : undefined}
           onClose={() => setRecreateTarget(null)}
           onCreateSingle={handleCreateSingleFromModal}
           onUpgradeToKit={handleUpgradeToKitFromModal}

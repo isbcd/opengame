@@ -1347,12 +1347,12 @@ describe('ScenarioWorkspace', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('[data-scenario-hub]')?.getAttribute('aria-label')).toBe('Ads Studio');
+    expect(container.querySelector('[data-scenario-hub]')?.getAttribute('aria-label')).toBe('Marketing Studio');
     expect(container.querySelector('.om-fr-track-link')).toBeNull();
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('Drop a product photo, get a full-channel ad kit');
+    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('Drop a product photo, get a full-channel marketing kit');
     expect(container.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
     expect(container.querySelector('[data-hero-style-select]')).toBeTruthy();
-    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('Ad templates');
+    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('Marketing templates');
   });
 
   it('localizes Ads Studio hub copy in zh-CN', async () => {
@@ -1378,9 +1378,9 @@ describe('ScenarioWorkspace', () => {
     });
 
     expect(container.querySelector('.om-fr-track-link')).toBeNull();
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('丢一张商品图，生成全渠道广告 Kit');
+    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('丢一张商品图，生成全渠道营销 Kit');
     expect(container.querySelector('[data-hero-channel-select]')?.textContent).toContain('全渠道套组');
-    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('广告模板');
+    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('营销模板');
   });
 
   it('localizes Ads Studio hub copy across Korean and European locales without Chinese or English fallbacks', async () => {
@@ -1388,9 +1388,9 @@ describe('ScenarioWorkspace', () => {
       jsonResponse({ runs: [], nextOffset: null }),
     );
     for (const { locale, heroMatch, channelMatch } of [
-      { locale: 'ko' as const, heroMatch: '상품 이미지 한 장으로 전채널 광고 키트 완성', channelMatch: '전채널 키트' },
-      { locale: 'de' as const, heroMatch: 'Ein Produktfoto, ein komplettes Werbekit', channelMatch: 'All-Channel-Kit' },
-      { locale: 'fr' as const, heroMatch: 'Une photo produit, un kit pub complet', channelMatch: 'Kit multicanal' },
+      { locale: 'ko' as const, heroMatch: '상품 이미지 한 장으로 전채널 마케팅 키트 완성', channelMatch: '전채널 키트' },
+      { locale: 'de' as const, heroMatch: 'Ein Produktfoto, ein komplettes Marketing-Kit', channelMatch: 'All-Channel-Kit' },
+      { locale: 'fr' as const, heroMatch: 'Une photo produit, un kit marketing complet', channelMatch: 'Kit multicanal' },
     ]) {
       await act(async () => {
         root.render(

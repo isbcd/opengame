@@ -287,7 +287,7 @@ export function ScenarioStudioView({
     }
     if (seed.idea || (seed.channelPack && seed.channelPack !== 'all-channel' && seed.channelLabel)) {
       const channelHint = seed.channelPack && seed.channelPack !== 'all-channel' && seed.channelLabel
-        ? t('Ads Studio · {channel}', { channel: seed.channelLabel })
+        ? t('Marketing Studio · {channel}', { channel: seed.channelLabel })
         : '';
       const combinedIdea = [seed.idea?.trim(), channelHint].filter(Boolean).join(' · ');
       if (combinedIdea) {
@@ -866,6 +866,20 @@ export function ScenarioStudioView({
     runProgress.lifecycle === 'running' ||
     runProgress.lifecycle === 'failed' ||
     (runProgress.lifecycle === 'partial' && runProgress.counts.failedSteps > 0);
+  const displayDeliveryTitle =
+    values.productName?.trim() ||
+    (run?.title && !run.title.startsWith('E-commerce Promo Kit') ? run.title : t(studio.title));
+  const rawDeliverySub = values.idea?.trim() || '';
+  const distinctDeliverySub =
+    rawDeliverySub && rawDeliverySub.toLowerCase() !== displayDeliveryTitle.trim().toLowerCase()
+      ? rawDeliverySub
+      : '';
+  const isZeroOutputInterrupted =
+    !agentWorking &&
+    runProgress.counts.succeededSteps === 0 &&
+    runProgress.lifecycle === 'failed' &&
+    !runProgress.steps.some(step => Boolean(step.error));
+  const showInlineStepPills = showPipelineStrip && !isZeroOutputInterrupted;
 
   const lifecycleLabel = (status: ScenarioLifecycleStatus) => t({
     draft: 'Draft (Unsaved)',
@@ -1346,7 +1360,7 @@ export function ScenarioStudioView({
 
           {/* Top Utility Bar Aligned with OpenAds Home (Back Left · History Switcher Right) */}
           {!showReferenceBoard && (runProgress.hasActivity || outputsPanelOpen || hasRealOutputs || Boolean(exportState && exportState.status !== 'idle')) && (onOpenHub || campaignSwitcherNode) && (
-            <nav className="om-ads-showcase-crumb om-ads-showcase-crumb--sume" aria-label={t('Ads Studio')}>
+            <nav className="om-ads-showcase-crumb om-ads-showcase-crumb--sume" aria-label={t('Marketing Studio')}>
               {onOpenHub ? (
                 <Button
                   variant="plain"
@@ -1355,7 +1369,7 @@ export function ScenarioStudioView({
                   onClick={onOpenHub}
                 >
                   <RemixIcon name="arrow-left-line" size={14} />
-                  <span>{t('Ads Studio')}</span>
+                  <span>{t('Marketing Studio')}</span>
                 </Button>
               ) : <span />}
               <div className="om-ads-showcase-crumb-right">
@@ -1364,11 +1378,11 @@ export function ScenarioStudioView({
             </nav>
           )}
 
-          {/* Unified run_id Delivery Header & Collapsible Execution Progress */}
+          {/* Unified run_id Delivery Header & Compact Inline Step Strip */}
           {!showReferenceBoard && (runProgress.hasActivity || outputsPanelOpen || hasRealOutputs || Boolean(exportState && exportState.status !== 'idle')) && (
             <section
               ref={deliverablesSectionRef}
-              className={`om-ads-run-loop-panel om-ads-delivery-hero${isDeliverablesShowcase && !showPipelineStrip ? ' om-ads-delivery-hero--editorial' : ''}`}
+              className={`om-ads-run-loop-panel om-ads-delivery-hero${isDeliverablesShowcase || isZeroOutputInterrupted || showInlineStepPills ? ' om-ads-delivery-hero--editorial' : ''}`}
               data-run-loop-panel={run?.id ?? 'draft'}
               data-lifecycle={runProgress.lifecycle}
               aria-label={isZh ? '任务状态与真实产物清单' : 'Run execution status and deliverable manifest'}
@@ -1377,14 +1391,12 @@ export function ScenarioStudioView({
                 <div className="om-ads-delivery-hero-identity">
                   {productPreviewThumb && (
                     <div className="om-ads-delivery-hero-thumb">
-                      <img src={productPreviewThumb} alt={values.productName?.trim() || t(studio.title)} />
+                      <img src={productPreviewThumb} alt={displayDeliveryTitle} />
                     </div>
                   )}
                   <div className="om-ads-delivery-hero-main">
                     <div className="om-ads-delivery-title-line">
-                      <h2 className="om-ads-delivery-title">
-                        {values.productName?.trim() || (run?.title && !run.title.startsWith('E-commerce Promo Kit') ? run.title : t(studio.title))}
-                      </h2>
+                      <h2 className="om-ads-delivery-title">{displayDeliveryTitle}</h2>
                       {(agentWorking || showPipelineStrip) && (
                         <span
                           className="om-ads-step-summary-toggle"
@@ -1393,13 +1405,25 @@ export function ScenarioStudioView({
                         >
                           <i className="om-ads-lifecycle-dot" aria-hidden="true" />
                           <span>
-                            {`${lifecycleLabel(runProgress.lifecycle)} · ${runProgress.counts.succeededSteps}/${runProgress.counts.totalSteps}`}
+                            {`${
+                              runProgress.lifecycle === 'failed' && runProgress.counts.succeededSteps === 0
+                                ? t('Interrupted')
+                                : runProgress.lifecycle === 'partial'
+                                  ? t('Incomplete')
+                                  : lifecycleLabel(runProgress.lifecycle)
+                            } · ${runProgress.counts.succeededSteps}/${runProgress.counts.totalSteps}`}
                           </span>
                         </span>
                       )}
                     </div>
-                    {values.idea?.trim() && (!isDeliverablesShowcase || showPipelineStrip) && (
-                      <p className="om-ads-delivery-sub">{values.idea.trim()}</p>
+                    {isZeroOutputInterrupted ? (
+                      <p className="om-ads-delivery-sub">
+                        {distinctDeliverySub || t('Generation interrupted — no deliverables saved yet')}
+                      </p>
+                    ) : (
+                      distinctDeliverySub && (!isDeliverablesShowcase || showPipelineStrip) && (
+                        <p className="om-ads-delivery-sub">{distinctDeliverySub}</p>
+                      )
                     )}
                   </div>
                 </div>
@@ -1407,10 +1431,10 @@ export function ScenarioStudioView({
                 <div className="om-ads-run-loop-actions">
                   {agentTask && onOpenAgentChat && (
                     <Button
-                      variant="plain"
+                      variant={!hasRealOutputs && !agentWorking ? 'primary' : 'plain'}
                       size="sm"
                       type="button"
-                      className="om-ads-sume-ghost-cta"
+                      className={!hasRealOutputs && !agentWorking ? 'om-ads-sume-primary-cta' : 'om-ads-sume-ghost-cta'}
                       onClick={() => onOpenAgentChat(agentTask.chatId)}
                     >
                       {agentWorking ? (
@@ -1442,124 +1466,73 @@ export function ScenarioStudioView({
                 </div>
               </div>
 
-              {/* Honest 4-Column Horizontal Studio Pipeline: Shown ONLY while queued/running/partial/failed (retired once completed to avoid duplicating filter tabs) */}
-              {showPipelineStrip && (
-                <div className="om-ads-stage-block">
-                  <div className="om-ads-stage-list om-ads-pipeline-grid" data-run-progress-list="">
-                    {runProgress.steps.map((step, idx) => {
-                      const targetTab: 'video' | 'social' | 'image' | 'page' | null =
-                        step.type === 'video' ? 'video'
-                          : step.type === 'social-pack' ? 'social'
-                            : step.type === 'image' ? 'image'
-                              : step.type === 'web-page' ? 'page'
-                                : null;
-                      const canJump = step.state === 'succeeded' && targetTab !== null;
-                      const isActiveTab = canJump && outputFilterTab === targetTab;
-                      const stepIconName =
-                        step.type === 'image' ? 'image-line'
-                          : step.type === 'web-page' ? 'global-line'
-                            : step.type === 'video' ? 'film-line'
-                              : step.type === 'social-pack' ? 'sparkling-line'
-                                : 'file-text-line';
-                      return (
-                        <div
-                          key={step.stepId}
-                          className="om-ads-pipeline-card"
-                          data-step-id={step.stepId}
-                          data-step-state={step.state}
-                          data-clickable={canJump ? 'true' : undefined}
-                          data-active-filter={isActiveTab ? 'true' : undefined}
-                          role={canJump ? 'button' : undefined}
-                          tabIndex={canJump ? 0 : undefined}
-                          onClick={() => {
-                            if (!canJump || !targetTab) return;
+              {/* Compact Single-Row Inline Step Pills (shown while running or partially failed; hidden on 0/4 interrupted runs) */}
+              {showInlineStepPills && (
+                <div className="om-ads-pipeline-strip" data-run-progress-list="">
+                  {runProgress.steps.map(step => {
+                    const targetTab: 'video' | 'social' | 'image' | 'page' | null =
+                      step.type === 'video' ? 'video'
+                        : step.type === 'social-pack' ? 'social'
+                          : step.type === 'image' ? 'image'
+                            : step.type === 'web-page' ? 'page'
+                              : null;
+                    const canJump = step.state === 'succeeded' && targetTab !== null;
+                    const isActiveTab = canJump && outputFilterTab === targetTab;
+                    return (
+                      <div
+                        key={step.stepId}
+                        className="om-ads-pipeline-pill"
+                        data-step-id={step.stepId}
+                        data-step-state={step.state}
+                        data-clickable={canJump ? 'true' : undefined}
+                        data-active-filter={isActiveTab ? 'true' : undefined}
+                        role={canJump ? 'button' : undefined}
+                        tabIndex={canJump ? 0 : undefined}
+                        title={step.error || stepStateLabel(step.state)}
+                        onClick={() => {
+                          if (!canJump || !targetTab) return;
+                          setOutputFilterTab(prev => (prev === targetTab ? 'all' : targetTab));
+                        }}
+                        onKeyDown={event => {
+                          if (!canJump || !targetTab) return;
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
                             setOutputFilterTab(prev => (prev === targetTab ? 'all' : targetTab));
-                          }}
-                          onKeyDown={event => {
-                            if (!canJump || !targetTab) return;
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              setOutputFilterTab(prev => (prev === targetTab ? 'all' : targetTab));
-                            }
-                          }}
-                        >
-                          <div className="om-ads-pipeline-top">
-                            <span className="om-ads-pipeline-name">
-                              <span className="om-ads-pipeline-num" lang="en">{idx + 1}</span>
-                              <RemixIcon name={stepIconName} size={13} className="om-ads-pipeline-icon" />
-                              <strong>{t(step.title)}</strong>
-                            </span>
-                            <span className="om-ads-pipeline-status" data-step-state={step.state}>
-                              {step.state === 'succeeded' ? (
-                                <RemixIcon name="check-line" size={13} aria-label={stepStateLabel(step.state)} />
-                              ) : step.state === 'running' || step.state === 'queued' ? (
-                                <>
-                                  <RemixIcon name="loader-4-line" size={11} className="om-scenario-spin" />
-                                  <span>{stepStateLabel(step.state)}</span>
-                                </>
-                              ) : (
-                                <span>{stepStateLabel(step.state)}</span>
-                              )}
-                            </span>
-                          </div>
-
-                          <div className="om-ads-pipeline-bottom">
-                            {step.error ? (
-                              <span className="om-ads-pipeline-error" title={step.error}>
-                                {step.error}
-                              </span>
-                            ) : step.phase && (step.state === 'running' || step.state === 'queued') ? (
-                              <span className="om-ads-pipeline-meta">
-                                {isZh
-                                  ? ({ queued: '等待依次生成', running: '正在生成中…', starting: '正在准备…', pending: '等待开始' }[step.phase.toLowerCase()] ?? step.phase)
-                                  : step.phase}
-                              </span>
-                            ) : step.outputCount > 0 ? (
-                              <span className="om-ads-pipeline-meta">
-                                {t('{count} ready', { count: step.outputCount })}
-                              </span>
-                            ) : (
-                              <span className="om-ads-pipeline-meta">
-                                {step.state === 'skipped'
-                                  ? t('Skipped')
-                                  : step.state === 'missing'
-                                    ? t('No output yet')
-                                    : t('Not started')}
-                              </span>
-                            )}
-
-                            {step.retryable && (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                type="button"
-                                className="om-ads-pipeline-retry"
-                                disabled={retryingStepId === step.stepId}
-                                data-retry-step={step.stepId}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  void handleRetryStepClick(step.stepId, step.retryIteration);
-                                }}
-                              >
-                                {retryingStepId === step.stepId
-                                  ? t('Retrying…')
-                                  : t('Retry')}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {run && (
-                    <div className="om-ads-stage-foot">
-                      <span>
-                        {isZh
-                          ? `批次 #${run.id.slice(0, 8)} · v${run.revision}`
-                          : `Run #${run.id.slice(0, 8)} · v${run.revision}`}
-                      </span>
-                    </div>
-                  )}
+                          }
+                        }}
+                      >
+                        <span className="om-ads-pipeline-pill-dot" data-step-state={step.state} aria-hidden="true">
+                          {step.state === 'succeeded' ? (
+                            <RemixIcon name="check-line" size={12} />
+                          ) : step.state === 'running' || step.state === 'queued' ? (
+                            <RemixIcon name="loader-4-line" size={11} className="om-scenario-spin" />
+                          ) : null}
+                        </span>
+                        <span className="om-ads-pipeline-pill-title">{t(step.title)}</span>
+                        {step.error && (
+                          <span className="om-ads-pipeline-pill-err" title={step.error}>
+                            {step.error}
+                          </span>
+                        )}
+                        {step.retryable && (
+                          <Button
+                            type="button"
+                            variant="plain"
+                            size="sm"
+                            className="om-ads-pipeline-pill-retry"
+                            disabled={retryingStepId === step.stepId}
+                            data-retry-step={step.stepId}
+                            onClick={event => {
+                              event.stopPropagation();
+                              void handleRetryStepClick(step.stepId, step.retryIteration);
+                            }}
+                          >
+                            {retryingStepId === step.stepId ? t('Retrying…') : t('Retry')}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -2403,8 +2376,8 @@ export function ScenarioStudioView({
                         variant="plain"
                         type="button"
                         className="om-ads-focus-close-btn"
-                        aria-label={t('Ads Studio')}
-                        title={t('Ads Studio')}
+                        aria-label={t('Marketing Studio')}
+                        title={t('Marketing Studio')}
                         onClick={onOpenHub}
                       >
                         <RemixIcon name="close-line" size={16} />

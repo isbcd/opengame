@@ -438,10 +438,10 @@ export function RouteViewport({
                       page.scenario
                         ? (() => {
                             const meta = findScenarioRouting(page.scenario);
-                            if (!meta) return 'OpenAds';
+                            if (!meta) return t('Marketing Studio');
                             return designWorkflowEntry ? t(meta.title) : (isZh ? meta.studioZhTitle : meta.studioTitle);
                           })()
-                        : 'OpenAds'
+                        : t('Marketing Studio')
                     }
                   />
                 ) : undefined

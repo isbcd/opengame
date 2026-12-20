@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "確認済み情報から商品画像、詳細ページ、モデル対応尺の動画、SNS下書きを作成",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "商品情報を手動で確認してください。ローカルの雛形ページとSNS下書きを作成できます。メディア生成には対応モデルと十分な残高が必要です。長い動画はMotionで組み立てます。",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "入力済み情報のみでローカルSNS下書きを作成します。公開前に文面、リンク、特典を確認してください。",
-  "Ads Studio": "広告スタジオ",
+  "Ads Studio": "マーケティングスタジオ",
   "Product Launch Studio": "新商品ローンチ",
   "Explore, generate, and refine": "アイデアから生成・仕上げまで",
   "full-stack ad campaigns": "広告クリエイティブ一式を作成",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "ストアヒーローバナー",
   "PDP Detail Shot": "詳細ページ訴求カット",
   "IG / Social Lifestyle": "IG / SNS ライフスタイル",
-  "Amazon / Shopify Hero": "Amazon / Shopify メイン画像"
+  "Amazon / Shopify Hero": "Amazon / Shopify メイン画像",
+  "Marketing Studio": "マーケティングスタジオ",
+  "Drop a product photo, get a full-channel marketing kit": "商品画像1枚で全チャネルのマーケティングキットを生成",
+  "Marketing templates": "マーケティングテンプレート",
+  "Marketing Studio · {channel}": "マーケティングスタジオ · {channel}",
+  "Marketing Studio Quick Start": "マーケティングスタジオ・クイックスタート",
+  "Create a \"{channel}\" marketing kit based on this product photo": "この商品画像から「{channel}」のマーケティングキットを作成してください",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "保存済み素材はありません · マーケティングスタジオでURLまたは商品画像から生成してください",
+  "6-piece full-channel marketing kit showcase": "6点セット全チャネルマーケティングキット展示",
+  "6-piece kit": "6点セット",
+  "Marketing Kit": "マーケティングキット",
+  "Interrupted": "中断済み",
+  "Incomplete": "未完了",
+  "Generation interrupted — no deliverables saved yet": "生成が中断されました — 保存済みの成果物はまだありません"
 }

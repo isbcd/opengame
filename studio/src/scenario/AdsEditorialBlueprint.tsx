@@ -282,7 +282,7 @@ export function AdsEditorialBlueprint({
             ? t('Super Agent is generating deliverables — assets will appear here automatically')
             : agentTask && onOpenAgentChat
               ? t('No deliverables saved yet · Continue in chat above or click a slot to create individually')
-              : t('No saved deliverables yet · Return to Ads Studio to generate with a link or product photo')}
+              : t('No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo')}
         </span>
       </div>
 

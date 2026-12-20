@@ -307,7 +307,7 @@ export function ScenarioHub({
       try {
         const scenarioDef = findScenario(targetId);
         const visiblePrompt =
-          trimmed || t('Create a "{channel}" ad kit based on this product photo', { channel: activeChannelLabel });
+          trimmed || t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel });
         const cleanPhotoLabel = sanitizePhotoTitle(heroPhoto?.name);
         const chatTitleSource =
           ideaPart
@@ -402,7 +402,7 @@ export function ScenarioHub({
         const contextTags: SuperAgentContextTag[] = [
           {
             kind: 'mode',
-            label: t('Ads Studio · {channel}', { channel: activeChannelTrigger }),
+            label: t('Marketing Studio · {channel}', { channel: activeChannelTrigger }),
             source: 'explicit',
             tone: 'agent',
           },
@@ -425,7 +425,7 @@ export function ScenarioHub({
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
         const adsGuidanceLines = [
-          '[OpenAds Quick-Start Directives]',
+          '[Marketing Studio Quick-Start Directives]',
           `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
@@ -507,7 +507,7 @@ export function ScenarioHub({
       preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
       customProductPreview: heroPhoto?.previewUrl ?? null,
       uploadedReference: heroPhoto?.uploaded ?? null,
-      sourceTemplateTitle: t('Ads Studio Quick Start'),
+      sourceTemplateTitle: t('Marketing Studio Quick Start'),
       sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
     });
     onOpenScenario(targetId);
@@ -572,7 +572,7 @@ export function ScenarioHub({
         data-scenario-hub=""
         data-category={category ?? 'all'}
         data-active={active ? 'true' : 'false'}
-        aria-label={t('Ads Studio')}
+        aria-label={t('Marketing Studio')}
       >
         <header className="om-fr-hero om-fr-hero--sume" data-track={verticalTrack} data-hero-case={activeHeroCaseId}>
           <div className="om-sume-ambient-stage" aria-hidden="true">
@@ -590,7 +590,7 @@ export function ScenarioHub({
 
             <div className="om-sume-headline om-sume-headline--kit">
               <h1 className="om-fr-hero-title">
-                {t('Drop a product photo, get a full-channel ad kit')}
+                {t('Drop a product photo, get a full-channel marketing kit')}
               </h1>
             </div>
 
@@ -793,7 +793,7 @@ export function ScenarioHub({
             <div className="om-sume-templates-head">
               <div className="om-sume-templates-head-copy">
                 <h2 id="om-ads-templates-heading" className="om-sume-templates-title">
-                  {t('Ad templates')}
+                  {t('Marketing templates')}
                 </h2>
                 <p className="om-sume-templates-sub">
                   {t('Pick an image or short-video template to recreate in the same style')}

@@ -2018,7 +2018,7 @@ export function AppCollapsedTopBar({
         : activeStudioContext === 'design'
           ? t('Design Studio')
           : activeStudioContext === 'ads'
-            ? t('OpenAds')
+            ? t('Marketing Studio')
             : t('Workspace')
     : undefined);
 

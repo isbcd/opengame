@@ -1036,7 +1036,7 @@
   "Product images, detail pages, model-length clips and social drafts from confirmed facts": "Imágenes, páginas de producto, clips de duración compatible y borradores sociales con datos confirmados",
   "Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.": "Confirma manualmente los datos del producto. Crea páginas locales y borradores sociales; generar medios requiere un modelo compatible y saldo suficiente. Monta vídeos más largos en Motion.",
   "Create local social drafts using supplied facts only. Review copy, links and offers before publishing.": "Crea borradores sociales locales solo con datos proporcionados. Revisa textos, enlaces y ofertas antes de publicar.",
-  "Ads Studio": "Estudio de anuncios",
+  "Ads Studio": "Estudio de marketing",
   "Product Launch Studio": "Lanzamiento",
   "Explore, generate, and refine": "Explora, genera y perfecciona",
   "full-stack ad campaigns": "campañas publicitarias completas",
@@ -1579,5 +1579,18 @@
   "Storefront Banner": "Banner de tienda",
   "PDP Detail Shot": "Toma de detalle PDP",
   "IG / Social Lifestyle": "IG / Estilo de vida social",
-  "Amazon / Shopify Hero": "Imagen principal Amazon / Shopify"
+  "Amazon / Shopify Hero": "Imagen principal Amazon / Shopify",
+  "Marketing Studio": "Estudio de marketing",
+  "Drop a product photo, get a full-channel marketing kit": "Una foto del producto, un kit de marketing completo",
+  "Marketing templates": "Plantillas de marketing",
+  "Marketing Studio · {channel}": "Estudio de marketing · {channel}",
+  "Marketing Studio Quick Start": "Inicio rápido de Estudio de marketing",
+  "Create a \"{channel}\" marketing kit based on this product photo": "Crea un kit de marketing de «{channel}» basado en esta foto",
+  "No saved deliverables yet · Return to Marketing Studio to generate with a link or product photo": "Sin piezas guardadas · Vuelve a Estudio de marketing con un enlace o foto del producto",
+  "6-piece full-channel marketing kit showcase": "Muestra de kit de marketing multicanal de 6 piezas",
+  "6-piece kit": "Kit de 6 piezas",
+  "Marketing Kit": "Kit de marketing",
+  "Interrupted": "Interrumpido",
+  "Incomplete": "Incompleto",
+  "Generation interrupted — no deliverables saved yet": "Generación interrumpida — aún no hay entregables guardados"
 }
