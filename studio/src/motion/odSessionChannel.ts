@@ -16,7 +16,7 @@ export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
 export const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
 const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
-const MERGED_SESSION_CHANGE_COALESCE_MS = 1_000;
+const MERGED_SESSION_CHANGE_WINDOW_MS = 1_000;
 
 export type OdSessionChangeReason = 'logout' | 'login' | 'switch';
 
@@ -161,20 +161,18 @@ export function subscribeAmrAuthSessionChanges(
 }
 
 export function subscribeMergedSessionChanges(onChange: () => void): () => void {
-  let coalesceTimer: ReturnType<typeof setTimeout> | undefined;
-  const scheduleChange = () => {
-    if (coalesceTimer !== undefined) return;
-    coalesceTimer = setTimeout(() => {
-      coalesceTimer = undefined;
-      onChange();
-    }, MERGED_SESSION_CHANGE_COALESCE_MS);
+  let lastHandledAt = Number.NEGATIVE_INFINITY;
+  const handleChange = () => {
+    const now = Date.now();
+    if (now - lastHandledAt < MERGED_SESSION_CHANGE_WINDOW_MS) return;
+    lastHandledAt = now;
+    onChange();
   };
-  const unsubscribeOdSession = subscribeOdSessionChanges(scheduleChange);
-  const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(scheduleChange);
+  const unsubscribeOdSession = subscribeOdSessionChanges(handleChange);
+  const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(handleChange);
   return () => {
     unsubscribeOdSession();
     unsubscribeAmrSession();
-    if (coalesceTimer !== undefined) clearTimeout(coalesceTimer);
   };
 }
 

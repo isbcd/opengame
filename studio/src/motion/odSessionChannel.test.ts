@@ -158,7 +158,7 @@ it('treats the next account after a sign-out on the OpenDesign site as a sign-in
   page.close();
 });
 
-it('coalesces merged-site logout notices from both channels into one change', async () => {
+it('handles merged-site logout notices from both channels with a leading call', async () => {
   vi.useFakeTimers();
   useAmrMergedSite();
   const changes = vi.fn();
@@ -167,8 +167,11 @@ it('coalesces merged-site logout notices from both channels into one change', as
   const amrPage = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   try {
     odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(changes).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(999);
     amrPage.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changes).toHaveBeenCalledOnce();
   } finally {
     unsubscribe();
@@ -191,7 +194,7 @@ it.each([
     page.postMessage(channelName === OD_SESSION_CHANNEL_NAME
       ? { type: 'od-session-changed', source: 'cloud', reason: 'logout' }
       : { type: 'signed_out', confirmedAtMs: Date.now() });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changes).toHaveBeenCalledOnce();
   } finally {
     unsubscribe();
@@ -208,10 +211,11 @@ it('handles separate merged-site logout notices farther apart separately', async
   const page = otherPage().page;
   try {
     page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changes).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_001);
     page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changes).toHaveBeenCalledTimes(2);
   } finally {
     unsubscribe();
