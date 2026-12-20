@@ -9,11 +9,13 @@ import {
   InMemoryAuthCache,
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
+  createAuthRoutes,
   oneTapChallengeCookieName,
   oneTapJourneyCookieName,
   type AuthEnv,
 } from '../../src/auth/index.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
+import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -59,8 +61,8 @@ function sink() {
   } };
 }
 
-async function harness() {
-  const config = makeConfig();
+async function harness(configOverrides: Record<string, string | undefined> = {}) {
+  const config = makeConfig(configOverrides);
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
   let challengeSequence = 0;
@@ -94,7 +96,7 @@ async function harness() {
     queues: {} as ApiQueuesPort, eventBus: {} as ApiEventBusPort, authStore: store, authCache: cache,
     amrIdentity, gateway: new MockModelGateway(), runtimeRoot: tmpRoot, trackingEnv: TRACKING_ENV,
     trackingOptions: { posthogFetch: tracking.posthogFetch } });
-  return { app, tracking, cloudTracking, attempts, cleanup: async () => { await cloudTracking.shutdown({ timeoutMs: 2000 }); await rm(tmpRoot, { recursive: true, force: true }); } };
+  return { app, config, store, cache, amrIdentity, tracking, cloudTracking, attempts, cleanup: async () => { await cloudTracking.shutdown({ timeoutMs: 2000 }); await rm(tmpRoot, { recursive: true, force: true }); } };
 }
 
 async function oneTapLogin(app: Hono<AuthEnv>, options: { attemptId?: string; headers?: Record<string, string>; query?: string } = {}) {
@@ -150,6 +152,78 @@ describe('One Tap auth journey instrumentation', () => {
       assert.equal(stages.length, 2);
       assert.equal(stages[0].properties.attempt_id, h.attempts[0]);
       assert.equal(stages[1].properties.attempt_id, h.attempts[0]);
+    } finally { await h.cleanup(); }
+  });
+
+  it('clears both binding cookies on cancel, finish and invalid context', async () => {
+    const h = await harness({
+      STUDIO_CSP_ENFORCE: 'true', PREVIEW_PUBLIC_ORIGIN: 'https://preview.open-design.ai',
+      AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: AMR_API_URL,
+      AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
+      OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
+    });
+    const assertCleared = (headers: string[], name: string) => assert.ok(
+      headers.some(value => value.startsWith(`${name}=`) && value.includes('Max-Age=0')),
+      `expected ${name} to be cleared`,
+    );
+    const pilot = new AmrPilotAuthClient({
+      baseUrl: AMR_API_URL, serviceToken: 'fixture-service',
+      fetch: async () => Response.json({ actor: 'actor_fixture', workspace: 'ws_journey', status: 'active' }),
+    });
+    const authApp = new Hono<AuthEnv>();
+    authApp.route('/', createAuthRoutes({ config: h.config, store: h.store, cache: h.cache, amrIdentity: h.amrIdentity, amrPilotAuth: pilot }));
+    try {
+      const challenge = await authApp.request('/auth/one-tap/challenge', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ explicit: true }),
+      });
+      const { challengeId } = await challenge.json() as { challengeId: string };
+      const ctxName = oneTapChallengeCookieName(challengeId);
+      const journeyName = oneTapJourneyCookieName(challengeId);
+      const ctx = cookie(challenge.headers.getSetCookie(), ctxName)!;
+      const journey = cookie(challenge.headers.getSetCookie(), journeyName)!;
+      const cancel = await authApp.request('/auth/one-tap/cancel', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'x-one-tap-challenge': challengeId, Cookie: `${ctxName}=${ctx}; ${journeyName}=${journey}` },
+      });
+      assert.equal(cancel.status, 204);
+      assertCleared(cancel.headers.getSetCookie(), ctxName);
+      assertCleared(cancel.headers.getSetCookie(), journeyName);
+
+      const second = await authApp.request('/auth/one-tap/challenge', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ explicit: true }),
+      });
+      const secondBody = await second.json() as { challengeId: string };
+      const secondCtxName = oneTapChallengeCookieName(secondBody.challengeId);
+      const secondJourneyName = oneTapJourneyCookieName(secondBody.challengeId);
+      const secondCtx = cookie(second.headers.getSetCookie(), secondCtxName)!;
+      const secondJourney = cookie(second.headers.getSetCookie(), secondJourneyName)!;
+      const exchange = await authApp.request('/auth/one-tap', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: `${secondCtxName}=${secondCtx}; ${secondJourneyName}=${secondJourney}` },
+        body: JSON.stringify({ challengeId: secondBody.challengeId, idToken: 'id-token' }),
+      });
+      assert.equal(exchange.status, 200);
+      const finish = await authApp.request('/auth/one-tap/finish', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'x-one-tap-challenge': secondBody.challengeId, Cookie: `${secondCtxName}=${secondCtx}; ${secondJourneyName}=${secondJourney}; ${SESSION_COOKIE_NAME}=${cookie(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)}` },
+      });
+      assert.equal(finish.status, 204);
+      assertCleared(finish.headers.getSetCookie(), secondCtxName);
+      assertCleared(finish.headers.getSetCookie(), secondJourneyName);
+
+      const invalid = await authApp.request('/auth/one-tap/challenge', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json' }, body: '{}',
+      });
+      const invalidBody = await invalid.json() as { challengeId: string };
+      const invalidCtxName = oneTapChallengeCookieName(invalidBody.challengeId);
+      const invalidJourneyName = oneTapJourneyCookieName(invalidBody.challengeId);
+      const invalidJourney = cookie(invalid.headers.getSetCookie(), invalidJourneyName)!;
+      const invalidExchange = await authApp.request('/auth/one-tap', {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: `${invalidJourneyName}=${invalidJourney}` },
+        body: JSON.stringify({ challengeId: invalidBody.challengeId, idToken: 'id-token' }),
+      });
+      assert.equal(invalidExchange.status, 400);
+      assertCleared(invalidExchange.headers.getSetCookie(), invalidCtxName);
+      assertCleared(invalidExchange.headers.getSetCookie(), invalidJourneyName);
     } finally { await h.cleanup(); }
   });
 

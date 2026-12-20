@@ -1393,9 +1393,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (value && await deps.cache.get(explicitChallengeKey(sha256Hex(value)))) {
         await revokeOneTapBinding(sha256Hex(value));
         await deps.cache.del(explicitChallengeKey(sha256Hex(value)));
-        c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
+        c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'), { append: true });
       }
-      c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId));
+      c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId), { append: true });
       return c.body(null, 204);
     });
 
@@ -1413,10 +1413,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         const binding = await deps.cache.get(oneTapSessionBindingCacheKey(sha256Hex(token)));
         if (binding && JSON.parse(binding).bindingHash === hash && !await isOneTapBindingRevoked(hash)) {
           await deps.cache.del(explicitChallengeKey(hash));
-          c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
+          c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'), { append: true });
         }
       }
-      c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId));
+      c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId), { append: true });
       return c.body(null, 204);
     });
 
@@ -1586,8 +1586,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const matchedCookieName = perChallengeToken ? challengeCookieName : ONETAP_CTX_COOKIE_NAME;
       const matchedCookiePath = perChallengeToken ? '/auth' : '/auth/one-tap';
       if (!ctxToken || !ctxToken.trim()) {
-        c.header('Set-Cookie', clearCookie(challengeCookieName, secureCookie, '/auth'));
-        c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId));
+        c.header('Set-Cookie', clearCookie(challengeCookieName, secureCookie, '/auth'), { append: true });
+        c.header('Set-Cookie', oneTapJourney.clearOneTapJourney(deps.config, challengeId), { append: true });
         return c.json(
           {
             code: 'CHALLENGE_INVALID',
