@@ -1738,11 +1738,14 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
     isFollowUpTurn: false,
     isSlidesDeck: true,
     attachedTemplateIds: ['web-prototype-taste-soft'],
+    attachedDesignSystemIds: ['vercel'],
   });
   assert.ok(deckWithTpl);
   assert.match(deckWithTpl, /templateId="web-prototype-taste-soft"/);
+  assert.match(deckWithTpl, /designSystemId="vercel"/);
   assert.match(deckWithTpl, /Read-only shared project/);
   assert.match(deckWithTpl, /16:9 split-pane/);
+  assert.match(deckWithTpl, /\/workspace\/projects\/_attachments\//);
 
   const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
   assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);

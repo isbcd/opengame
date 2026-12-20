@@ -1156,4 +1156,41 @@ describe('Pilot session outputs project (OPEND-6755)', () => {
     ]);
     assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'team-shared-ro' && p.access === 'ro'));
   });
+
+  it('mounts the target Design project referenced by a design-comment browser-annotation attachment', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'design-annotated-1' ? { shelfProjectId: 'shelf-design-ann-1', writable: true } : undefined),
+      outputsProject: async () => 'shelf-outputs',
+    });
+    chat.messages.push({
+      id: 'm-ann-1',
+      role: 'user',
+      text: 'Apply this design review comment',
+      createdAt: 1,
+      attachments: [
+        {
+          id: 'cmt-att-1',
+          kind: 'browser-annotation',
+          title: 'Design Review Comment',
+          annotation: {
+            mode: 'design-comment',
+            projectId: 'design-annotated-1',
+            commentId: 'cmt-1',
+            filePath: 'index.html',
+            artifactId: 'design-annotated-1',
+            artifactKind: 'design-project',
+            comment: 'Change the title',
+          },
+        },
+      ],
+    });
+    const turn: PilotTurn = { chat, turnUserMessageId: 'm-ann-1' };
+
+    const session = await sessions.ensureSession(turn);
+    assert.equal(session.outputs, undefined);
+    assert.deepEqual(pilot.calls[0].config.projects, [
+      { name: 'design-annotated-1', shelfProjectId: 'shelf-design-ann-1', access: 'rw' },
+    ]);
+    assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'design-annotated-1' && p.access === 'rw'));
+  });
 });

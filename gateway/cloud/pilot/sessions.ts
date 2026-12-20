@@ -42,7 +42,7 @@ import { projectMountPath, type ProjectAccess } from '../../../shared/agent-proj
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
-import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
+import { attachedDesignProjectIds, attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
@@ -504,9 +504,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
   ): Promise<Array<{ projectId: string; shelfProjectId?: string; access: 'rw' | 'ro' }>> {
     const { chat } = turn;
     const message = turn.turnUserMessageId ? chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
-    const attachedIds = [
-      ...new Set((message?.attachments ?? []).flatMap(item => item.kind === 'design-project' && item.id ? [item.id] : [])),
-    ];
+    const attachedIds = attachedDesignProjectIds(message?.attachments);
     const resolved = await Promise.all(attachedIds.map(async projectId => {
       let located: { shelfProjectId?: string; access: 'rw' | 'ro' };
       try {

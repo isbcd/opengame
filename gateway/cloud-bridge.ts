@@ -257,6 +257,8 @@ export type CloudBridge = {
   ): Promise<CloudDesignCreated>;
   /** Lists the games mounted in this Pilot conversation. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Lists the Design projects mounted in this Pilot conversation. */
+  listDesigns(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision metadata for a mounted game. */
   getGameVersions(
     claims: PilotTurnClaims,
@@ -773,6 +775,10 @@ export async function createCloudBridge(
     async listGames(claims, listOptions) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.listGames(claims, listOptions);
+    },
+    async listDesigns(claims, listOptions) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.listDesigns(claims, listOptions);
     },
     async getGameVersions(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);

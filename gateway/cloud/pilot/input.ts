@@ -504,15 +504,18 @@ export function pilotDesignRuntimeGuidance(params: {
   isFollowUpTurn: boolean;
   isSlidesDeck: boolean;
   attachedTemplateIds: readonly string[];
+  attachedDesignSystemIds?: readonly string[];
 }): string | undefined {
+  const attachedDesignSystemIds = params.attachedDesignSystemIds ?? [];
   const isImageOnlyTurn =
     params.entryMode === 'image'
     && !params.hasWritableDesignProject
     && !params.hasReadOnlyDesignProject
-    && params.attachedTemplateIds.length === 0;
+    && params.attachedTemplateIds.length === 0
+    && attachedDesignSystemIds.length === 0;
   if (isImageOnlyTurn) {
     return [
-      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (or place any resized preview inside `_outputs/` and remove the temp copy before finishing). Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing.',
+      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (and read uploaded user reference files directly inside `/workspace/projects/_attachments/`; place any resized preview inside `_outputs/` and remove the temp copy before finishing). Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing.',
     ].join('\n');
   }
 
@@ -520,7 +523,8 @@ export function pilotDesignRuntimeGuidance(params: {
     DESIGN_ENTRY_MODES.has(params.entryMode)
     || params.hasWritableDesignProject
     || params.hasReadOnlyDesignProject
-    || params.attachedTemplateIds.length > 0;
+    || params.attachedTemplateIds.length > 0
+    || attachedDesignSystemIds.length > 0;
   if (!isDesignTurn) return undefined;
 
   const lines: string[] = [
@@ -530,6 +534,11 @@ export function pilotDesignRuntimeGuidance(params: {
   if (params.attachedTemplateIds.length > 0) {
     lines.push(
       `- **Attached template ready**: Pass \`templateId="${params.attachedTemplateIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="templates")\` first.`,
+    );
+  }
+  if (attachedDesignSystemIds.length > 0) {
+    lines.push(
+      `- **Attached design system ready**: Pass \`designSystemId="${attachedDesignSystemIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="design_systems")\` first.`,
     );
   }
   if (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject) {
@@ -543,7 +552,7 @@ export function pilotDesignRuntimeGuidance(params: {
     );
   } else {
     lines.push(
-      '- **Fast static verification (no Chromium/Playwright loops)**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`; if inspecting a generated image asset, read it directly inside the project directory). Shell runs POSIX `/bin/sh` without `curl` or `file`. Verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify`, do NOT launch `/usr/bin/chromium`, Playwright, or CDP scripts, and do NOT run `fc-list`/`ffmpeg` screenshot loops (even for WebGL or print-ready / "适合打印与导出 PDF" HTML — Studio provides browser print/export directly; only generate binary `.pdf`/`.pptx` files if the user explicitly asks you to create a downloadable file artifact). If any browser tool ever fails or times out, never fall back to manual Chromium — call `opendesign_present` and finish.',
+      '- **Fast static verification (no Chromium/Playwright loops)**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`; read uploaded user reference files directly inside `/workspace/projects/_attachments/` and project files inside `/workspace/projects/<projectId>/`). Shell runs POSIX `/bin/sh` without `curl` or `file`. Verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify`, do NOT launch `/usr/bin/chromium`, Playwright, or CDP scripts, and do NOT run `fc-list`/`ffmpeg` screenshot loops (even for WebGL or print-ready / "适合打印与导出 PDF" HTML — Studio provides browser print/export directly; only generate binary `.pdf`/`.pptx` files if the user explicitly asks you to create a downloadable file artifact). If any browser tool ever fails or times out, never fall back to manual Chromium — call `opendesign_present` and finish.',
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {
