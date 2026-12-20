@@ -13,7 +13,7 @@ interface MetaDocument {
  * sessions itself. Nothing is sent or received without the merged host's public base element.
  */
 export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
-const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
+export const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
 const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
 
@@ -30,6 +30,7 @@ const LAST_ACCOUNT_KEY = 'od.session.lastAccount.v1';
 const REASONS: ReadonlySet<string> = new Set(['logout', 'login', 'switch']);
 
 let channel: BroadcastChannel | null = null;
+let amrChannel: BroadcastChannel | null = null;
 
 function openChannel(): BroadcastChannel | null {
   if (channel) return channel;
@@ -114,7 +115,54 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-type AmrAuthSessionMessage = { type: 'signed_out'; confirmedAtMs: number } | 'changed';
+export type AmrAuthSessionMessage =
+  | { readonly type: 'signed_out'; readonly confirmedAtMs: number }
+  | { readonly type: 'signing_out' }
+  | 'changed';
+
+function openAmrAuthSessionChannel(): BroadcastChannel | null {
+  if (amrChannel) return amrChannel;
+  if (!readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
+  try {
+    amrChannel = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+  } catch {
+    // fail-open: a missing channel only skips the notice.
+    amrChannel = null;
+  }
+  return amrChannel;
+}
+
+export function isAmrAuthSessionMessage(value: unknown): value is AmrAuthSessionMessage {
+  if (value === 'changed') return true;
+  if (!value || typeof value !== 'object') return false;
+  const message = value as Record<string, unknown>;
+  const keys = Object.keys(message);
+  if (message.type === 'signing_out') return keys.length === 1;
+  return message.type === 'signed_out'
+    && keys.length === 2
+    && typeof message.confirmedAtMs === 'number'
+    && Number.isFinite(message.confirmedAtMs);
+}
+
+/** Calls `onChange` for confirmed AMR session notices from another same-origin page. */
+export function subscribeAmrAuthSessionChanges(
+  onChange: (message: Exclude<AmrAuthSessionMessage, { readonly type: 'signing_out' }>) => void,
+): () => void {
+  const target = openAmrAuthSessionChannel();
+  if (!target) return () => {};
+  const listener = (event: MessageEvent) => {
+    if (!isAmrAuthSessionMessage(event.data)
+      || (event.data !== 'changed' && event.data.type === 'signing_out')) {
+      return;
+    }
+    if (event.data !== 'changed' && event.data.type === 'signed_out') {
+      safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
+    }
+    onChange(event.data);
+  };
+  target.addEventListener('message', listener);
+  return () => target.removeEventListener('message', listener);
+}
 
 interface AmrSignoutNotificationState {
   notified: boolean;
@@ -124,16 +172,12 @@ interface AmrSignoutNotificationState {
 function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
   if (state?.notified) return;
   if (state) state.notified = true;
-  if (!readAmrSignoutConfig()) return;
-  if (typeof BroadcastChannel !== 'function') return;
-  let target: BroadcastChannel | null = null;
+  const target = openAmrAuthSessionChannel();
+  if (!target) return;
   try {
-    target = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
     target.postMessage(message);
   } catch {
     // fail-open: local Studio logout must never depend on the notification channel.
-  } finally {
-    target?.close();
   }
 }
 
@@ -211,8 +255,47 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   }
 }
 
+type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
+
+function readLastAccountId(): string | undefined {
+  try {
+    return safeLocalStorage()?.getItem(LAST_ACCOUNT_KEY) ?? undefined;
+  } catch {
+    // fail-open: storage access is optional for transition deduplication.
+    return undefined;
+  }
+}
+
+function mergedSessionStateKey(state: MergedSessionState): string {
+  if (state === 'signed_out') return state;
+  return `${state}:${readLastAccountId() ?? ''}`;
+}
+
+/** Calls `onChange` once for each merged-host session transition. */
+export function subscribeMergedSessionChanges(onChange: () => void): () => void {
+  let lastAppliedState: string | undefined;
+  const apply = (state: MergedSessionState) => {
+    const key = mergedSessionStateKey(state);
+    if (key === lastAppliedState) return;
+    lastAppliedState = key;
+    onChange();
+  };
+  const unsubscribeOdSession = subscribeOdSessionChanges(message => {
+    apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed');
+  });
+  const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(message => {
+    apply(message === 'changed' ? 'changed' : 'signed_out');
+  });
+  return () => {
+    unsubscribeOdSession();
+    unsubscribeAmrSession();
+  };
+}
+
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
   channel?.close();
   channel = null;
+  amrChannel?.close();
+  amrChannel = null;
 }

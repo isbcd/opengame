@@ -16,7 +16,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeOdSessionChanges } from './odSessionChannel';
+import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -623,7 +623,7 @@ function rereadHostedAccount(): void {
   publishHostedAccount(null);
 }
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-subscribeOdSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
+subscribeMergedSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
