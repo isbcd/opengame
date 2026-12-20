@@ -25,7 +25,7 @@ export type ChannelRedisLike = {
 
 export type ChannelEventBusLike = {
   publish: (channel: string, event: unknown) => Promise<unknown>;
-  subscribe: (channel: string, listener: (payload: string) => void) => Promise<() => Promise<void>>;
+  subscribe: (channel: string, listener: (payload: unknown) => void) => Promise<() => Promise<void>>;
 };
 
 export function createRedisChannelCoordinator(
@@ -65,8 +65,8 @@ export function createRedisChannelCoordinator(
     async subscribeSync(handler: (msg: ChannelSyncMessage) => void): Promise<() => Promise<void>> {
       return eventBus.subscribe(SYNC_CHANNEL, (raw) => {
         try {
-          const parsed = JSON.parse(raw) as Partial<ChannelSyncMessage>;
-          if (typeof parsed.channelId === 'string' && (parsed.action === 'reload' || parsed.action === 'stop')) {
+          const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<ChannelSyncMessage>;
+          if (parsed && typeof parsed.channelId === 'string' && (parsed.action === 'reload' || parsed.action === 'stop')) {
             handler({ channelId: parsed.channelId, action: parsed.action });
           }
         } catch {

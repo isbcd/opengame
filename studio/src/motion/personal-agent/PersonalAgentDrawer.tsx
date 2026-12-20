@@ -1305,7 +1305,7 @@ export function PersonalAgentDrawer({
                   className="om-pa-field-input"
                   value={memContent}
                   placeholder={t('e.g. Reply concisely in Chinese')}
-                  aria-label={t('Note')}
+                  aria-label={t('Note content')}
                   onChange={(e) => setMemContent(e.target.value)}
                 />
                 <Button variant="plain" type="submit" className="om-pa-save-btn" disabled={memBusy || !memKey.trim() || !memContent.trim()}>

@@ -40,8 +40,8 @@ it('strips leaked ?tab=channels when navigating and flags unsettled legacy chann
   expect(workspacePageHref('http://localhost/settings/odi', {})).toBe('/odi');
   expect(workspacePageHref('http://localhost/channels?tab=channels', { settings: 'odi' })).toBe('/odi');
   expect(workspacePageHref('http://localhost/channels?tab=channels', { assets: true })).toBe('/assets');
-  // Unrelated tab query parameters are preserved.
-  expect(workspacePageHref('http://localhost/create/text-to-image?tab=draft', {})).toBe('/create/text-to-image?tab=draft');
+  // origin/main clears ?tab on workspace navigation as well (#1087).
+  expect(workspacePageHref('http://localhost/create/text-to-image?tab=draft', {})).toBe('/create/text-to-image');
   // entry_from clears on both top-level /odi and /channels.
   expect(new URL(workspacePageHref('http://localhost/settings/account?entry_from=agent_media_upgrade_go', { settings: 'odi' }), 'http://localhost').searchParams.has('entry_from')).toBe(false);
   expect(new URL(workspacePageHref('http://localhost/settings/account?entry_from=agent_media_upgrade_go', { settings: 'channels' }), 'http://localhost').searchParams.has('entry_from')).toBe(false);

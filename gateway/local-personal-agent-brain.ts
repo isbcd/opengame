@@ -68,10 +68,13 @@ async function resolveByokLlmConfig(store: WorkspaceStore): Promise<PersonalAgen
     connections.defaults(),
   ]);
 
-  const usableProviders = providers.filter((p) =>
+  type TextProtocol = 'openai' | 'anthropic' | 'google';
+  const isTextProtocol = (protocol: string): protocol is TextProtocol =>
+    protocol === 'openai' || protocol === 'anthropic' || protocol === 'google';
+  const usableProviders = providers.filter((p): p is typeof p & { protocol: TextProtocol } =>
     p.available
     && !p.setupRequired
-    && (p.protocol === 'openai' || p.protocol === 'anthropic' || p.protocol === 'google'),
+    && isTextProtocol(p.protocol),
   );
   if (usableProviders.length === 0) return null;
 

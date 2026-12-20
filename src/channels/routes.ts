@@ -64,8 +64,9 @@ export function createChannelRoutes(deps: ChannelRoutesDeps): Hono<AuthEnv> {
     if (isCloudError(err)) {
       return c.json(err.toJSON(), err.status as ContentfulStatusCode);
     }
+    console.error('[channels] Unhandled route error:', err);
     return c.json(
-      { code: 'INTERNAL_ERROR', error: err instanceof Error ? err.message : 'Channel request failed.' },
+      { code: 'INTERNAL_ERROR', error: 'Channel request failed.' },
       500,
     );
   });

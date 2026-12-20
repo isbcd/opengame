@@ -236,17 +236,26 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
       }
       try {
         const svc = webPublishFor(rootDir, deps.getAccount());
-        const res = await svc.publish({
-          targetKind: input.targetKind,
-          targetId: input.projectId,
-          deployMode: 'publish',
+        const status = await svc.status({
+          kind: input.targetKind,
+          id: input.projectId,
+          entryPath: 'index.html',
         });
-        const rec = res.active ?? res.publications[0];
+        const active = status.active;
+        if (active?.status === 'published' && active.url) {
+          return {
+            status: 'published',
+            url: active.url,
+            targetKind: input.targetKind,
+            projectId: input.projectId,
+          };
+        }
         return {
-          status: rec?.status === 'published' ? 'published' : 'not_published',
-          url: rec?.url ?? null,
+          status: 'not_published',
+          url: active?.url ?? null,
           targetKind: input.targetKind,
           projectId: input.projectId,
+          message: 'Open this project in Studio and click Publish to create its public link.',
         };
       } catch (error) {
         return {
@@ -263,7 +272,7 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
         return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
       }
       const svc = webPublishFor(rootDir, deps.getAccount());
-      await svc.stop({ targetKind: input.targetKind, targetId: input.projectId });
+      await svc.unpublish({ kind: input.targetKind, id: input.projectId, entryPath: 'index.html' });
       return { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId };
     },
 
@@ -272,7 +281,7 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
         return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
       }
       const svc = webPublishFor(rootDir, deps.getAccount());
-      const status = await svc.status({ targetKind: input.targetKind, targetId: input.projectId });
+      const status = await svc.status({ kind: input.targetKind, id: input.projectId, entryPath: 'index.html' });
       const active = status.active;
       return {
         status: active?.status === 'published' ? 'published' : 'not_published',

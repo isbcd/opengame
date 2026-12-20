@@ -280,16 +280,6 @@ import {
   type PilotApprovalSdk,
 } from './cloud/pilot/approvals.ts';
 import {
-  APPROVAL_CONNECTION_MESSAGE,
-  createPilotApprovalSdk,
-  hasPilotApprovalReceipt,
-  isPilotApprovalCardId,
-  PILOT_APPROVAL_REQUEST_TIMEOUT_MS,
-  PilotApprovalLoop,
-  pilotApprovalEnabled,
-  type PilotApprovalSdk,
-} from './cloud/pilot/approvals.ts';
-import {
   confirmGameMedia,
   declaredMediaKinds,
   isMotionContentEdit,

@@ -105,8 +105,8 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
     if (isCloudError(err)) {
       return c.json(err.toJSON(), err.status as ContentfulStatusCode);
     }
-    const message = err instanceof Error ? err.message : 'Unexpected server error';
-    return c.json({ error: { code: 'INTERNAL', message } }, 500);
+    console.error('[personal-agent] Unhandled route error:', err);
+    return c.json({ error: { code: 'INTERNAL', message: 'Unexpected server error' } }, 500);
   });
 
   app.use('*', deps.auth);

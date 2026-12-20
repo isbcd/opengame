@@ -502,9 +502,11 @@ export function buildOdiHistory(
   compactedDigestOrProfile: string | null | Pick<PersonalAgentProfile, 'compactedDigest' | 'compactedThroughMessageId' | 'compactedMessageCount' | 'lastCompactedAt'>,
   excludeMessageId?: string,
 ): PersonalAgentBrainHistoryTurn[] {
-  const compactedDigest = typeof compactedDigestOrProfile === 'string' || compactedDigestOrProfile === null
+  const compactedDigest: string | null = typeof compactedDigestOrProfile === 'string'
     ? compactedDigestOrProfile
-    : compactedDigestOrProfile.compactedDigest;
+    : compactedDigestOrProfile === null
+      ? null
+      : compactedDigestOrProfile.compactedDigest;
   const compactedThroughMessageId = typeof compactedDigestOrProfile === 'object' && compactedDigestOrProfile !== null
     ? compactedDigestOrProfile.compactedThroughMessageId
     : null;
