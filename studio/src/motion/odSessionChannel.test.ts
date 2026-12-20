@@ -13,6 +13,7 @@ import {
   signOutMergedSiteAmrSession,
   signOutMergedSiteAmrSessionBeforeNavigation,
   subscribeAmrAuthSessionChanges,
+  subscribeMergedSessionChanges,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -155,6 +156,68 @@ it('treats the next account after a sign-out on the OpenDesign site as a sign-in
   expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'login']);
   unsubscribe();
   page.close();
+});
+
+it('coalesces merged-site logout notices from both channels into one change', async () => {
+  vi.useFakeTimers();
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const odPage = otherPage().page;
+  const amrPage = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+  try {
+    odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+    amrPage.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribe();
+    odPage.close();
+    amrPage.close();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ['od:session', OD_SESSION_CHANNEL_NAME],
+  ['od-auth-session', OD_AUTH_SESSION_CHANNEL_NAME],
+] as const)('handles a %s logout notice once by itself', async (_name, channelName) => {
+  vi.useFakeTimers();
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = new BroadcastChannel(channelName);
+  try {
+    page.postMessage(channelName === OD_SESSION_CHANNEL_NAME
+      ? { type: 'od-session-changed', source: 'cloud', reason: 'logout' }
+      : { type: 'signed_out', confirmedAtMs: Date.now() });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribe();
+    page.close();
+    vi.useRealTimers();
+  }
+});
+
+it('handles separate merged-site logout notices farther apart separately', async () => {
+  vi.useFakeTimers();
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = otherPage().page;
+  try {
+    page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toHaveBeenCalledOnce();
+    page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    page.close();
+    vi.useRealTimers();
+  }
 });
 
 
