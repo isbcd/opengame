@@ -1,5 +1,6 @@
 import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 export type UploadedSeedReference = {
   reference: AssetReference;
@@ -74,8 +75,9 @@ export function readSavedOutputsPanelPref(runId: string | null | undefined): boo
     if (params.get('view') === 'outputs') return true;
     const effectiveRunId = runId || params.get('run');
     if (!effectiveRunId) return false;
-    return window.sessionStorage.getItem(RUN_PANEL_STORAGE_PREFIX + effectiveRunId) === 'outputs';
+    return safeSessionStorage()?.getItem(RUN_PANEL_STORAGE_PREFIX + effectiveRunId) === 'outputs';
   } catch {
+    // fail-open: Restricted browser storage should never block opening the deliverables board.
     return false;
   }
 }
@@ -83,10 +85,11 @@ export function readSavedOutputsPanelPref(runId: string | null | undefined): boo
 export function writeSavedOutputsPanelPref(runId: string | null | undefined, open: boolean): void {
   if (!runId || typeof window === 'undefined') return;
   try {
-    if (open) window.sessionStorage.setItem(RUN_PANEL_STORAGE_PREFIX + runId, 'outputs');
-    else window.sessionStorage.removeItem(RUN_PANEL_STORAGE_PREFIX + runId);
+    const storage = safeSessionStorage();
+    if (open) storage?.setItem(RUN_PANEL_STORAGE_PREFIX + runId, 'outputs');
+    else storage?.removeItem(RUN_PANEL_STORAGE_PREFIX + runId);
   } catch {
-    // Ignore restricted sessionStorage
+    // fail-open: Persisting the outputs panel view preference is optional.
   }
 }
 

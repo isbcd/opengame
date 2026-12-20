@@ -10523,22 +10523,6 @@
       "count": 2
     }
   },
-  "studio/src/scenario/AdsTemplateCollection.tsx": {
-    "od/no-cjk-literal": {
-      "count": 15
-    },
-    "od/no-locale-branch": {
-      "count": 5
-    }
-  },
-  "studio/src/scenario/AdsTemplateRecreateDialog.tsx": {
-    "od/no-cjk-literal": {
-      "count": 9
-    },
-    "od/no-locale-branch": {
-      "count": 1
-    }
-  },
   "studio/src/scenario/AssetPoolPanel.test.tsx": {
     "od/no-api-path-literal": {
       "count": 1
@@ -10566,12 +10550,6 @@
     }
   },
   "studio/src/scenario/ScenarioHub.tsx": {
-    "od/no-cjk-literal": {
-      "count": 88
-    },
-    "od/no-locale-branch": {
-      "count": 25
-    },
     "od/no-swallowed-catch": {
       "count": 1
     }
@@ -10599,19 +10577,16 @@
       "count": 3
     },
     "od/no-cjk-literal": {
-      "count": 66
+      "count": 61
     },
     "od/no-locale-branch": {
-      "count": 47
+      "count": 46
     },
     "od/no-product-token": {
       "count": 4
     },
-    "od/no-raw-storage": {
-      "count": 3
-    },
     "od/no-swallowed-catch": {
-      "count": 7
+      "count": 5
     },
     "react-hooks/exhaustive-deps": {
       "count": 1

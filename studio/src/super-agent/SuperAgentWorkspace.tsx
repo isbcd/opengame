@@ -89,7 +89,7 @@ import {
   closeGamePublishIfActive,
   unbindGamePublishChatIfActive,
 } from './gamePublish/gamePublishLifecycle';
-import { syncWorkflowAgentTaskFromChat, writeAgentTask } from '../scenario/useScenarioAgentTask';
+import { bindWorkflowRunAgentTask, syncWorkflowAgentTaskFromChat } from './workflowAgentTaskSync';
 import { useReadTaskResults } from './useReadTaskResults';
 import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
@@ -1398,8 +1398,7 @@ export function SuperAgentWorkspace({
     }
     const prevChat = latestSnapshot.current;
     latestSnapshot.current = next;
-    seedCachedSuperAgentChat(next);
-    syncWorkflowAgentTaskFromChat(next);
+    seedCachedSuperAgentChat(next); syncWorkflowAgentTaskFromChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
       upsertGlobalConversation(next);
@@ -3784,49 +3783,19 @@ export function SuperAgentWorkspace({
             setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
           }
         }
-        const workflowRunId = handoffAttachments.find(
-          item => item.kind === 'workflow' && typeof item.runId === 'string' && item.runId.trim(),
-        )?.runId?.trim();
         if (reuse) {
           const result = await startSuperAgentTurn(reuse.id, turn);
-          if (workflowRunId) {
-            writeAgentTask({
-              chatId: result.conversation.id,
-              runId: workflowRunId,
-              state: result.conversation.state === 'waiting'
-                || result.conversation.state === 'failed'
-                || result.conversation.state === 'cancelled'
-                || result.conversation.state === 'idle'
-                ? result.conversation.state
-                : 'running',
-            });
-          }
-          if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) {
-            applyChatSnapshot(result.conversation, false);
-          }
+          bindWorkflowRunAgentTask(handoffAttachments, result.conversation.id, result.conversation.state);
+          if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) applyChatSnapshot(result.conversation, false);
         } else {
           // A new conversation and its first message go in one request, so a failed send leaves no empty one.
           const conversation = await createChat({
-            ...(intent ? { intent } : {}),
-            ...(payload.title ? { title: payload.title } : {}),
+            ...(intent ? { intent } : {}), ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
-            interactionTrack: handoffTrack,
-            supportsChoiceCard: handoffSupportsChoiceCard,
-            ...(payload.requestId ? { requestId } : {}),
-            turn,
+            interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
+            ...(payload.requestId ? { requestId } : {}), turn,
           });
-          if (workflowRunId) {
-            writeAgentTask({
-              chatId: conversation.id,
-              runId: workflowRunId,
-              state: conversation.state === 'waiting'
-                || conversation.state === 'failed'
-                || conversation.state === 'cancelled'
-                || conversation.state === 'idle'
-                ? conversation.state
-                : 'running',
-            });
-          }
+          bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {

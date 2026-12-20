@@ -56,29 +56,6 @@ export function isAgentTaskActive(task: AgentTask | null | undefined): boolean {
   return task?.state === 'running' || task?.state === 'waiting';
 }
 
-export function syncWorkflowAgentTaskFromChat(chat: {
-  id: string;
-  state: string;
-  messages?: readonly { attachments?: readonly { kind?: string; runId?: string | null }[] }[];
-}): void {
-  if (!chat.id?.trim() || !STATES.includes(chat.state)) return;
-  const messages = chat.messages ?? [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const attachments = messages[i]?.attachments ?? [];
-    for (let j = attachments.length - 1; j >= 0; j -= 1) {
-      const item = attachments[j];
-      if (item?.kind === 'workflow' && typeof item.runId === 'string' && item.runId.trim()) {
-        writeAgentTask({
-          chatId: chat.id,
-          runId: item.runId.trim(),
-          state: chat.state as AgentTask['state'],
-        });
-        return;
-      }
-    }
-  }
-}
-
 function removeAgentTask(runId: string): void {
   try {
     safeLocalStorage()?.removeItem(KEY + runId);

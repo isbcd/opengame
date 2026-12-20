@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { readScenarioAgentChat } from './scenarioClient';
-import { isAgentTaskActive, readAgentTask, syncWorkflowAgentTaskFromChat, useScenarioAgentTask } from './useScenarioAgentTask';
+import { readAgentTask, useScenarioAgentTask } from './useScenarioAgentTask';
 
 vi.mock('./scenarioClient', () => ({ readScenarioAgentChat: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -195,25 +195,5 @@ describe('workflow task reconciliation', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
     expect(refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it('syncs and tracks linked workflow chat snapshots for pure-link launches', () => {
-    syncWorkflowAgentTaskFromChat({
-      id: 'chat-link-1',
-      state: 'running',
-      messages: [{ attachments: [{ kind: 'workflow', runId: 'run-link-1' }] }],
-    });
-    const active = readAgentTask('run-link-1');
-    expect(active).toEqual({ chatId: 'chat-link-1', runId: 'run-link-1', state: 'running' });
-    expect(isAgentTaskActive(active)).toBe(true);
-
-    syncWorkflowAgentTaskFromChat({
-      id: 'chat-link-1',
-      state: 'idle',
-      messages: [{ attachments: [{ kind: 'workflow', runId: 'run-link-1' }] }],
-    });
-    const done = readAgentTask('run-link-1');
-    expect(done).toEqual({ chatId: 'chat-link-1', runId: 'run-link-1', state: 'idle' });
-    expect(isAgentTaskActive(done)).toBe(false);
   });
 });
