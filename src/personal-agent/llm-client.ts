@@ -1,5 +1,5 @@
 /**
- * Zero-dependency multi-protocol HTTP LLM driver for Iris Brain.
+ * Zero-dependency multi-protocol HTTP LLM driver for Odi Brain.
  *
  * Supports OpenAI-compatible (`/chat/completions`), Anthropic (`/messages`),
  * and Google Gemini (`/models/:model:generateContent`) endpoints with
@@ -99,12 +99,12 @@ function safeParseArgs(raw: unknown): Record<string, unknown> {
 }
 
 function buildSystemPrompt(instructions: string, contextBlock: string): string {
-  return `${instructions}\n\n<iris_context>\n${contextBlock}\n</iris_context>`;
+  return `${instructions}\n\n<odi_context>\n${contextBlock}\n</odi_context>`;
 }
 
 function buildCombinedSignal(parent?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Iris Brain LLM request timed out')), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(new Error('Odi Brain LLM request timed out')), REQUEST_TIMEOUT_MS);
   timer.unref?.();
   const onParentAbort = () => controller.abort(parent?.reason);
   if (parent) {

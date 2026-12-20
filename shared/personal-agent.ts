@@ -20,13 +20,34 @@ export const MAX_PERSONAL_AGENT_MESSAGES = 200;
 export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
 export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
 
-export const DEFAULT_PERSONAL_AGENT_NAME = 'Iris';
+export const DEFAULT_PERSONAL_AGENT_NAME = 'Odi';
 
-export const DEFAULT_PERSONAL_AGENT_PERSONA = [
-  `I'm ${DEFAULT_PERSONAL_AGENT_NAME}, your personal creative companion across Web and your connected messaging apps.`,
-  'I remember your preferences automatically, keep track of your Work Agent sessions in the background, and follow up on recurring creative routines so nothing slips through the cracks.',
-  'I keep replies concise and direct — one clear sentence when one is enough, and honest suggestions when a project needs your call.',
-].join('\n\n');
+export function defaultPersonalAgentPersona(name: string): string {
+  return [
+    `I'm ${name}, your personal creative companion across Web and your connected messaging apps.`,
+    'I remember your preferences automatically, keep track of your Work Agent sessions in the background, and follow up on recurring creative routines so nothing slips through the cracks.',
+    'I keep replies concise and direct — one clear sentence when one is enough, and honest suggestions when a project needs your call.',
+  ].join('\n\n');
+}
+
+export const DEFAULT_PERSONAL_AGENT_PERSONA = defaultPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME);
+
+// Older stores and servers persisted the then-current defaults as plain text.
+// Only replace complete stock introductions, never names inside user-written prose.
+const previousNames = ['Personal Agent', 'Iris'];
+const stockPersonas = new Set([...previousNames.map(defaultPersonalAgentPersona), DEFAULT_PERSONAL_AGENT_PERSONA]);
+
+export function resolvePersonalAgentIdentity(profile: Partial<PersonalAgentProfile>) {
+  const storedName = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : '';
+  const name = !storedName || (!profile.nameCustomized && previousNames.includes(storedName))
+    ? DEFAULT_PERSONAL_AGENT_NAME
+    : storedName;
+  const persona = typeof profile.persona === 'string' ? profile.persona.trim().slice(0, 2000) : '';
+  return {
+    name,
+    persona: !persona || stockPersonas.has(persona) ? defaultPersonalAgentPersona(name) : persona,
+  };
+}
 
 export const PERSONAL_AGENT_MEMORY_SCOPES = [
   'user_profile',
@@ -73,6 +94,8 @@ export type PersonalAgentActivityItem = {
 
 export type PersonalAgentProfile = {
   name: string;
+  /** Distinguish explicit renames from former product defaults. */
+  nameCustomized?: boolean;
   activeWorkerChatId: string | null;
   compactedDigest: string | null;
   paused?: boolean;

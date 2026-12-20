@@ -113,6 +113,12 @@ export type PersonalAgentStorePort = {
   ) => Promise<PersonalAgentBriefPreferences>;
 };
 
+export type PersonalAgentProgressEvent = {
+  step: string;
+  note?: string;
+  phase: 'thinking' | 'tool' | 'worker';
+};
+
 export type PersonalAgentSessionsPort = {
   listSessions: (owner: PersonalAgentOwner) => Promise<ManagedSessionSummary[]>;
   inspectSession: (owner: PersonalAgentOwner, chatId: string) => Promise<ManagedSessionDetail | null>;
@@ -163,6 +169,7 @@ export type PersonalAgentSessionsPort = {
       channelId?: string;
     },
     onSettled: (result: ChannelSuperAgentTurnResult) => Promise<void>,
+    onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void,
   ) => Promise<{ chatId: string; state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled' }>;
 };
 
@@ -180,6 +187,7 @@ export type PersonalAgentChannelTurnInput = {
   requireDeployApproval: boolean;
   defaultModel?: string;
   waitForResult?: boolean;
+  onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;
   onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;
 };
 
@@ -192,9 +200,11 @@ export type PersonalAgentChannelTurnResult = {
   activeWorkerChatId?: string | null;
   workerResult?: ChannelSuperAgentTurnResult;
   command?: string;
+  dispatchedBackground?: boolean;
 };
 
 export type PersonalAgentChannelPort = {
+  getAssistantName?: (owner: PersonalAgentOwner) => Promise<string>;
   handleChannelTurn: (
     owner: PersonalAgentOwner,
     input: PersonalAgentChannelTurnInput,

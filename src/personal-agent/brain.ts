@@ -1,7 +1,7 @@
 /**
- * Autonomous reasoning Agent ("Iris Brain") for the Personal Agent control plane.
+ * Autonomous reasoning Agent for the Personal Agent control plane.
  *
- * Gives Iris real LLM tool-calling reasoning over her persona, white-box memory,
+ * Gives the assistant tool-calling reasoning over its persona, white-box memory,
  * multi-turn history, and live workspace snapshot. Conversational Q&A, brainstorming,
  * planning, and status synthesis stay directly in-thread; actual creative builds
  * are delegated to isolated Work Agent (`SuperAgent`) sessions via `sessions_dispatch`.
@@ -48,13 +48,14 @@ import type {
   PersonalAgentBrainToolResult,
   PersonalAgentChannelTurnResult,
   PersonalAgentOwner,
+  PersonalAgentProgressEvent,
 } from './types.ts';
 
 const MAX_TOOL_CALLS_PER_TURN = 8;
 const MAX_HISTORY_TURNS = 14;
 const MAX_HISTORY_CHARS = 1200;
 
-export const IRIS_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
+export const ODI_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
   {
     name: 'sessions_list',
     description: 'List all Work Agent sessions with title, state, artifact count, pending approvals, project kind, and short preview.',
@@ -92,7 +93,7 @@ export const IRIS_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
   },
   {
     name: 'sessions_dispatch',
-    description: 'Delegate creative, startup, research, or media production tasks to an isolated Work Agent session (market research, pitch decks/PPT, websites, UI designs, images, video, audio, games, documents, code) so Iris returns saved links back to Web and messaging channels. Do NOT call this for casual chat, quick Q&A, brainstorming, or status checks.',
+    description: 'Delegate creative, startup, research, or media production tasks to an isolated Work Agent session (market research, pitch decks/PPT, websites, UI designs, images, video, audio, games, documents, code) and return saved links to Web and messaging channels. Do NOT call this for casual chat, quick Q&A, brainstorming, or status checks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -243,7 +244,7 @@ export const IRIS_BRAIN_TOOLS: readonly PersonalAgentBrainToolDef[] = [
   },
   {
     name: 'persona_update',
-    description: 'Update Iris display name or persona/collaboration style instructions when the user explicitly asks to change how Iris behaves.',
+    description: 'Update the assistant display name or collaboration style only when the user explicitly requests a change.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -276,17 +277,18 @@ export type WorkerDispatchOutcome = {
   workerResult?: ChannelSuperAgentTurnResult;
 };
 
-export type IrisBrainTurnOptions = {
+export type OdiBrainTurnOptions = {
   model?: string;
   paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
   allowWebDeploy: boolean;
   requireDeployApproval: boolean;
   channelId?: string;
   waitForResult?: boolean;
+  onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;
   onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;
 };
 
-export type IrisBrainTurnOutcome = {
+export type OdiBrainTurnOutcome = {
   title?: string;
   text: string;
   toolCalls: PersonalAgentToolCallSummary[];
@@ -296,13 +298,15 @@ export type IrisBrainTurnOutcome = {
   activeWorkerChatId?: string | null;
   workerResult?: ChannelSuperAgentTurnResult;
   command?: string;
+  dispatchedBackground?: boolean;
 };
 
-export function buildIrisSystemInstructions(profile: PersonalAgentProfile): string {
+export function buildOdiSystemInstructions(profile: PersonalAgentProfile): string {
   const name = profile.name?.trim() || DEFAULT_PERSONAL_AGENT_NAME;
   const persona = profile.persona?.trim();
   const lines = [
     `You are ${name}, the user's personal AI creative companion inside OpenDesign.`,
+    name === DEFAULT_PERSONAL_AGENT_NAME ? 'Your Chinese nickname is 欧滴. You also answer to 欧弟.' : '',
     persona ? `\n<persona>\n${persona.slice(0, 1200)}\n</persona>\n` : '',
     'Architecture & role:',
     `- You are a single-threaded Personal Agent that schedules and coordinates startup & creative work across Web and connected messaging apps (Feishu / Lark, Discord, WeChat, QQ, Telegram, Slack).`,
@@ -311,7 +315,7 @@ export function buildIrisSystemInstructions(profile: PersonalAgentProfile): stri
     '',
     'Decision rules (follow strictly):',
     '1. Answer directly WITHOUT calling `sessions_dispatch` for casual conversation, quick Q&A, questions about your capabilities or parallel execution, brainstorming, design feedback, planning, troubleshooting explanations, or workspace status summaries.',
-    '2. When answering about the user\'s sessions, outputs, approvals, memories, or schedules, rely on `<iris_context>` or call read-only tools (`sessions_list`, `sessions_inspect`, `sessions_search`, `memory_list`, `schedule_list`) so your answer is grounded in live facts.',
+    '2. When answering about the user\'s sessions, outputs, approvals, memories, or schedules, rely on `<odi_context>` or call read-only tools (`sessions_list`, `sessions_inspect`, `sessions_search`, `memory_list`, `schedule_list`) so your answer is grounded in live facts.',
     '3. Call `sessions_dispatch` when the user asks to create, research, generate, build, render, or edit a real deliverable (deep research report, PPT/slide deck, image, video, audio, game, website, UI design, document, code) or explicitly asks to continue an existing Work Agent session.',
     '4. You may call multiple tools in one turn when natural (for example: `memory_remember` + `sessions_list`, or `memory_remember` + `sessions_dispatch`, or `sessions_list` + `workspace_publish`).',
     '5. When `sessions_dispatch` returns `mode: "started_in_background"`, let the user know warmly and concisely that it is running in the background, that saved links and outputs will be pushed right back into this conversation (and their originating messaging app), and that they can keep chatting or run other tasks in parallel.',
@@ -321,7 +325,7 @@ export function buildIrisSystemInstructions(profile: PersonalAgentProfile): stri
   return lines.filter((line) => line !== undefined).join('\n').trim();
 }
 
-export function buildIrisContextBlock(params: {
+export function buildOdiContextBlock(params: {
   source: PersonalAgentMessageSource;
   profile: PersonalAgentProfile;
   memories: readonly PersonalAgentMemoryItem[];
@@ -388,7 +392,7 @@ export function buildIrisContextBlock(params: {
   return lines.join('\n');
 }
 
-export function buildIrisHistory(
+export function buildOdiHistory(
   messages: readonly PersonalAgentMessage[],
   compactedDigest: string | null,
   excludeMessageId?: string,
@@ -459,7 +463,7 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-export async function runIrisBrainTurn(params: {
+export async function runOdiBrainTurn(params: {
   brain: PersonalAgentBrainPort;
   metaCtx: PersonalAgentMetaToolContext;
   owner: PersonalAgentOwner;
@@ -469,14 +473,14 @@ export async function runIrisBrainTurn(params: {
   userText: string;
   source: PersonalAgentMessageSource;
   autoSavedMemories: readonly ExtractedMemoryCandidate[];
-  turnOptions: IrisBrainTurnOptions;
+  turnOptions: OdiBrainTurnOptions;
   dispatchWorkerTask: (
     owner: PersonalAgentOwner,
     dispatch: WorkerDispatchParams,
     source: PersonalAgentMessageSource,
-    options: IrisBrainTurnOptions,
+    options: OdiBrainTurnOptions,
   ) => Promise<WorkerDispatchOutcome>;
-}): Promise<IrisBrainTurnOutcome | null> {
+}): Promise<OdiBrainTurnOutcome | null> {
   const {
     brain,
     metaCtx,
@@ -498,8 +502,8 @@ export async function runIrisBrainTurn(params: {
     metaCtx.store.listSchedules(owner),
   ]);
 
-  const instructions = buildIrisSystemInstructions(liveProfile);
-  const contextBlock = buildIrisContextBlock({
+  const instructions = buildOdiSystemInstructions(liveProfile);
+  const contextBlock = buildOdiContextBlock({
     source,
     profile: liveProfile,
     memories,
@@ -507,7 +511,7 @@ export async function runIrisBrainTurn(params: {
     schedules,
     autoSavedMemories,
   });
-  const history = buildIrisHistory(messages, liveProfile.compactedDigest, currentUserMessageId);
+  const history = buildOdiHistory(messages, liveProfile.compactedDigest, currentUserMessageId);
 
   const toolCalls: PersonalAgentToolCallSummary[] = [];
   const links: PersonalAgentLinkItem[] = [];
@@ -515,7 +519,40 @@ export async function runIrisBrainTurn(params: {
   const actions: PersonalAgentActionButton[] = [];
   let activeWorkerChatId: string | null | undefined = liveProfile.activeWorkerChatId;
   let workerResult: ChannelSuperAgentTurnResult | undefined;
+  let dispatchedBackground = false;
   let execCount = 0;
+  const isZh = /[\u4e00-\u9fff]/.test(userText);
+
+  const emitProgress = async (step: string, phase: PersonalAgentProgressEvent['phase'] = 'tool') => {
+    if (!turnOptions.onProgress) return;
+    try {
+      await turnOptions.onProgress({ step, phase });
+    } catch {
+      // Progress notifications are strictly best-effort.
+    }
+  };
+
+  const describeToolStep = (name: string, args: Record<string, unknown>): string | null => {
+    if (name === 'sessions_dispatch') {
+      const title = asString(args.title) || asString(args.prompt)?.slice(0, 28) || '';
+      return title
+        ? (isZh ? `正在启动创作任务「${title}」…` : `Starting task "${title}"…`)
+        : (isZh ? '正在启动后台创作任务…' : 'Starting background task…');
+    }
+    if (name === 'sessions_list' || name === 'sessions_inspect' || name === 'sessions_search') {
+      return isZh ? '正在查看你的项目与任务…' : 'Checking your projects and tasks…';
+    }
+    if (name === 'memory_remember' || name === 'memory_list' || name === 'memory_forget') {
+      return isZh ? '正在更新记忆偏好…' : 'Updating saved preferences…';
+    }
+    if (name === 'workspace_publish') {
+      return isZh ? '正在发布在线预览链接…' : 'Publishing live preview link…';
+    }
+    if (name === 'schedule_create' || name === 'schedule_list') {
+      return isZh ? '正在设置定时任务…' : 'Updating scheduled routines…';
+    }
+    return null;
+  };
 
   const executeTool = async (
     name: string,
@@ -524,6 +561,10 @@ export async function runIrisBrainTurn(params: {
     execCount += 1;
     if (execCount > MAX_TOOL_CALLS_PER_TURN) {
       return { ok: false, output: { error: `Tool call limit (${MAX_TOOL_CALLS_PER_TURN}) reached for this turn. Summarize what you have so far.` } };
+    }
+    const stepLabel = describeToolStep(name, args);
+    if (stepLabel) {
+      await emitProgress(stepLabel, 'tool');
     }
 
     try {
@@ -632,6 +673,9 @@ export async function runIrisBrainTurn(params: {
         );
         activeWorkerChatId = dispatched.chatId;
         liveProfile = { ...liveProfile, activeWorkerChatId: dispatched.chatId };
+        if (dispatched.mode === 'started_in_background') {
+          dispatchedBackground = true;
+        }
         if (dispatched.toolCall) toolCalls.push(dispatched.toolCall);
         else {
           toolCalls.push({
@@ -853,7 +897,7 @@ export async function runIrisBrainTurn(params: {
     contextBlock,
     history,
     userText,
-    tools: IRIS_BRAIN_TOOLS,
+    tools: ODI_BRAIN_TOOLS,
     executeTool,
     preferredModel: turnOptions.model,
   });
@@ -871,5 +915,6 @@ export async function runIrisBrainTurn(params: {
     actions: dedupeActions(actions),
     activeWorkerChatId,
     workerResult,
+    ...(dispatchedBackground ? { dispatchedBackground: true } : {}),
   };
 }

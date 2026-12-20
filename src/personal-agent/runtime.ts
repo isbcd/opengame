@@ -37,8 +37,8 @@ import type { ChannelDeployPort, ChannelDeployTargetKind, ChannelSuperAgentTurnR
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { generateProactiveBriefs } from './briefs.ts';
 import {
-  runIrisBrainTurn,
-  type IrisBrainTurnOptions,
+  runOdiBrainTurn,
+  type OdiBrainTurnOptions,
   type WorkerDispatchOutcome,
   type WorkerDispatchParams,
 } from './brain.ts';
@@ -81,6 +81,7 @@ import type {
   PersonalAgentChannelTurnInput,
   PersonalAgentChannelTurnResult,
   PersonalAgentOwner,
+  PersonalAgentProgressEvent,
   PersonalAgentSessionsPort,
   PersonalAgentStorePort,
 } from './types.ts';
@@ -299,18 +300,21 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
   }
 
   // Greetings, small talk, and pure questions about capabilities stay in the single thread.
+  const greeting = trimmed.replace(/^(?:odi(?![a-z])|欧滴|欧弟)[，,！!。.?？\s]*/i, '');
   if (
-    /^(hi|hello|hey|good morning|good afternoon|good evening|thanks|thank you|ok|okay|got it|cool|nice|what can you do|who are you)\b[!.?？\s]*$/i.test(lower)
-    || /^(你好|嗨|哈喽|在吗|早上好|下午好|晚上好|谢谢|多谢|好的|收到|明白|不错|你能做什么|你会做什么|你是谁)[！!。.?？\s]*$/.test(trimmed)
+    !greeting
+    || /^(hi|hello|hey|good morning|good afternoon|good evening|thanks|thank you|ok|okay|got it|cool|nice|what can you do|who are you)\b[!.?？\s]*$/i.test(greeting)
+    || /^(你好|嗨|哈喽|在吗|早上好|下午好|晚上好|谢谢|多谢|好的|收到|明白|不错|你能做什么|你会做什么|你是谁)[！!。.?？\s]*$/.test(greeting)
+    || /^(?:hi|hello|hey|你好|嗨|哈喽)[，,\s]*(?:odi|欧滴|欧弟)[！!。.?？\s]*$/i.test(trimmed)
   ) {
     return { kind: 'casual_chat', text: trimmed };
   }
 
-  // Capability, concurrency, or workflow meta-questions directed at Iris stay in-thread
+  // Capability, concurrency, or workflow meta-questions directed at the assistant stay in-thread
   // (strictly excluding explicit build/creation commands).
   const hasBuildVerb = /(生成|制作|创建|画|写|做一个|帮我做|帮我建|帮我写|帮我画|build\b|create\b|make\b|generate\b|design\b|deploy\b|publish\b)/i.test(trimmed);
   if (!hasBuildVerb) {
-    const isZhMetaQuestion = /(你|您|iris).*(是不是|能不能|可以|支持|怎么).*(多(个|条)?任务|并行|同时|异步|后台|记忆|渠道|功能|怎么用|干什么|做什么)/i.test(trimmed)
+    const isZhMetaQuestion = /(你|您|odi|欧滴|欧弟|iris).*(是不是|能不能|可以|支持|怎么).*(多(个|条)?任务|并行|同时|异步|后台|记忆|渠道|功能|怎么用|干什么|做什么)/i.test(trimmed)
       || /(可以|能)(同时|并行).*(任务|执行|运行)/.test(trimmed);
     const isEnMetaQuestion = /\b(can you|do you|are you able to)\s+(run|handle|do|execute)\s+(multiple|parallel|concurrent|background)\s+tasks?\b/i.test(trimmed)
       || /\bhow do (i|you)\s+(use|work|connect)\b/i.test(trimmed);
@@ -818,8 +822,9 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         : `Yes! Each creative task runs in its own parallel background session while we keep chatting. New sessions and live status automatically sync to the left Tasks sidebar and right Activity drawer. Currently tracking ${sessionCount} session(s).`;
     }
     if (/what can you do|who are you|你能做什么|你会做什么|你是谁/i.test(text)) {
+      const chineseName = agentName === DEFAULT_PERSONAL_AGENT_NAME ? `${agentName}（欧滴）` : agentName;
       return zh
-        ? `我是 ${agentName}，你的个人创作助手（目前跟踪 ${sessionCount} 个 Agent 会话、${memoryCount} 条自动记忆）。你可以直接和我聊天、交代新任务让我后台异步去跑，也可以在输入框点「连接渠道」绑定飞书、微信、Slack 等应用。`
+        ? `我是 ${chineseName}，你的个人创作助手。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。你可以和我聊想法、让我在后台做任务，也可以连接飞书、微信或 Slack。`
         : `I'm ${agentName}, your personal creative companion (tracking ${sessionCount} Agent session(s) and ${memoryCount} remembered note(s)). You can chat naturally, ask me to spin up background tasks while we keep talking, or connect messaging apps from the composer.`;
     }
     return zh
@@ -831,7 +836,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     owner: PersonalAgentOwner,
     params: WorkerDispatchParams,
     source: PersonalAgentMessageSource,
-    options: IrisBrainTurnOptions,
+    options: OdiBrainTurnOptions,
   ): Promise<WorkerDispatchOutcome> {
     const ctx = ctxFor(owner);
     const profile = await deps.store.getProfile(owner);
@@ -901,10 +906,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
                 workerResult: payload.workerResult,
               });
             } catch {
-              // Keep Iris state healthy even if an external channel fails to deliver.
+              // Keep the assistant state healthy even if an external channel fails to deliver.
             }
           }
         },
+        options.onProgress,
       );
       await deps.store.updateProfile(owner, { activeWorkerChatId: started.chatId });
       await deps.store.upsertActivity(owner, {
@@ -1005,6 +1011,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     activeWorkerChatId?: string | null;
     workerResult?: ChannelSuperAgentTurnResult;
     command?: string;
+    dispatchedBackground?: boolean;
   }> {
     const ctx = ctxFor(owner);
     const profile = await deps.store.getProfile(owner);
@@ -1017,6 +1024,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     let activeWorkerChatId: string | null | undefined = profile.activeWorkerChatId;
     let workerResult: ChannelSuperAgentTurnResult | undefined;
     let command: string | undefined;
+    let dispatchedBackground = false;
 
     if (intent.kind === 'help') {
       command = 'help';
@@ -1323,6 +1331,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         options,
       );
       activeWorkerChatId = dispatched.chatId;
+      if (dispatched.mode === 'started_in_background') dispatchedBackground = true;
       if (dispatched.toolCall) toolCalls.push(dispatched.toolCall);
       if (dispatched.workerResult) workerResult = dispatched.workerResult;
       if (dispatched.artifacts.length > 0) artifacts = dispatched.artifacts;
@@ -1344,6 +1353,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         options,
       );
       activeWorkerChatId = dispatched.chatId;
+      if (dispatched.mode === 'started_in_background') dispatchedBackground = true;
       if (dispatched.toolCall) toolCalls.push(dispatched.toolCall);
       if (dispatched.workerResult) workerResult = dispatched.workerResult;
       if (dispatched.artifacts.length > 0) artifacts = dispatched.artifacts;
@@ -1366,6 +1376,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       activeWorkerChatId,
       workerResult,
       command,
+      ...(dispatchedBackground ? { dispatchedBackground: true } : {}),
     };
   }
 
@@ -1380,9 +1391,10 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       allowWebDeploy?: boolean;
       requireDeployApproval?: boolean;
       waitForResult?: boolean;
+      onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;
       onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;
     },
-  ): Promise<PersonalAgentTurnResponse & { workerResult?: ChannelSuperAgentTurnResult; command?: string }> {
+  ): Promise<PersonalAgentTurnResponse & { workerResult?: ChannelSuperAgentTurnResult; command?: string; dispatchedBackground?: boolean }> {
     const text = input.text.trim();
     if (!text) {
       throw new Error('Message text is required.');
@@ -1445,26 +1457,27 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         }
       }
 
-      const turnOptions: IrisBrainTurnOptions = {
+      const turnOptions: OdiBrainTurnOptions = {
         model: input.model,
         paidGenerationPolicy: input.paidGenerationPolicy ?? 'auto',
         allowWebDeploy: channelOpts?.allowWebDeploy ?? true,
         requireDeployApproval: channelOpts?.requireDeployApproval ?? false,
         channelId: channelOpts?.channelId ?? source.channelId,
         waitForResult: channelOpts?.waitForResult,
+        onProgress: channelOpts?.onProgress,
         onAsyncResult: channelOpts?.onAsyncResult,
       };
       const isExplicitSlash = Boolean(channelOpts?.command) || Boolean(parseSlash(text));
       let outcome: Awaited<ReturnType<typeof executeIntent>> | null = null;
 
-      // Natural-language turns reason through Iris Brain when configured; explicit /slash commands stay instant & deterministic.
+      // Natural-language turns use the configured model. Explicit commands stay deterministic.
       if (!isExplicitSlash && deps.brain) {
         try {
           const [liveProfile, historyMessages] = await Promise.all([
             deps.store.getProfile(owner),
             deps.store.listMessages(owner),
           ]);
-          outcome = await runIrisBrainTurn({
+          outcome = await runOdiBrainTurn({
             brain: deps.brain,
             metaCtx: ctxFor(owner),
             owner,
@@ -1532,6 +1545,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         state,
         workerResult: outcome.workerResult,
         command: outcome.command,
+        ...(outcome.dispatchedBackground ? { dispatchedBackground: true } : {}),
       };
     });
   }
@@ -1640,6 +1654,10 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
   }
 
   const channelPort: PersonalAgentChannelPort = {
+    async getAssistantName(owner: PersonalAgentOwner): Promise<string> {
+      const profile = await deps.store.getProfile(owner);
+      return profile.name?.trim() || DEFAULT_PERSONAL_AGENT_NAME;
+    },
     async handleChannelTurn(
       owner: PersonalAgentOwner,
       input: PersonalAgentChannelTurnInput,
@@ -1665,6 +1683,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           allowWebDeploy: input.allowWebDeploy,
           requireDeployApproval: input.requireDeployApproval,
           waitForResult: input.waitForResult,
+          onProgress: input.onProgress,
           onAsyncResult: input.onAsyncResult,
         },
       );
@@ -1679,6 +1698,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         activeWorkerChatId: res.assistantMessage.activeWorkerChatId ?? null,
         workerResult: res.workerResult,
         command: res.command,
+        ...(res.dispatchedBackground ? { dispatchedBackground: true } : {}),
       };
     },
   };

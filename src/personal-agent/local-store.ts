@@ -11,6 +11,8 @@ import path from 'node:path';
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
   DEFAULT_PERSONAL_AGENT_PERSONA,
+  defaultPersonalAgentPersona,
+  resolvePersonalAgentIdentity,
   MAX_PERSONAL_AGENT_ACTIVITIES,
   MAX_PERSONAL_AGENT_MESSAGES,
   MAX_PERSONAL_AGENT_SCHEDULES,
@@ -39,14 +41,6 @@ import type {
 } from './types.ts';
 
 const MAX_COMPACTED_DIGEST_CHARS = 1600;
-const LEGACY_DEFAULT_AGENT_NAME = 'Personal Agent';
-
-function normalizeAgentName(raw: unknown): string {
-  if (typeof raw !== 'string') return DEFAULT_PERSONAL_AGENT_NAME;
-  const trimmed = raw.trim().slice(0, 60);
-  if (!trimmed || trimmed === LEGACY_DEFAULT_AGENT_NAME) return DEFAULT_PERSONAL_AGENT_NAME;
-  return trimmed;
-}
 
 function safeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'default';
@@ -126,15 +120,13 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
     const loaded = await readJsonFile<Partial<PersonalAgentProfile> | null>(f.profile, null);
     if (!loaded || typeof loaded !== 'object') return defaultProfile();
     return {
-      name: normalizeAgentName(loaded.name),
+      ...resolvePersonalAgentIdentity(loaded),
+      nameCustomized: loaded.nameCustomized === true,
       activeWorkerChatId: typeof loaded.activeWorkerChatId === 'string' && loaded.activeWorkerChatId.trim()
         ? loaded.activeWorkerChatId.trim()
         : null,
       compactedDigest: typeof loaded.compactedDigest === 'string' ? loaded.compactedDigest : null,
       paused: Boolean(loaded.paused),
-      persona: typeof loaded.persona === 'string' && loaded.persona.trim()
-        ? loaded.persona.trim().slice(0, 2000)
-        : DEFAULT_PERSONAL_AGENT_PERSONA,
       proactivePushEnabled: loaded.proactivePushEnabled !== false,
       updatedAt: typeof loaded.updatedAt === 'string' ? loaded.updatedAt : new Date().toISOString(),
     };
@@ -152,19 +144,18 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
     },
   ): Promise<PersonalAgentProfile> {
     const current = await getProfile(owner);
+    const name = patch.name === undefined ? current.name : patch.name.trim().slice(0, 60) || DEFAULT_PERSONAL_AGENT_NAME;
+    const persona = patch.persona === undefined ? current.persona : patch.persona.trim().slice(0, 2000);
     const next: PersonalAgentProfile = {
       ...current,
-      ...(patch.name !== undefined
-        ? { name: patch.name.trim().slice(0, 60) || DEFAULT_PERSONAL_AGENT_NAME }
-        : {}),
+      name,
+      nameCustomized: patch.name === undefined ? current.nameCustomized : Boolean(patch.name.trim()),
+      persona: !persona || persona === defaultPersonalAgentPersona(current.name) ? defaultPersonalAgentPersona(name) : persona,
       ...(patch.activeWorkerChatId !== undefined
         ? { activeWorkerChatId: patch.activeWorkerChatId ? patch.activeWorkerChatId.trim() : null }
         : {}),
       ...(patch.compactedDigest !== undefined ? { compactedDigest: patch.compactedDigest } : {}),
       ...(patch.paused !== undefined ? { paused: Boolean(patch.paused) } : {}),
-      ...(patch.persona !== undefined
-        ? { persona: patch.persona.trim().slice(0, 2000) || DEFAULT_PERSONAL_AGENT_PERSONA }
-        : {}),
       ...(patch.proactivePushEnabled !== undefined
         ? { proactivePushEnabled: Boolean(patch.proactivePushEnabled) }
         : {}),

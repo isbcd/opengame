@@ -236,6 +236,7 @@ export type ChannelConfig = {
   wechatMode?: 'ilink' | 'wecom';
   ilinkBaseUrl?: string;
   accessPolicy: ChannelAccessPolicy;
+  autoClaimOwner?: boolean;
   allowedSenders: string[];
   collaboratorSenders?: string[];
   routingMode?: ChannelRoutingMode;
@@ -452,6 +453,9 @@ export function normalizeChannelConfig(
     allowWebDeploy: typeof raw?.allowWebDeploy === 'boolean' ? raw.allowWebDeploy : base.allowWebDeploy,
     requireDeployApproval: typeof raw?.requireDeployApproval === 'boolean' ? raw.requireDeployApproval : base.requireDeployApproval,
   };
+  if (typeof raw?.autoClaimOwner === 'boolean') {
+    config.autoClaimOwner = raw.autoClaimOwner;
+  }
   if (platform === 'feishu') {
     config.domain = raw?.domain === 'lark' ? 'lark' : 'feishu';
   }
