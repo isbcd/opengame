@@ -34,6 +34,7 @@ export async function collectBullMqQueueDepth(
         .filter((timestamp): timestamp is number => typeof timestamp === 'number' && Number.isFinite(timestamp))
         .reduce<number | undefined>((value, timestamp) => value === undefined ? timestamp : Math.min(value, timestamp), undefined);
       options.setOldest(label, oldest === undefined ? 0 : Math.max(0, (nowMs - oldest) / 1000));
-    } catch { /* Keep /metrics available on Redis errors. */ }
+    } catch { // fail-open: keep /metrics available on Redis errors.
+    }
   }));
 }
