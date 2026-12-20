@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Hono } from 'hono';
 import { OPENTV_APP_PREFIX } from '../../packages/opentv-contracts/index.ts';
+import { mountOpentvSessionResolve, type OpentvSessionResolveOptions } from './session-resolve.ts';
 
 const MIME_BY_EXT: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -40,8 +41,12 @@ export function mountOpentvStaticApp<TEnv extends { Variables: Record<string, un
   options: {
     runtimeRoot: string;
     documentHeaders: Readonly<Record<string, string>>;
+    sessionResolve?: OpentvSessionResolveOptions;
   },
 ): void {
+  if (options.sessionResolve) {
+    mountOpentvSessionResolve(app, options.sessionResolve);
+  }
   const distDir = path.join(options.runtimeRoot, 'packages', 'opentv-studio', 'web', 'dist');
 
   app.on(['GET', 'HEAD'], [OPENTV_APP_PREFIX, `${OPENTV_APP_PREFIX}/*`], async (c) => {

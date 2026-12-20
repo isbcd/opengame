@@ -25,6 +25,10 @@ function verifyInternalToken(actual: string | undefined, expected: string): bool
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+function buildEmbedPath(projectId: string, canvasId: string): string {
+  return `${OPENTV_APP_PREFIX}/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}?cloud=1&embed=studio`;
+}
+
 /**
  * Contract ② (`opengame-api` SuperAgent -> `opentv-api`):
  * Coarse-grained atomic internal HTTP endpoints protected by `OPENTV_SUPERAGENT_SERVICE_TOKEN`.
@@ -44,21 +48,73 @@ export function internalSuperAgentRoutes(db: Pool, serviceToken: string) {
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
-    const { workspaceId, memberId, name } = parsed.data;
+    const { requestId, workspaceId, memberId, name, initialPrompt } = parsed.data;
+    const trimmedPrompt = initialPrompt?.trim();
 
-    const { project, canvas } = await transaction(db, async client => {
+    const result = await transaction(db, async client => {
+      // Serialize concurrent retries for the same (workspaceId, requestId).
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [workspaceId, requestId]);
+      const existing = await client.query<{ project_id: string; canvas_id: string; title: string }>(
+        `SELECT project_id, canvas_id, title FROM tv_internal_canvas_requests
+         WHERE workspace_id = $1 AND request_id = $2`,
+        [workspaceId, requestId],
+      );
+      if (existing.rows.length > 0) {
+        const row = existing.rows[0];
+        return {
+          replayed: true,
+          projectId: row.project_id,
+          canvasId: row.canvas_id,
+          title: row.title,
+        };
+      }
+
       const createdProject = await createProject(client, workspaceId, memberId ?? 'super-agent', name);
       const { canvas: createdCanvas } = await createCanvas(client, workspaceId, createdProject.id);
-      return { project: createdProject, canvas: createdCanvas };
+
+      if (trimmedPrompt) {
+        const nodeId = 'node-initial-prompt';
+        const graph = {
+          name: 'Canvas 1',
+          nodes: [
+            {
+              id: nodeId,
+              type: 'text',
+              data: { prompt: trimmedPrompt },
+            },
+          ],
+          edges: [],
+        };
+        const nodePositions = { [nodeId]: { x: 160, y: 160 } };
+        await client.query(
+          `UPDATE tv_canvases
+           SET graph = $4::jsonb, node_positions = $5::jsonb
+           WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+          [workspaceId, createdProject.id, createdCanvas.id, JSON.stringify(graph), JSON.stringify(nodePositions)],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO tv_internal_canvas_requests (workspace_id, request_id, project_id, canvas_id, title)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [workspaceId, requestId, createdProject.id, createdCanvas.id, createdProject.title],
+      );
+
+      return {
+        replayed: false,
+        projectId: createdProject.id,
+        canvasId: createdCanvas.id,
+        title: createdProject.title,
+      };
     });
 
     const summary: TvSuperAgentCanvasSummary = {
-      projectId: project.id,
-      canvasId: canvas.id,
-      name: project.title,
-      embedPath: `${OPENTV_APP_PREFIX}/projects/${encodeURIComponent(project.id)}/canvas/${encodeURIComponent(canvas.id)}?cloud=1&embed=studio`,
+      projectId: result.projectId,
+      canvasId: result.canvasId,
+      name: result.title,
+      embedPath: buildEmbedPath(result.projectId, result.canvasId),
     };
-    return c.json(summary, 201);
+    return c.json(summary, result.replayed ? 200 : 201);
   });
 
   return app;

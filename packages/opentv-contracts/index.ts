@@ -33,6 +33,7 @@ export interface TvSessionResolveIdentity {
   activeWorkspaceId?: string;
   workspaces: TvSessionResolveWorkspace[];
   frozen?: boolean;
+  sessionId?: string;
 }
 
 export interface TvSessionResolveResponse {
@@ -58,6 +59,12 @@ export interface TvStudioHostSyncMessage {
   type: 'opentv:host-sync';
   theme: 'light' | 'dark';
   locale: 'zh-CN' | 'en';
+  workspaceId?: string;
+}
+
+export interface TvStudioAuthRequiredMessage {
+  type: 'opentv:auth-required';
+  returnPath?: string;
 }
 
 export interface TvStudioNavigateMessage {
@@ -79,6 +86,7 @@ export interface TvStudioSuperAgentLaunchMessage {
 
 export type TvStudioEmbedMessage =
   | TvStudioHostSyncMessage
+  | TvStudioAuthRequiredMessage
   | TvStudioNavigateMessage
   | TvStudioRouteMessage
   | TvStudioSuperAgentLaunchMessage;

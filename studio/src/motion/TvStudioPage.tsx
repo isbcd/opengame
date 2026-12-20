@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { bindTvHostSync, readTvHostTheme, toTvLocale } from '../../../shared/tv-studio-host';
+import { bindTvHostSync, readTvHostTheme, readValidTvWorkspaceId, toTvLocale } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary } from './AccountSettings';
 import './tvStudio.css';
 
 type TvSuperAgentLaunch = {
@@ -29,6 +30,10 @@ export function TvStudioPage({
   onOpenSuperAgent,
 }: TvStudioPageProps) {
   const { locale, t } = useI18n();
+  const { account } = useAccountSummary();
+  const activeWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
   const frameRef = useRef<HTMLIFrameElement>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -46,12 +51,16 @@ export function TvStudioPage({
       embed: 'studio',
       theme: readTvHostTheme(),
       locale: toTvLocale(locale),
+      ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
     return `/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
-  useEffect(() => bindTvHostSync(() => frameRef.current, locale), [locale]);
+  useEffect(
+    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId),
+    [locale, activeWorkspaceId],
+  );
 
   // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
   useEffect(() => {
@@ -74,11 +83,20 @@ export function TvStudioPage({
       const payload = event.data as {
         type?: unknown;
         path?: unknown;
+        returnPath?: unknown;
         prompt?: unknown;
         projectId?: unknown;
         canvasId?: unknown;
       } | null;
       if (!payload) return;
+      if (payload.type === 'opentv:auth-required') {
+        if (activeRef.current) {
+          const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
+          const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
+          window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+        }
+        return;
+      }
       if (
         payload.type === 'opentv:super-agent'
         && typeof payload.prompt === 'string'

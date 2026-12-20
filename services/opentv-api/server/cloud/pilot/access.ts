@@ -1,11 +1,10 @@
 import { Hono, type Context } from 'hono';
-import { getCookie } from 'hono/cookie';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { sessionCookie, type CloudEnv } from '../auth/session.ts';
+import { resolveSessionSecret, type CloudEnv } from '../auth/session.ts';
 
 export class Denied extends Error {
   readonly status: 400 | 401 | 403 | 404 | 409 | 423 | 503;
@@ -57,7 +56,7 @@ export interface Subject extends WorkspaceActor {
 }
 
 export function cookieHash(c: Context<CloudEnv>) {
-  const cookie = getCookie(c, sessionCookie);
+  const cookie = resolveSessionSecret(c);
   if (!cookie || c.get('projectId') !== undefined) throw new Denied(403, 'SESSION_REQUIRED');
   return digest(cookie);
 }
