@@ -29,9 +29,20 @@
   pointer-events: none;
 }
 
+/* Leave room for the dewdrop at the crest of the wave inside the clipped stage. */
+.om-pa-dot-orb .om-pa-sprig { translate: 0 6%; }
+
 .om-pa-float { transform-origin: 40px 67px; }
 .om-pa-pose, .om-pa-face { transform-origin: 40px 43px; }
-.om-pa-sprout, .om-pa-sprout path { transform-origin: 40px 21px; }
+.om-pa-sprout, .om-pa-sprout > * { transform-origin: 40px 21px; }
+.om-pa-dew { transform-origin: 54px 11px; }
+.om-pa-oh, .om-pa-grin { transform-origin: 40px 49px; opacity: 0; transform: scale(.4); }
+[data-expression='listening'] > .om-pa-sprig .om-pa-oh,
+[data-expression='waiting'] > .om-pa-sprig .om-pa-oh,
+[data-expression='happy'] > .om-pa-sprig .om-pa-grin {
+  opacity: 1;
+  transform: none;
+}
 .om-pa-hand, .om-pa-wrist { transform-origin: 63px 46px; }
 .om-pa-cheek { transform-box: fill-box; transform-origin: center; }
 .om-pa-dot-orb:not([data-curious]) .om-pa-gaze { transform: none; }
@@ -102,11 +113,17 @@
   .om-pa-lid {
     animation: om-pa-blink calc(29 * var(--motion-duration-slow)) var(--motion-ease-standard) infinite;
   }
-  .om-pa-sprout path {
+  .om-pa-sprout > * {
     animation: om-pa-sway calc(16 * var(--motion-duration-slow)) var(--motion-ease-standard) infinite;
     animation-delay: var(--motion-duration-slow);
   }
-  .om-pa-sprout path:first-child { animation-delay: var(--motion-duration-fast); }
+  .om-pa-sprout > :first-child { animation-delay: var(--motion-duration-fast); }
+  .om-pa-sprout .om-pa-dew {
+    animation: om-pa-dew-sway calc(16 * var(--motion-duration-slow)) var(--motion-ease-standard) infinite;
+    animation-delay: calc(2 * var(--motion-duration-slow));
+    transition: scale calc(2 * var(--motion-duration-slow)) var(--motion-ease-standard);
+  }
+  [data-expression='happy'] > .om-pa-sprig .om-pa-dew { scale: 1.15; }
   .om-pa-pose {
     transition: transform calc(2 * var(--motion-duration-slow)) var(--motion-ease-standard);
   }
@@ -117,7 +134,7 @@
     transition: transform calc(1.5 * var(--motion-duration-slow)) var(--motion-ease-standard);
   }
   .om-pa-gaze { transition: transform var(--motion-duration-slow) var(--motion-ease-out); }
-  .om-pa-eye, .om-pa-smile, .om-pa-brow, .om-pa-question, .om-pa-sleep, .om-pa-thinking {
+  .om-pa-eye, .om-pa-smile, .om-pa-brow, .om-pa-oh, .om-pa-grin, .om-pa-question, .om-pa-sleep, .om-pa-thinking {
     transition:
       opacity var(--motion-duration-normal) var(--motion-ease-standard),
       transform var(--motion-duration-slow) var(--motion-ease-standard);
@@ -187,6 +204,9 @@
 @keyframes om-pa-sway {
   50% { transform: rotate(-9deg); }
 }
+@keyframes om-pa-dew-sway {
+  50% { transform: rotate(-14deg) scale(.96, 1.06); }
+}
 @keyframes om-pa-blink {
   27%, 30%, 81%, 84% { transform: scaleY(1); }
   28.5%, 82.5% { transform: scaleY(.07); }
@@ -209,8 +229,21 @@
   opacity: 0.72;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .om-pa-mini-icon[data-mood='working'] {
+    animation: om-pa-mini-working calc(6 * var(--motion-duration-slow)) var(--motion-ease-standard) infinite;
+    transform-origin: center 80%;
+  }
+}
+
+@keyframes om-pa-mini-working {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  50% { transform: rotate(-4deg) translateY(-1.5px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .om-pa-mini-icon {
     transition: none;
+    animation: none;
   }
 }

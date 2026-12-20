@@ -3191,7 +3191,7 @@
 }
 
 /* ============================================================================
-   Inline Markdown prose & deliverable artifact cards inside Iris messages
+   Inline Markdown prose & deliverable artifact cards inside Odi messages
    Strictly verified --motion-* tokens, zero literal colors, zero backdrop-filter.
    ============================================================================ */
 
@@ -3475,7 +3475,7 @@
   flex: 1 1 auto;
 }
 
-/* Optimistic user send + friendly iMessage typing indicator while Iris replies */
+/* Optimistic user send + friendly iMessage typing indicator while Odi replies */
 .om-pa-msg-pending .om-pa-msg,
 .om-pa-typing-row {
   animation: om-pa-bubble-enter var(--motion-duration-normal) var(--motion-ease-out);

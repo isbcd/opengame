@@ -273,7 +273,7 @@ export function PersonalAgentDrawer({
           {([
             { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
             { id: 'sessions', label: t('Sessions'), desc: t('Browse, inspect, continue, or stop Work Agent tasks') },
-            { id: 'memory', label: t('Memory'), desc: t('View and edit what Iris remembers about you') },
+            { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
             { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
           ] as const).map((tab) => (
             <Tooltip key={tab.id} label={tab.label} description={tab.desc} side="bottom">
@@ -644,7 +644,7 @@ export function PersonalAgentDrawer({
             ) : (
               <p className="om-pa-persona-prose">{personaText}</p>
             )}
-            <Tooltip label={t('Chat to adjust persona')} description={t('Edit Iris behavior via chat command')} side="left">
+            <Tooltip label={t('Chat to adjust persona')} description={t('Change how {name} responds in chat', { name: displayName })} side="left">
               <Button
                 variant="plain"
                 type="button"

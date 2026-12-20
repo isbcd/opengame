@@ -1086,6 +1086,60 @@
   background: color-mix(in srgb, var(--motion-channel-feishu) 14%, var(--motion-inset));
 }
 
+/* Express 2-step Feishu onboarding strip (borderless tonal fill, zero box-in-box borders) */
+.om-channel-quick-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: color-mix(in srgb, var(--motion-channel-feishu) 8%, var(--motion-inset));
+  box-sizing: border-box;
+}
+
+.om-channel-quick-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.om-channel-quick-guide-title {
+  font-size: 13px;
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-text);
+}
+
+.om-channel-quick-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.om-channel-quick-link {
+  text-decoration: none;
+}
+
+.om-channel-quick-guide-steps {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--motion-muted);
+}
+
+.om-channel-qr-loading {
+  font-size: 11px;
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-muted);
+  text-align: center;
+  padding: 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .om-channel-tile,
   .om-channel-tile-add,

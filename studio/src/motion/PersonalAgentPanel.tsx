@@ -8,6 +8,7 @@ import {
 } from '../../../shared/channels';
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
+  resolvePersonalAgentIdentity,
   type PersonalAgentActionButton,
   type PersonalAgentBriefFeedback,
   type PersonalAgentBriefItem,
@@ -31,7 +32,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { invalidateSuperAgentChat } from '../super-agent/superAgentClient';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
-import { PersonalAgentAvatar, IrisMiniIcon, type AgentExpression } from './PersonalAgentAvatar';
+import { PersonalAgentAvatar, OdiMiniIcon, type AgentExpression } from './PersonalAgentAvatar';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { PersonalAgentAboutView } from './personal-agent/PersonalAgentAboutView';
 import { PersonalAgentBriefsView } from './personal-agent/PersonalAgentBriefsView';
@@ -135,26 +136,29 @@ function shouldShowTimestamp(prev: PersonalAgentMessage | undefined, curr: Perso
 }
 
 function normalizeSnapshot(data: PersonalAgentStateSnapshot): PersonalAgentStateSnapshot {
+  const profile = { ...data.profile, ...resolvePersonalAgentIdentity(data.profile) };
   const sessions = Array.isArray(data.sessions) ? data.sessions : [];
   const activities = Array.isArray(data.activities) ? data.activities : [];
   const schedules = Array.isArray(data.schedules) ? data.schedules : [];
   const briefs = Array.isArray(data.briefs) ? data.briefs : [];
   const messages = Array.isArray(data.messages) ? data.messages : [];
   const memories = Array.isArray(data.memories) ? data.memories : [];
+  const digest = typeof data.memoryDigest === 'string' ? data.memoryDigest.trim() : '';
+  const isOldIntro = profile.name !== data.profile.name && !memories.length && !sessions.length
+    && digest.startsWith(`${data.profile.name} is still getting to know you.`);
   const fallbackDigest = memories.length > 0
     ? memories.slice(0, 3).map((m) => m.content).join(' · ')
-    : `${data.profile.name || DEFAULT_PERSONAL_AGENT_NAME} is still getting to know you. Chat naturally and I'll automatically remember what matters most.`;
+    : `${profile.name} is still getting to know you. Chat naturally and I'll automatically remember what matters most.`;
   return {
     ...data,
+    profile,
     messages,
     memories,
     sessions,
     activities,
     schedules,
     briefs,
-    memoryDigest: typeof data.memoryDigest === 'string' && data.memoryDigest.trim()
-      ? data.memoryDigest
-      : fallbackDigest,
+    memoryDigest: digest && !isOldIntro ? digest : fallbackDigest,
     workspaceSummary: data.workspaceSummary ?? {
       activeSessions: sessions.length,
       runningSessions: sessions.filter((s) => s.state === 'running').length,
@@ -432,8 +436,8 @@ export function PersonalAgentPanel({
         if (!quiet) setError(t('Could not load Personal Agent.'));
         return;
       }
-      applySnapshot(data);
-      setNameDraft(data.profile.name);
+      const normalized = applySnapshot(data);
+      setNameDraft(normalized.profile.name);
       setAuthRequired(false);
       setError(null);
     } catch (err) {
@@ -489,8 +493,9 @@ export function PersonalAgentPanel({
       const next = await gatewayRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
         name: trimmed,
       });
-      setState(normalizeSnapshot(next));
-      setNameDraft(next.profile.name);
+      const normalized = normalizeSnapshot(next);
+      setState(normalized);
+      setNameDraft(normalized.profile.name);
       toast.showToast(t('Name updated'), 'info');
     } catch (err) {
       setNameDraft(state.profile.name);
@@ -766,7 +771,7 @@ export function PersonalAgentPanel({
   const handleSaveMessageToMemory = async (msg: PersonalAgentMessage) => {
     const excerpt = msg.text.replace(/\s+/g, ' ').trim().slice(0, 220);
     if (!excerpt) return;
-    const key = `note_${msg.id.replace(/[^a-zA-Z0-9]/g, '').slice(-4) || 'iris'}`;
+    const key = `note_${msg.id.replace(/[^a-zA-Z0-9]/g, '').slice(-4) || 'odi'}`;
     const ok = await handleAddMemory('working_memory', key, excerpt);
     if (!ok) return;
     setSavedMsgId(msg.id);
@@ -1500,7 +1505,7 @@ export function PersonalAgentPanel({
           <div className="om-pa-topbar-actions">
             <Tooltip
               label={t('Connect messaging apps')}
-              description={t('Chat with Iris from Feishu, Discord, WeChat, QQ, Telegram, or Slack')}
+              description={t('Chat with {name} from Feishu, Discord, WeChat, QQ, Telegram, or Slack', { name: displayName })}
               side="bottom"
             >
               <Button
@@ -1793,7 +1798,7 @@ export function PersonalAgentPanel({
                     <div className="om-pa-msg-row om-pa-typing-row" data-role="assistant">
                       <div className="om-pa-msg-stage" data-role="assistant">
                         <span className="om-pa-msg-avatar-slot om-pa-typing-avatar" aria-hidden="true">
-                          <IrisMiniIcon size={24} />
+                          <OdiMiniIcon size={24} mood="working" />
                         </span>
                         <div className="om-pa-msg-bubble-wrap" data-role="assistant">
                           <article

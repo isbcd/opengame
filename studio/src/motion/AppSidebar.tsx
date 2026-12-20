@@ -36,7 +36,7 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { CommunityLink } from './CommunityLink';
-import { IrisMiniIcon } from './PersonalAgentAvatar';
+import { OdiMiniIcon } from './PersonalAgentAvatar';
 import { usePersonalAgentPresence } from './personal-agent/personalAgentPresence';
 import {
   mediaLabels,
@@ -853,47 +853,54 @@ export function AppSidebar({
   const conversations = agentTasks?.conversations ?? [];
   const externalTasks = agentTasks?.externalTasks ?? [];
   const tasksLoading = agentTasks?.loading ?? false;
-  const irisPresence = usePersonalAgentPresence();
-  const irisName = irisPresence.loaded && irisPresence.name ? irisPresence.name : DEFAULT_PERSONAL_AGENT_NAME;
-  const irisPaused = irisPresence.paused;
-  const irisRunningCount = Math.max(
-    irisPresence.runningCount,
+  const odiPresence = usePersonalAgentPresence();
+  const odiName = odiPresence.loaded && odiPresence.name ? odiPresence.name : DEFAULT_PERSONAL_AGENT_NAME;
+  const odiPaused = odiPresence.paused;
+  const odiRunningCount = Math.max(
+    odiPresence.runningCount,
     conversations.filter(item => item.state === 'running').length,
   );
-  const irisWaitingCount = Math.max(
-    irisPresence.waitingCount,
+  const odiWaitingCount = Math.max(
+    odiPresence.waitingCount,
     conversations.filter(item => item.state === 'waiting').length,
   );
-  const irisUnreadBriefCount = irisPresence.unreadBriefCount;
-  const irisConnectedChannels = irisPresence.connectedChannelCount;
-  const irisStatus: 'paused' | 'waiting' | 'running' | 'updates' | 'ready' = irisPaused
+  const odiUnreadBriefCount = odiPresence.unreadBriefCount;
+  const odiConnectedChannels = odiPresence.connectedChannelCount;
+  const odiStatus: 'paused' | 'waiting' | 'running' | 'updates' | 'ready' = odiPaused
     ? 'paused'
-    : irisWaitingCount > 0
+    : odiWaitingCount > 0
       ? 'waiting'
-      : irisRunningCount > 0
+      : odiRunningCount > 0
         ? 'running'
-        : irisUnreadBriefCount > 0
+        : odiUnreadBriefCount > 0
           ? 'updates'
           : 'ready';
-  const irisTooltipLabel = irisStatus === 'paused'
-    ? `${irisName} · ${t('Paused')}`
-    : irisStatus === 'waiting'
-      ? `${irisName} · ${t('Needs approval')}`
-      : irisStatus === 'running'
-        ? `${irisName} · ${t('Running')}`
-        : irisStatus === 'updates'
-          ? `${irisName} · ${t('New updates')}`
-          : `${irisName} · ${t('Ready')}`;
-  const irisTooltipDescription = irisStatus === 'paused'
+  const odiMiniMood: 'idle' | 'working' | 'waiting' | 'paused' = odiStatus === 'paused'
+    ? 'paused'
+    : odiStatus === 'waiting'
+      ? 'waiting'
+      : odiStatus === 'running'
+        ? 'working'
+        : 'idle';
+  const odiTooltipLabel = odiStatus === 'paused'
+    ? `${odiName} · ${t('Paused')}`
+    : odiStatus === 'waiting'
+      ? `${odiName} · ${t('Needs approval')}`
+      : odiStatus === 'running'
+        ? `${odiName} · ${t('Running')}`
+        : odiStatus === 'updates'
+          ? `${odiName} · ${t('New updates')}`
+          : `${odiName} · ${t('Ready')}`;
+  const odiTooltipDescription = odiStatus === 'paused'
     ? t('Proactive updates are paused. Click to open or resume.')
-    : irisStatus === 'waiting'
-      ? t('{count} task waiting for your confirmation.', { count: irisWaitingCount })
-      : irisStatus === 'running'
-        ? t('{count} background task running.', { count: irisRunningCount })
-        : irisStatus === 'updates'
-          ? t('{count} proactive update waiting for you.', { count: irisUnreadBriefCount })
-          : irisConnectedChannels > 0
-            ? t('Personal companion · {count} messaging app(s) connected.', { count: irisConnectedChannels })
+    : odiStatus === 'waiting'
+      ? t('{count} task waiting for your confirmation.', { count: odiWaitingCount })
+      : odiStatus === 'running'
+        ? t('{count} background task running.', { count: odiRunningCount })
+        : odiStatus === 'updates'
+          ? t('{count} proactive update waiting for you.', { count: odiUnreadBriefCount })
+          : odiConnectedChannels > 0
+            ? t('Personal companion · {count} messaging app(s) connected.', { count: odiConnectedChannels })
             : t('Your personal companion for tasks, memory, and messaging apps.');
   const activeExternalMirrorId = activeGameId && externalTasks.some(item => item.projectId === activeGameId)
     ? activeGameId
@@ -1446,13 +1453,13 @@ export function AppSidebar({
           </div>
         )}
 
-        <Tooltip label={irisTooltipLabel} description={irisTooltipDescription} side="right">
+        <Tooltip label={odiTooltipLabel} description={odiTooltipDescription} side="right">
           <Button
             variant="plain"
             type="button"
-            className="om-app-sidebar-item om-app-sidebar-iris"
+            className="om-app-sidebar-item om-app-sidebar-odi"
             data-active={settings === 'channels' || undefined}
-            data-iris-status={irisStatus}
+            data-odi-status={odiStatus}
             aria-current={settings === 'channels' ? 'page' : undefined}
             onPointerEnter={() => {
               scheduleCloseFlyout(70);
@@ -1471,31 +1478,31 @@ export function AppSidebar({
               navigateAndClose(() => openSettings('channels'));
             }}
           >
-            <span className="om-app-sidebar-item-icon om-app-sidebar-iris-icon" aria-hidden="true">
-              <IrisMiniIcon size={18} paused={irisPaused} />
+            <span className="om-app-sidebar-item-icon om-app-sidebar-odi-icon" aria-hidden="true">
+              <OdiMiniIcon size={18} paused={odiPaused} mood={odiMiniMood} />
             </span>
-            <span className="om-app-sidebar-item-label">{irisName}</span>
-            <span className="om-app-sidebar-iris-status" data-status={irisStatus} aria-hidden="true">
-              {irisStatus === 'paused' ? (
-                <span className="om-app-sidebar-iris-pause">
+            <span className="om-app-sidebar-item-label">{odiName}</span>
+            <span className="om-app-sidebar-odi-status" data-status={odiStatus} aria-hidden="true">
+              {odiStatus === 'paused' ? (
+                <span className="om-app-sidebar-odi-pause">
                   <RemixIcon name="pause-fill" size={9} />
                 </span>
-              ) : irisStatus === 'waiting' ? (
+              ) : odiStatus === 'waiting' ? (
                 <>
-                  <span className="om-app-sidebar-iris-dot" />
-                  <span className="om-app-sidebar-iris-count">{irisWaitingCount}</span>
+                  <span className="om-app-sidebar-odi-dot" />
+                  <span className="om-app-sidebar-odi-count">{odiWaitingCount}</span>
                 </>
-              ) : irisStatus === 'running' ? (
+              ) : odiStatus === 'running' ? (
                 <>
-                  <span className="om-app-sidebar-iris-dot" />
-                  {irisRunningCount > 1 && (
-                    <span className="om-app-sidebar-iris-count">{irisRunningCount}</span>
+                  <span className="om-app-sidebar-odi-dot" />
+                  {odiRunningCount > 1 && (
+                    <span className="om-app-sidebar-odi-count">{odiRunningCount}</span>
                   )}
                 </>
-              ) : irisStatus === 'updates' ? (
-                <span className="om-app-sidebar-iris-count">{irisUnreadBriefCount}</span>
+              ) : odiStatus === 'updates' ? (
+                <span className="om-app-sidebar-odi-count">{odiUnreadBriefCount}</span>
               ) : (
-                <span className="om-app-sidebar-iris-dot" />
+                <span className="om-app-sidebar-odi-dot" />
               )}
             </span>
           </Button>

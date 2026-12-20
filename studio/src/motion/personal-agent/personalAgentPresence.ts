@@ -59,7 +59,7 @@ function getSnapshot(): PersonalAgentPresenceSnapshot {
 }
 
 /**
- * Publishes lightweight Personal Agent status from the active Iris panel so
+ * Publishes lightweight Personal Agent status from the active Odi panel so
  * the docked sidebar entry reflects live name, pause state, task counts, and
  * connected channels without introducing extra background polling.
  */

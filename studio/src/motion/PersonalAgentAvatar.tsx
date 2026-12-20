@@ -22,6 +22,52 @@ const gestures: Partial<Record<AgentExpression, [pose: string, durationMs: numbe
   happy: [['raise', 520], ['wave', 420], ['settle', 560]],
 };
 
+const odiBody = 'M40 18C58 18 71 31 71 49C71 59 66 67 58 67C53 67 51 64 48 66C43 70 37 70 32 66C29 64 27 67 22 67C14 67 9 59 9 49C9 31 22 18 40 18Z';
+
+function OdiPaint({ id }: { id: string }) {
+  return (
+    <defs>
+      <radialGradient id={`${id}-body`} cx="44%" cy="36%" r="69%">
+        <stop stopColor="var(--motion-brand-surface)" />
+        <stop offset=".5" stopColor="color-mix(in srgb, var(--motion-channel-qq) 21%, var(--motion-brand-surface))" />
+        <stop offset=".8" stopColor="color-mix(in srgb, var(--motion-channel-qq) 56%, var(--motion-brand-surface))" />
+        <stop offset="1" stopColor="var(--motion-channel-discord)" />
+      </radialGradient>
+      <linearGradient id={`${id}-leaf`} x2=".4" y2="1">
+        <stop stopColor="var(--motion-creation-home-accent)" />
+        <stop offset=".54" stopColor="color-mix(in srgb, var(--motion-creation-home-accent) 60%, var(--motion-channel-wechat))" />
+        <stop offset="1" stopColor="var(--motion-channel-wechat)" />
+      </linearGradient>
+      <radialGradient id={`${id}-blush`}>
+        <stop stopColor="var(--motion-channel-slack)" stopOpacity=".52" />
+        <stop offset="1" stopColor="var(--motion-channel-slack)" stopOpacity="0" />
+      </radialGradient>
+      <radialGradient id={`${id}-dew`} cx="38%" cy="26%" r="78%">
+        <stop stopColor="var(--motion-brand-surface)" />
+        <stop offset=".55" stopColor="var(--motion-channel-qq)" />
+        <stop offset="1" stopColor="var(--motion-game-hero-blue)" />
+      </radialGradient>
+    </defs>
+  );
+}
+
+// The dot over the i rides the tip of the right leaf. Keep it legible at 18px.
+function OdiSprout({ id, compact = false }: { id: string; compact?: boolean }) {
+  return (
+    <g className={compact ? undefined : 'om-pa-sprout'} fill={`url(#${id}-leaf)`}>
+      <path d="M40 22C39 12 29 6 21 10C21 19 31 23 40 22Z" />
+      <g>
+        <path d="M38 22C37 12 45 6 56 7C56 17 48 22 38 22Z" />
+        <path d="M39 22Q43 14 53 10Q45 16 43 22Z" fill="var(--motion-channel-wechat)" opacity=".45" />
+        <g className="om-pa-dew">
+          <circle cx="55" cy="6.5" r={compact ? 6.5 : 5.3} fill={`url(#${id}-dew)`} />
+          <circle cx="53.3" cy="4.8" r="1.65" fill="var(--motion-brand-surface)" />
+        </g>
+      </g>
+    </g>
+  );
+}
+
 export function PersonalAgentAvatar(props: Props) {
   const { t } = useI18n();
   const { expression } = props;
@@ -81,30 +127,10 @@ export function PersonalAgentAvatar(props: Props) {
 
   const portrait = (
     <svg className="om-pa-sprig" viewBox="0 0 80 76" data-pose={pose} aria-hidden="true" focusable="false">
-      <defs>
-        <radialGradient id={`${id}-body`} cx="44%" cy="36%" r="69%">
-          <stop stopColor="var(--motion-brand-surface)" />
-          <stop offset=".5" stopColor="color-mix(in srgb, var(--motion-channel-qq) 21%, var(--motion-brand-surface))" />
-          <stop offset=".8" stopColor="color-mix(in srgb, var(--motion-channel-qq) 56%, var(--motion-brand-surface))" />
-          <stop offset="1" stopColor="var(--motion-channel-discord)" />
-        </radialGradient>
-        <linearGradient id={`${id}-leaf`} x2=".4" y2="1">
-          <stop stopColor="var(--motion-creation-home-accent)" />
-          <stop offset=".54" stopColor="color-mix(in srgb, var(--motion-creation-home-accent) 60%, var(--motion-channel-wechat))" />
-          <stop offset="1" stopColor="var(--motion-channel-wechat)" />
-        </linearGradient>
-        <radialGradient id={`${id}-blush`}>
-          <stop stopColor="var(--motion-channel-slack)" stopOpacity=".52" />
-          <stop offset="1" stopColor="var(--motion-channel-slack)" stopOpacity="0" />
-        </radialGradient>
-      </defs>
+      <OdiPaint id={id} />
       <g className="om-pa-float">
         <g className="om-pa-pose" fill={`url(#${id}-body)`}>
-          <g className="om-pa-sprout" fill={`url(#${id}-leaf)`}>
-            <path d="M40 22C39 13 28 7 22 11C21 18 31 23 40 22Z" />
-            <path d="M38 22C36 11 46 3 59 4C60 16 50 22 38 22Z" />
-            <path d="M38 22Q45 11 56 7Q45 15 43 22Z" fill="var(--motion-channel-wechat)" opacity=".4" />
-          </g>
+          <OdiSprout id={id} />
           {[false, true].map(left => (
             <g key={String(left)} transform={left ? 'translate(80 0) scale(-1 1)' : undefined}>
               <g className={left ? 'om-pa-hand om-pa-left' : 'om-pa-hand om-pa-right'}>
@@ -114,17 +140,22 @@ export function PersonalAgentAvatar(props: Props) {
               </g>
             </g>
           ))}
-          <path d="M40 18C58 18 71 31 71 49C71 59 66 67 58 67C53 67 51 64 48 66C43 70 37 70 32 66C29 64 27 67 22 67C14 67 9 59 9 49C9 31 22 18 40 18Z" />
+          <path d={odiBody} />
+          <path d="M20 33Q23 28 29 26" stroke="var(--motion-brand-surface)" strokeWidth="3.2"
+            strokeLinecap="round" opacity=".8" fill="none" />
           <g className="om-pa-face" color="var(--motion-asset-logo-ink)" fill="currentColor">
             <g className="om-pa-gaze" ref={gaze}>
               <g className="om-pa-scan">
+                <ellipse className="om-pa-oh" cx="40" cy="49" rx="2.1" ry="2.6" />
+                <path className="om-pa-grin" d="M36 48Q40 49.5 44 48C43 55 37 55 36 48Z" />
                 {[29, 51].map((x, index) => (
                   <g key={x} transform={`translate(${x} 43)`}>
                     <ellipse className="om-pa-cheek" cx={index ? 6 : -6} cy="7" rx="7" ry="4.5" fill={`url(#${id}-blush)`} />
                     <g className="om-pa-eye">
                       <g className="om-pa-lid">
                         <ellipse rx="4.6" ry="6.8" />
-                        <circle cx="-1.2" cy="-2.4" r="1.35" fill="var(--motion-brand-surface)" />
+                        <circle cx="-1.3" cy="-2.6" r="1.6" fill="var(--motion-brand-surface)" />
+                        <circle cx="1.4" cy="2.4" r=".85" fill="var(--motion-brand-surface)" opacity=".72" />
                       </g>
                     </g>
                     <g fill="none" stroke="currentColor" strokeLinecap="round">
@@ -175,52 +206,41 @@ export function PersonalAgentAvatar(props: Props) {
 }
 
 /**
- * Compact static companion emblem matching Iris's sprout-sprite silhouette.
+ * Compact static companion emblem matching Odi's sprout silhouette.
  * Uses only verified design-system CSS tokens with unique gradient IDs so
  * multiple instances (e.g. sidebar + drawer) never collide in the DOM.
  */
-export function IrisMiniIcon({
+export function OdiMiniIcon({
   size = 18,
   paused = false,
+  mood,
 }: {
   size?: number;
   paused?: boolean;
+  mood?: 'idle' | 'working' | 'waiting' | 'paused';
 }) {
   const id = useId();
+  const effectiveMood = mood ?? (paused ? 'paused' : 'idle');
   return (
     <svg
       className="om-pa-mini-icon"
       width={size}
       height={size}
       viewBox="0 0 80 76"
-      data-paused={paused || undefined}
+      data-paused={effectiveMood === 'paused' || undefined}
+      data-mood={effectiveMood}
       aria-hidden="true"
       focusable="false"
     >
-      <defs>
-        <radialGradient id={`${id}-body`} cx="44%" cy="36%" r="69%">
-          <stop stopColor="var(--motion-brand-surface)" />
-          <stop offset=".5" stopColor="color-mix(in srgb, var(--motion-channel-qq) 21%, var(--motion-brand-surface))" />
-          <stop offset=".8" stopColor="color-mix(in srgb, var(--motion-channel-qq) 56%, var(--motion-brand-surface))" />
-          <stop offset="1" stopColor="var(--motion-channel-discord)" />
-        </radialGradient>
-        <linearGradient id={`${id}-leaf`} x2=".4" y2="1">
-          <stop stopColor="var(--motion-creation-home-accent)" />
-          <stop offset=".54" stopColor="color-mix(in srgb, var(--motion-creation-home-accent) 60%, var(--motion-channel-wechat))" />
-          <stop offset="1" stopColor="var(--motion-channel-wechat)" />
-        </linearGradient>
-      </defs>
-      <g fill={`url(#${id}-leaf)`}>
-        <path d="M40 22C39 13 28 7 22 11C21 18 31 23 40 22Z" />
-        <path d="M38 22C36 11 46 3 59 4C60 16 50 22 38 22Z" />
-      </g>
+      <OdiPaint id={id} />
+      <OdiSprout id={id} compact />
       <path
-        d="M40 18C58 18 71 31 71 49C71 59 66 67 58 67C53 67 51 64 48 66C43 70 37 70 32 66C29 64 27 67 22 67C14 67 9 59 9 49C9 31 22 18 40 18Z"
+        d={odiBody}
         fill={`url(#${id}-body)`}
         stroke="color-mix(in srgb, var(--motion-channel-discord) 45%, transparent)"
         strokeWidth="2.4"
       />
-      {paused ? (
+      {effectiveMood === 'paused' ? (
         <g
           fill="none"
           stroke="var(--motion-asset-logo-ink)"
@@ -229,6 +249,22 @@ export function IrisMiniIcon({
         >
           <path d="M23 45Q29 50 35 45" />
           <path d="M45 45Q51 50 57 45" />
+        </g>
+      ) : effectiveMood === 'working' ? (
+        <g fill="var(--motion-asset-logo-ink)" transform="translate(1.5 -1.5)">
+          <ellipse cx="29" cy="44" rx="5.2" ry="7.2" />
+          <circle cx="27.5" cy="41.4" r="1.6" fill="var(--motion-brand-surface)" />
+          <ellipse cx="51" cy="44" rx="5.2" ry="7.2" />
+          <circle cx="49.5" cy="41.4" r="1.6" fill="var(--motion-brand-surface)" />
+        </g>
+      ) : effectiveMood === 'waiting' ? (
+        <g fill="var(--motion-asset-logo-ink)">
+          <path d="M23 32Q29 29 35 32" fill="none" stroke="var(--motion-asset-logo-ink)" strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M45 32Q51 29 57 32" fill="none" stroke="var(--motion-asset-logo-ink)" strokeWidth="2.8" strokeLinecap="round" />
+          <ellipse cx="29" cy="44" rx="5.4" ry="7.6" />
+          <circle cx="27.5" cy="41.2" r="1.8" fill="var(--motion-brand-surface)" />
+          <ellipse cx="51" cy="44" rx="5.4" ry="7.6" />
+          <circle cx="49.5" cy="41.2" r="1.8" fill="var(--motion-brand-surface)" />
         </g>
       ) : (
         <g fill="var(--motion-asset-logo-ink)">

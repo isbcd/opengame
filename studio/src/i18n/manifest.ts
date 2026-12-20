@@ -127,6 +127,15 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  'Write to {name}',
+  'Needs approval',
+  'New updates',
+  'Proactive updates are paused. Click to open or resume.',
+  '{count} task waiting for your confirmation.',
+  '{count} background task running.',
+  '{count} proactive update waiting for you.',
+  'Personal companion · {count} messaging app(s) connected.',
+  'Your personal companion for tasks, memory, and messaging apps.',
   'Check account & plan',
   'Connect MCP',
   'Copy link',

@@ -67,6 +67,50 @@ type DraftState = {
   allowlistText: string;
 };
 
+const FEISHU_PERMISSIONS_JSON = JSON.stringify({
+  scopes: {
+    tenant: [
+      'im:message',
+      'im:message.p2p_msg:readonly',
+      'im:message.group_at_msg:readonly',
+      'im:message:send_as_bot',
+      'im:message.reactions:write_only',
+      'im:resource',
+      'cardkit:card:write',
+      'im:chat:readonly',
+      'contact:user.base:readonly',
+    ],
+    user: [],
+  },
+}, null, 2);
+
+function parseFeishuSmartPaste(raw: string): { appId: string; appSecret: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const id = String(parsed.appId ?? parsed.app_id ?? parsed.AppID ?? '').trim();
+    const secret = String(parsed.appSecret ?? parsed.app_secret ?? parsed.AppSecret ?? '').trim();
+    if (id.startsWith('cli_') && secret.length >= 12) {
+      return { appId: id, appSecret: secret };
+    }
+  } catch {
+    // Fall through to token-pair extraction.
+  }
+  const idMatch = /(cli_[a-zA-Z0-9]+)/.exec(trimmed);
+  if (!idMatch) return null;
+  const appId = idMatch[1]!;
+  const rest = trimmed.replace(appId, ' ');
+  const tokens = rest
+    .split(/[\s,;:="'{}\[\]\n\r]+/)
+    .map((item) => item.trim())
+    .filter((item) => /^[a-zA-Z0-9_-]{12,}$/.test(item) && !/^(?:app_?id|app_?secret|secret|token|feishu|lark)$/i.test(item));
+  if (tokens.length > 0) {
+    return { appId, appSecret: tokens[0]! };
+  }
+  return null;
+}
+
 function makeEmptyDraft(platform: ChannelPlatform, existing?: ChannelSummary): DraftState {
   const spec = CHANNEL_PLATFORM_BY_ID[platform];
   if (existing) {
@@ -87,6 +131,7 @@ function makeEmptyDraft(platform: ChannelPlatform, existing?: ChannelSummary): D
     transport: spec.defaultTransport,
     config: {
       accessPolicy: 'pairing',
+      autoClaimOwner: true,
       allowedSenders: [],
       routingMode: 'personal_agent',
       groupRequireMention: true,
@@ -235,21 +280,7 @@ export function ChannelSettings() {
     },
   );
 
-  const openNewPlatform = (platform: ChannelPlatform) => {
-    setTestResult(null);
-    setQrSession(null);
-    setRevealedSecrets({});
-    setDraft(makeEmptyDraft(platform));
-  };
-
-  const openEditChannel = (channel: ChannelSummary) => {
-    setTestResult(null);
-    setQrSession(null);
-    setRevealedSecrets({});
-    setDraft(makeEmptyDraft(channel.platform, channel));
-  };
-
-  const handleStartWechatQr = async (targetChannelId?: string) => {
+  const handleStartWechatQr = useCallback(async (targetChannelId?: string) => {
     setQrBusy(true);
     setTestResult(null);
     try {
@@ -264,6 +295,23 @@ export function ChannelSettings() {
     } finally {
       setQrBusy(false);
     }
+  }, [t, toast]);
+
+  const openNewPlatform = (platform: ChannelPlatform) => {
+    setTestResult(null);
+    setQrSession(null);
+    setRevealedSecrets({});
+    setDraft(makeEmptyDraft(platform));
+    if (platform === 'wechat') {
+      void handleStartWechatQr();
+    }
+  };
+
+  const openEditChannel = (channel: ChannelSummary) => {
+    setTestResult(null);
+    setQrSession(null);
+    setRevealedSecrets({});
+    setDraft(makeEmptyDraft(channel.platform, channel));
   };
 
   const buildPayloadFromDraft = (state: DraftState) => ({
@@ -294,11 +342,11 @@ export function ChannelSettings() {
     }
   };
 
-  const handleSaveDraft = async () => {
+  const handleSaveDraft = async (nameOverride?: string) => {
     if (!draft) return;
     setSaving(true);
     try {
-      const payload = buildPayloadFromDraft(draft);
+      const payload = buildPayloadFromDraft(nameOverride ? { ...draft, name: nameOverride } : draft);
       if (draft.editingId) {
         const res = await gatewayRequest<{ channel: ChannelSummary; webhookSecret?: string }>(
           `channels/${encodeURIComponent(draft.editingId)}`,
@@ -318,7 +366,12 @@ export function ChannelSettings() {
           setRevealedWebhookSecret({ channelId: res.channel.id, secret: res.webhookSecret });
         }
       }
-      toast.showToast(t('Channel saved'), 'info');
+      toast.showToast(
+        draft.editingId
+          ? t('Channel saved')
+          : t('Connected! Send a message to your bot to start.'),
+        'info',
+      );
       setDraft(null);
       setQrSession(null);
       setTestResult(null);
@@ -327,6 +380,27 @@ export function ChannelSettings() {
       toast.showToast(err instanceof Error ? err.message : t('Could not save channel.'), 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleVerifyAndSave = async () => {
+    if (!draft) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await gatewayRequest<ChannelTestResult>('channels/test', 'POST', buildPayloadFromDraft(draft));
+      setTestResult(res);
+      if (!res.ok) return;
+      const spec = CHANNEL_PLATFORM_BY_ID[draft.platform];
+      const nextName = (!draft.name.trim() || draft.name.trim() === spec.name) && res.botIdentity?.botName
+        ? res.botIdentity.botName
+        : draft.name;
+      setTesting(false);
+      await handleSaveDraft(nextName);
+    } catch (err) {
+      setTestResult({ ok: false, error: err instanceof Error ? err.message : t('Connection test failed.') });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -667,11 +741,16 @@ export function ChannelSettings() {
                 <Select
                   label={t('WeChat mode')}
                   value={draft.config.wechatMode ?? 'ilink'}
-                  onCommit={(val) => setDraft(prev => prev ? {
-                    ...prev,
-                    transport: val === 'wecom' ? 'webhook' : 'polling',
-                    config: { ...prev.config, wechatMode: val as 'ilink' | 'wecom' },
-                  } : prev)}
+                  onCommit={(val) => {
+                    setDraft(prev => prev ? {
+                      ...prev,
+                      transport: val === 'wecom' ? 'webhook' : 'polling',
+                      config: { ...prev.config, wechatMode: val as 'ilink' | 'wecom' },
+                    } : prev);
+                    if (val === 'ilink') {
+                      void handleStartWechatQr(draft.editingId ?? undefined);
+                    }
+                  }}
                   options={[
                     { value: 'ilink', label: t('Personal WeChat (QR scan)') },
                     { value: 'wecom', label: t('Enterprise WeCom') },
@@ -688,7 +767,11 @@ export function ChannelSettings() {
                 <div className="om-channel-qr-svg" aria-label={t('WeChat login QR code')} dangerouslySetInnerHTML={{ __html: qrSession.qrcodeSvg }} />
               ) : (
                 <div className="om-channel-qr-svg">
-                  <ChannelPlatformIcon platform="wechat" size={44} />
+                  {qrBusy ? (
+                    <span className="om-channel-qr-loading">{t('Generating QR code…')}</span>
+                  ) : (
+                    <ChannelPlatformIcon platform="wechat" size={44} />
+                  )}
                 </div>
               )}
               <div className="om-channel-card-meta">
@@ -718,6 +801,47 @@ export function ChannelSettings() {
                   </Button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Express 2-step Feishu setup strip */}
+          {draft.platform === 'feishu' && !draft.editingId && (
+            <div className="om-channel-quick-guide" role="region" aria-label={t('Quick setup guide')}>
+              <div className="om-channel-quick-guide-head">
+                <span className="om-channel-quick-guide-title">{t('Set up your Feishu app (30s)')}</span>
+                <div className="om-channel-quick-guide-actions">
+                  <a
+                    href={draft.config.domain === 'lark' ? 'https://open.larksuite.com/app' : 'https://open.feishu.cn/app'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="om-channel-tonal-btn om-channel-quick-link"
+                  >
+                    <RemixIcon name="external-link-line" size={14} />
+                    {t('Open Feishu Console')}
+                  </a>
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-channel-tonal-btn"
+                    onClick={() => {
+                      void copyText(FEISHU_PERMISSIONS_JSON).then((ok) => {
+                        toast.showToast(
+                          ok
+                            ? t('Permissions JSON copied — paste into Batch Import in Feishu')
+                            : t('Copy failed'),
+                          ok ? 'info' : 'error',
+                        );
+                      });
+                    }}
+                  >
+                    <RemixIcon name="file-copy-line" size={14} />
+                    {t('Copy permissions JSON')}
+                  </Button>
+                </div>
+              </div>
+              <p className="om-channel-quick-guide-steps">
+                {t('1. Enable Bot & paste permissions JSON · 2. Events → Long connection → Receive messages · 3. Publish version & paste App ID / Secret below')}
+              </p>
             </div>
           )}
 
@@ -752,6 +876,22 @@ export function ChannelSettings() {
                             ...prev,
                             credentials: { ...prev.credentials, [field.key]: e.target.value },
                           } : prev)}
+                          onPaste={draft.platform === 'feishu' && field.key === 'appId' ? (e) => {
+                            const pasted = e.clipboardData?.getData('text') ?? '';
+                            const extracted = parseFeishuSmartPaste(pasted);
+                            if (extracted) {
+                              e.preventDefault();
+                              setDraft(prev => prev ? {
+                                ...prev,
+                                credentials: {
+                                  ...prev.credentials,
+                                  appId: extracted.appId,
+                                  appSecret: extracted.appSecret,
+                                },
+                              } : prev);
+                              toast.showToast(t('Filled App ID & App Secret'), 'info');
+                            }
+                          } : undefined}
                           placeholder={existingHint ? t('Saved ({hint}) — enter to replace', { hint: existingHint }) : field.placeholder}
                         />
                         {field.secret && (
@@ -891,6 +1031,18 @@ export function ChannelSettings() {
 
               <div className="om-channel-toggle-row">
                 <div className="om-channel-toggle-copy">
+                  <span className="om-channel-toggle-title">{t('Auto-link first direct message as owner')}</span>
+                  <span className="om-channel-toggle-desc">{t('Automatically approve the first person who messages this bot in DM so you can start chatting right away.')}</span>
+                </div>
+                <Toggle
+                  label={t('Auto-link first direct message as owner')}
+                  checked={Boolean(draft.config.autoClaimOwner)}
+                  onChange={(checked) => setDraft(prev => prev ? { ...prev, config: { ...prev.config, autoClaimOwner: checked } } : prev)}
+                />
+              </div>
+
+              <div className="om-channel-toggle-row">
+                <div className="om-channel-toggle-copy">
                   <span className="om-channel-toggle-title">{t('Require @mention in group chats')}</span>
                   <span className="om-channel-toggle-desc">{t('Keep group conversations quiet until someone mentions the bot or uses a slash command.')}</span>
                 </div>
@@ -954,9 +1106,23 @@ export function ChannelSettings() {
               {t(testing ? 'Testing…' : 'Test connection')}
             </Button>
             {(!isWechatQrMode || draft.editingId) && (
-              <Button variant="plain" type="button" className="om-channel-primary-btn" disabled={saving} onClick={() => void handleSaveDraft()}>
+              <Button
+                variant="plain"
+                type="button"
+                className="om-channel-primary-btn"
+                disabled={saving || testing}
+                onClick={() => void (!draft.editingId && !isWechatQrMode ? handleVerifyAndSave() : handleSaveDraft())}
+              >
                 <RemixIcon name="check-line" size={14} />
-                {t(saving ? 'Saving…' : draft.editingId ? 'Save changes' : 'Save & enable')}
+                {t(
+                  saving
+                    ? 'Saving…'
+                    : testing
+                      ? 'Testing…'
+                      : draft.editingId
+                        ? 'Save changes'
+                        : 'Verify & Connect',
+                )}
               </Button>
             )}
           </div>

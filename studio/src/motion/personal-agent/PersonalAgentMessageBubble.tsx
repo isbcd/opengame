@@ -15,7 +15,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { SimpleMarkdown } from '../../super-agent/SimpleMarkdown';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
-import { IrisMiniIcon } from '../PersonalAgentAvatar';
+import { OdiMiniIcon } from '../PersonalAgentAvatar';
 import { PersonalAgentArtifacts } from './PersonalAgentArtifacts';
 
 function ReactionFaceIcon({ size = 15 }: { size?: number }) {
@@ -157,7 +157,7 @@ export function PersonalAgentMessageBubble({
       <div className="om-pa-msg-stage" data-role={msg.role}>
         {!isUser && (
           <span className="om-pa-msg-avatar-slot" aria-hidden="true">
-            {!groupedNext && <IrisMiniIcon size={24} />}
+            {!groupedNext && <OdiMiniIcon size={24} />}
           </span>
         )}
         <div className="om-pa-msg-bubble-wrap" data-role={msg.role}>
@@ -431,7 +431,7 @@ export function PersonalAgentMessageBubble({
 
           <Tooltip
             label={t('Reply to this message')}
-            description={t('Quote this message in your follow-up so Iris responds to it directly')}
+            description={t('Quote this message in your follow-up so {name} responds to it directly', { name: assistantName })}
             side="top"
           >
             <IconButton

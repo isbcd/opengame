@@ -116,7 +116,7 @@
   border-radius: var(--motion-radius-md);
 }
 
-/* Sticky primary group: New task + Iris pinned together above the scrollable body */
+/* Sticky primary group: New task + Odi pinned together above the scrollable body */
 .om-app-sidebar-primary {
   flex-shrink: 0;
   display: flex;
@@ -287,16 +287,16 @@
   background: color-mix(in srgb, var(--motion-text) 10%, transparent);
 }
 
-:root[data-motion-ui][data-motion-studio] .om-app-sidebar-iris {
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-odi {
   font-weight: var(--motion-weight-medium);
 }
 
-.om-app-sidebar-iris-icon {
+.om-app-sidebar-odi-icon {
   width: 18px;
   height: 18px;
 }
 
-.om-app-sidebar-iris-status {
+.om-app-sidebar-odi-status {
   margin-inline-start: auto;
   flex-shrink: 0;
   display: inline-flex;
@@ -305,7 +305,7 @@
   line-height: 1;
 }
 
-.om-app-sidebar-iris-dot {
+.om-app-sidebar-odi-dot {
   width: 6px;
   height: 6px;
   border-radius: var(--motion-radius-full);
@@ -313,20 +313,20 @@
   background: var(--motion-success);
 }
 
-.om-app-sidebar-iris-status[data-status='ready'] .om-app-sidebar-iris-dot {
+.om-app-sidebar-odi-status[data-status='ready'] .om-app-sidebar-odi-dot {
   background: color-mix(in srgb, var(--motion-success) 72%, transparent);
 }
 
-.om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-dot {
+.om-app-sidebar-odi-status[data-status='running'] .om-app-sidebar-odi-dot {
   background: var(--motion-success);
-  animation: om-iris-status-pulse 1.8s var(--motion-ease-out) infinite;
+  animation: om-odi-status-pulse 1.8s var(--motion-ease-out) infinite;
 }
 
-.om-app-sidebar-iris-status[data-status='waiting'] .om-app-sidebar-iris-dot {
+.om-app-sidebar-odi-status[data-status='waiting'] .om-app-sidebar-odi-dot {
   background: var(--motion-warning);
 }
 
-.om-app-sidebar-iris-pause {
+.om-app-sidebar-odi-pause {
   width: 16px;
   height: 16px;
   border-radius: var(--motion-radius-full);
@@ -337,7 +337,7 @@
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
 }
 
-.om-app-sidebar-iris-count {
+.om-app-sidebar-odi-count {
   min-width: 16px;
   height: 16px;
   padding: 0 5px;
@@ -351,22 +351,22 @@
   line-height: 1;
 }
 
-.om-app-sidebar-iris-status[data-status='waiting'] .om-app-sidebar-iris-count {
+.om-app-sidebar-odi-status[data-status='waiting'] .om-app-sidebar-odi-count {
   color: var(--motion-warning);
   background: color-mix(in srgb, var(--motion-warning) 16%, transparent);
 }
 
-.om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-count {
+.om-app-sidebar-odi-status[data-status='running'] .om-app-sidebar-odi-count {
   color: var(--motion-success);
   background: color-mix(in srgb, var(--motion-success) 16%, transparent);
 }
 
-.om-app-sidebar-iris-status[data-status='updates'] .om-app-sidebar-iris-count {
+.om-app-sidebar-odi-status[data-status='updates'] .om-app-sidebar-odi-count {
   color: var(--motion-accent);
   background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
 }
 
-@keyframes om-iris-status-pulse {
+@keyframes om-odi-status-pulse {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
@@ -382,7 +382,7 @@
     transition: none;
   }
 
-  .om-app-sidebar-iris-status[data-status='running'] .om-app-sidebar-iris-dot {
+  .om-app-sidebar-odi-status[data-status='running'] .om-app-sidebar-odi-dot {
     animation: none;
   }
 }
