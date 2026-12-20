@@ -356,6 +356,14 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       assert.deepEqual(logged.map(args => args[0]), ['[game-trailers] Cancelled a running trailer because its game was deleted']);
       assert.deepEqual(logged[0][1], { workspaceId: owner.workspaceId, gameId, runId: live.runId, stage: 'recording' });
 
+      // A repeated deletion is a no-op for the cancelled row, including its terminal timestamps.
+      const [cancelledBeforeRepeat] = (await handle.pool.query(
+        `SELECT terminal_at, updated_at FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.equal(await store.remove(gameId), undefined, 'removing a deleted game does not report or rewrite its cancelled run');
+      const [cancelledAfterRepeat] = (await handle.pool.query(
+        `SELECT terminal_at, updated_at FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.deepEqual(cancelledAfterRepeat, cancelledBeforeRepeat, 'a cancelled hidden run keeps its timestamps');
+
       // A later clip or the recording that finishes afterwards does not revive it, and nothing else reads it as the game's trailer.
       assert.equal(await recordGameTrailerClip(handle.db, at(live.runId), { recordedClips: 2, totalClips: 3 }), false, 'a later clip does not revive it');
       const [kept] = (await handle.pool.query(
@@ -378,10 +386,19 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
             result_json=result_json || '{"status":"ready"}'::jsonb,
             input_payload=jsonb_set(input_payload, '{trailerStage}', '{"phase":"issued"}'::jsonb)
         WHERE request_id=$1`, [scopedDone.runId]);
+      const [scopedDoneBefore] = (await handle.pool.query(
+        `SELECT terminal_at, updated_at FROM jobs WHERE request_id=$1`, [scopedDone.runId])).rows;
       assert.equal(await store.remove(scopedDoneGameId), undefined, 'a completed scoped journal is hidden but not reported as cancelled');
       const [scopedDoneRow] = (await handle.pool.query(
-        `SELECT state, result_json->>'status' AS result_status, deleted_at IS NOT NULL AS deleted, terminal_at IS NOT NULL AS terminal FROM jobs WHERE request_id=$1`, [scopedDone.runId])).rows;
-      assert.deepEqual(scopedDoneRow, { state: 'completed', result_status: 'ready', deleted: true, terminal: true });
+        `SELECT state, result_json->>'status' AS result_status, deleted_at IS NOT NULL AS deleted, terminal_at, updated_at FROM jobs WHERE request_id=$1`, [scopedDone.runId])).rows;
+      assert.deepEqual(scopedDoneRow, {
+        state: 'completed', result_status: 'ready', deleted: true,
+        terminal_at: scopedDoneBefore.terminal_at, updated_at: scopedDoneBefore.updated_at,
+      });
+      assert.equal(await store.remove(scopedDoneGameId), undefined, 'removing a hidden scoped journal again is a no-op');
+      const [scopedDoneAfterRepeat] = (await handle.pool.query(
+        `SELECT terminal_at, updated_at FROM jobs WHERE request_id=$1`, [scopedDone.runId])).rows;
+      assert.deepEqual(scopedDoneAfterRepeat, scopedDoneBefore, 'a hidden scoped journal keeps its timestamps');
 
       // A scoped run that is still recording is cancelled and gets the same terminal result as a normal recording.
       const scopedLiveGameId = randomUUID();
@@ -406,7 +423,7 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       assert.equal(logged.length, 3);
       const { rows: [{ count }] } = await handle.pool.query(
         `SELECT count(*)::int AS count FROM jobs WHERE workspace_id=$1 AND state='cancelled' AND deleted_at IS NOT NULL`, [owner.workspaceId]);
-      assert.equal(count, 2, 'removing the game again leaves earlier cancelled runs alone');
+      assert.equal(count, 3, 'removing games again leaves earlier cancelled runs alone');
     } finally {
       console.info = info;
       await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId])

@@ -133,12 +133,9 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             await tx.select({ id: jobs.id }).from(jobs).where(gameRows(gameId)).for('update');
             const ended = { runId: jobs.requestId, stage: jobs.stage };
             // Scoped rows remain as cleanup journals until their staging broker marks them cleaned. Hide every such row
-            // with a deleted timestamp, while preserving a terminal state that was already recorded.
-            await tx.update(jobs).set(asUpdate(jobs, {
-              deletedAt: dbNow,
-              terminalAt: dbNow,
-              updatedAt: dbNow,
-            })).where(and(
+            // with a deleted timestamp, while preserving the terminal state and its timestamps that were already
+            // recorded. A later remove must not rewrite a hidden cleanup journal.
+            await tx.update(jobs).set(asUpdate(jobs, { deletedAt: dbNow })).where(and(
               gameRows(gameId),
               sql`${jobs.inputPayload}->'trailerStage' is not null`,
               sql`coalesce(${jobs.inputPayload}->'trailerStage'->>'phase', '') <> 'cleaned'`,
