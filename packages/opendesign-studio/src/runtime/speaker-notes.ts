@@ -820,12 +820,38 @@ function findScrollableSlideContainer(target: HTMLElement, doc: Document): HTMLE
   return null;
 }
 
-const ACTIVE_SLIDE_CLASSES = ['is-active', 'active', 'current'] as const;
+function findHorizontalScrollableContainer(target: HTMLElement, doc: Document): HTMLElement | null {
+  const win = doc.defaultView;
+  if (!win || typeof win.getComputedStyle !== 'function') return null;
+  let cur = target.parentElement;
+  while (cur) {
+    const cs = win.getComputedStyle(cur);
+    const overflowX = cs.overflowX || cs.overflow || '';
+    if (/(?:auto|scroll|overlay)/i.test(overflowX) && cur.scrollWidth > cur.clientWidth + 1) {
+      return cur;
+    }
+    if (cur === doc.documentElement) break;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+const ACTIVE_SLIDE_CLASSES = ['is-active', 'active', 'current', 'visible'] as const;
+
+function clearDeckPreviewAttrs(slides: readonly HTMLElement[]) {
+  for (const slide of slides) {
+    slide.removeAttribute('data-od-preview-active-slide');
+    slide.removeAttribute('data-od-preview-inactive-slide');
+    slide.removeAttribute('data-od-preview-reveal-slide');
+    slide.removeAttribute('data-od-preview-show-block');
+  }
+}
 
 /**
  * Synchronize a scriptless preview document to the requested 0-based slide index.
- * Supports both vertically stacked decks (scrolling inside the iframe without
- * disturbing outer host scroll) and overlaid single-active-slide decks.
+ * Supports vertically stacked decks, inner scrollable deck containers, horizontal
+ * scrollable or transform-track decks (kami-deck / zhangzara / simple-deck), and
+ * overlaid single-active-slide decks (frontend-slides / huashu-slides / open-slide-canvas).
  */
 export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
   const slides = collectPreviewSlideElements(doc);
@@ -845,30 +871,110 @@ export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
   });
 
   if (isOverlaidDeck) {
-    const detectedActiveClass = ACTIVE_SLIDE_CLASSES.find((cls) =>
+    const detectedActiveClasses = ACTIVE_SLIDE_CLASSES.filter((cls) =>
       slides.some((slide) => slide.classList.contains(cls)),
     );
     for (const slide of slides) {
       const isTarget = slide === target;
-      if (detectedActiveClass) {
-        slide.classList.toggle(detectedActiveClass, isTarget);
+      for (const cls of detectedActiveClasses) {
+        slide.classList.toggle(cls, isTarget);
       }
       if (isTarget) {
         slide.setAttribute('data-od-preview-active-slide', '1');
+        slide.removeAttribute('data-od-preview-inactive-slide');
       } else {
         slide.removeAttribute('data-od-preview-active-slide');
+        slide.setAttribute('data-od-preview-inactive-slide', '1');
       }
       slide.removeAttribute('data-od-preview-reveal-slide');
+      slide.removeAttribute('data-od-preview-show-block');
+    }
+    if (getStyle && getStyle(target).display === 'none') {
+      if (!target.classList.contains('active')) {
+        for (const slide of slides) {
+          slide.classList.toggle('active', slide === target);
+        }
+      }
+      if (getStyle(target).display === 'none') {
+        target.setAttribute('data-od-preview-show-block', '1');
+      }
     }
     return true;
   }
 
-  for (const slide of slides) {
-    slide.removeAttribute('data-od-preview-active-slide');
-    slide.removeAttribute('data-od-preview-reveal-slide');
+  clearDeckPreviewAttrs(slides);
+  if (getStyle) {
+    const targetStyle = getStyle(target);
+    if (targetStyle.opacity === '0' || (targetStyle.opacity !== '' && Number(targetStyle.opacity) < 1)) {
+      target.setAttribute('data-od-preview-reveal-slide', '1');
+    }
   }
-  if (getStyle && getStyle(target).opacity === '0') {
-    target.setAttribute('data-od-preview-reveal-slide', '1');
+
+  // Detect horizontal flex/scroll tracks where slides advance along the X axis instead of Y.
+  const firstRect = typeof slides[0]?.getBoundingClientRect === 'function'
+    ? slides[0].getBoundingClientRect()
+    : null;
+  const secondRect = slides.length > 1 && typeof slides[1]?.getBoundingClientRect === 'function'
+    ? slides[1].getBoundingClientRect()
+    : null;
+  const parentStyle = getStyle && target.parentElement ? getStyle(target.parentElement) : null;
+  const isHorizontalFlexParent = Boolean(
+    slides.length > 1
+    && target.parentElement
+    && slides.every((slide) => slide.parentElement === target.parentElement)
+    && parentStyle
+    && /flex/i.test(parentStyle.display || '')
+    && !/^column/i.test(parentStyle.flexDirection || ''),
+  );
+  const isHorizontalDeck = Boolean(
+    slides.length > 1 && (
+      (firstRect && secondRect && secondRect.left > firstRect.left + 10 && Math.abs(secondRect.top - firstRect.top) <= 10)
+      || (isHorizontalFlexParent && (!firstRect || !secondRect || Math.abs(secondRect.top - firstRect.top) <= 10))
+    ),
+  );
+
+  if (isHorizontalDeck) {
+    const hScroller = findHorizontalScrollableContainer(target, doc);
+    if (hScroller) {
+      if (hScroller === doc.body || hScroller === doc.documentElement) {
+        const currentScrollX = win?.scrollX ?? doc.documentElement?.scrollLeft ?? doc.body?.scrollLeft ?? 0;
+        const currentScrollY = win?.scrollY ?? doc.documentElement?.scrollTop ?? doc.body?.scrollTop ?? 0;
+        const rect = typeof target.getBoundingClientRect === 'function'
+          ? target.getBoundingClientRect()
+          : { left: 0, width: 0 };
+        const rawLeft = rect.left + currentScrollX;
+        const nextLeft = slideIndex === 0 && rawLeft <= 48 ? 0 : Math.max(0, Math.round(rawLeft));
+        if (win && typeof win.scrollTo === 'function') {
+          win.scrollTo(nextLeft, currentScrollY);
+        } else {
+          hScroller.scrollLeft = nextLeft;
+        }
+      } else {
+        const targetRect = target.getBoundingClientRect();
+        const scrollerRect = hScroller.getBoundingClientRect();
+        const rawLeft = targetRect.left - scrollerRect.left + hScroller.scrollLeft;
+        const nextLeft = slideIndex === 0 && rawLeft <= 48 ? 0 : Math.max(0, Math.round(rawLeft));
+        if (typeof hScroller.scrollTo === 'function') {
+          hScroller.scrollTo({ left: nextLeft, behavior: 'auto' });
+        } else {
+          hScroller.scrollLeft = nextLeft;
+        }
+      }
+      return true;
+    }
+
+    const track = target.parentElement;
+    if (track) {
+      const slideWidth = firstRect?.width || target.offsetWidth || track.clientWidth || win?.innerWidth || 0;
+      const offsetLeft = target.offsetLeft > 0 || slideIndex === 0
+        ? target.offsetLeft
+        : Math.round(slideIndex * slideWidth);
+      track.style.transition = 'none';
+      track.style.transform = slideIndex === 0 && offsetLeft <= 0
+        ? 'translate3d(0, 0, 0)'
+        : `translate3d(-${offsetLeft}px, 0, 0)`;
+      return true;
+    }
   }
 
   const innerScroller = findScrollableSlideContainer(target, doc);
@@ -877,6 +983,9 @@ export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
     const scrollerRect = innerScroller.getBoundingClientRect();
     const rawTop = targetRect.top - scrollerRect.top + innerScroller.scrollTop;
     const nextTop = slideIndex === 0 && rawTop <= 48 ? 0 : Math.max(0, Math.round(rawTop));
+    if (getStyle && getStyle(innerScroller).scrollBehavior === 'smooth') {
+      innerScroller.style.scrollBehavior = 'auto';
+    }
     if (typeof innerScroller.scrollTo === 'function') {
       innerScroller.scrollTo({ top: nextTop, behavior: 'auto' });
     } else {
@@ -896,6 +1005,9 @@ export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
   if (nextTop === 0 && slideIndex > 0 && typeof target.scrollIntoView === 'function') {
     target.scrollIntoView({ behavior: 'auto', block: 'start', inline: 'nearest' });
     return true;
+  }
+  if (getStyle && doc.documentElement && getStyle(doc.documentElement).scrollBehavior === 'smooth') {
+    doc.documentElement.style.scrollBehavior = 'auto';
   }
   if (win && typeof win.scrollTo === 'function') {
     win.scrollTo(currentScrollX, nextTop);

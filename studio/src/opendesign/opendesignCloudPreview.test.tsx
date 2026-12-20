@@ -189,6 +189,105 @@ describe('OPEND-7956 speaker notes slide count and preview synchronization', () 
     expect(slides[2]!.classList.contains('active')).toBe(true);
     expect(slides[2]!.getAttribute('data-od-preview-active-slide')).toBe('1');
   });
+
+  it('translates horizontal flex-track decks (kami-deck / zhangzara) and scrolls horizontal overflow decks (simple-deck)', () => {
+    const doc = document.implementation.createHTMLDocument('kami-deck');
+    doc.body.innerHTML = `<div id="deck">${Array.from({ length: 10 }, (_, idx) =>
+      `<section class="slide" data-idx="${idx + 1}">Slide ${idx + 1}</section>`,
+    ).join('')}</div>`;
+    const deck = doc.getElementById('deck') as HTMLElement;
+    const slides = collectPreviewSlideElements(doc);
+    slides.forEach((slide, idx) => {
+      Object.defineProperty(slide, 'offsetLeft', { configurable: true, value: idx * 1280 });
+      Object.defineProperty(slide, 'offsetWidth', { configurable: true, value: 1280 });
+      slide.getBoundingClientRect = () => ({
+        x: idx * 1280, y: 0, left: idx * 1280, right: (idx + 1) * 1280,
+        top: 0, bottom: 720, width: 1280, height: 720, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(doc, 'defaultView', {
+      configurable: true,
+      value: {
+        innerWidth: 1280,
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === deck ? 'flex' : 'block',
+          flexDirection: el === deck ? 'row' : 'column',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: 'hidden',
+          overflowX: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+
+    expect(focusPreviewSlide(doc, 6)).toBe(true);
+    expect(deck.style.transform).toBe('translate3d(-7680px, 0, 0)');
+    expect(focusPreviewSlide(doc, 0)).toBe(true);
+    expect(deck.style.transform).toBe('translate3d(0, 0, 0)');
+  });
+
+  it('clears multi-class active+visible tokens and activates display:none slides in overlaid decks', () => {
+    const doc = document.implementation.createHTMLDocument('fs-deck');
+    doc.body.innerHTML = [
+      '<section class="slide active visible">S1</section>',
+      '<section class="slide">S2</section>',
+      '<section class="slide">S3</section>',
+    ].join('');
+    const slides = collectPreviewSlideElements(doc);
+    Object.defineProperty(doc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'absolute',
+          display: el.classList.contains('active') ? 'flex' : 'none',
+          visibility: el.classList.contains('active') || el.classList.contains('visible') ? 'visible' : 'hidden',
+          opacity: el.classList.contains('active') || el.classList.contains('visible') ? '1' : '0',
+          overflow: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+
+    expect(focusPreviewSlide(doc, 2)).toBe(true);
+    expect(slides[0]!.classList.contains('active')).toBe(false);
+    expect(slides[0]!.classList.contains('visible')).toBe(false);
+    expect(slides[0]!.getAttribute('data-od-preview-inactive-slide')).toBe('1');
+    expect(slides[2]!.classList.contains('active')).toBe(true);
+    expect(slides[2]!.classList.contains('visible')).toBe(true);
+    expect(slides[2]!.getAttribute('data-od-preview-active-slide')).toBe('1');
+
+    // Also handle display:none decks where NO slide initially has an active class (huashu-slides).
+    const hiddenDoc = document.implementation.createHTMLDocument('huashu-deck');
+    hiddenDoc.body.innerHTML = '<section class="slide">S1</section><section class="slide">S2</section>';
+    const hiddenSlides = collectPreviewSlideElements(hiddenDoc);
+    Object.defineProperty(hiddenDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: () => ({
+          position: 'absolute',
+          display: 'none',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(hiddenDoc, 1)).toBe(true);
+    expect(hiddenSlides[1]!.classList.contains('active')).toBe(true);
+    expect(hiddenSlides[1]!.getAttribute('data-od-preview-show-block')).toBe('1');
+  });
 });
 
 describe('OPEND-7957 speaker notes per-slide draft retention', () => {
@@ -287,6 +386,172 @@ describe('OPEND-7957 speaker notes per-slide draft retention', () => {
     expect(persisted[0]).toBe('Unsaved draft on slide 1');
     expect(persisted[1]).toBe('Saved note 2');
     expect(persisted[2]).toBe('Unsaved draft on slide 3');
+
+    // Rerendering with a new headRevision/versionId after saving must stay on Slide 3 (not jump back to Slide 1).
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudSpeakerNotes
+            client={client}
+            controller={controller}
+            projectId="proj-1"
+            filePath="index.html"
+            headRevision="rev-2"
+            versionId="ver-2"
+            readOnly={false}
+            onSlideChange={onSlideChange}
+          />
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    expect(container.textContent).toContain('第 3 / 5 页');
+    expect(onSlideChange).toHaveBeenLastCalledWith(2);
+
+    // Typing an unsaved draft and receiving a live versionId poll must NOT wipe the unsaved draft.
+    const liveTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    await act(async () => {
+      setTextareaValue(liveTextarea, 'Draft surviving live revision poll');
+    });
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudSpeakerNotes
+            client={client}
+            controller={controller}
+            projectId="proj-1"
+            filePath="index.html"
+            headRevision="rev-3"
+            versionId="ver-3"
+            readOnly={false}
+            onSlideChange={onSlideChange}
+          />
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    const afterPollTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    expect(afterPollTextarea.value).toBe('Draft surviving live revision poll');
+  });
+
+  it('preserves unsaved speaker notes drafts and slide index across panel close/reopen and prompts before leaving file', async () => {
+    const projectId = 'proj_notes_panel_7957';
+    const workspaceId = 'ws_personal_7957';
+    const confirmMock = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmMock);
+
+    const deckHtml = [
+      '<!doctype html><html><body><div class="deck">',
+      '<section class="slide">S1</section>',
+      '<section class="slide">S2</section>',
+      '<section class="slide">S3</section>',
+      '</div></body></html>',
+    ].join('');
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+      { path: 'notes.md', sizeBytes: 10, blobSha256: 'b'.repeat(64), contentType: 'text/markdown; charset=utf-8' },
+    ];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck 7957', description: '', templateId: 'deck-guizang-editorial',
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const fp = url.searchParams.get('filePath');
+        return new Response(fp === 'notes.md' ? '# Other' : deckHtml, {
+          status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+
+    // Open Speaker Notes panel, move to Slide 2, type an unsaved draft.
+    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
+    expect(notesToggle).toBeTruthy();
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+
+    const nextBtn = container.querySelector('button[aria-label="下一页"]') as HTMLButtonElement;
+    await act(async () => { nextBtn.click(); });
+    await flushUi();
+    expect(container.textContent).toContain('第 2 / 3 页');
+
+    const ta = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    await act(async () => { setTextareaValue(ta, 'Persisted across panel toggle'); });
+    await flushUi();
+
+    // Close Speaker Notes panel and reopen it -> both Slide 2 and unsaved draft MUST be preserved.
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-speaker-notes-panel"]')).toBeNull();
+
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    expect(container.textContent).toContain('第 2 / 3 页');
+    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
+
+    // Clicking another file in the sidebar while Speaker Notes has unsaved drafts must prompt before discarding.
+    const otherFileBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('notes.md')) as HTMLButtonElement | undefined;
+    expect(otherFileBtn).toBeTruthy();
+    await act(async () => { otherFileBtn!.click(); });
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    // Because user clicked Cancel (false), we remain on index.html with the draft intact.
+    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
   });
 });
 

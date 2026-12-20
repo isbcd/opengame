@@ -26,7 +26,7 @@ import {
 import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
 import { ShareTab } from './share/CloudSharePanel';
 import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
-import { CloudSpeakerNotes } from './cloud/CloudSpeakerNotes';
+import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
 import { CloudVersionList } from './cloud/CloudVersionList';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
@@ -46,6 +46,7 @@ export interface CloudEditorProps {
   comments: CloudCommentController;
   onReload: () => void;
   onLeaveRevoked?: () => void;
+  onUnsavedNotesChange?: (dirty: boolean) => void;
   agentBusy?: boolean;
   commentsOpen?: boolean;
   onCommentsOpenChange?: (open: boolean) => void;
@@ -130,6 +131,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
     fileName,
     onReload,
     onLeaveRevoked,
+    onUnsavedNotesChange,
     commentsOpen,
     onCommentsOpenChange,
     onSendBatchToAi,
@@ -158,6 +160,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [locateRequest, setLocateRequest] = useState<CloudLocateRequest | null>(null);
   const [slideRequest, setSlideRequest] = useState<CloudSlideRequest | null>(null);
   const slideSeqRef = useRef(0);
+  const [speakerNotesByKey, setSpeakerNotesByKey] = useState<
+    Record<string, { slideIndex: number; dirtyDrafts: DirtySpeakerNotesMap }>
+  >({});
   const [history, setHistory] = useState<DesignVersionRecord[]>();
   const [version, setVersion] = useState<DesignVersionRecord>();
   const [error, setError] = useState('');
@@ -182,8 +187,21 @@ export function CloudFileViewer(props: CloudEditorProps) {
     return () => controller.setViewingFile(undefined);
   }, [controller, path, project.visibility, revoked]);
 
-  const dirty = state.hasUnsavedChanges;
-  const ahead = !!state.conflict || (dirty && state.remoteHeadRevision !== headRevision);
+  const notesStateKey = path ? (version ? `${projectId}:${path}:hist:${version.version_id}` : `${projectId}:${path}`) : '';
+  const activeNotesState = (notesStateKey && speakerNotesByKey[notesStateKey]) || {
+    slideIndex: 0,
+    dirtyDrafts: {} as DirtySpeakerNotesMap,
+  };
+  const hasUnsavedNotes = !version && Object.keys(activeNotesState.dirtyDrafts).length > 0;
+  const onUnsavedNotesChangeRef = useRef(onUnsavedNotesChange);
+  onUnsavedNotesChangeRef.current = onUnsavedNotesChange;
+  useEffect(() => {
+    onUnsavedNotesChangeRef.current?.(hasUnsavedNotes);
+  }, [hasUnsavedNotes]);
+  useEffect(() => () => { onUnsavedNotesChangeRef.current?.(false); }, []);
+
+  const dirty = state.hasUnsavedChanges || hasUnsavedNotes;
+  const ahead = !!state.conflict || (state.hasUnsavedChanges && state.remoteHeadRevision !== headRevision);
   const versionId = version?.version_id ?? currentVersionId ?? undefined;
   const canAnnotateHtml = !archived && !version && Boolean(path && /\.html?$/i.test(path)) && capabilities.canComment;
 
@@ -202,8 +220,18 @@ export function CloudFileViewer(props: CloudEditorProps) {
   }, [source, canAnnotateHtml]);
 
   useEffect(() => {
-    if (panel !== 'notes') setSlideRequest(null);
-  }, [panel]);
+    if (panel !== 'notes') {
+      setSlideRequest(null);
+      return;
+    }
+    if (path && activeNotesState.slideIndex > 0) {
+      setSlideRequest({
+        filePath: path,
+        slideIndex: activeNotesState.slideIndex,
+        seq: ++slideSeqRef.current,
+      });
+    }
+  }, [panel, path]);
 
   useEffect(() => {
     setSlideRequest(null);
@@ -247,7 +275,14 @@ export function CloudFileViewer(props: CloudEditorProps) {
     if (revoked || pending || controller.mutating) return false;
     if (!dirty) return true;
     if (!window.confirm(discard)) return false;
-    controller.setDirty(false);
+    if (state.hasUnsavedChanges) controller.setDirty(false);
+    if (notesStateKey && hasUnsavedNotes) {
+      setSpeakerNotesByKey(prev => {
+        const entry = prev[notesStateKey];
+        if (!entry) return prev;
+        return { ...prev, [notesStateKey]: { ...entry, dirtyDrafts: {} } };
+      });
+    }
     return true;
   }
 
@@ -632,7 +667,26 @@ export function CloudFileViewer(props: CloudEditorProps) {
               filePath={path}
               headRevision={headRevision}
               versionId={versionId}
+              historical={!!version}
               readOnly={revoked || !!version || !capabilities.canWrite || Boolean(props.cloud.workspaceReadOnly)}
+              slideIndex={activeNotesState.slideIndex}
+              onSlideIndexChange={nextIndex => {
+                if (!notesStateKey) return;
+                setSpeakerNotesByKey(prev => {
+                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
+                  if (cur.slideIndex === nextIndex) return prev;
+                  return { ...prev, [notesStateKey]: { ...cur, slideIndex: nextIndex } };
+                });
+              }}
+              dirtyDrafts={activeNotesState.dirtyDrafts}
+              onDirtyDraftsChange={updater => {
+                if (!notesStateKey) return;
+                setSpeakerNotesByKey(prev => {
+                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
+                  const nextDrafts = typeof updater === 'function' ? updater(cur.dirtyDrafts) : updater;
+                  return { ...prev, [notesStateKey]: { ...cur, dirtyDrafts: nextDrafts } };
+                });
+              }}
               onSlideChange={slideIndex => {
                 setSlideRequest({
                   filePath: path,
