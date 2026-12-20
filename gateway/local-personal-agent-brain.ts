@@ -22,6 +22,7 @@ import {
 import type {
   PersonalAgentBrainHistoryTurn,
   PersonalAgentBrainPort,
+  PersonalAgentBrainSummarizeRequest,
   PersonalAgentBrainTurnRequest,
   PersonalAgentBrainTurnResult,
 } from '../src/personal-agent/types.ts';
@@ -185,9 +186,19 @@ class CodexOdiBrain {
   private warm: WarmCodexSession | null = null;
   private turnQueue: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private pendingReset = false;
 
   constructor(store: WorkspaceStore) {
     this.store = store;
+  }
+
+  resetSession(): void {
+    if (this.warm && this.warm.activeTurn) {
+      this.pendingReset = true;
+      return;
+    }
+    this.pendingReset = false;
+    this.teardownWarm();
   }
 
   private clearIdleTimer(session: WarmCodexSession | null): void {
@@ -307,6 +318,11 @@ class CodexOdiBrain {
   private async ensureSession(req: PersonalAgentBrainTurnRequest): Promise<{ session: WarmCodexSession; isFresh: boolean }> {
     const toolNames = req.tools.map((t) => t.name).sort();
     const instructionsHash = hashInstructions(req.instructions, toolNames);
+
+    if (this.pendingReset) {
+      this.pendingReset = false;
+      this.teardownWarm();
+    }
 
     if (this.warm && this.warm.instructionsHash === instructionsHash && this.warm.rpc.child.exitCode === null) {
       this.clearIdleTimer(this.warm);
@@ -450,7 +466,12 @@ class CodexOdiBrain {
         });
       });
 
-      if (this.warm === session) this.armIdleTimer(session);
+      if (this.pendingReset) {
+        this.pendingReset = false;
+        this.teardownWarm();
+      } else if (this.warm === session) {
+        this.armIdleTimer(session);
+      }
       if (!text.trim()) return null;
       return {
         text: text.trim(),
@@ -512,6 +533,26 @@ export function createLocalPersonalAgentBrain(store: WorkspaceStore): PersonalAg
       }
 
       return null;
+    },
+
+    async summarize(req: PersonalAgentBrainSummarizeRequest): Promise<string | null> {
+      try {
+        const res = await byokHttp.summarize?.(req);
+        if (res?.trim()) return res.trim();
+      } catch (err) {
+        console.warn('[odi-brain] BYOK summarize failed, trying fallback:', err instanceof Error ? err.message : err);
+      }
+      try {
+        const res = await envHttp.summarize?.(req);
+        if (res?.trim()) return res.trim();
+      } catch (err) {
+        console.warn('[odi-brain] Env summarize failed, falling back to extractive compaction:', err instanceof Error ? err.message : err);
+      }
+      return null;
+    },
+
+    resetSession(): void {
+      codexBrain.resetSession();
     },
 
     async close(): Promise<void> {
