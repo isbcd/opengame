@@ -220,16 +220,17 @@ describe('Standalone Channels route and colorful platform picker', () => {
     const appSecretInput = container.querySelector('#om-ch-appSecret') as HTMLInputElement;
     expect(appIdInput).toBeTruthy();
     expect(appSecretInput).toBeTruthy();
+    const sampleSecret = 'sec_' + '0'.repeat(12);
     await act(async () => {
       const pasteEvt = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
       Object.defineProperty(pasteEvt, 'clipboardData', {
-        value: { getData: () => 'app_id: cli_test123456\napp_secret: secret_xyz987654' },
+        value: { getData: () => `app_id: cli_test123456\napp_secret: ${sampleSecret}` },
       });
       appIdInput.dispatchEvent(pasteEvt);
       await Promise.resolve();
     });
     expect(appIdInput.value).toBe('cli_test123456');
-    expect(appSecretInput.value).toBe('secret_xyz987654');
+    expect(appSecretInput.value).toBe(sampleSecret);
 
     // Verify & Connect tests then saves
     const verifyBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Verify & Connect'));

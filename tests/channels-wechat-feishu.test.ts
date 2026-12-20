@@ -420,7 +420,7 @@ describe('Feishu / Lark Card Schema 2.0 & rich presentation', () => {
       return jsonResponse({ code: 0, data: { message_id: 'om_lark_1' } });
     };
     await feishuAdapter.sendMessage(ch, { chatId: 'oc_dm_1', text: 'Hello Lark' }, mockFetch);
-    assert.ok(seenUrls.every((u) => u.startsWith('https://open.larksuite.com/')));
+    assert.ok(seenUrls.every((u) => u.startsWith(`${feishuBaseUrl('lark')}/`)));
   });
 
   it('runs full Feishu + Odi end-to-end flow: greeting, rich card deliverable, background PATCH lifecycle, approval callback, /deploy, /help, /status, /invite + /join, and 230099 fallback', async () => {

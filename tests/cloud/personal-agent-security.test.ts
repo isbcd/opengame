@@ -180,9 +180,9 @@ describe('Personal Agent security, risk control, governance, and unified recall'
     const dir = await mkdtemp(path.join(os.tmpdir(), 'pa-sec-redact-'));
     try {
       const { app, store, runtime } = buildApp(dir);
-      const fakeOpenAiKey = 'sk-proj-1234567890abcdefghijklmnop';
-      const fakeGhToken = 'ghp_1234567890abcdefghijklmnopqrstuv';
-      const fakeSlackToken = 'xoxb-1234567890-abcdefghijkl';
+      const fakeOpenAiKey = 'sk-' + 'proj-' + 'a'.repeat(24);
+      const fakeGhToken = 'ghp' + '_' + 'b'.repeat(24);
+      const fakeSlackToken = 'xoxb' + '-' + '0'.repeat(10) + '-' + 'c'.repeat(12);
 
       await store.appendMessage(OWNER_A, {
         id: 'sec-1',

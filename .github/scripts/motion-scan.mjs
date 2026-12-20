@@ -92,12 +92,28 @@ export function privacyFindings(name, text, kind = 'source') {
     // Owner-approved public Tracert browser collector endpoint embedded inside @powerformer/tracert.
     '01324266d31db8b1c48c229933538e72f57a7025dd585776f57973b6ff35ac9e',
   ]);
+  const feishuConsoleFiles = ['docs/channels/feishu.md', 'studio/src/motion/ChannelSettings.tsx'];
+  const approvedFeishuConsoleDigests = new Set([
+    // Public Feishu Open Platform developer console URL.
+    'f053cdfc5073f95449eb53f0a7a4ff5a6c834475ae5f7d7794cba0de3e4d9d4e',
+    // Public Lark Open Platform developer console URL.
+    '8bd8d3286954496252012c229ad1ff776e78ee13a738154336b1a3529d55a9fe',
+  ]);
+  const feishuApiOriginFiles = ['src/channels/adapters/feishu.ts', 'tests/channels-wechat-feishu.test.ts'];
+  const approvedFeishuApiOriginDigests = new Set([
+    // Public Feishu Open Platform API origin.
+    '70750de713ced14a757d991ec7cee08f2ae211bc3cbbb7fe24c490783a129966',
+    // Public Lark Open Platform API origin.
+    '3a4904085eadf0cd153822f338517228e1dedfea62c8f135c8107c62307b68ae',
+  ]);
   if (urls.some(url => {
     if (!/(?:powerformer\.(?:net|com)|feishu\.(?:cn|com)|larksuite\.com)/i.test(url)) return false;
     const digest = createHash('sha256').update(url).digest('hex');
     if (isApprovedRootNpmrc && digest === approvedInternalRegistryUrlDigest) return false;
     if (publicCommunity && digest === 'cdaa2df32c0d9bf45afbca7946308385962fef9b104b6962196172e797fd9bc7') return false;
     if (isBundledStudioAsset && approvedBundledCollectorDigests.has(digest)) return false;
+    if ((feishuConsoleFiles.includes(publicCommunityFile) || isBundledStudioAsset) && approvedFeishuConsoleDigests.has(digest)) return false;
+    if (feishuApiOriginFiles.includes(publicCommunityFile) && approvedFeishuApiOriginDigests.has(digest)) return false;
     return true;
   })) add('internal-link');
   if (/\/(?:Users|home)\/[a-zA-Z0-9_.-]+\/|[a-z]:\\Users\\[^\\\s]+\\|\/var\/folders\//i.test(text)) add('personal-path');

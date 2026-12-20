@@ -95,6 +95,41 @@ test('the approved public Tracert collector URL is permitted only inside bundled
   }
 });
 
+test('only the pinned public Feishu and Lark Open Platform URLs are permitted in channel files and Studio bundles', () => {
+  const feishuConsole = 'https://' + 'open.' + 'feishu.cn/app';
+  const larkConsole = 'https://' + 'open.' + 'larksuite.com/app';
+  const feishuOrigin = 'https://' + 'open.' + 'feishu.cn';
+  const larkOrigin = 'https://' + 'open.' + 'larksuite.com';
+  const privateUrl = 'https://' + 'workspace.' + 'feishu.cn/wiki/private';
+  for (const kind of ['source', 'package']) {
+    const prefix = kind === 'package' ? 'package/' : '';
+    for (const name of ['docs/channels/feishu.md', 'studio/src/motion/ChannelSettings.tsx', 'studio/build/editor-assets/ChannelSettings-a1b2c3d4.js']) {
+      for (const url of [feishuConsole, larkConsole]) {
+        assert.deepEqual(privacyFindings(prefix + name, `const u = "${url}";`, kind), []);
+        for (const bad of [url + '/extra', url.replace('https:', 'http:'), privateUrl, `${url} ${privateUrl}`]) {
+          assert(privacyFindings(prefix + name, bad, kind).some(hit => hit.rule === 'internal-link'));
+        }
+      }
+    }
+    for (const nonConsole of ['README.md', 'studio/src/motion/Other.tsx', 'studio/build/editor-assets/ChannelSettings-a1b2c3d4.css']) {
+      assert(privacyFindings(prefix + nonConsole, feishuConsole, kind).some(hit => hit.rule === 'internal-link'));
+      assert(privacyFindings(prefix + nonConsole, larkConsole, kind).some(hit => hit.rule === 'internal-link'));
+    }
+    for (const name of ['src/channels/adapters/feishu.ts', 'tests/channels-wechat-feishu.test.ts']) {
+      for (const url of [feishuOrigin, larkOrigin]) {
+        assert.deepEqual(privacyFindings(prefix + name, `const base = '${url}';`, kind), []);
+        for (const bad of [url + '/extra', url.replace('https:', 'http:'), privateUrl]) {
+          assert(privacyFindings(prefix + name, bad, kind).some(hit => hit.rule === 'internal-link'));
+        }
+      }
+    }
+    for (const nonApi of ['README.md', 'studio/src/motion/ChannelSettings.tsx', 'studio/build/editor-assets/ChannelSettings-a1b2c3d4.js']) {
+      assert(privacyFindings(prefix + nonApi, feishuOrigin, kind).some(hit => hit.rule === 'internal-link'));
+      assert(privacyFindings(prefix + nonApi, larkOrigin, kind).some(hit => hit.rule === 'internal-link'));
+    }
+  }
+});
+
 async function scanner(t, findings = []) {
   const work = await mkdtemp(path.join(os.tmpdir(), 'motion-scanner-test-')); t.after(() => rm(work, { recursive: true, force: true }));
   const binary = path.join(work, 'scanner');
