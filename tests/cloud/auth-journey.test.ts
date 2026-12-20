@@ -15,6 +15,7 @@ import {
   type AuthEnv,
 } from '../../src/auth/index.ts';
 import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
+import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
@@ -39,7 +40,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-async function createOidcHarness() {
+async function createOidcHarness(options: { cloudTracking?: Pick<CloudTrackingHandle, 'trackAuthJourneyStage'> } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicJwk = await exportJWK(publicKey);
   const kid = 'journey-test-kid';
@@ -84,7 +85,7 @@ async function createOidcHarness() {
     },
   }, cache);
   const app = new Hono<AuthEnv>();
-  app.route('/', createAuthRoutes({ config, store, cache, oidc }));
+  app.route('/', createAuthRoutes({ config, store, cache, oidc, cloudTracking: options.cloudTracking as CloudTrackingHandle | undefined }));
   return {
     app, config, store, cache, oidc,
     setLatestNonce(value: string) { latestNonce = value; },
@@ -196,6 +197,44 @@ describe('Auth journey instrumentation', () => {
     });
     const transaction = JSON.parse((await cache.get(`om:oidc:tx:${login.state}`))!);
     assert.equal(transaction.journeyId, journeyId);
+  });
+
+  it('emits session_established only after a silent grant remains valid', async t => {
+    const completeSilent = async (expireGrant: boolean) => {
+      const stages: Array<Record<string, unknown>> = [];
+      const tracking = {
+        trackAuthJourneyStage: (_actor: unknown, props: Record<string, unknown>) => {
+          stages.push(props);
+          return true;
+        },
+      } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'>;
+      const harness = await createOidcHarness({ cloudTracking: tracking });
+      const login = await harness.app.request('/auth/login?prompt=none&returnTo=/auth/silent-complete');
+      assert.equal(login.status, 302);
+      const authorize = new URL(login.headers.get('location')!);
+      harness.setLatestNonce(authorize.searchParams.get('nonce')!);
+      const state = authorize.searchParams.get('state')!;
+      if (expireGrant) {
+        const original = harness.oidc.readSilentSession.bind(harness.oidc);
+        let reads = 0;
+        t.mock.method(harness.oidc, 'readSilentSession', async (txSecret: string) => {
+          reads += 1;
+          return reads === 1 ? original(txSecret) : null;
+        });
+      }
+      const callback = await harness.app.request(`/auth/callback?code=ok&state=${state}`, {
+        headers: { Cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') },
+      });
+      return { callback, stages };
+    };
+
+    const expired = await completeSilent(true);
+    assert.equal(expired.callback.status, 302);
+    assert.equal(expired.stages.filter(stage => stage.stage === 'session_established').length, 0);
+
+    const valid = await completeSilent(false);
+    assert.equal(valid.callback.status, 302);
+    assert.equal(valid.stages.filter(stage => stage.stage === 'session_established').length, 1);
   });
 
   it('suppresses journey events and probe cookies when tracking is off', () => {

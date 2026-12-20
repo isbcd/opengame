@@ -1119,14 +1119,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (motionSessionProof) {
         await saveSessionProof(session.tokenHash, motionSessionProof, SESSION_PROOF_TTL_SEC);
       }
-      authJourney.emitOidcSessionEstablished(emitJourneyStage, attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta ?? undefined, membership.user.id, membership.workspace.id);
-
       if (silentSignIn && !await deps.oidc.readSilentSession(txCookieValue!)) {
         attempt.failed('binding_failed');
         await discardSilentSession(session.token);
         headers.set('Location', silentSignInMissLocation(returnTo));
         return new Response(null, { status: 302, headers });
       }
+      authJourney.emitOidcSessionEstablished(emitJourneyStage, attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta ?? undefined, membership.user.id, membership.workspace.id);
       if (!silentSignIn) {
         const existing = readBrowserSessionToken(cookies);
         if (existing && existing !== cookies[SESSION_COOKIE_NAME]) await discardSilentSession(existing);
