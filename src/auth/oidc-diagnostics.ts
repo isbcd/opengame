@@ -93,6 +93,7 @@ export function finishOidcProbe(
   cookies: Record<string, string>,
   authenticated: boolean,
   onJourneyStage?: (event: OidcProbeJourneyEvent) => void,
+  trackingSuppressed = false,
 ) {
   const marker = cookies[OIDC_PROBE_COOKIE];
   if (!marker) return;
@@ -118,12 +119,12 @@ export function finishOidcProbe(
     (parts.length === 6 && mac && journeyId && markerTransport && timingSafeStringEqual(mac, signature(config, [mode, id, expires, journeyId, markerTransport].join('.')))) ||
     (extended && mac && extendedJourneyId && extendedTransport && timingSafeStringEqual(mac, signature(config, parts.slice(0, 8).join('.'))))
   );
-  if (!authenticated && (mode === 'interactive' || mode === 'silent') && isUuid(id) && validMarker) {
+  if (!trackingSuppressed && !authenticated && (mode === 'interactive' || mode === 'silent') && isUuid(id) && validMarker) {
     report(mode, id, 'return_probe_failed');
   }
   const probeJourneyId = extendedJourneyId ?? journeyId;
   const probeTransport = extendedTransport ?? legacyTransport;
-  if (authenticated && isUuid(probeJourneyId) && probeTransport && ['oidc_redirect', 'oidc_popup', 'oidc_silent', 'onetap'].includes(probeTransport) && validMarker) {
+  if (!trackingSuppressed && authenticated && isUuid(probeJourneyId) && probeTransport && ['oidc_redirect', 'oidc_popup', 'oidc_silent', 'onetap'].includes(probeTransport) && validMarker) {
     onJourneyStage?.({
       journeyId: probeJourneyId,
       stage: 'first_probe_succeeded',
