@@ -89,6 +89,7 @@ import {
   closeGamePublishIfActive,
   unbindGamePublishChatIfActive,
 } from './gamePublish/gamePublishLifecycle';
+import { syncWorkflowAgentTaskFromChat, writeAgentTask } from '../scenario/useScenarioAgentTask';
 import { useReadTaskResults } from './useReadTaskResults';
 import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
@@ -1398,6 +1399,7 @@ export function SuperAgentWorkspace({
     const prevChat = latestSnapshot.current;
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
+    syncWorkflowAgentTaskFromChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
       upsertGlobalConversation(next);
@@ -3782,8 +3784,23 @@ export function SuperAgentWorkspace({
             setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
           }
         }
+        const workflowRunId = handoffAttachments.find(
+          item => item.kind === 'workflow' && typeof item.runId === 'string' && item.runId.trim(),
+        )?.runId?.trim();
         if (reuse) {
           const result = await startSuperAgentTurn(reuse.id, turn);
+          if (workflowRunId) {
+            writeAgentTask({
+              chatId: result.conversation.id,
+              runId: workflowRunId,
+              state: result.conversation.state === 'waiting'
+                || result.conversation.state === 'failed'
+                || result.conversation.state === 'cancelled'
+                || result.conversation.state === 'idle'
+                ? result.conversation.state
+                : 'running',
+            });
+          }
           if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) {
             applyChatSnapshot(result.conversation, false);
           }
@@ -3798,6 +3815,18 @@ export function SuperAgentWorkspace({
             ...(payload.requestId ? { requestId } : {}),
             turn,
           });
+          if (workflowRunId) {
+            writeAgentTask({
+              chatId: conversation.id,
+              runId: workflowRunId,
+              state: conversation.state === 'waiting'
+                || conversation.state === 'failed'
+                || conversation.state === 'cancelled'
+                || conversation.state === 'idle'
+                ? conversation.state
+                : 'running',
+            });
+          }
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {

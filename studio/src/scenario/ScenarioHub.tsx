@@ -1,15 +1,25 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type DragEvent, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import type { ScenarioCategory, ScenarioId } from '../../../shared/scenarios';
-import type { ScenarioRunSummary } from '../../../shared/scenario-runs';
-import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../components/ui/Menu';
+import {
+  findScenario,
+  scenarioConcisePrompt,
+  type ScenarioCategory,
+  type ScenarioId,
+} from '../../../shared/scenarios';
+import type { ScenarioRun, ScenarioRunSummary } from '../../../shared/scenario-runs';
+import { assetMediaUrl } from '../../../shared/asset-library';
+import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { isDeferredP2Error } from '../motion/p2Deferred';
-import { peekCachedScenarioList, scenarioClient } from './scenarioClient';
+import { peekCachedScenarioList, readScenarioAgentChat, scenarioClient } from './scenarioClient';
+import { isAgentTaskActive, readAgentTask, writeAgentTask, type AgentTask } from './useScenarioAgentTask';
 
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
@@ -22,8 +32,16 @@ import {
   type StudioDestination,
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
-import { seedAdsStudioFromTemplate, setAdsStudioSeed } from './adsStudioSeed';
+import {
+  clearAdsStudioSeed,
+  setAdsStudioSeed,
+  writeSavedOutputsPanelPref,
+  type AdsChannelPackId,
+  type UploadedSeedReference,
+} from './adsStudioSeed';
+import { uploadLibraryAsset } from '../motion/assetClient';
 import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
+import { AdsHeroKitStage } from './AdsHeroKitStage';
 import {
   AdsTemplateCollection,
   type AdsVerticalTrack,
@@ -182,13 +200,56 @@ function HubCampaignMenu({
     const cached = peekCachedScenarioList({ offset: 0, limit: 12 });
     return (cached?.runs ?? []).filter(item => item.archivedAt === null);
   });
+  const [liveTasks, setLiveTasks] = useState<Record<string, AgentTask>>({});
 
   const refreshRuns = useCallback(() => {
     void scenarioClient
       .list({ offset: 0, limit: 12 })
       .then(res => {
         setDeferred(false);
-        setRuns((res.runs ?? []).filter(item => item.archivedAt === null));
+        const visible = (res.runs ?? []).filter(item => item.archivedAt === null);
+        setRuns(visible);
+        const cachedMap: Record<string, AgentTask> = {};
+        const activeToVerify: AgentTask[] = [];
+        for (const item of visible) {
+          const task = readAgentTask(item.id);
+          if (task) {
+            cachedMap[item.id] = task;
+            if (isAgentTaskActive(task)) activeToVerify.push(task);
+          }
+        }
+        setLiveTasks(cachedMap);
+        if (activeToVerify.length > 0) {
+          void Promise.allSettled(
+            activeToVerify.map(async task => {
+              const { conversation } = await readScenarioAgentChat(task.chatId);
+              if (conversation.id !== task.chatId) return null;
+              const nextState = conversation.state;
+              if (
+                nextState === 'idle'
+                || nextState === 'running'
+                || nextState === 'waiting'
+                || nextState === 'failed'
+                || nextState === 'cancelled'
+              ) {
+                const updated: AgentTask = { chatId: task.chatId, runId: task.runId, state: nextState };
+                writeAgentTask(updated);
+                return updated;
+              }
+              return null;
+            }),
+          ).then(results => {
+            const updates: Record<string, AgentTask> = {};
+            for (const entry of results) {
+              if (entry.status === 'fulfilled' && entry.value?.runId) {
+                updates[entry.value.runId] = entry.value;
+              }
+            }
+            if (Object.keys(updates).length > 0) {
+              setLiveTasks(prev => ({ ...prev, ...updates }));
+            }
+          });
+        }
       })
       .catch(err => {
         if (isDeferredP2Error(err)) {
@@ -205,10 +266,15 @@ function HubCampaignMenu({
 
   const sortedRuns = useMemo(() => {
     return [...runs]
-      .filter(item => item.doneSteps > 0 || item.poolCount > 0 || item.pendingJobs > 0)
+      .filter(item =>
+        item.doneSteps > 0
+        || item.poolCount > 0
+        || item.pendingJobs > 0
+        || Boolean(liveTasks[item.id] ?? readAgentTask(item.id)),
+      )
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 8);
-  }, [runs]);
+  }, [runs, liveTasks]);
 
   if (deferred) {
     return (
@@ -224,7 +290,8 @@ function HubCampaignMenu({
   return (
     <Menu
       presentation="panel"
-      className="om-ads-campaign-menu"
+      align="end"
+      className="om-ads-campaign-menu om-ads-campaign-menu--sume"
       aria-label={t('Recent campaign kits')}
       onOpenChange={open => {
         if (open) refreshRuns();
@@ -233,55 +300,65 @@ function HubCampaignMenu({
         <Button
           variant="plain"
           type="button"
-          className="om-fr-history-trigger"
+          className="om-fr-history-trigger om-sume-history-trigger"
           data-hub-campaign-switcher=""
         >
-          <RemixIcon name="history-line" size={14} />
+          <RemixIcon name="history-line" size={14} className="om-sume-history-icon" aria-hidden="true" />
           <span>{t('My kits')}</span>
-          <small>{sortedRuns.length}</small>
-          <RemixIcon name="arrow-down-s-line" size={14} />
+          <small className="om-sume-history-count">{sortedRuns.length}</small>
+          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-history-caret" aria-hidden="true" />
         </Button>
       }
     >
-      <MenuGroup>
-        <MenuGroupLabel className="om-ads-campaign-menu-head">
+      <MenuGroup className="om-sume-campaign-group">
+        <MenuGroupLabel className="om-ads-campaign-menu-head om-sume-campaign-head">
           <span>{t('Generated campaign kits')}</span>
+          <span className="om-sume-campaign-head-count">{sortedRuns.length}</span>
         </MenuGroupLabel>
-        {sortedRuns.map(item => {
-          const isRunning = item.pendingJobs > 0;
-          const shortDate = formatDate(item.updatedAt, { month: 'numeric', day: 'numeric' });
-          const metaParts = [
-            isRunning ? t('Running') : t('Generated'),
-            item.poolCount > 0 ? t('{count} assets', { count: item.poolCount }) : null,
-            shortDate || null,
-          ].filter(Boolean);
-          return (
-            <MenuItem
-              key={item.id}
-              className="om-ads-campaign-item"
-              onClick={() => onOpenScenario(item.scenarioId, item.id)}
-            >
-              <span className="om-ads-campaign-item-row">
-                <span className="om-ads-campaign-item-dot" data-tone={isRunning ? 'running' : 'done'} aria-hidden="true" />
-                <span className="om-ads-campaign-item-copy">
-                  <strong className="om-ads-campaign-item-title">{formatHubRunName(item, t, formatDate)}</strong>
-                  <span className="om-ads-campaign-item-meta">{metaParts.join(' · ')}</span>
+        <div className="om-sume-campaign-scroll">
+          {sortedRuns.map(item => {
+            const linkedTask = liveTasks[item.id] ?? readAgentTask(item.id);
+            const isRunning = item.pendingJobs > 0 || isAgentTaskActive(linkedTask);
+            const shortDate = formatDate(item.updatedAt, { month: 'numeric', day: 'numeric' });
+            const subMeta = isRunning
+              ? t('Running')
+              : item.poolCount > 0
+                ? t('{count} assets', { count: item.poolCount })
+                : t('Generated');
+            return (
+              <MenuItem
+                key={item.id}
+                className="om-ads-campaign-item om-sume-campaign-item"
+                onClick={() => {
+                  clearAdsStudioSeed();
+                  writeSavedOutputsPanelPref(item.id, true);
+                  onOpenScenario(item.scenarioId, item.id);
+                }}
+              >
+                <span className="om-ads-campaign-item-row om-sume-campaign-row">
+                  <span className="om-ads-campaign-item-copy om-sume-campaign-copy">
+                    <strong className="om-ads-campaign-item-title om-sume-campaign-title">
+                      {isRunning && (
+                        <RemixIcon name="loader-4-line" size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                      )}
+                      <span>{formatHubRunName(item, t, formatDate)}</span>
+                    </strong>
+                    {isRunning && (
+                      <span className="om-ads-campaign-item-meta om-sume-campaign-meta">
+                        {subMeta}
+                      </span>
+                    )}
+                  </span>
+                  <span className="om-sume-campaign-trail">
+                    {shortDate && <span className="om-sume-campaign-date">{shortDate}</span>}
+                    <RemixIcon name="arrow-right-s-line" size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
+                  </span>
                 </span>
-              </span>
-            </MenuItem>
-          );
-        })}
+              </MenuItem>
+            );
+          })}
+        </div>
       </MenuGroup>
-      <MenuSeparator />
-      <MenuItem
-        className="om-ads-campaign-action"
-        onClick={() => onOpenScenario('black-friday')}
-      >
-        <span className="om-ads-campaign-action-row">
-          <RemixIcon name="add-line" size={14} />
-          <span>{t('New campaign kit')}</span>
-        </span>
-      </MenuItem>
     </Menu>
   );
 }
@@ -302,6 +379,7 @@ export function ScenarioHub({
 }: ScenarioHubProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
+  const chrome = useOptionalWorkspaceChrome();
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
@@ -368,15 +446,161 @@ export function ScenarioHub({
   const [kitsHoveredId, setKitsHoveredId] = useState<ScenarioId | null>(null);
   const [kitSlideTick, setKitSlideTick] = useState(0);
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
-  const carouselRailRef = useRef<HTMLDivElement>(null);
-  const heroInputRef = useRef<HTMLInputElement>(null);
+  const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
+  const [heroChannelIdx, setHeroChannelIdx] = useState(0);
+  const [heroStyleIdx, setHeroStyleIdx] = useState(0);
+  const [heroStyleTemplate, setHeroStyleTemplate] = useState<CuratedAdTemplate | null>(null);
+  const [heroSubmitting, setHeroSubmitting] = useState(false);
+  const [heroDragOver, setHeroDragOver] = useState(false);
+  const [heroPhoto, setHeroPhoto] = useState<{
+    previewUrl: string;
+    uploaded: UploadedSeedReference | null;
+    uploading: boolean;
+    name: string;
+  } | null>(null);
+  const heroPhotoInputRef = useRef<HTMLInputElement>(null);
+  const heroInputRef = useRef<HTMLTextAreaElement>(null);
   const agentInputRef = useRef<HTMLInputElement>(null);
-  const carouselPausedRef = useRef(false);
-  const carouselManualUntilRef = useRef(0);
   const bentoSectionRef = useRef<HTMLElement>(null);
   const bentoStickyRef = useRef<HTMLDivElement>(null);
   const bentoProgrammaticScrollUntilRef = useRef(0);
   const kitsSectionRef = useRef<HTMLElement>(null);
+
+  const heroChannelOptions = useMemo(
+    () => [
+      {
+        id: 'all-channel' as AdsChannelPackId,
+        zh: '全渠道套组',
+        zhSub: '独立站 + 短视频 + 社媒 + 主图 · 9:16 / 16:9 / 4:5 / 1:1',
+        ko: '전채널 키트',
+        koSub: '상세페이지 + 쇼츠 + 소셜 + 대표컷',
+        en: 'All-channel kit',
+        enSub: 'Landing page + Shorts + Social + Studio · 6 assets',
+        aspect: '9:16',
+        sizePack: 'multi-channel',
+        commerceGoal: undefined as string | undefined,
+        batchCount: undefined as number | undefined,
+      },
+      {
+        id: 'storefront' as AdsChannelPackId,
+        zh: '电商上架（独立站 / Amazon）',
+        zhTrigger: '电商上架',
+        zhSub: '商品主图 + 详情页 + 卖点卡 · 1:1 & 16:9',
+        ko: '스토어 입점 (Naver / Shopify)',
+        koTrigger: '스토어 입점',
+        koSub: '대표컷 + 상세페이지 + 특장점 카드 · 1:1 & 16:9',
+        en: 'Storefront (Shopify / Amazon)',
+        enTrigger: 'Storefront',
+        enSub: 'Hero stills + PDP + spec cards · 1:1 & 16:9',
+        aspect: '1:1',
+        sizePack: 'storefront-4',
+        commerceGoal: undefined as string | undefined,
+        batchCount: undefined as number | undefined,
+      },
+      {
+        id: 'short-video' as AdsChannelPackId,
+        zh: '短视频投流（TikTok / 抖音）',
+        zhTrigger: 'TikTok / 短视频',
+        zhSub: '9:16 竖屏带货短片 / UGC 口播 + 封面',
+        ko: '쇼츠 광고 (TikTok / Reels)',
+        koTrigger: 'TikTok / 쇼츠',
+        koSub: '9:16 세로 숏폼 / UGC 리뷰 + 썸네일',
+        en: 'Short Video (TikTok / Reels)',
+        enTrigger: 'TikTok / Reels',
+        enSub: '9:16 vertical promo / UGC clip + cover',
+        aspect: '9:16',
+        sizePack: 'tiktok-9x16',
+        commerceGoal: 'usage-shorts',
+        batchCount: undefined as number | undefined,
+      },
+      {
+        id: 'social-seed' as AdsChannelPackId,
+        zh: '社媒种草（小红书 / Instagram）',
+        zhTrigger: '小红书 / IG',
+        zhSub: '3:4 / 4:5 种草海报组图 + 平台配文',
+        ko: '소셜 시딩 (Instagram / XHS)',
+        koTrigger: 'Instagram / 소셜',
+        koSub: '4:5 / 3:4 피드 포스터 세트 + 캡션',
+        en: 'Social Seeding (Instagram / XHS)',
+        enTrigger: 'Instagram / Social',
+        enSub: '4:5 / 3:4 editorial carousel + copy',
+        aspect: '3:4',
+        sizePack: 'social-3x4',
+        commerceGoal: 'carousel',
+        batchCount: 3,
+      },
+      {
+        id: 'launch-x' as AdsChannelPackId,
+        zh: '新品官宣（X / 品牌官网）',
+        zhTrigger: 'X / 官网首发',
+        zhSub: '16:9 首屏大片 + 官网横幅 + 官宣帖',
+        ko: '신제품 런칭 (X / 브랜드 웹)',
+        koTrigger: 'X / 브랜드 웹',
+        koSub: '16:9 히어로 비주얼 + 배너 + 런칭 포스트',
+        en: 'Product Launch (X / Website)',
+        enTrigger: 'X / Launch',
+        enSub: '16:9 hero banner + storefront + launch post',
+        aspect: '16:9',
+        sizePack: 'launch-16x9',
+        commerceGoal: undefined as string | undefined,
+        batchCount: undefined as number | undefined,
+      },
+    ] as const,
+    [],
+  );
+  const heroStyleOptions = useMemo(
+    () => [
+      {
+        id: 'auto',
+        zh: '自动适配风格',
+        zhSub: '按商品品类自动定调性',
+        ko: '상품 맞춤 자동',
+        koSub: '제품 카테고리에 맞춰 자동 제안',
+        en: 'Auto style',
+        enSub: 'Match tone to your product',
+      },
+      {
+        id: 'bf-studio',
+        zh: '影棚极简',
+        zhSub: '亚马逊 / 独立站标准精修',
+        ko: '클린 스튜디오',
+        koSub: '스토어 표준 고화질 스튜디오 컷',
+        en: 'Clean Studio',
+        enSub: 'Crisp Amazon / Shopify studio look',
+      },
+      {
+        id: 'bf-luxury',
+        zh: '高级奢华',
+        zhSub: '杂志光影、克制留白',
+        ko: '에디토리얼 럭셔리',
+        koSub: '매거진 조명과 고급 여백',
+        en: 'Quiet Luxury',
+        enSub: 'Editorial lighting & clean grid',
+      },
+      {
+        id: 'bf-bold',
+        zh: '高转化大促',
+        zhSub: '强价格锚点、吸睛促单',
+        ko: '고전환 프로모션',
+        koSub: '강한 혜택 강조와 클릭 유도',
+        en: 'Bold Conversion',
+        enSub: 'High-contrast offer & promo focus',
+      },
+      {
+        id: 'bf-lifestyle',
+        zh: '场景种草',
+        zhSub: '自然光场景、真实使用氛围',
+        ko: '라이프스타일 무드',
+        koSub: '자연광 실사용 연출 분위기',
+        en: 'Warm Lifestyle',
+        enSub: 'Natural daylight & everyday feel',
+      },
+    ] as const,
+    [],
+  );
+  const isKo = locale.toLowerCase().startsWith('ko');
+  const activeHeroChannel = heroChannelOptions[heroChannelIdx] ?? heroChannelOptions[0];
+  const activeHeroStyle = heroStyleOptions[heroStyleIdx] ?? heroStyleOptions[0];
 
   const templateById = useMemo(
     () =>
@@ -528,60 +752,87 @@ export function ScenarioHub({
     };
   }, [templateById]);
 
-  // Curated seamless infinite Hero Carousel — pure commercial / e-commerce showcase
-  const heroShowcaseStrip = useMemo<{ template: CuratedAdTemplate; wide?: boolean }[]>(() => {
-    const commercePicks: { template: CuratedAdTemplate | undefined; wide?: boolean }[] = [
-      { template: templateById.get('conv-offer-skincare') },
-      { template: templateById.get('curated-ambre-perfume') },
-      { template: templateById.get('suite-aura-film'), wide: true },
-      { template: templateById.get('trend-chrome-earbuds') },
-      { template: templateById.get('suite-solis-page'), wide: true },
-      { template: templateById.get('curated-northline-bag') },
-      { template: templateById.get('trend-glazed-serum') },
-      { template: templateById.get('suite-biome-page'), wide: true },
-      { template: templateById.get('trend-glacier-sneaker') },
-    ];
-    return commercePicks.filter((entry): entry is { template: CuratedAdTemplate; wide?: boolean } => Boolean(entry.template));
-  }, [templateById]);
-
-  // Silky seamless rAF auto-carousel (pauses on hover/focus/modal/reduced-motion; supports trackpad & arrows)
   useEffect(() => {
-    const rail = carouselRailRef.current;
-    if (!rail || !active || heroRecreateTarget) return;
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return () => {
+      if (heroPhoto?.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(heroPhoto.previewUrl);
+      }
+    };
+  }, [heroPhoto?.previewUrl]);
+
+  const uploadHeroPhotoFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      toast.showToast(
+        isZh ? '请上传 JPG / PNG / WebP 等商品图片' : 'Please drop or paste an image file (JPG, PNG, WebP)',
+        'error',
+        'feedback',
+      );
       return;
     }
+    if (heroPhoto?.previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(heroPhoto.previewUrl);
+    }
+    const displayName = file.name?.trim() || (isZh ? '粘贴的商品图.png' : 'pasted-product.png');
+    const previewUrl = URL.createObjectURL(file);
+    setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
+    try {
+      const asset = await uploadLibraryAsset(file);
+      setHeroPhoto(prev =>
+        prev && prev.previewUrl === previewUrl
+          ? {
+              ...prev,
+              uploading: false,
+              uploaded: {
+                reference: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
+                name: asset.name || displayName,
+              },
+            }
+          : prev,
+      );
+    } catch {
+      setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? { ...prev, uploading: false } : prev));
+      toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
+    }
+  };
 
-    let rafId = 0;
-    let lastTs = performance.now();
-    let carry = 0;
-    const speedPxPerSec = 38;
+  const handleHeroPhotoChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    await uploadHeroPhotoFile(file);
+  };
 
-    const tick = (now: number) => {
-      const dt = Math.min(64, Math.max(0, now - lastTs));
-      lastTs = now;
-      const half = rail.scrollWidth / 2;
-      if (half > 0) {
-        if (!carouselPausedRef.current && !document.hidden && now > carouselManualUntilRef.current) {
-          carry += (speedPxPerSec * dt) / 1000;
-          const whole = Math.floor(carry);
-          if (whole >= 1) {
-            carry -= whole;
-            rail.scrollLeft += whole;
-          }
-        }
-        if (rail.scrollLeft >= half) {
-          rail.scrollLeft -= half;
-        } else if (rail.scrollLeft < 0) {
-          rail.scrollLeft += half;
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
+  const handleHeroPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const imageItem = items.find(item => item.kind === 'file' && item.type.startsWith('image/'));
+    const pastedFile = imageItem?.getAsFile()
+      ?? Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
+    if (!pastedFile) return;
+    event.preventDefault();
+    void uploadHeroPhotoFile(pastedFile);
+  };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [active, heroRecreateTarget]);
+  const handleHeroDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!heroDragOver) setHeroDragOver(true);
+  };
+
+  const handleHeroDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setHeroDragOver(false);
+    }
+  };
+
+  const handleHeroDrop = (event: DragEvent<HTMLDivElement>) => {
+    setHeroDragOver(false);
+    const file = Array.from(event.dataTransfer?.files ?? []).find(item => item.type.startsWith('image/'))
+      ?? event.dataTransfer?.files?.[0];
+    if (!file) return;
+    event.preventDefault();
+    void uploadHeroPhotoFile(file);
+  };
 
   // Scroll-linked module observers: auto-enable kit thumbnails when visible
   useEffect(() => {
@@ -674,19 +925,6 @@ export function ScenarioHub({
     return () => window.clearInterval(id);
   }, [active, heroRecreateTarget, kitsInView]);
 
-  const nudgeCarousel = (direction: -1 | 1) => {
-    const rail = carouselRailRef.current;
-    if (!rail) return;
-    const half = rail.scrollWidth / 2;
-    carouselManualUntilRef.current = performance.now() + 700;
-    if (direction < 0 && rail.scrollLeft < 420 && half > 0) {
-      rail.scrollLeft += half;
-    } else if (direction > 0 && half > 0 && rail.scrollLeft > half - 420) {
-      rail.scrollLeft -= half;
-    }
-    rail.scrollBy({ left: direction * 394, behavior: 'smooth' });
-  };
-
   useEffect(() => {
     if (category === 'campaign') setScene('ecommerce');
     else if (category === 'role') setScene('social');
@@ -706,9 +944,11 @@ export function ScenarioHub({
     onOpenScenario(scenarioId);
   };
 
-  const handleHeroStart = (overrideBrief?: string) => {
+  const handleHeroStart = async (overrideBrief?: string) => {
+    if (heroSubmitting) return;
     const raw = overrideBrief ?? heroUrl;
-    if (overrideBrief === undefined && raw.trim().length === 0) {
+    const hasPhoto = Boolean(heroPhoto);
+    if (overrideBrief === undefined && raw.trim().length === 0 && !hasPhoto) {
       toast.showToast(
         t('Please enter a product link or brief first'),
         'error',
@@ -717,24 +957,302 @@ export function ScenarioHub({
       heroInputRef.current?.focus();
       return;
     }
-    const trimmed = raw.trim();
-    const targetId: ScenarioId = 'black-friday';
-
-    if (trimmed) {
-      const urlMatch = trimmed.match(/https?:\/\/\S+|www\.\S+/i);
-      const urlPart = urlMatch ? urlMatch[0] : undefined;
-      const ideaPart = urlPart ? trimmed.replace(urlPart, '').replace(/^[\s·—-]+/, '').trim() : trimmed;
-      setAdsStudioSeed({
-        targetScenarioId: targetId,
-        url: urlPart,
-        idea: ideaPart || undefined,
-        sourceTemplateTitle: isZh ? '广告工作室 · 快速生成' : 'Ads Studio Quick Start',
-        sourceTemplatePoster: curatedAdArtwork.ambrePerfumeImg,
-      });
+    if (overrideBrief === undefined && heroPhoto?.uploading) {
+      toast.showToast(
+        isZh ? '商品图片仍在上传中，请稍候再发送' : 'Uploading product image, please wait a moment',
+        'info',
+        'feedback',
+      );
+      return;
     }
+    const trimmed = raw.trim();
+    const targetId: ScenarioId =
+      activeHeroChannel.id === 'launch-x'
+        ? 'design-full-chain'
+        : 'black-friday';
+
+    const urlMatch = trimmed.match(/https?:\/\/\S+|www\.\S+/i);
+    const urlPart = urlMatch ? urlMatch[0] : undefined;
+    const ideaPart = urlPart ? trimmed.replace(urlPart, '').replace(/^[\s·—-]+/, '').trim() : trimmed;
+    const activeChannelLabel = isZh
+      ? activeHeroChannel.zh
+      : isKo
+        ? activeHeroChannel.ko
+        : activeHeroChannel.en;
+    const activeChannelTrigger = isZh
+      ? ('zhTrigger' in activeHeroChannel ? activeHeroChannel.zhTrigger : activeHeroChannel.zh)
+      : isKo
+        ? ('koTrigger' in activeHeroChannel ? activeHeroChannel.koTrigger : activeHeroChannel.ko)
+        : ('enTrigger' in activeHeroChannel ? activeHeroChannel.enTrigger : activeHeroChannel.en);
+    const activeChannelSub = isZh
+      ? activeHeroChannel.zhSub
+      : isKo
+        ? activeHeroChannel.koSub
+        : activeHeroChannel.enSub;
+    const activeStyleLabel = isZh
+      ? activeHeroStyle.zh
+      : isKo
+        ? activeHeroStyle.ko
+        : activeHeroStyle.en;
+    const activeStyleSub = isZh
+      ? activeHeroStyle.zhSub
+      : isKo
+        ? activeHeroStyle.koSub
+        : activeHeroStyle.enSub;
+
     reportAdsClick('ads_hero', 'try_prompt', {
       sceneId: targetId,
-      promptEdited: Boolean(trimmed),
+      promptEdited: Boolean(trimmed || hasPhoto),
+    });
+
+    // Launch directly into a new Super Agent conversation (bypassing the legacy setup form),
+    // while silently initializing a real ScenarioRun + workflow attachment so official Skills,
+    // Cloud Pilot L4 workflow-context, and deliverables write-back all work out of the box.
+    if (chrome?.openInSuperAgent) {
+      setHeroSubmitting(true);
+      try {
+        const scenarioDef = findScenario(targetId);
+        const visiblePrompt = trimmed || (
+          isZh
+            ? `基于这张商品图，生成「${activeChannelLabel}」广告素材`
+            : isKo
+              ? `이 제품 이미지를 기반으로 "${activeChannelLabel}" 광고 키트를 제작해 주세요`
+              : `Create a "${activeChannelLabel}" ad kit based on this product photo`
+        );
+        const cleanPhotoLabel = (() => {
+          const rawName = heroPhoto?.name?.trim() ?? '';
+          if (!rawName) return '';
+          const stem = rawName.replace(/\.(?:png|jpe?g|webp|gif|avif|heic|bmp|svg)$/i, '').trim();
+          if (
+            !stem
+            || /^(?:img|dsc|pxl|photo|image|pic|file|untitled|pasted-product|screenshot|screen\s*shot|截屏|屏幕截图|粘贴的商品图)[\s_-]*[\d\s._:-]*$/i.test(stem)
+          ) {
+            return '';
+          }
+          return stem;
+        })();
+        const chatTitleSource = ideaPart
+          || (urlPart ? urlPart.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] : '')
+          || cleanPhotoLabel
+          || activeChannelLabel;
+        const chatTitle = chatTitleSource.slice(0, 60);
+        const requestToken = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+        const skippedSteps: string[] = (() => {
+          if (activeHeroChannel.id === 'storefront' && targetId === 'black-friday') {
+            return ['sales-film', 'social'];
+          }
+          if (activeHeroChannel.id === 'short-video' && targetId === 'black-friday') {
+            return ['detail-page', 'social'];
+          }
+          if (activeHeroChannel.id === 'social-seed' && targetId === 'black-friday') {
+            return ['detail-page', 'sales-film'];
+          }
+          if (activeHeroChannel.id === 'launch-x' && targetId === 'design-full-chain') {
+            return ['promo-video'];
+          }
+          return [];
+        })();
+
+        // Silently create a persisted ScenarioRun + attach product photo + mark skipped steps (fail-open).
+        let ensuredRun: ScenarioRun | null = null;
+        if (workflowsEnabled && !cloudGuest && scenarioDef) {
+          try {
+            const briefPayload: Record<string, string | string[]> = {
+              idea: ideaPart || visiblePrompt,
+              aspect: activeHeroChannel.aspect,
+              language: isZh ? 'zh-CN' : 'en',
+              ...(urlPart ? { pageUrl: urlPart } : {}),
+              ...(activeHeroStyle.id !== 'auto'
+                ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
+                : {}),
+            };
+            const created = await scenarioClient.create({
+              requestId: `ads-hub-create-${requestToken}`,
+              scenarioId: targetId,
+              title: chatTitle,
+              brief: briefPayload,
+              locale,
+            });
+            ensuredRun = created.run;
+
+            if (heroPhoto?.uploaded && ensuredRun) {
+              const added = await scenarioClient.addPool({
+                runId: ensuredRun.id,
+                expectedRevision: ensuredRun.revision,
+                requestId: `ads-hub-pool-${requestToken}`,
+                items: [{
+                  ref: {
+                    type: 'asset',
+                    assetId: heroPhoto.uploaded.reference.assetId,
+                    versionId: heroPhoto.uploaded.reference.versionId,
+                  },
+                  label: heroPhoto.uploaded.name,
+                  tags: ['product', 'product-photo'],
+                  source: 'upload',
+                }],
+              });
+              ensuredRun = added.run;
+            }
+
+            for (const stepId of skippedSteps) {
+              if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
+              const updated = await scenarioClient.updateStep({
+                runId: ensuredRun.id,
+                expectedRevision: ensuredRun.revision,
+                requestId: `ads-hub-skip-${stepId}-${requestToken}`,
+                stepId,
+                status: 'skipped',
+              });
+              ensuredRun = updated.run;
+            }
+
+            if (ensuredRun) {
+              writeSavedOutputsPanelPref(ensuredRun.id, true);
+            }
+          } catch {
+            // Fail-open: never block launching Super Agent if background run persistence is unavailable.
+            ensuredRun = null;
+          }
+        }
+
+        const extraAttachments: SuperAgentResourceAttachment[] = [];
+        if (heroPhoto?.uploaded) {
+          const ref = heroPhoto.uploaded.reference;
+          extraAttachments.push({
+            id: ref.assetId,
+            kind: 'asset',
+            title: heroPhoto.uploaded.name,
+            subtitle: isZh ? '商品参考图' : isKo ? '제품 참고 이미지' : 'Product reference',
+            modality: 'image',
+            versionId: ref.versionId,
+            previewUrl: assetMediaUrl(ref.assetId, ref.versionId),
+          });
+        }
+
+        const styleRefTitle = heroStyleTemplate
+          ? (isZh ? heroStyleTemplate.titleZh : heroStyleTemplate.titleEn)
+          : null;
+        const styleRefPrompt = heroStyleTemplate
+          ? (isZh ? heroStyleTemplate.promptZh : heroStyleTemplate.promptEn)
+          : null;
+
+        const contextTags: SuperAgentContextTag[] = [
+          {
+            kind: 'mode',
+            label: isZh
+              ? `广告工作室 · ${activeChannelTrigger}`
+              : isKo
+                ? `광고 스튜디오 · ${activeChannelTrigger}`
+                : `Ads Studio · ${activeChannelTrigger}`,
+            source: 'explicit',
+            tone: 'agent',
+          },
+          ...(styleRefTitle
+            ? [{
+                kind: 'param' as const,
+                label: isZh ? `风格参考 · ${styleRefTitle}` : `Style · ${styleRefTitle}`,
+                source: 'explicit' as const,
+              }]
+            : activeHeroStyle.id !== 'auto'
+              ? [{
+                  kind: 'param' as const,
+                  label: activeStyleLabel,
+                  source: 'explicit' as const,
+                }]
+              : []),
+        ];
+
+        const baseWorkflowInstructions = scenarioDef
+          ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
+          : '';
+        const adsGuidanceLines = [
+          '[OpenAds Quick-Start Directives]',
+          `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
+          styleRefTitle
+            ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
+            : activeHeroStyle.id === 'auto'
+              ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
+              : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
+          urlPart
+            ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
+            : null,
+          heroPhoto?.uploaded
+            ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
+            : null,
+          '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
+        ].filter(Boolean).join('\n');
+
+        const hiddenInstructions = [baseWorkflowInstructions, adsGuidanceLines]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const basePayload: SuperAgentHandoffPayload = scenarioDef
+          ? buildSuperAgentHandoff(
+              {
+                kind: 'workflow',
+                id: scenarioDef.id,
+                title: t(scenarioDef.title),
+                subtitle: t(scenarioDef.subtitle),
+                category: scenarioDef.category,
+                ...(ensuredRun ? { runId: ensuredRun.id } : {}),
+                ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
+              },
+              {
+                prompt: visiblePrompt,
+                hiddenInstructions,
+                contextTags,
+                locale,
+                autoSend: true,
+                newChat: true,
+              },
+            )
+          : {
+              prompt: visiblePrompt,
+              hiddenInstructions,
+              ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
+              contextTags,
+              autoSend: true,
+              newChat: true,
+            };
+
+        const payload: SuperAgentHandoffPayload = {
+          ...basePayload,
+          title: chatTitle,
+          interactionTrack: 'direct',
+          requestId: `ads-hub-${requestToken}`,
+        };
+
+        chrome.openInSuperAgent(payload);
+        if (overrideBrief === undefined) {
+          setHeroUrl('');
+          setHeroPhoto(null);
+          setHeroStyleTemplate(null);
+        }
+        return;
+      } finally {
+        setHeroSubmitting(false);
+      }
+    }
+
+    setAdsStudioSeed({
+      targetScenarioId: targetId,
+      url: urlPart,
+      idea: ideaPart || undefined,
+      aspect: activeHeroChannel.aspect,
+      sizePack: activeHeroChannel.sizePack,
+      channelPack: activeHeroChannel.id,
+      channelLabel: activeChannelLabel,
+      stylePresetId: activeHeroStyle.id === 'auto' ? undefined : activeHeroStyle.id,
+      batchCount: activeHeroChannel.batchCount,
+      commerceGoal: activeHeroChannel.commerceGoal,
+      preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
+      customProductPreview: heroPhoto?.previewUrl ?? null,
+      uploadedReference: heroPhoto?.uploaded ?? null,
+      sourceTemplateTitle: isZh ? '广告工作室 · 快速生成' : 'Ads Studio Quick Start',
+      sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
     });
     launchScenarioOrCreate(targetId);
   };
@@ -781,14 +1299,25 @@ export function ScenarioHub({
     }
   };
 
-  const handleHeroUpgradeToKit = (scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    seedAdsStudioFromTemplate(scenarioId, payload, isZh);
+  const applyTemplateStyleToComposer = useCallback((template: CuratedAdTemplate) => {
     setHeroRecreateTarget(null);
-    onOpenScenario(scenarioId);
-  };
+    setHeroStyleTemplate(template);
+    const title = isZh ? template.titleZh : template.titleEn;
+    toast.showToast(
+      isZh
+        ? `已套用「${title}」风格参考，粘贴商品链接或上传商品图即可直接生成`
+        : `Applied "${title}" style — paste a product link or add a photo to generate`,
+      'info',
+      'feedback',
+    );
+    hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.setTimeout(() => {
+      heroInputRef.current?.focus();
+    }, 220);
+  }, [isZh, toast]);
 
-  const openAgentVariant = (variant: (typeof agentShowcaseVariants)[number]) => {
-    launchScenarioOrCreate(variant.scenarioId);
+  const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
+    applyTemplateStyleToComposer(payload.template);
   };
 
   return (
@@ -801,505 +1330,270 @@ export function ScenarioHub({
         data-active={active ? 'true' : 'false'}
         aria-label="Ads Studio"
       >
-        {/* HERO — Framer-Inspired Editorial Stack + Edge-to-Edge Showcase Strip + Floating 3-Zone Bar */}
-        <header className="om-fr-hero" data-track={verticalTrack}>
-          <div className="om-fr-container om-fr-hero-head om-fr-hero-head--unified">
-            <div className="om-fr-hero-copy">
+        {/* HERO — Editorial Creative-Agency Showcase + Framer-Precision Studio Composer */}
+        <header className="om-fr-hero om-fr-hero--sume" data-track={verticalTrack} data-hero-case={activeHeroCaseId}>
+          {/* Product-Aware Dynamic Studio Ambient Wash (Smooth Opacity Crossfade) */}
+          <div className="om-sume-ambient-stage" aria-hidden="true">
+            <span className="om-sume-ambient-wash om-sume-ambient-wash--aqua" data-active={activeHeroCaseId === 'white-musk' ? 'true' : undefined} />
+            <span className="om-sume-ambient-wash om-sume-ambient-wash--gold" data-active={activeHeroCaseId === 'bo-h100' ? 'true' : undefined} />
+            <span className="om-sume-ambient-wash om-sume-ambient-wash--linen" data-active={activeHeroCaseId === 'atelier-nom-jacket' ? 'true' : undefined} />
+          </div>
+          {workflowsEnabled && !cloudGuest && (
+            <div className="om-sume-topbar-float">
+              <HubCampaignMenu key={`hub-kits-${accountEpoch}`} active={active} onOpenScenario={onOpenScenario} />
+            </div>
+          )}
+          <div className="om-fr-container om-sume-hero-inner">
+
+            {/* 6-Piece Multi-Ratio Campaign Kit Showcase (Auto-unfurl on entry, then hover to unfurl/collapse) */}
+            <AdsHeroKitStage active={active} onActiveCaseChange={setActiveHeroCaseId} />
+
+            {/* Clean Single-Line Editorial Headline */}
+            <div className="om-sume-headline om-sume-headline--kit">
               <h1 className="om-fr-hero-title">
-                <span>{t('Explore, generate, and refine')}</span>
-                <span>{t('full-stack ad campaigns')}</span>
+                {isZh
+                  ? '丢一张商品图，生成全渠道广告 Kit'
+                  : locale.toLowerCase().startsWith('ko')
+                    ? '상품 이미지 한 장으로 전채널 광고 키트 완성'
+                    : 'Drop a product photo, get a full-channel ad kit'}
               </h1>
-              <p className="om-fr-hero-sub">
-                {t('One product link or photo to cohesive hero shots, landing page, promo shorts & social posts')}
-              </p>
             </div>
 
-            {/* Unified Centered Action Row: Command Bar + Matching-Height Campaign History Switcher */}
-            <div className="om-fr-hero-action-row">
-              <div className="om-fr-hero-command-bar">
-                <RemixIcon name="link" size={16} className="om-fr-hero-command-ico" aria-hidden="true" />
-                <input
+            {/* Minimal Borderless Studio Composer */}
+            <div className="om-sume-composer om-sume-composer--kit">
+              <div
+                className="om-fr-hero-command-bar om-sume-composer-panel"
+                data-drag-over={heroDragOver ? 'true' : undefined}
+                onDragOver={handleHeroDragOver}
+                onDragLeave={handleHeroDragLeave}
+                onDrop={handleHeroDrop}
+              >
+                {(heroPhoto || heroStyleTemplate) && (
+                  <div className="om-sume-composer-top">
+                    {heroPhoto && (
+                      <span className="om-sume-file-chip">
+                        <img
+                          src={heroPhoto.previewUrl}
+                          alt={heroPhoto.name}
+                          className="om-sume-file-chip-thumb"
+                          draggable={false}
+                        />
+                        <span className="om-sume-file-chip-name">{heroPhoto.name}</span>
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sume-file-chip-remove"
+                          aria-label={t('Remove product photo')}
+                          onClick={() => setHeroPhoto(null)}
+                        >
+                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
+                        </Button>
+                      </span>
+                    )}
+                    {heroStyleTemplate && (
+                      <span className="om-sume-file-chip om-sume-style-chip">
+                        <img
+                          src={heroStyleTemplate.poster}
+                          alt={isZh ? heroStyleTemplate.titleZh : heroStyleTemplate.titleEn}
+                          className="om-sume-file-chip-thumb"
+                          draggable={false}
+                        />
+                        <span className="om-sume-file-chip-name">
+                          {isZh ? `风格 · ${heroStyleTemplate.titleZh}` : `Style · ${heroStyleTemplate.titleEn}`}
+                        </span>
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sume-file-chip-remove"
+                          aria-label={isZh ? '移除风格参考' : 'Remove style reference'}
+                          onClick={() => setHeroStyleTemplate(null)}
+                        >
+                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
+                        </Button>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Main Spacious Prompt / URL Input Area */}
+                <textarea
                   ref={heroInputRef}
-                  type="text"
+                  rows={2}
+                  className="om-sume-composer-input"
                   value={heroUrl}
                   aria-label={t('Product URL or campaign brief')}
                   placeholder={t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
                   onChange={event => setHeroUrl(event.target.value)}
+                  onPaste={handleHeroPaste}
                   onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault();
                       handleHeroStart();
                     }
                   }}
                 />
-                <Button
-                  type="button"
-                  size="md"
-                  variant="primary"
-                  className="om-fr-hero-command-cta"
-                  icon={<RemixIcon name="sparkling-line" size={14} />}
-                  onClick={() => handleHeroStart()}
-                >
-                  {t('Start campaign kit')}
-                </Button>
-              </div>
-              {workflowsEnabled && !cloudGuest && (
-                <HubCampaignMenu key={`hub-kits-${accountEpoch}`} active={active} onOpenScenario={onOpenScenario} />
-              )}
-            </div>
-          </div>
 
-          {/* Seamless Infinite Carousel Strip (Hover-to-Pause · Trackpad Swipe · Prev/Next Arrows · Click to Recreate) */}
-          <div
-            className="om-fr-showcase-stage"
-            onMouseEnter={() => { carouselPausedRef.current = true; }}
-            onMouseLeave={() => { carouselPausedRef.current = false; }}
-          >
-            <div
-              ref={carouselRailRef}
-              className="om-fr-showcase-rail"
-              role="region"
-              aria-label={isZh ? '精选广告作品轮播' : 'Featured ad carousel'}
-            >
-              {[0, 1].map(loopCopy => (
-                <div
-                  key={loopCopy}
-                  className="om-fr-showcase-group"
-                  aria-hidden={loopCopy === 1 || undefined}
-                >
-                  {heroShowcaseStrip.map(({ template, wide }, stripIdx) => (
+                {/* Bottom Toolbar: Quiet Ghost Selectors Left + Upload & Crisp Submit CTA Right */}
+                <div className="om-sume-composer-footer">
+                  <div className="om-sume-composer-controls">
+                    <Menu
+                      presentation="panel"
+                      align="start"
+                      className="om-sume-select-menu om-sume-select-menu--rich"
+                      aria-label={isZh ? '选择投放渠道与场景' : isKo ? '배포 채널 선택' : 'Select distribution channel'}
+                      trigger={
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sume-ghost-select"
+                          data-hero-channel-select=""
+                          aria-label={isZh ? '选择投放渠道与场景' : isKo ? '배포 채널 선택' : 'Select distribution channel'}
+                        >
+                          <span>
+                            {isZh
+                              ? ('zhTrigger' in activeHeroChannel ? activeHeroChannel.zhTrigger : activeHeroChannel.zh)
+                              : isKo
+                                ? ('koTrigger' in activeHeroChannel ? activeHeroChannel.koTrigger : activeHeroChannel.ko)
+                                : ('enTrigger' in activeHeroChannel ? activeHeroChannel.enTrigger : activeHeroChannel.en)}
+                          </span>
+                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                        </Button>
+                      }
+                    >
+                      {heroChannelOptions.map((option, index) => (
+                        <MenuItem
+                          key={option.id}
+                          className="om-sume-select-item"
+                          data-selected={index === heroChannelIdx ? 'true' : undefined}
+                          onClick={() => setHeroChannelIdx(index)}
+                        >
+                          <span className="om-sume-select-item-row">
+                            <span className="om-sume-select-item-copy">
+                              <strong>{isZh ? option.zh : isKo ? option.ko : option.en}</strong>
+                              <small>{isZh ? option.zhSub : isKo ? option.koSub : option.enSub}</small>
+                            </span>
+                            {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </Menu>
+
+                    <Menu
+                      presentation="panel"
+                      align="start"
+                      className="om-sume-select-menu om-sume-select-menu--rich"
+                      aria-label={t('Switch visual style')}
+                      trigger={
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sume-ghost-select"
+                          data-hero-style-select=""
+                          aria-label={t('Switch visual style')}
+                        >
+                          <span>{isZh ? activeHeroStyle.zh : isKo ? activeHeroStyle.ko : activeHeroStyle.en}</span>
+                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                        </Button>
+                      }
+                    >
+                      {heroStyleOptions.map((option, index) => (
+                        <MenuItem
+                          key={option.id}
+                          className="om-sume-select-item"
+                          data-selected={index === heroStyleIdx ? 'true' : undefined}
+                          onClick={() => setHeroStyleIdx(index)}
+                        >
+                          <span className="om-sume-select-item-row">
+                            <span className="om-sume-select-item-copy">
+                              <strong>{isZh ? option.zh : isKo ? option.ko : option.en}</strong>
+                              <small>{isZh ? option.zhSub : isKo ? option.koSub : option.enSub}</small>
+                            </span>
+                            {index === heroStyleIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </Menu>
+                  </div>
+
+                  <div className="om-sume-composer-actions">
                     <Button
-                      key={`${loopCopy}:${template.id}`}
                       variant="plain"
                       type="button"
-                      tabIndex={loopCopy === 1 ? -1 : 0}
-                      className={wide ? 'om-fr-showcase-card om-fr-showcase-card--wide' : 'om-fr-showcase-card'}
-                      onClick={() => {
-                        reportAdsClick('ads_hero', 'open_template', {
-                          templateId: template.id,
-                          position: stripIdx,
-                          modality: template.createModality === 'video' ? 'video' : 'image',
-                        });
-                        setHeroRecreateTarget(template);
-                      }}
+                      className="om-sume-tool-btn"
+                      data-filled={Boolean(heroPhoto) ? 'true' : undefined}
+                      aria-label={t('Product')}
+                      onClick={() => heroPhotoInputRef.current?.click()}
                     >
-                      <img
-                        src={template.poster}
-                        alt={isZh ? template.titleZh : template.titleEn}
-                        draggable={false}
-                      />
-                      <span className="om-fr-showcase-meta">
-                        <span className="om-fr-showcase-brand">{template.brand}</span>
-                        <span className="om-fr-showcase-cta">
-                          {t('View style')}
-                          <RemixIcon name="arrow-right-up-line" size={12} />
-                        </span>
-                      </span>
+                      <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
+                      <span>{t('Product')}</span>
                     </Button>
-                  ))}
+                    <input
+                      ref={heroPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={event => void handleHeroPhotoChange(event)}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      disabled={heroSubmitting}
+                      className="om-fr-hero-command-cta om-sume-submit-btn"
+                      aria-label={
+                        heroPhoto?.uploading || heroSubmitting
+                          ? t('Uploading…')
+                          : isZh
+                            ? (activeHeroChannel.id === 'short-video' ? '生成短视频' : activeHeroChannel.id === 'social-seed' ? '生成社媒组图' : '生成全套')
+                            : isKo
+                              ? (activeHeroChannel.id === 'short-video' ? '쇼츠 생성' : activeHeroChannel.id === 'social-seed' ? '소셜 세트 생성' : '키트 생성')
+                              : (activeHeroChannel.id === 'short-video' ? 'Generate video' : activeHeroChannel.id === 'social-seed' ? 'Generate social pack' : 'Generate kit')
+                      }
+                      title={
+                        heroPhoto?.uploading || heroSubmitting
+                          ? t('Uploading…')
+                          : isZh
+                            ? (activeHeroChannel.id === 'short-video' ? '生成短视频' : activeHeroChannel.id === 'social-seed' ? '生成社媒组图' : '生成全套')
+                            : isKo
+                              ? (activeHeroChannel.id === 'short-video' ? '쇼츠 생성' : activeHeroChannel.id === 'social-seed' ? '소셜 세트 생성' : '키트 생성')
+                              : (activeHeroChannel.id === 'short-video' ? 'Generate video' : activeHeroChannel.id === 'social-seed' ? 'Generate social pack' : 'Generate kit')
+                      }
+                      onClick={() => void handleHeroStart()}
+                    >
+                      <RemixIcon
+                        name={heroPhoto?.uploading || heroSubmitting ? 'loader-4-line' : 'arrow-up-line'}
+                        size={16}
+                        className="om-sume-submit-arrow"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </div>
                 </div>
-              ))}
+              </div>
             </div>
-
-            <div className="om-fr-showcase-edge-fade om-fr-showcase-edge-fade--left" aria-hidden="true" />
-            <div className="om-fr-showcase-edge-fade om-fr-showcase-edge-fade--right" aria-hidden="true" />
-
-            <IconButton
-              type="button"
-              variant="secondary"
-              size="md"
-              className="om-fr-carousel-nav om-fr-carousel-nav--prev"
-              aria-label={isZh ? '上一组作品' : 'Previous showcase'}
-              icon={<RemixIcon name="arrow-left-s-line" size={18} />}
-              onClick={event => {
-                nudgeCarousel(-1);
-                event.currentTarget.blur();
-              }}
-            />
-            <IconButton
-              type="button"
-              variant="secondary"
-              size="md"
-              className="om-fr-carousel-nav om-fr-carousel-nav--next"
-              aria-label={isZh ? '下一组作品' : 'Next showcase'}
-              icon={<RemixIcon name="arrow-right-s-line" size={18} />}
-              onClick={event => {
-                nudgeCarousel(1);
-                event.currentTarget.blur();
-              }}
-            />
           </div>
         </header>
 
-        <div className="om-fr-container om-fr-sections">
-          {/* AGENT BENTO SHOWCASE — Scroll-Linked Sticky Stage + Simplified Right Agent Rail */}
-          <section
-            ref={bentoSectionRef}
-            className="om-fr-section om-fr-section--bento-track"
-            style={{ '--om-fr-bento-steps': agentShowcaseVariants.length } as CSSProperties}
-            aria-labelledby="om-ads-bento-heading"
-          >
-            <div ref={bentoStickyRef} className="om-fr-bento-sticky">
-              <div className="om-fr-section-head">
-                <div>
-                  <h2 id="om-ads-bento-heading" className="om-fr-section-title">
-                    {isPureGameTrack ? (
-                      isZh ? (
-                        <>
-                          <span>更快出宣发，更像大作，</span>
-                          <span>而且每一张都能随时改</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Launch faster. Look AAA.</span>
-                          <span>Still yours to refine.</span>
-                        </>
-                      )
-                    ) : isZh ? (
-                      <>
-                        <span>更快出创意，更像大牌，</span>
-                        <span>而且每一张都能随时改</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Faster campaigns. Better visuals.</span>
-                        <span>Still yours to refine.</span>
-                      </>
-                    )}
-                  </h2>
-                </div>
-              </div>
-
-              <div className="om-fr-agent-bento">
-                {/* Left Column: Single Focused Stage Synced 1-to-1 With Scroll, Right Tabs & Bottom Dots */}
-                {(() => {
-                  const bentoItem = activeAgentVariant;
-                  return (
-                    <div
-                      data-active="true"
-                      className="om-fr-bento-stage om-fr-bento-stage--single"
-                      onClick={() => openAgentVariant(bentoItem)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          openAgentVariant(bentoItem);
-                        }
-                      }}
-                    >
-                      <div
-                        key={`${bentoItem.id}-stack`}
-                        className={bentoItem.isGame ? 'om-fr-bento-stack om-fr-bento-stack--game' : 'om-fr-bento-stack'}
-                        aria-hidden="true"
-                      >
-                        {bentoItem.cards.map((card, idx) => {
-                          const shape = 'shape' in card ? card.shape : undefined;
-                          const overlay = 'overlay' in card ? card.overlay : undefined;
-                          return (
-                            <figure
-                              key={`${bentoItem.id}-${idx}`}
-                              className="om-fr-bento-layer"
-                              data-layer={idx}
-                              data-shape={shape}
-                            >
-                              <img src={card.img} alt="" draggable={false} />
-                              {overlay?.kind === 'video' && (
-                                <div className="om-fr-bento-video-overlay">
-                                  <span className="om-fr-bento-play-btn">
-                                    <RemixIcon name="play-fill" size={14} />
-                                  </span>
-                                  <span className="om-fr-bento-duration" lang="en">{overlay.duration}</span>
-                                </div>
-                              )}
-                              {overlay?.kind === 'feature' && (
-                                <span className="om-fr-bento-feature-badge">
-                                  {isZh ? overlay.badgeZh : overlay.badgeEn}
-                                </span>
-                              )}
-                              {overlay?.kind === 'offer' && (
-                                <div className="om-fr-bento-offer-hud">
-                                  <span className="om-fr-bento-offer-close">×</span>
-                                  <div className="om-fr-bento-offer-bottom">
-                                    <span className="om-fr-bento-offer-pill">
-                                      {isZh ? overlay.badgeZh : overlay.badgeEn}
-                                    </span>
-                                    <span className="om-fr-bento-offer-cta">
-                                      <strong>{overlay.price}</strong>
-                                      <s>{overlay.origPrice}</s>
-                                      <span>{isZh ? overlay.ctaZh : overlay.ctaEn}</span>
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
-                              {overlay?.kind !== 'offer' && (
-                                <figcaption>{isZh ? card.labelZh : card.labelEn}</figcaption>
-                              )}
-                            </figure>
-                          );
-                        })}
-                      </div>
-
-                      <div className="om-fr-bento-stage-foot">
-                        <div key={`${bentoItem.id}-caption`} className="om-fr-bento-caption">
-                          <span className="om-fr-bento-eyebrow">
-                            {isZh ? bentoItem.chipZh : bentoItem.chipEn}
-                          </span>
-                          <h3>{isZh ? bentoItem.stageTitleZh : bentoItem.stageTitleEn}</h3>
-                          <p>{isZh ? bentoItem.stageDescZh : bentoItem.stageDescEn}</p>
-                        </div>
-
-                        <div
-                          className="om-fr-stage-dots"
-                          role="group"
-                          aria-label={isZh ? '切换演示方向' : 'Switch preview direction'}
-                          onClick={event => event.stopPropagation()}
-                        >
-                          {agentShowcaseVariants.map((item, dotIdx) => (
-                            <Button
-                              key={item.id}
-                              variant="plain"
-                              type="button"
-                              className="om-fr-stage-dot"
-                              aria-pressed={agentVariantIdx === dotIdx}
-                              aria-label={isZh ? item.tagZh : item.tagEn}
-                              onClick={() => selectAgentVariant(dotIdx)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Right Agent Panel — Minimal Borderless Rail Synced 1-to-1 With Scroll */}
-                <aside className="om-fr-agent-rail" aria-label={isZh ? 'AI 方案推演演示' : 'AI agent demo'}>
-                  <div key={`${activeAgentVariant.id}-bubble`} className="om-fr-agent-bubble">
-                    <span className="om-fr-agent-context-chip">
-                      {isZh ? activeAgentVariant.chipZh : activeAgentVariant.chipEn}
-                    </span>
-                    <span className="om-fr-agent-bubble-text">
-                      {isZh ? activeAgentVariant.promptZh : activeAgentVariant.promptEn}
-                    </span>
-                  </div>
-
-                  <div
-                    className="om-fr-agent-switches"
-                    role="tablist"
-                    aria-label={isZh ? '切换演示方向' : 'Switch preview direction'}
-                  >
-                    {agentShowcaseVariants.map((variant, idx) => (
-                      <Button
-                        key={variant.id}
-                        variant="plain"
-                        type="button"
-                        role="tab"
-                        aria-selected={agentVariantIdx === idx}
-                        className="om-fr-agent-switch-btn"
-                        onClick={() => selectAgentVariant(idx)}
-                        onKeyDown={event => {
-                          if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-                            event.preventDefault();
-                            selectAgentVariant((idx + 1) % agentShowcaseVariants.length);
-                          } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-                            event.preventDefault();
-                            selectAgentVariant((idx - 1 + agentShowcaseVariants.length) % agentShowcaseVariants.length);
-                          }
-                        }}
-                      >
-                        <span className="om-fr-agent-switch-label">
-                          <span className="om-fr-agent-switch-index" lang="en">{variant.indexLabel}</span>
-                          <span>{isZh ? variant.tagZh : variant.tagEn}</span>
-                        </span>
-                        <RemixIcon name="arrow-right-line" size={13} className="om-fr-agent-switch-arrow" />
-                      </Button>
-                    ))}
-                  </div>
-
-                  <div className="om-fr-agent-composer">
-                    <input
-                      ref={agentInputRef}
-                      type="text"
-                      value={agentFollowUp}
-                      aria-label={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入核心玩法' : 'Paste game URL or brief') : t('Paste a product URL or brief to build your full kit…')}
-                      placeholder={isPureGameTrack ? (isZh ? '粘贴游戏链接或输入卖点，生成全套素材…' : 'Paste a game URL or brief to build your full kit…') : t('Paste a product URL or brief to build your full kit…')}
-                      onChange={event => setAgentFollowUp(event.target.value)}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                          event.preventDefault();
-                          handleAgentComposerSubmit();
-                        }
-                      }}
-                    />
-                    <div className="om-fr-agent-composer-foot">
-                      <span className="om-fr-agent-model" lang="en">OpenDesign Agent</span>
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-fr-agent-send"
-                        data-ready={agentFollowUp.trim().length > 0 ? 'true' : undefined}
-                        aria-label={isZh ? '立即生成全套物料' : 'Generate full kit'}
-                        onClick={() => handleAgentComposerSubmit()}
-                      >
-                        <RemixIcon name="arrow-up-line" size={14} />
-                      </Button>
-                    </div>
-                  </div>
-                </aside>
-              </div>
-            </div>
-          </section>
-
-          {/* SECTION 01 — Commercial Campaign Kits (hidden on pure Game track to avoid duplicating Bento + Game Templates) */}
-          {!isPureGameTrack && (
-            <section
-              ref={kitsSectionRef}
-              className="om-fr-section"
-              aria-labelledby="om-ads-kits-heading"
-            >
-            <div className="om-fr-section-head">
-              <div>
-                <h2 id="om-ads-kits-heading" className="om-fr-section-title">
-                  {t('What commerce teams create with Ads Studio')}
-                </h2>
-                <p className="om-fr-section-sub">
-                  {t('Guided campaign kits built to ship multi-format commercial ad assets in minutes.')}
-                </p>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="om-fr-kits-motion-cta"
-                icon={<RemixIcon name="film-ai-line" size={14} />}
-                onClick={() => {
-                  reportAdsClick('ads_kits', 'open_scene', { sceneId: 'gemini-4-neon' });
-                  launchScenarioOrCreate('gemini-4-neon');
-                }}
-              >
-                <span>{t('Motion Ad Kit')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
-              </Button>
-            </div>
-
-            {!isPureGameTrack && (
-              <nav className="om-design-scene-tabs" aria-label={t('Workflow categories')}>
-                {visibleKitScenes.map(item => {
-                  const activeTab = effectiveKitScene === item.id;
-                  return (
-                    <Button
-                      key={item.id}
-                      type="button"
-                      size="sm"
-                      variant="plain"
-                      className="om-nav-item"
-                      aria-current={activeTab ? 'page' : undefined}
-                      onClick={() => {
-                        setScene(item.id);
-                        reportAdsClick('ads_kits', 'category_select', { filter: item.id });
-                        onCategory(item.id === 'ecommerce' ? 'campaign' : item.id === 'social' ? 'role' : null);
-                      }}
-                    >
-                      {isZh ? item.zhLabel : t(item.label)}
-                    </Button>
-                  );
-                })}
-              </nav>
-            )}
-
-            {/* Pure-Outline Transparent Grid Frame (Framer Marketers Style: Clean Header Top -> Large Auto-Cycling Visual Below) */}
-            <div className="om-fr-hairline-grid" data-cols={filteredScenarios.length}>
-              {filteredScenarios.map((scenario, cellIdx) => {
-                const copy = SHORT_CARD_COPY[scenario.id];
-                const frames = kitCarouselCovers[scenario.id];
-                const frameIdx = frames && frames.length > 0
-                  ? (kitsHoveredId === scenario.id ? 0 : (kitSlideTick + cellIdx) % frames.length)
-                  : 0;
-                const coverSrc = frames?.[frameIdx] ?? scenarioCover(scenario.id);
-                const cardTitle = isZh ? copy.zhTitle : t(copy.title);
-                const parts = isZh ? copy.zhParts : copy.parts;
-                const launchKit = () => {
-                  reportAdsClick('ads_kits', 'open_scene', { sceneId: scenario.id, position: cellIdx });
-                  launchScenarioOrCreate(scenario.id);
-                };
-                return (
-                  <article
-                    key={`${scene}:${scenario.id}`}
-                    className="om-fr-hairline-cell"
-                    data-scenario-card={scenario.id}
-                    onMouseEnter={() => setKitsHoveredId(scenario.id)}
-                    onMouseLeave={() => setKitsHoveredId(null)}
-                    onClick={launchKit}
-                  >
-                    <div className="om-fr-cell-head">
-                      <Button
-                        type="button"
-                        variant="plain"
-                        className="om-ads-tpl-title-btn"
-                        onClick={event => {
-                          event.stopPropagation();
-                          launchKit();
-                        }}
-                      >
-                        <h3>{cardTitle}</h3>
-                      </Button>
-                      <span className="om-fr-cell-enter" aria-hidden="true">
-                        <RemixIcon name="arrow-right-up-line" size={15} />
-                      </span>
-                    </div>
-
-                    <div className="om-fr-cell-media">
-                      {coverSrc ? (
-                        <img
-                          key={coverSrc}
-                          src={coverSrc}
-                          alt=""
-                          className="om-fr-cell-img-fade"
-                          decoding="async"
-                          draggable={false}
-                        />
-                      ) : (
-                        <CoverPlaceholder fill />
-                      )}
-                      {frames && frames.length > 1 && (
-                        <span className="om-fr-cell-dots" aria-hidden="true">
-                          {frames.map((_, dotIdx) => (
-                            <i key={dotIdx} data-active={dotIdx === frameIdx || undefined} />
-                          ))}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="om-fr-cell-parts">{parts.join(' · ')}</p>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-          )}
-
-          {/* SECTION 02 — Curated Templates (Pure Dual-Track) */}
+        <div className="om-fr-container om-fr-sections om-sume-sections">
+          {/* SECTION 01 — Explore Templates First (Sume / Higgsfield Rhythm) */}
           <section
             ref={templatesSectionRef}
-            className="om-fr-section"
+            className="om-fr-section om-sume-templates-section"
             aria-labelledby="om-ads-templates-heading"
           >
-            <div className="om-fr-section-head">
-              <div>
-                <h2 id="om-ads-templates-heading" className="om-fr-section-title">
-                  {t('Ad templates by stage — try one or build the kit')}
+            <div className="om-sume-templates-head">
+              <div className="om-sume-templates-head-copy">
+                <h2 id="om-ads-templates-heading" className="om-sume-templates-title">
+                  {isZh ? '广告模板' : isKo ? '광고 템플릿' : 'Ad templates'}
                 </h2>
-                <p className="om-fr-section-sub">
-                  {isPureGameTrack
-                    ? isZh
-                      ? '挑一张游戏宣发样片，直连游戏工作室作品或贴商店链接，一键出全渠道规格与买量片'
-                      : 'Pick a game placement template, sync from Game Studio directly, and ship every store ratio.'
-                    : isZh
-                      ? '先选一张顺眼的商业样片 10 秒换图做同款，满意再一键扩展为同系列整套物料'
-                      : 'Pick a proven creative to swap in your product in seconds, or expand it into a full cohesive campaign kit.'}
+                <p className="om-sume-templates-sub">
+                  {isZh
+                    ? '任选图片或短视频模板，一键套用风格生成同款'
+                    : isKo
+                      ? '이미지 또는 쇼츠 템플릿을 선택해 같은 스타일로 바로 제작하세요'
+                      : 'Pick an image or short-video template to recreate in the same style'}
                 </p>
               </div>
-
             </div>
 
             <AdsTemplateCollection
@@ -1309,56 +1603,9 @@ export function ScenarioHub({
               activeSkillId={activeSkillId}
               onSelectSkill={id => handleSkillSelect(activeSkillId === id ? null : id)}
               onOpenScenario={id => onOpenScenario(id)}
+              onApplyStyleTemplate={template => applyTemplateStyleToComposer(template)}
               onCreate={onCreate}
             />
-          </section>
-
-          {/* CLOSING CTA — Framer-Style Centered Bottom Prompt */}
-          <section className="om-fr-closing" aria-label={isZh ? '立即开始' : 'Get started'}>
-            <h2 className="om-fr-closing-title">
-              {t('Your next campaign starts here')}
-            </h2>
-            <p className="om-fr-closing-sub">
-              {isPureGameTrack
-                ? isZh
-                  ? '直连游戏工作室作品或粘贴 Steam / TapTap 链接，3 分钟出齐全渠道封面、实机截图与买量预告。'
-                  : 'Sync your Game Studio project or paste a Steam / TapTap link to ship store covers, screenshots, and trailers in minutes.'
-                : isZh
-                  ? '链接目前仅保存。手动补充并确认商品资料后使用分步流程；图片和视频需可用模型及余额，发布前核对全部结果。'
-                  : 'Links are saved without parsing. Confirm product facts manually and use the step-by-step workflow. Media requires a supported model and sufficient balance; review outputs before publishing.'}
-            </p>
-            <div className="om-fr-closing-bar">
-              <input
-                type="text"
-                value={heroUrl}
-                aria-label={isPureGameTrack ? (isZh ? '输入游戏链接与核心卖点' : 'Game URL or brief') : isZh ? '输入商品链接与核心卖点' : 'Product URL or brief'}
-                placeholder={
-                  isPureGameTrack
-                    ? isZh
-                      ? '粘贴 Steam / TapTap 链接，或输入游戏名与核心玩法…'
-                      : 'Paste a Steam or TapTap URL, or describe your game…'
-                    : isZh
-                      ? '粘贴 Shopify / Amazon 链接，或输入品牌与核心卖点…'
-                      : 'Paste a store URL, or describe your campaign…'
-                }
-                onChange={event => setHeroUrl(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    handleHeroStart();
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                size="md"
-                variant="primary"
-                className="om-fr-hero-command-cta"
-                onClick={() => handleHeroStart()}
-              >
-                {t('Start generating')}
-              </Button>
-            </div>
           </section>
         </div>
       </main>

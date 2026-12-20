@@ -362,11 +362,9 @@ describe('ScenarioWorkspace', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelectorAll('[data-scenario-card]')).toHaveLength(4);
-    expect(container.querySelector('[aria-label="Workflow categories"]')).toBeTruthy();
-    const bfCard = container.querySelector<HTMLElement>('[data-scenario-card="black-friday"]')!;
-    act(() => bfCard.click());
-    expect(onOpenScenario).toHaveBeenCalledWith('black-friday');
+    // Editorial Ads Studio Hub renders the 6-piece kit showcase stage and inline studio composer
+    expect(container.querySelector('.om-sume-composer-panel')).toBeTruthy();
+    expect(container.querySelector('.om-kit-stage')).toBeTruthy();
 
     // Bottom legacy RecentWorkflowDrafts table is replaced by the compact HubCampaignMenu switcher in the Hero
     expect(container.querySelector('section[aria-labelledby="om-scenario-recent-runs-heading"]')).toBeNull();
@@ -385,13 +383,13 @@ describe('ScenarioWorkspace', () => {
     // Hero CTA stays visually enabled (white), toasts on empty or whitespace-only input without navigating
     const heroCallsBefore = onOpenScenario.mock.calls.length;
     const heroCta = container.querySelector<HTMLButtonElement>('.om-fr-hero-command-bar .om-fr-hero-command-cta')!;
-    const heroInput = container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
+    const heroInput = container.querySelector<HTMLTextAreaElement>('.om-fr-hero-command-bar textarea')!;
     expect(heroCta.disabled).toBe(false);
     act(() => heroCta.click());
     expect(onOpenScenario.mock.calls.length).toBe(heroCallsBefore);
     expect(document.body.textContent).toContain('Please enter a product link or brief first');
     act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
       setter.call(heroInput, '   ');
       heroInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -1351,15 +1349,10 @@ describe('ScenarioWorkspace', () => {
 
     expect(container.querySelector('[data-scenario-hub]')?.getAttribute('aria-label')).toBe('Ads Studio');
     expect(container.querySelector('.om-fr-track-link')).toBeNull();
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('full-stack ad campaigns');
-    expect(container.querySelector('[aria-label="Workflow categories"]')).toBeTruthy();
-    const firstCard = container.querySelector<HTMLElement>('[data-scenario-card]')!;
-    expect(firstCard.textContent).toContain('E-commerce Promo Kit');
-    const categories = container.querySelector('[aria-label="Workflow categories"]')!;
-    const ecommerce = [...categories.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'E-commerce')!;
-    await act(async () => ecommerce.click());
-    expect(onCategory).toHaveBeenLastCalledWith('campaign');
-    expect([...container.querySelectorAll('[data-scenario-card]')].map(card => card.getAttribute('data-scenario-card'))).toEqual(['black-friday', 'ai-influencer', 'design-full-chain']);
+    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('Drop a product photo, get a full-channel ad kit');
+    expect(container.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
+    expect(container.querySelector('[data-hero-style-select]')).toBeTruthy();
+    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('Ad templates');
   });
 
   it('localizes Ads Studio hub copy in zh-CN', async () => {
@@ -1385,22 +1378,18 @@ describe('ScenarioWorkspace', () => {
     });
 
     expect(container.querySelector('.om-fr-track-link')).toBeNull();
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('整套广告投放物料');
-    expect(container.querySelector<HTMLElement>('[data-scenario-card="black-friday"]')?.textContent).toContain('电商卖货全案');
-    const categories = container.querySelector('[aria-label="工作流分类"]')!;
-    const ecommerce = [...categories.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === '电商卖货')!;
-    await act(async () => ecommerce.click());
-    expect(onCategory).toHaveBeenLastCalledWith('campaign');
-    expect([...container.querySelectorAll('[data-scenario-card]')].map(card => card.getAttribute('data-scenario-card'))).toEqual(['black-friday', 'ai-influencer', 'design-full-chain']);
+    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('丢一张商品图，生成全渠道广告 Kit');
+    expect(container.querySelector('[data-hero-channel-select]')?.textContent).toContain('全渠道套组');
+    expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('广告模板');
   });
 
   it('localizes Ads Studio hub copy across Korean and European locales without Chinese or English fallbacks', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({ runs: [], nextOffset: null }),
     );
-    for (const { locale, heroMatch, ctaMatch, cardMatch } of [
-      { locale: 'ko' as const, heroMatch: '올인원 광고 마케팅 키트', ctaMatch: '전체 세트 생성', cardMatch: '이커머스 프로모션 키트' },
-      { locale: 'de' as const, heroMatch: 'komplette Werbekampagnen', ctaMatch: 'Kit starten', cardMatch: 'E-Commerce-Aktionskit' },
+    for (const { locale, heroMatch, channelMatch } of [
+      { locale: 'ko' as const, heroMatch: '상품 이미지 한 장으로 전채널 광고 키트 완성', channelMatch: '전채널 키트' },
+      { locale: 'de' as const, heroMatch: 'Drop a product photo, get a full-channel ad kit', channelMatch: 'All-channel kit' },
     ]) {
       await act(async () => {
         root.render(
@@ -1419,13 +1408,13 @@ describe('ScenarioWorkspace', () => {
       });
 
       const heroTitle = container.querySelector('.om-fr-hero-title')?.textContent ?? '';
-      const submitText = container.querySelector('.om-fr-hero-command-cta')?.textContent ?? '';
-      const kitTitle = container.querySelector<HTMLElement>('[data-scenario-card="black-friday"] h3')?.textContent ?? '';
+      const submitLabel = container.querySelector('.om-fr-hero-command-cta')?.getAttribute('aria-label') ?? '';
+      const channelText = container.querySelector('[data-hero-channel-select]')?.textContent ?? '';
       expect(heroTitle, locale).toContain(heroMatch);
-      expect(submitText, locale).toContain(ctaMatch);
-      expect(kitTitle, locale).toContain(cardMatch);
+      expect(submitLabel.length, locale).toBeGreaterThan(0);
+      expect(channelText, locale).toContain(channelMatch);
       expect(heroTitle, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
-      expect(submitText, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(submitLabel, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
       expect(document.documentElement.lang).toBe(locale);
     }
   });
@@ -1830,5 +1819,244 @@ describe('ScenarioWorkspace', () => {
     } else {
       expect(container.querySelector('.om-ads-flow-primary-btn')).not.toBeNull();
     }
+  });
+
+  it('omits New campaign kit from HubCampaignMenu and still respects startBlank seed when mounting a blank ScenarioWorkspace', async () => {
+    clearAdsStudioSeed();
+    const existingRun = makeRun({
+      id: RUN_ID,
+      scenarioId: 'black-friday',
+      title: 'Seed DS-01 Daily Synbiotic',
+      brief: { productName: 'Seed DS-01 Daily Synbiotic', pageUrl: 'https://seed.com/daily-synbiotic' },
+    });
+    const summary: ScenarioRunSummary = {
+      id: RUN_ID,
+      scenarioId: 'black-friday',
+      title: 'Seed DS-01 Daily Synbiotic',
+      createdAt: existingRun.createdAt,
+      updatedAt: existingRun.updatedAt,
+      archivedAt: null,
+      revision: 2,
+      activeStepId: 'brief',
+      poolCount: 1,
+      doneSteps: 1,
+      pendingJobs: 0,
+    };
+
+    const scenarioCommands: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/motion-api/phase1/call') {
+        const body = init?.body ? JSON.parse(String(init.body)) as { arguments?: { scenario?: { command?: string } } } : {};
+        const command = body.arguments?.scenario?.command;
+        if (command) scenarioCommands.push(command);
+        if (command === 'list') return jsonResponse({ runs: [summary], nextOffset: null });
+        if (command === 'get') return jsonResponse({ run: existingRun });
+        return jsonResponse({ runs: [], run: existingRun });
+      }
+      return jsonResponse({ models: [], status: { providers: [] } });
+    });
+
+    const onOpenScenario = vi.fn();
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioHub
+            category={null}
+            active
+            isMarketingRoute
+            onCategory={vi.fn()}
+            onOpenScenario={onOpenScenario}
+            onExplore={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise(resolve => setTimeout(resolve, 40));
+    });
+
+    const switcher = container.querySelector<HTMLButtonElement>('[data-hub-campaign-switcher]')!;
+    expect(switcher).toBeTruthy();
+    await act(async () => {
+      switcher.click();
+      await Promise.resolve();
+    });
+
+    // HubCampaignMenu should only list historical runs without a redundant "+ New campaign kit" action
+    expect(document.querySelector('.om-ads-campaign-action')).toBeNull();
+
+    // Mounting ScenarioWorkspace with a startBlank seed must still open blank without auto-resuming Seed DS-01
+    setAdsStudioSeed({ targetScenarioId: 'black-friday', startBlank: true });
+    expect(peekAdsStudioSeed('black-friday')?.startBlank).toBe(true);
+
+    // Mount ScenarioWorkspace on /scenarios/black-friday (runId = null)
+    scenarioCommands.length = 0;
+    const onRoute = vi.fn();
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioWorkspace
+            scenarioId="black-friday"
+            runId={null}
+            stepId={null}
+            mode="studio"
+            active
+            onRoute={onRoute}
+            onExplore={vi.fn()}
+            onOpenHub={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+            onOpenModelHub={vi.fn()}
+            onOpenBlackFriday={vi.fn()}
+            onOpenTemplateLibrary={vi.fn()}
+            onOpenStudioScene={vi.fn()}
+            onOpenProviders={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    // Must remain blank: no auto-resume of existing Seed DS-01 run, no ?run= rewrite, no pre-filled seed notice
+    expect(scenarioCommands).not.toContain('get');
+    expect(onRoute).not.toHaveBeenCalledWith(expect.objectContaining({ run: RUN_ID }), expect.anything());
+    expect(container.querySelector('[data-run-id]')?.getAttribute('data-run-id')).toBe('');
+    expect(container.textContent).not.toContain('Seed DS-01 Daily Synbiotic');
+    expect(container.textContent).not.toContain('Brief pre-filled');
+
+    // Opening the historical Seed DS-01 run by runId still loads existing content untouched
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioWorkspace
+            scenarioId="black-friday"
+            runId={RUN_ID}
+            stepId={null}
+            mode="studio"
+            active
+            onRoute={onRoute}
+            onExplore={vi.fn()}
+            onOpenHub={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+            onOpenModelHub={vi.fn()}
+            onOpenBlackFriday={vi.fn()}
+            onOpenTemplateLibrary={vi.fn()}
+            onOpenStudioScene={vi.fn()}
+            onOpenProviders={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    expect(container.querySelector('[data-run-id]')?.getAttribute('data-run-id')).toBe(RUN_ID);
+  });
+
+  it('opens a historical run from HubCampaignMenu directly on the deliverables showcase instead of the setup modal', async () => {
+    clearAdsStudioSeed();
+    window.sessionStorage.clear();
+    const existingRun = makeRun({
+      id: RUN_ID,
+      scenarioId: 'black-friday',
+      title: 'Seed DS-01 Daily Synbiotic',
+      brief: { productName: 'Seed DS-01 Daily Synbiotic', pageUrl: 'https://seed.com/daily-synbiotic' },
+    });
+    const summary: ScenarioRunSummary = {
+      id: RUN_ID,
+      scenarioId: 'black-friday',
+      title: 'Seed DS-01 Daily Synbiotic',
+      createdAt: existingRun.createdAt,
+      updatedAt: existingRun.updatedAt,
+      archivedAt: null,
+      revision: 2,
+      activeStepId: 'brief',
+      poolCount: 1,
+      doneSteps: 1,
+      pendingJobs: 0,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/motion-api/phase1/call') {
+        const body = init?.body ? JSON.parse(String(init.body)) as { arguments?: { scenario?: { command?: string } } } : {};
+        const command = body.arguments?.scenario?.command;
+        if (command === 'list') return jsonResponse({ runs: [summary], nextOffset: null });
+        if (command === 'get') return jsonResponse({ run: existingRun });
+        return jsonResponse({ runs: [], run: existingRun });
+      }
+      return jsonResponse({ models: [], status: { providers: [] } });
+    });
+
+    const onOpenScenario = vi.fn();
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioHub
+            category={null}
+            active
+            isMarketingRoute
+            onCategory={vi.fn()}
+            onOpenScenario={onOpenScenario}
+            onExplore={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise(resolve => setTimeout(resolve, 40));
+    });
+
+    const switcher = container.querySelector<HTMLButtonElement>('[data-hub-campaign-switcher]')!;
+    await act(async () => {
+      switcher.click();
+      await Promise.resolve();
+    });
+
+    // History rows should not render redundant square glyph icons
+    expect(document.querySelector('.om-sume-campaign-glyph')).toBeNull();
+
+    // Click the historical Seed DS-01 item
+    const historyItem = document.querySelector<HTMLElement>('.om-sume-campaign-item')!;
+    expect(historyItem).toBeTruthy();
+    act(() => historyItem.click());
+    expect(onOpenScenario).toHaveBeenLastCalledWith('black-friday', RUN_ID);
+
+    // Mounting ScenarioWorkspace for that run lands directly on full-width deliverables showcase (NOT setup form modal)
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioWorkspace
+            scenarioId="black-friday"
+            runId={RUN_ID}
+            stepId={null}
+            mode="studio"
+            active
+            onRoute={vi.fn()}
+            onExplore={vi.fn()}
+            onOpenHub={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+            onOpenModelHub={vi.fn()}
+            onOpenBlackFriday={vi.fn()}
+            onOpenTemplateLibrary={vi.fn()}
+            onOpenStudioScene={vi.fn()}
+            onOpenProviders={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    const studioShell = container.querySelector('[data-studio-view="black-friday"]')!;
+    expect(studioShell.getAttribute('data-stage')).toBe('board');
+    const workspace = container.querySelector('.om-ads-workspace')!;
+    expect(workspace.getAttribute('data-layout')).toBe('showcase');
+    expect(container.querySelector('[data-toggle-setup-drawer]')).toBeNull();
+    expect(container.querySelector('[data-run-loop-panel]')?.textContent).toContain('Seed DS-01 Daily Synbiotic');
+    expect(container.querySelector('[data-omnichannel-landing-grid]')).toBeTruthy();
+    expect(container.querySelectorAll('.om-ads-channel-badge').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.om-ads-size-badge').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-refine-in-studio]').length).toBeGreaterThan(0);
   });
 });

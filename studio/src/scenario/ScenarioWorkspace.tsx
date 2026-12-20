@@ -1,5 +1,5 @@
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
-import { peekAdsStudioSeed } from './adsStudioSeed';
+import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
   useCallback,
   useEffect,
@@ -495,6 +495,7 @@ export function ScenarioWorkspace({
   const handleSelectRun = useCallback(
     async (selectedRunId: string) => {
       if (!(await flushStudio())) return;
+      writeSavedOutputsPanelPref(selectedRunId, true);
       onRoute({ run: selectedRunId, step: null }, false);
     },
     [flushStudio, onRoute],
@@ -1218,6 +1219,7 @@ export function ScenarioWorkspace({
               onNewRun={() => void handleNewRun()}
               onOpenRunHistory={() => setRunHistoryOpen(true)}
               onOpenHub={onOpenHub}
+              onOpenStudioScene={onOpenStudioScene}
               onOpenMcp={onOpenMcp}
             />
           )

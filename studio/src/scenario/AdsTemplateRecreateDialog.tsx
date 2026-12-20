@@ -7,7 +7,9 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
+import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
+import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
 
 const RATIO_META: Record<string, { css: string; zh: string; en: string }> = {
   '3:4': { css: '3 / 4', zh: '3:4 竖版主图', en: '3:4 Portrait' },
@@ -17,10 +19,12 @@ const RATIO_META: Record<string, { css: string; zh: string; en: string }> = {
 };
 
 const KIT_CARRIERS = [
-  { icon: 'image-2-line', zh: '商品主图', en: 'Product stills' },
-  { icon: 'layout-2-line', zh: '独立站详情页', en: 'Landing page' },
-  { icon: 'play-circle-line', zh: '带货短视频', en: 'Promo shorts' },
-  { icon: 'share-forward-line', zh: '社媒发布帖', en: 'Social posts' },
+  { ratio: '9:16', zh: '竖版短片', en: 'Short film', ko: '쇼츠 영상' },
+  { ratio: '16:9', zh: '独立站商详页', en: 'Storefront page', ko: '상세페이지' },
+  { ratio: '1.91:1', zh: '横幅 Banner', en: 'Wide banner', ko: '와이드 배너' },
+  { ratio: '4:5', zh: '社媒信息流', en: 'Social feed', ko: '소셜 피드' },
+  { ratio: '1:1', zh: '电商主图', en: 'Shelf hero', ko: '스토어 대표' },
+  { ratio: '1:1', zh: '卖点信息图', en: 'Spec card', ko: '셀링포인트' },
 ] as const;
 
 export type RecreateSinglePayload = {
@@ -53,6 +57,7 @@ export function AdsTemplateRecreateDialog({
   template,
   initialAspect,
   onClose,
+  onCreateSingle,
   onUpgradeToKit,
 }: {
   template: CuratedAdTemplate;
@@ -65,7 +70,12 @@ export function AdsTemplateRecreateDialog({
 }) {
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
+  const isKo = locale.toLowerCase().startsWith('ko');
   const shownTemplateRef = useRef<string | null>(null);
+  const isVideoTemplate = Boolean(template.previewVideo);
+  const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
+    ? (isZh ? template.titleZh : template.titleEn)
+    : formatKitStyleTitle(template, isZh);
 
   useEffect(() => {
     if (shownTemplateRef.current === template.id) return;
@@ -100,37 +110,59 @@ export function AdsTemplateRecreateDialog({
                 data-ratio={aspect}
                 style={{ aspectRatio: ratioInfo.css }}
               >
-                <img src={template.poster} alt={isZh ? template.titleZh : template.titleEn} />
+                {template.previewVideo ? (
+                  <video
+                    src={template.previewVideo}
+                    poster={template.poster}
+                    controls
+                    autoPlay
+                    loop
+                    playsInline
+                    aria-label={isZh ? template.titleZh : template.titleEn}
+                  />
+                ) : (
+                  <img src={template.poster} alt={isZh ? template.titleZh : template.titleEn} />
+                )}
               </div>
             </div>
           </div>
 
-          {/* Right: Concise Style Direction Summary + Single Kit CTA */}
+          {/* Right: Editorial Style Summary + Clean Pill Actions */}
           <div className="om-ads-recreate-panel om-ads-style-preview-panel">
-            <header className="om-ads-recreate-head">
+            <header className="om-ads-recreate-head om-ads-style-preview-head">
               <div className="om-ads-style-preview-head-copy">
-                <span className="om-ads-style-preview-eyebrow">
-                  {t('Style reference')}
-                </span>
-                <h2 className="om-ads-recreate-title">
-                  {isZh ? template.titleZh : template.titleEn}
+                <div className="om-ads-style-preview-meta">
+                  <span className="om-ads-style-preview-eyebrow">
+                    {isVideoTemplate
+                      ? template.ugcTrack === 'tiktok'
+                        ? (isZh ? 'TikTok 视频模板' : isKo ? 'TikTok 영상 템플릿' : 'TikTok Video')
+                        : (isZh ? 'UGC 视频模板' : isKo ? 'UGC 영상 템플릿' : 'UGC Video')
+                      : (isZh ? '全渠道套件风格' : isKo ? '전채널 키트 스타일' : 'Full-Kit Style')}
+                  </span>
+                  {template.brand && (
+                    <>
+                      <span className="om-ads-style-preview-dot" aria-hidden="true" />
+                      <span className="om-ads-style-preview-brand">{template.brand}</span>
+                    </>
+                  )}
+                  <span className="om-ads-style-preview-dot" aria-hidden="true" />
+                  <span className="om-ads-style-preview-ratio">
+                    {isVideoTemplate ? '9:16' : aspect}
+                  </span>
+                </div>
+                <h2 className="om-ads-recreate-title om-ads-style-preview-title">
+                  {kitStyleTitle}
                 </h2>
               </div>
               <IconButton
+                className="om-ads-style-preview-close"
                 aria-label={t('Close')}
-                icon={<RemixIcon name="close-line" size={18} />}
+                icon={<RemixIcon name="close-line" size={16} />}
                 onClick={onClose}
               />
             </header>
 
             <div className="om-ads-style-preview-body">
-              <div className="om-ads-style-preview-tags">
-                <span className="om-ads-tpl-format" data-wide={aspect === '16:9' || undefined}>
-                  {t(ratioInfo.en)}
-                </span>
-                <span className="om-ads-style-preview-brand-tag">{template.brand}</span>
-              </div>
-
               {(isZh ? template.subZh : template.subEn) && (
                 <p className="om-ads-style-preview-desc">
                   {isZh ? template.subZh : template.subEn}
@@ -143,27 +175,29 @@ export function AdsTemplateRecreateDialog({
                 </p>
               )}
 
-              <div className="om-ads-style-preview-kit-box">
+              <div className="om-ads-style-preview-kit-section">
                 <span className="om-ads-style-preview-kit-label">
-                  {t('Full campaign kit in this style')}
+                  {isVideoTemplate
+                    ? (isZh ? '全套套件将同步生成' : isKo ? '키트 생성 시 포함 구성' : 'Full kit includes')
+                    : (isZh ? '按此风格同步生成 6 件套' : isKo ? '이 스타일로 함께 생성되는 6종' : 'Included in this 6-piece kit')}
                 </span>
                 <div className="om-ads-style-preview-carriers">
                   {KIT_CARRIERS.map(item => (
                     <span key={item.en} className="om-ads-style-preview-carrier">
-                      <RemixIcon name={item.icon} size={13} />
-                      <span>{t(item.en)}</span>
+                      <span className="om-ads-style-preview-carrier-ratio">{item.ratio}</span>
+                      <span>{isZh ? item.zh : isKo ? item.ko : item.en}</span>
                     </span>
                   ))}
                 </div>
               </div>
             </div>
 
-            <div className="om-ads-recreate-actions">
+            <div className="om-ads-recreate-actions om-ads-style-preview-actions">
               <Button
                 type="button"
                 size="lg"
                 variant="primary"
-                className="om-ads-recreate-primary"
+                className="om-ads-recreate-primary om-ads-style-preview-primary"
                 onClick={() => {
                   reportAdsClick('ads_recreate', 'open_studio', {
                     templateId: template.id,
@@ -173,9 +207,32 @@ export function AdsTemplateRecreateDialog({
                   onUpgradeToKit(targetScenarioId, styleOnlyPayload);
                 }}
               >
-                <span>{t('Start full kit with this style')}</span>
+                <span>
+                  {isZh
+                    ? '按此风格生成全套 6 件 Kit'
+                    : isKo
+                      ? '이 스타일로 6종 키트 생성'
+                      : 'Generate 6-piece kit'}
+                </span>
                 <RemixIcon name="arrow-right-line" size={15} />
               </Button>
+              {onCreateSingle && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-ads-recreate-secondary-link om-ads-style-preview-secondary"
+                  onClick={() => {
+                    onCreateSingle({
+                      ...styleOnlyPayload,
+                      brand: template.brand,
+                    });
+                  }}
+                >
+                  {isVideoTemplate && template.createModality === 'video'
+                    ? (isZh ? '仅带入此提示词去视频生成' : isKo ? '이 프롬프트로 단일 영상 생성' : 'Open video generator only')
+                    : (isZh ? '仅生成此单张素材' : isKo ? '이 단일 에셋만 생성' : 'Generate this single asset only')}
+                </Button>
+              )}
               <p className="om-ads-style-preview-hint">
                 {t('Only carries this visual direction — paste your product link or photo next.')}
               </p>

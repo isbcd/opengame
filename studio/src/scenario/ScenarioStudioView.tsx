@@ -5,11 +5,12 @@ import type { ScenarioBriefField, ScenarioDefinition, ScenarioStepDefinition } f
 import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun, ScenarioRunSummary, ScenarioStepState, StepIteration } from '../../../shared/scenario-runs';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus, type ScenarioStepExecutionState } from '../../../shared/scenario-delivery';
 import { FieldInput } from '../components/ui/FormField';
-import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../components/ui/Menu';
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
 import type { PoolExportOptions } from './AssetPoolPanel';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { scenarioStudio, studioDeliverables } from './scenarioStudios';
@@ -32,7 +33,9 @@ import {
   consumeAdsStudioSeed,
   peekAdsStudioSeed,
   readRunVisualSeed,
+  readSavedOutputsPanelPref,
   saveRunVisualSeed,
+  writeSavedOutputsPanelPref,
   type PersistedVisualSeed,
 } from './adsStudioSeed';
 import {
@@ -45,7 +48,7 @@ import {
 } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
-import { useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
+import { isAgentTaskActive, readAgentTask, useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
 export { readAgentTask } from './useScenarioAgentTask';
 
 const AUTOSAVE_DELAY_MS = 800;
@@ -85,29 +88,6 @@ const HANDOFF_POLL_LIMIT_MS = 15 * 60 * 1000;
 
 type DeliverableState = 'waiting' | 'making' | 'ready' | 'failed' | 'cancelled' | 'skipped';
 
-const RUN_PANEL_STORAGE_PREFIX = 'om-ads-run-panel:';
-
-function readSavedOutputsPanelPref(runId: string | null | undefined): boolean {
-  if (!runId || typeof window === 'undefined') return false;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('view') === 'outputs') return true;
-    return sessionStorage.getItem(RUN_PANEL_STORAGE_PREFIX + runId) === 'outputs';
-  } catch {
-    return false;
-  }
-}
-
-function writeSavedOutputsPanelPref(runId: string | null | undefined, open: boolean): void {
-  if (!runId || typeof window === 'undefined') return;
-  try {
-    if (open) sessionStorage.setItem(RUN_PANEL_STORAGE_PREFIX + runId, 'outputs');
-    else sessionStorage.removeItem(RUN_PANEL_STORAGE_PREFIX + runId);
-  } catch {
-    // Ignore restricted sessionStorage
-  }
-}
-
 function formatZipBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -135,6 +115,7 @@ export type ScenarioStudioViewProps = {
   onRegisterFlush?(flush: (() => Promise<boolean>) | null): void;
   onOpenDesignProject(id: string): void;
   onOpenMotionProject(id: string): Promise<boolean>;
+  onOpenStudioScene?(target: StudioDestination, prompt: string): void;
   onCopyAgentPrompt(customPrompt?: string): Promise<boolean>;
   onRunInSuperAgent?(idea?: string): Promise<{ chatId: string; runId: string | null } | null>;
   onOpenAgentChat?(chatId: string): void;
@@ -244,6 +225,7 @@ export function ScenarioStudioView({
   onRegisterFlush,
   onOpenDesignProject,
   onOpenMotionProject,
+  onOpenStudioScene,
   onCopyAgentPrompt,
   onRunInSuperAgent,
   onOpenAgentChat,
@@ -300,6 +282,38 @@ export function ScenarioStudioView({
   const [importTab, setImportTab] = useState<'url' | 'upload' | 'paste'>('url');
   const [showReferenceBoard, setShowReferenceBoard] = useState(false);
   const [lightboxCard, setLightboxCard] = useState<CampaignCreativeCard | null>(null);
+  const [lightboxMedia, setLightboxMedia] = useState<{
+    items: readonly {
+      src: string;
+      isVideo?: boolean;
+      poster?: string;
+      title: string;
+      channel: string;
+      size: string;
+    }[];
+    index: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxMedia) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightboxMedia(null);
+      } else if (event.key === 'ArrowLeft' && lightboxMedia.items.length > 1) {
+        event.preventDefault();
+        setLightboxMedia(prev => prev
+          ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+          : null);
+      } else if (event.key === 'ArrowRight' && lightboxMedia.items.length > 1) {
+        event.preventDefault();
+        setLightboxMedia(prev => prev
+          ? { ...prev, index: (prev.index + 1) % prev.items.length }
+          : null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxMedia]);
   const [previewPoolItem, setPreviewPoolItem] = useState<PoolItem | null>(null);
   const [seedNotice, setSeedNotice] = useState<{ title: string; poster?: string } | null>(null);
   const [visualSeed, setVisualSeed] = useState<PersistedVisualSeed | null>(() =>
@@ -379,6 +393,13 @@ export function ScenarioStudioView({
       setVisualSeed(run?.id ? readRunVisualSeed(run.id) : null);
       return;
     }
+    if (seed.startBlank) {
+      setQuickUrl('');
+      setSourceMode(usesProduct ? 'upload' : 'url');
+      setSeedNotice(null);
+      setVisualSeed(null);
+      return;
+    }
 
     const patch: Record<string, string> = {};
     if (seed.url) {
@@ -394,9 +415,23 @@ export function ScenarioStudioView({
       if (briefFieldIds.has('brandName')) patch.brandName = seed.brand;
       if (briefFieldIds.has('personaName')) patch.personaName = seed.brand;
     }
-    if (seed.idea) {
-      if (briefFieldIds.has('idea')) patch.idea = seed.idea;
-      else if (briefFieldIds.has('productDescription')) patch.productDescription = seed.idea;
+    if (seed.idea || (seed.channelPack && seed.channelPack !== 'all-channel' && seed.channelLabel)) {
+      const channelHint = seed.channelPack && seed.channelPack !== 'all-channel' && seed.channelLabel
+        ? (isZh ? `目标投放渠道：${seed.channelLabel}` : `Target channel: ${seed.channelLabel}`)
+        : '';
+      const combinedIdea = [seed.idea?.trim(), channelHint].filter(Boolean).join(' · ');
+      if (combinedIdea) {
+        if (briefFieldIds.has('idea')) patch.idea = combinedIdea;
+        else if (briefFieldIds.has('productDescription')) patch.productDescription = combinedIdea;
+      }
+    }
+    if (seed.stylePresetId) {
+      const matchedStyle = studio.styleOptions.find(opt => opt.id === seed.stylePresetId);
+      if (matchedStyle) {
+        for (const [k, v] of Object.entries(matchedStyle.patch)) {
+          if (briefFieldIds.has(k)) patch[k] = v;
+        }
+      }
     }
     if (seed.commerceGoal && briefFieldIds.has('commerceGoal')) {
       patch.commerceGoal = seed.commerceGoal;
@@ -634,7 +669,7 @@ export function ScenarioStudioView({
         ...iteration.outputs.flatMap(output => output.type === 'pool' ? [output.poolItemId] : output.type === 'social' ? output.posts.flatMap(post => post.mediaPoolItemIds) : []),
         ...iteration.inputs,
       ])));
-    const stale = poolItems.filter(item => item.tags.includes('product') && !item.tags.includes('manual-upload') && item.stepId === null && !usedAsOutput.has(item.id)
+    const stale = poolItems.filter(item => item.tags.includes('product') && item.stepId === null && !usedAsOutput.has(item.id)
       && !(item.ref.type === 'asset' && keep.has(item.ref.assetId + '/' + item.ref.versionId)));
     const items = next.images
       .filter(image => !known.has(image.assetId + '/' + image.versionId))
@@ -661,20 +696,19 @@ export function ScenarioStudioView({
   const handleApplyPastedStoreData = () => {
     const patch = parsePastedStoreData(pastedStoreRaw);
     if (!Object.keys(patch).length) {
-      toast.showToast(t('No recognizable product fields found. Paste product name, benefits, or product JSON.'), 'error', 'feedback');
+      toast.showToast(isZh ? '未识别到有效商品信息，请粘贴商品名称、卖点或商品 JSON' : 'No recognizable product fields found.', 'error', 'feedback');
       return;
     }
-    pendingProduct.current = null;
+    update({ ...patch, productSource: 'manual' });
     setShowPasteHelper(false);
     setPastedStoreRaw('');
-    void applySource({ ...patch, productSource: 'manual' }, false);
+    toast.showToast(isZh ? '已结构化填入商品信息' : 'Product details structured into brief', 'info', 'feedback');
   };
 
   const applySource = async (patch: Record<string, string>, confirmed = false) => {
     const replacesFacts = ['productName', 'idea', 'salePrice'].some(key => Boolean(patch[key]))
       && ['productName', 'idea', 'salePrice', 'originalPrice'].some(key => Boolean(latest.current[key]));
-    const nextUrlForGuard = patch.pageUrl?.trim() ? patch.pageUrl : '__different_product__';
-    if (!confirmed && (replacesFacts || needsProductDraft(run, latest.current, nextUrlForGuard, Boolean(visualSeed)))) {
+    if (!confirmed && (replacesFacts || needsProductDraft(run, latest.current, patch.pageUrl ?? '', Boolean(visualSeed)))) {
       setPendingSource(patch);
       return;
     }
@@ -700,10 +734,8 @@ export function ScenarioStudioView({
       } finally { setChangingSource(false); }
       return;
     }
-    if (patch.productSource !== 'manual' || 'pageUrl' in patch) {
-      setQuickUrl(patch.pageUrl ?? '');
-      urlEdited.current = false;
-    }
+    setQuickUrl(patch.pageUrl ?? '');
+    urlEdited.current = false;
     update(patch);
     const saved = await flush();
     if (saved) {
@@ -743,18 +775,9 @@ export function ScenarioStudioView({
 
   // Build live Ads Studio Campaign Board cards
   const customBrandLabel = values.productName?.trim() || values.brandName?.trim() || values.personaName?.trim() || visualSeed?.brand || '';
-  const directUploadedThumb = useMemo(() => {
-    const item = poolItems.find(
-      entry => entry.stepId === null
-        && entry.source === 'upload'
-        && (entry.tags.includes('product') || entry.tags.includes('persona'))
-        && entry.ref.type === 'asset',
-    );
-    return item && item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
-  }, [poolItems]);
   const uploadedProductPhoto = product?.images[0]
     ? assetMediaUrl(product.images[0].assetId, product.images[0].versionId)
-    : directUploadedThumb;
+    : null;
   const uploadedProductPhotosCount = poolItems.filter(
     item => item.kind === 'image' && (item.source === 'upload' || item.tags.includes('product')),
   ).length || (product?.images.length ?? 0);
@@ -951,8 +974,16 @@ export function ScenarioStudioView({
     !agentWorking &&
     hasRealOutputs &&
     runProgress.lifecycle === 'completed';
-  const showRightInspector = !isCompletedShowcase || setupDrawerOpen;
-  const showPipelineStrip = runProgress.lifecycle !== 'completed';
+  const isDeliverablesShowcase =
+    isCompletedShowcase ||
+    (!showReferenceBoard && outputsPanelOpen && Boolean(run));
+  const showRightInspector = !isDeliverablesShowcase || setupDrawerOpen;
+  const showPipelineStrip =
+    agentWorking ||
+    runProgress.lifecycle === 'queued' ||
+    runProgress.lifecycle === 'running' ||
+    runProgress.lifecycle === 'failed' ||
+    (runProgress.lifecycle === 'partial' && runProgress.counts.failedSteps > 0);
 
   const lifecycleLabel = (status: ScenarioLifecycleStatus) => t({
     draft: 'Draft (Unsaved)',
@@ -1061,18 +1092,11 @@ export function ScenarioStudioView({
     setUploading(true);
     try {
       await api.ensureRun();
-      const uploadRoleTag = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
-      const items: { ref: PoolRef; label: string; tags: string[]; stepId: null; source: 'upload' }[] = [];
+      const items: { ref: PoolRef; label: string; stepId: null; source: 'upload' }[] = [];
       for (const file of files) {
         try {
           const asset = await uploadLibraryAsset(file);
-          items.push({
-            ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
-            label: asset.name || file.name,
-            tags: [uploadRoleTag, 'manual-upload'],
-            stepId: null,
-            source: 'upload',
-          });
+          items.push({ ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId }, label: asset.name || file.name, stepId: null, source: 'upload' });
         } catch {
           toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
         }
@@ -1098,14 +1122,12 @@ export function ScenarioStudioView({
     if (firstRef && firstRef.ref.type === 'asset') {
       return assetMediaUrl(firstRef.ref.assetId, firstRef.ref.versionId);
     }
-    if (directUploadedThumb) return directUploadedThumb;
     const firstProductImg = product?.images?.[0];
     if (firstProductImg) {
       return assetMediaUrl(firstProductImg.assetId, firstProductImg.versionId);
     }
     return null;
-  }, [references, directUploadedThumb, product]);
-  const previewPhotoCount = Math.max(references.length, uploadedProductPhotosCount);
+  }, [references, product]);
 
   const formatCampaignLabel = (summary: ScenarioRunSummary): string => {
     if (run && summary.id === run.id && values.productName?.trim()) {
@@ -1131,11 +1153,16 @@ export function ScenarioStudioView({
   const quickCampaignRuns = useMemo(() => {
     const limit = 8;
     const meaningful = runs.filter(
-      item => item.doneSteps > 0 || item.poolCount > 0 || item.pendingJobs > 0 || item.id === run?.id,
+      item =>
+        item.doneSteps > 0
+        || item.poolCount > 0
+        || item.pendingJobs > 0
+        || Boolean(readAgentTask(item.id))
+        || item.id === run?.id,
     );
     const sorted = [...meaningful].sort((a, b) => {
-      const aHasWork = (a.doneSteps > 0 || a.poolCount > 0 || a.pendingJobs > 0) ? 1 : 0;
-      const bHasWork = (b.doneSteps > 0 || b.poolCount > 0 || b.pendingJobs > 0) ? 1 : 0;
+      const aHasWork = (a.doneSteps > 0 || a.poolCount > 0 || a.pendingJobs > 0 || Boolean(readAgentTask(a.id))) ? 1 : 0;
+      const bHasWork = (b.doneSteps > 0 || b.poolCount > 0 || b.pendingJobs > 0 || Boolean(readAgentTask(b.id))) ? 1 : 0;
       if (aHasWork !== bHasWork) return bHasWork - aHasWork;
       return b.updatedAt - a.updatedAt;
     });
@@ -1146,10 +1173,11 @@ export function ScenarioStudioView({
     return [activeSummary, ...top.slice(0, limit - 1)];
   }, [runs, run]);
 
-  const campaignSwitcherNode = (onSelectRun || onNewRun) ? (
+  const campaignSwitcherNode = onSelectRun ? (
     <Menu
       presentation="panel"
-      className="om-ads-campaign-menu"
+      align="end"
+      className="om-ads-campaign-menu om-ads-campaign-menu--sume"
       aria-label={t('Recent campaign kits')}
       onOpenChange={open => {
         if (open) onLoadRuns?.();
@@ -1158,77 +1186,72 @@ export function ScenarioStudioView({
         <Button
           variant="plain"
           type="button"
-          className="om-ads-campaign-trigger"
+          className="om-ads-campaign-trigger om-sume-history-trigger"
           data-campaign-switcher=""
         >
-          <RemixIcon name="history-line" size={13} />
+          <RemixIcon name="history-line" size={14} className="om-sume-history-icon" aria-hidden="true" />
           <span>{t('Campaign history')}</span>
-          {quickCampaignRuns.length > 0 && <small>{quickCampaignRuns.length}</small>}
-          <RemixIcon name="arrow-down-s-line" size={13} />
+          {quickCampaignRuns.length > 0 && <small className="om-sume-history-count">{quickCampaignRuns.length}</small>}
+          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-history-caret" aria-hidden="true" />
         </Button>
       }
     >
-      <MenuGroup>
-        <MenuGroupLabel className="om-ads-campaign-menu-head">
+      <MenuGroup className="om-sume-campaign-group">
+        <MenuGroupLabel className="om-ads-campaign-menu-head om-sume-campaign-head">
           <span>{t('Recent campaign kits')}</span>
+          {quickCampaignRuns.length > 0 && (
+            <span className="om-sume-campaign-head-count">{quickCampaignRuns.length}</span>
+          )}
         </MenuGroupLabel>
         {runsLoading && quickCampaignRuns.length === 0 ? (
           <div className="om-ads-campaign-menu-empty">{t('Loading…')}</div>
         ) : quickCampaignRuns.length === 0 ? (
           <div className="om-ads-campaign-menu-empty">{t('No saved campaigns yet')}</div>
         ) : (
-          quickCampaignRuns.map(summary => {
-            const isActive = summary.id === run?.id;
-            const statusTone = summary.pendingJobs > 0
-              ? 'running'
-              : (summary.doneSteps > 0 || summary.poolCount > 0 ? 'done' : 'idle');
-            const statusText = statusTone === 'running'
-              ? t('Running')
-              : statusTone === 'done'
-                ? t('Generated')
-                : t('Ready to build');
-            const shortDate = formatDate(summary.updatedAt, { month: 'numeric', day: 'numeric' });
-            const metaParts = [
-              statusText,
-              summary.poolCount > 0 ? t('{count} assets', { count: summary.poolCount }) : null,
-              shortDate || null,
-            ].filter(Boolean);
-            return (
-              <MenuItem
-                key={summary.id}
-                className="om-ads-campaign-item"
-                data-active={isActive ? 'true' : undefined}
-                onClick={() => {
-                  if (!isActive) onSelectRun?.(summary.id);
-                }}
-              >
-                <span className="om-ads-campaign-item-row">
-                  <span className="om-ads-campaign-item-dot" data-tone={statusTone} aria-hidden="true" />
-                  <span className="om-ads-campaign-item-copy">
-                    <strong className="om-ads-campaign-item-title">{formatCampaignLabel(summary)}</strong>
-                    <span className="om-ads-campaign-item-meta">{metaParts.join(' · ')}</span>
+          <div className="om-sume-campaign-scroll">
+            {quickCampaignRuns.map(summary => {
+              const isActive = summary.id === run?.id;
+              const linkedTask = isActive ? agentTask : readAgentTask(summary.id);
+              const isRunning = summary.pendingJobs > 0 || isAgentTaskActive(linkedTask);
+              const shortDate = formatDate(summary.updatedAt, { month: 'numeric', day: 'numeric' });
+              return (
+                <MenuItem
+                  key={summary.id}
+                  className="om-ads-campaign-item om-sume-campaign-item"
+                  data-active={isActive ? 'true' : undefined}
+                  onClick={() => {
+                    if (!isActive) onSelectRun?.(summary.id);
+                  }}
+                >
+                  <span className="om-ads-campaign-item-row om-sume-campaign-row">
+                    <span className="om-ads-campaign-item-copy om-sume-campaign-copy">
+                      <strong className="om-ads-campaign-item-title om-sume-campaign-title">
+                        {isRunning && (
+                          <RemixIcon name="loader-4-line" size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                        )}
+                        <span>{formatCampaignLabel(summary)}</span>
+                      </strong>
+                      {isRunning && (
+                        <span className="om-ads-campaign-item-meta om-sume-campaign-meta">{t('Running')}</span>
+                      )}
+                    </span>
+                    <span className="om-sume-campaign-trail">
+                      {isActive ? (
+                        <RemixIcon name="check-line" size={14} className="om-ads-campaign-item-check" />
+                      ) : (
+                        <>
+                          {shortDate && <span className="om-sume-campaign-date">{shortDate}</span>}
+                          <RemixIcon name="arrow-right-s-line" size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
+                        </>
+                      )}
+                    </span>
                   </span>
-                  {isActive && <RemixIcon name="check-line" size={14} className="om-ads-campaign-item-check" />}
-                </span>
-              </MenuItem>
-            );
-          })
+                </MenuItem>
+              );
+            })}
+          </div>
         )}
       </MenuGroup>
-      {onNewRun && (
-        <>
-          <MenuSeparator />
-          <MenuItem
-            className="om-ads-campaign-action"
-            onClick={() => onNewRun()}
-          >
-            <span className="om-ads-campaign-action-row">
-              <RemixIcon name="add-line" size={14} />
-              <span>{t('New campaign kit')}</span>
-            </span>
-          </MenuItem>
-        </>
-      )}
     </Menu>
   ) : null;
 
@@ -1430,24 +1453,23 @@ export function ScenarioStudioView({
             </span>
           </div>}
 
-          {/* Whisper-Light Breadcrumb Bar Above Showcase Hero (separates page nav from product card) */}
+          {/* Top Utility Bar Aligned with OpenAds Home (Back Left · History Switcher Right) */}
           {!showReferenceBoard && (runProgress.hasActivity || outputsPanelOpen || hasRealOutputs || Boolean(exportState && exportState.status !== 'idle')) && (onOpenHub || campaignSwitcherNode) && (
-            <nav className="om-ads-showcase-crumb" aria-label={isZh ? '页面导航' : 'Page navigation'}>
-              {onOpenHub && (
+            <nav className="om-ads-showcase-crumb om-ads-showcase-crumb--sume" aria-label={isZh ? '页面导航' : 'Page navigation'}>
+              {onOpenHub ? (
                 <Button
                   variant="plain"
                   type="button"
-                  className="om-ads-crumb-link"
+                  className="om-ads-crumb-link om-ads-crumb-back-pill"
                   onClick={onOpenHub}
                 >
                   <RemixIcon name="arrow-left-line" size={14} />
                   <span>{t('Ads Studio')}</span>
                 </Button>
-              )}
-              {onOpenHub && campaignSwitcherNode && (
-                <span className="om-ads-crumb-sep" aria-hidden="true">/</span>
-              )}
-              {campaignSwitcherNode}
+              ) : <span />}
+              <div className="om-ads-showcase-crumb-right">
+                {campaignSwitcherNode}
+              </div>
             </nav>
           )}
 
@@ -1455,56 +1477,61 @@ export function ScenarioStudioView({
           {!showReferenceBoard && (runProgress.hasActivity || outputsPanelOpen || hasRealOutputs || Boolean(exportState && exportState.status !== 'idle')) && (
             <section
               ref={deliverablesSectionRef}
-              className="om-ads-run-loop-panel om-ads-delivery-hero"
+              className={`om-ads-run-loop-panel om-ads-delivery-hero${isDeliverablesShowcase && !showPipelineStrip ? ' om-ads-delivery-hero--editorial' : ''}`}
               data-run-loop-panel={run?.id ?? 'draft'}
               data-lifecycle={runProgress.lifecycle}
               aria-label={isZh ? '任务状态与真实产物清单' : 'Run execution status and deliverable manifest'}
             >
               <div className="om-ads-delivery-hero-row">
-                <div className="om-ads-delivery-hero-main">
-                  <div className="om-ads-delivery-title-line">
-                    <h2 className="om-ads-delivery-title">
-                      {values.productName?.trim() || (run?.title && !run.title.startsWith('E-commerce Promo Kit') ? run.title : t(studio.title))}
-                    </h2>
-                    {runProgress.lifecycle !== 'completed' && (
-                      <span
-                        className="om-ads-step-summary-toggle"
-                        data-lifecycle={runProgress.lifecycle}
-                        title={run ? `run_id: ${run.id} · v${run.revision}` : undefined}
-                      >
-                        <i className="om-ads-lifecycle-dot" aria-hidden="true" />
-                        <span>
-                          {`${lifecycleLabel(runProgress.lifecycle)} · ${runProgress.counts.succeededSteps}/${runProgress.counts.totalSteps}`}
+                <div className="om-ads-delivery-hero-identity">
+                  {productPreviewThumb && (
+                    <div className="om-ads-delivery-hero-thumb">
+                      <img src={productPreviewThumb} alt={values.productName?.trim() || t(studio.title)} />
+                    </div>
+                  )}
+                  <div className="om-ads-delivery-hero-main">
+                    <div className="om-ads-delivery-title-line">
+                      <h2 className="om-ads-delivery-title">
+                        {values.productName?.trim() || (run?.title && !run.title.startsWith('E-commerce Promo Kit') ? run.title : t(studio.title))}
+                      </h2>
+                      {(agentWorking || showPipelineStrip) && (
+                        <span
+                          className="om-ads-step-summary-toggle"
+                          data-lifecycle={runProgress.lifecycle}
+                          title={run ? `run_id: ${run.id} · v${run.revision}` : undefined}
+                        >
+                          <i className="om-ads-lifecycle-dot" aria-hidden="true" />
+                          <span>
+                            {`${lifecycleLabel(runProgress.lifecycle)} · ${runProgress.counts.succeededSteps}/${runProgress.counts.totalSteps}`}
+                          </span>
                         </span>
-                      </span>
+                      )}
+                    </div>
+                    {values.idea?.trim() && (!isDeliverablesShowcase || showPipelineStrip) && (
+                      <p className="om-ads-delivery-sub">{values.idea.trim()}</p>
                     )}
                   </div>
-                  {values.idea?.trim() && (
-                    <p className="om-ads-delivery-sub">{values.idea.trim()}</p>
-                  )}
                 </div>
 
                 <div className="om-ads-run-loop-actions">
                   {agentTask && onOpenAgentChat && (
                     <Button
-                      variant="secondary"
+                      variant="plain"
                       size="sm"
                       type="button"
+                      className="om-ads-sume-ghost-cta"
                       onClick={() => onOpenAgentChat(agentTask.chatId)}
                     >
-                      {t('See process')}
-                    </Button>
-                  )}
-                  {isCompletedShowcase && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      type="button"
-                      data-toggle-setup-drawer=""
-                      icon={<RemixIcon name={setupDrawerOpen ? 'close-line' : 'equalizer-line'} size={14} />}
-                      onClick={() => setSetupDrawerOpen(open => !open)}
-                    >
-                      {setupDrawerOpen ? t('Close panel') : t('Edit & regenerate')}
+                      {agentWorking ? (
+                        <RemixIcon name="loader-4-line" size={13} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                      ) : (
+                        <RemixIcon name="arrow-right-up-line" size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {agentWorking
+                          ? (isZh ? '回到对话查看进度' : 'View progress in chat')
+                          : (isZh ? '回到对话继续' : 'Continue in chat')}
+                      </span>
                     </Button>
                   )}
                   {run && hasRealOutputs && (
@@ -1512,7 +1539,7 @@ export function ScenarioStudioView({
                       variant="primary"
                       size="sm"
                       type="button"
-                      className="om-scenario-export-cta"
+                      className="om-scenario-export-cta om-ads-sume-primary-cta"
                       loading={exportingBundle}
                       disabled={exportingBundle}
                       icon={<RemixIcon name="download-2-line" size={14} />}
@@ -1902,34 +1929,188 @@ export function ScenarioStudioView({
               </div>
             );
 
+            const resolveAssetChannelSpec = (item: PoolItem, step: ScenarioStepDefinition) => {
+              const haystack = `${item.label ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+              if (item.kind === 'video' || item.ref.type === 'motion') {
+                const isWide = /16[:x]9|landscape|youtube|banner|横屏|横版/.test(haystack);
+                return {
+                  channel: isWide
+                    ? (isZh ? '独立站 / YouTube 宣传片' : 'Storefront / YouTube')
+                    : (isZh ? 'TikTok / IG Reels 短视频' : 'TikTok / IG Reels'),
+                  size: isWide ? '16:9 · 1920×1080' : '9:16 · 1080×1920',
+                };
+              }
+              if (item.kind === 'page' || item.ref.type === 'design') {
+                return {
+                  channel: isZh ? 'Shopify / 独立站落地页' : 'Shopify / Landing Page',
+                  size: isZh ? '16:10 · 1440px 响应式' : '16:10 · 1440px Responsive',
+                };
+              }
+              if (/16[:x]9|banner|hero|横幅|横版/.test(haystack)) {
+                return {
+                  channel: isZh ? '独立站首屏横幅' : 'Storefront Banner',
+                  size: '16:9 · 1920×1080',
+                };
+              }
+              if (/detail|close-?up|macro|texture|特写|细节|质地/.test(haystack)) {
+                return {
+                  channel: isZh ? '详情页卖点图' : 'PDP Detail Shot',
+                  size: '4:5 · 1080×1350',
+                };
+              }
+              if (/lifestyle|mood|scene|ambient|场景|氛围|种草/.test(haystack)) {
+                return {
+                  channel: isZh ? 'Instagram / 小红书场景图' : 'IG / Social Lifestyle',
+                  size: '4:5 · 1080×1350',
+                };
+              }
+              if (/studio|white|pack|duo|set|白底|棚拍|主图/.test(haystack) || step.id === 'product-images') {
+                return {
+                  channel: isZh ? 'Amazon / Shopify 电商主图' : 'Amazon / Shopify Hero',
+                  size: '1:1 · 2048×2048',
+                };
+              }
+              return {
+                channel: resolveAssetSceneLabel(item, step),
+                size: '4:5 · 1080×1350',
+              };
+            };
+
+            const resolveSocialDimension = (platform: string, aspect?: string) => {
+              const raw = aspect?.trim();
+              if (raw === '9:16') return '9:16 · 1080×1920';
+              if (raw === '4:5') return '4:5 · 1080×1350';
+              if (raw === '3:4') return '3:4 · 1080×1440';
+              if (raw === '16:9') return '16:9 · 1920×1080';
+              if (raw === '1:1') return '1:1 · 1080×1080';
+              const p = platform.toLowerCase();
+              if (p.includes('tiktok') || p.includes('douyin') || p.includes('youtube')) return '9:16 · 1080×1920';
+              if (p.includes('red') || p.includes('xiaohongshu')) return '3:4 · 1080×1440';
+              if (p === 'x' || p.includes('twitter')) return '16:9 · 1600×900';
+              return '4:5 · 1080×1350';
+            };
+
+            const realLightboxEntries = [
+              ...groupedOutputs.videos.map(({ item, step }) => {
+                const spec = resolveAssetChannelSpec(item, step);
+                const src = item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
+                return src
+                  ? {
+                      itemId: item.id,
+                      src,
+                      title: item.label || spec.channel,
+                      channel: spec.channel,
+                      size: spec.size,
+                      isVideo: true,
+                    }
+                  : null;
+              }),
+              ...groupedOutputs.images.map(({ item, step }) => {
+                const spec = resolveAssetChannelSpec(item, step);
+                const src = item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
+                return src
+                  ? {
+                      itemId: item.id,
+                      src,
+                      title: item.label || spec.channel,
+                      channel: spec.channel,
+                      size: spec.size,
+                      isVideo: false,
+                    }
+                  : null;
+              }),
+              ...groupedOutputs.pages.map(({ item, step }) => {
+                const spec = resolveAssetChannelSpec(item, step);
+                const src = item.ref.type === 'asset' ? assetMediaUrl(item.ref.assetId, item.ref.versionId) : null;
+                return src
+                  ? {
+                      itemId: item.id,
+                      src,
+                      title: item.label || spec.channel,
+                      channel: spec.channel,
+                      size: spec.size,
+                      isVideo: false,
+                    }
+                  : null;
+              }),
+            ].filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+            const openRealMediaPreview = (item: PoolItem) => {
+              const idx = realLightboxEntries.findIndex(entry => entry.itemId === item.id);
+              if (idx >= 0) {
+                setLightboxMedia({
+                  items: realLightboxEntries.map(({ src, title, channel, size, isVideo }) => ({
+                    src,
+                    title,
+                    channel,
+                    size,
+                    isVideo,
+                  })),
+                  index: idx,
+                });
+                return;
+              }
+              setPreviewPoolItem(item);
+            };
+
+            const openRealRefine = (kind: 'image' | 'video', channel: string, size: string) => {
+              if (!onOpenStudioScene) return;
+              const productLabel = values.productName?.trim() || run?.title || t(studio.title);
+              const prompt = kind === 'video'
+                ? (isZh
+                    ? `基于 ${productLabel} 的「${channel}」（${size}）进行局部视频微调`
+                    : `Refine ${channel} (${size}) video for ${productLabel}`)
+                : (isZh
+                    ? `基于 ${productLabel} 的「${channel}」（${size}）进行局部图片微调`
+                    : `Refine ${channel} (${size}) image for ${productLabel}`);
+              onOpenStudioScene(mediaEditorDestination(kind === 'video' ? 'text-to-video' : 'text-to-image'), prompt);
+            };
+
             const renderVideoCard = (
-              { item, motionProjectId, isPrimary }: (typeof groupedOutputs.videos)[number],
-            ) => (
+              { item, step, motionProjectId, isPrimary }: (typeof groupedOutputs.videos)[number],
+            ) => {
+              const spec = resolveAssetChannelSpec(item, step);
+              return (
               <article
                 key={item.id}
-                className="om-ads-video-card"
+                className="om-ads-video-card om-ads-editorial-output-card"
                 data-primary={isPrimary ? 'true' : undefined}
                 role="button"
                 tabIndex={0}
-                onClick={() => setPreviewPoolItem(item)}
+                onClick={() => openRealMediaPreview(item)}
                 onKeyDown={event => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    setPreviewPoolItem(item);
+                    openRealMediaPreview(item);
                   }
                 }}
               >
                 <div className="om-ads-video-stage">
                   <PoolThumb item={item} run={run} size="lg" hoverPreview />
-                  <span className="om-ads-video-chip">
-                    {isPrimary ? t('Promo short · Final') : t('Promo short · Clip')}
-                  </span>
+                  {onOpenStudioScene && (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-ads-ed-refine-pill"
+                      data-refine-in-studio="video"
+                      onClick={event => {
+                        event.stopPropagation();
+                        openRealRefine('video', spec.channel, spec.size);
+                      }}
+                    >
+                      <RemixIcon name="movie-line" size={12} />
+                      <span>{isZh ? '视频微调' : 'Edit video'}</span>
+                    </Button>
+                  )}
                   <span className="om-ads-video-play-dot" aria-hidden="true">
                     <RemixIcon name="play-fill" size={16} />
                   </span>
                 </div>
                 <div className="om-ads-video-foot">
-                  <strong title={item.label}>{item.label}</strong>
+                  <div className="om-ads-editorial-spec-row">
+                    <strong className="om-ads-channel-badge" title={item.label}>{spec.channel}</strong>
+                    <span className="om-ads-size-badge" lang="en">{spec.size}</span>
+                  </div>
                   {renderBentoActionRow(
                     item,
                     motionProjectId
@@ -1939,6 +2120,7 @@ export function ScenarioStudioView({
                 </div>
               </article>
             );
+            };
 
             const renderSocialCard = (
               { post, mediaItems, key }: (typeof groupedOutputs.socialPosts)[number],
@@ -1947,17 +2129,16 @@ export function ScenarioStudioView({
               const copyBody = [post.title, post.text, post.hashtags?.join(' ')].filter(Boolean).join('\n\n');
               const firstMedia = mediaItems[0] ?? null;
               const sceneLabel = resolveSocialSceneLabel(post.platform, post.aspect);
+              const sizeLabel = resolveSocialDimension(post.platform, post.aspect);
               return (
                 <article key={key} className="om-ads-social-card" data-platform={post.platform}>
                   <div className="om-ads-social-card-top">
                     <div className="om-ads-social-platform">
                       <SocialPlatformGlyph platform={post.platform} size="sm" />
                       <span>{post.platform.toUpperCase()}</span>
-                      {post.aspect && <small>{post.aspect}</small>}
+                      {showSceneBadge && <small>{sceneLabel}</small>}
                     </div>
-                    {showSceneBadge && (
-                      <span className="om-ads-page-chip">{sceneLabel}</span>
-                    )}
+                    <span className="om-ads-size-badge om-ads-size-badge--inline" lang="en">{sizeLabel}</span>
                   </div>
 
                   {mediaItems.length > 0 && (
@@ -2029,52 +2210,66 @@ export function ScenarioStudioView({
 
             const renderPhotoCard = (
               { item, step }: (typeof groupedOutputs.images)[number],
-              showTypeBadge: boolean,
+              _showTypeBadge: boolean,
             ) => {
-              const badgeLabel = resolveAssetSceneLabel(item, step);
+              const spec = resolveAssetChannelSpec(item, step);
               return (
                 <article
                   key={item.id}
-                  className="om-ads-photo-card"
+                  className="om-ads-photo-card om-ads-editorial-output-card"
                   data-item-kind={item.kind}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setPreviewPoolItem(item)}
+                  onClick={() => openRealMediaPreview(item)}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      setPreviewPoolItem(item);
+                      openRealMediaPreview(item);
                     }
                   }}
                 >
                   <div className="om-ads-photo-stage" data-item-kind={item.kind}>
                     <PoolThumb item={item} run={run} size="lg" hoverPreview />
-                    {showTypeBadge && (
-                      <span className="om-ads-photo-chip">{badgeLabel}</span>
+                    {onOpenStudioScene && (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-ads-ed-refine-pill"
+                        data-refine-in-studio="image"
+                        onClick={event => {
+                          event.stopPropagation();
+                          openRealRefine('image', spec.channel, spec.size);
+                        }}
+                      >
+                        <RemixIcon name="edit-line" size={12} />
+                        <span>{isZh ? '图片微调' : 'Edit image'}</span>
+                      </Button>
                     )}
                   </div>
-                  <div className="om-ads-photo-foot">
-                    <strong title={item.label}>{item.label}</strong>
-                    <RemixIcon name="fullscreen-line" size={13} />
+                  <div className="om-ads-photo-foot om-ads-editorial-spec-row">
+                    <strong className="om-ads-channel-badge" title={item.label}>{spec.channel}</strong>
+                    <span className="om-ads-size-badge" lang="en">{spec.size}</span>
                   </div>
                 </article>
               );
             };
 
             const renderPageCard = (
-              { item }: (typeof groupedOutputs.pages)[number],
+              { item, step }: (typeof groupedOutputs.pages)[number],
               showTypeBadge: boolean,
-            ) => (
+            ) => {
+              const spec = resolveAssetChannelSpec(item, step);
+              return (
               <article
                 key={item.id}
-                className="om-ads-page-card"
+                className="om-ads-page-card om-ads-editorial-output-card"
                 role="button"
                 tabIndex={0}
-                onClick={() => setPreviewPoolItem(item)}
+                onClick={() => openRealMediaPreview(item)}
                 onKeyDown={event => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    setPreviewPoolItem(item);
+                    openRealMediaPreview(item);
                   }
                 }}
               >
@@ -2082,23 +2277,49 @@ export function ScenarioStudioView({
                   <span className="om-ads-page-dots"><i /><i /><i /></span>
                   <span className="om-ads-page-url">{values.productName?.trim() || item.label}</span>
                   {showTypeBadge && (
-                    <span className="om-ads-page-chip">{t('Product Detail Page')}</span>
+                    <span className="om-ads-page-spec-group">
+                      <span className="om-ads-page-chip">{spec.channel}</span>
+                      <span className="om-ads-size-badge om-ads-size-badge--inline" lang="en">{spec.size}</span>
+                    </span>
                   )}
                 </div>
                 <div className="om-ads-page-stage">
                   <PoolThumb item={item} run={run} size="lg" hoverPreview />
+                  {item.ref.type === 'design' ? (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-ads-ed-refine-pill"
+                      onClick={event => {
+                        event.stopPropagation();
+                        if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
+                      }}
+                    >
+                      <RemixIcon name="arrow-right-up-line" size={12} aria-hidden="true" />
+                      <span>{t('Edit layout')}</span>
+                    </Button>
+                  ) : onOpenStudioScene ? (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-ads-ed-refine-pill"
+                      data-refine-in-studio="image"
+                      onClick={event => {
+                        event.stopPropagation();
+                        openRealRefine('image', spec.channel, spec.size);
+                      }}
+                    >
+                      <RemixIcon name="edit-line" size={12} aria-hidden="true" />
+                      <span>{isZh ? '图片微调' : 'Refine'}</span>
+                    </Button>
+                  ) : null}
                 </div>
                 <div className="om-ads-page-foot">
                   <strong title={item.label}>{item.label}</strong>
-                  {renderBentoActionRow(
-                    item,
-                    item.ref.type === 'design'
-                      ? { label: t('Edit layout'), onClick: () => { if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId); } }
-                      : null,
-                  )}
                 </div>
               </article>
             );
+            };
 
             // Unified Bento order for "全部": pairs primary Video + 2-col Landing Page + Social/2nd Video
             // cleanly across Row 1 (filling 4/4 columns), followed immediately by Product Visuals & remaining posts.
@@ -2224,6 +2445,289 @@ export function ScenarioStudioView({
                       ))}
                     </div>
                   </section>
+                )}
+              </div>
+            );
+          })()}
+
+          {!hasRealOutputs && !showReferenceBoard && outputsPanelOpen && (() => {
+            type EditorialKitSlot = {
+              id: string;
+              slotRole: 'tall' | 'hero' | 'banner' | 'feed' | 'square' | 'detail';
+              category: 'video' | 'page' | 'image' | 'social';
+              channel: string;
+              title: string;
+              size: string;
+              ratio: string;
+              img?: string;
+              video?: string;
+              poster?: string;
+              isBlueprint?: boolean;
+            };
+
+            const editorialSlots: EditorialKitSlot[] = [
+              {
+                id: 'tall-video',
+                slotRole: 'tall',
+                category: 'video',
+                channel: isZh ? 'TikTok / IG Reels · 带货短片' : 'TikTok / IG Reels · Short Film',
+                title: isZh ? '9:16 竖屏带货视频' : 'Vertical Promo Short',
+                size: '9:16 · 1080×1920',
+                ratio: '9:16',
+                isBlueprint: true,
+              },
+              {
+                id: 'hero-page',
+                slotRole: 'hero',
+                category: 'page',
+                channel: isZh ? 'Shopify 独立站 · 首屏详情页' : 'Shopify Storefront · Hero PDP',
+                title: isZh ? '独立站转化落地页' : 'Storefront Landing Page',
+                size: '16:9 · 1920×1080',
+                ratio: '16:9',
+                isBlueprint: true,
+              },
+              {
+                id: 'wide-banner',
+                slotRole: 'banner',
+                category: 'page',
+                channel: isZh ? '品牌官网 · 活动通栏横幅' : 'Website · Campaign Banner',
+                title: isZh ? '首页通栏视觉' : 'Campaign Banner',
+                size: '2.6:1 · 2048×788',
+                ratio: '2.6:1',
+                isBlueprint: true,
+              },
+              {
+                id: 'social-feed',
+                slotRole: 'feed',
+                category: 'social',
+                channel: isZh ? 'Instagram / 小红书 · 信息流' : 'Instagram · Feed Post',
+                title: isZh ? '社媒种草海报' : 'Social Feed Visual',
+                size: '4:5 · 1080×1350',
+                ratio: '4:5',
+                isBlueprint: true,
+              },
+              {
+                id: 'studio-hero',
+                slotRole: 'square',
+                category: 'image',
+                channel: isZh ? 'Amazon / Shopify · 电商主图' : 'Amazon / Shopify · Studio Hero',
+                title: isZh ? '商品参考图 / 主图槽位' : 'Product Source / Studio Slot',
+                size: '1:1 · 2048×2048',
+                ratio: '1:1',
+                img: productPreviewThumb ?? undefined,
+                isBlueprint: !productPreviewThumb,
+              },
+              {
+                id: 'spec-card',
+                slotRole: 'detail',
+                category: 'image',
+                channel: isZh ? '详情页 · 卖点规格卡' : 'PDP · Feature Spec Card',
+                title: isZh ? '核心卖点信息卡' : 'Feature Breakdown Card',
+                size: '1:1 · 2048×2048',
+                ratio: '1:1',
+                isBlueprint: true,
+              },
+            ];
+
+            const filterTabs: readonly { id: 'all' | 'video' | 'page' | 'image' | 'social'; label: string; count: number }[] = [
+              { id: 'all', label: isZh ? '全部' : 'All', count: editorialSlots.length },
+              { id: 'video', label: isZh ? '短视频' : 'Video', count: editorialSlots.filter(s => s.category === 'video').length },
+              { id: 'page', label: isZh ? '落地页与横幅' : 'Pages & Banner', count: editorialSlots.filter(s => s.category === 'page').length },
+              { id: 'social', label: isZh ? '社媒海报' : 'Social', count: editorialSlots.filter(s => s.category === 'social').length },
+              { id: 'image', label: isZh ? '电商主图' : 'Product Shots', count: editorialSlots.filter(s => s.category === 'image').length },
+            ];
+
+            const filteredSlots = outputFilterTab === 'all'
+              ? editorialSlots
+              : editorialSlots.filter(s => s.category === outputFilterTab);
+
+            const previewableItems = editorialSlots
+              .filter(s => Boolean(s.video || s.img))
+              .map(s => ({
+                id: s.id,
+                src: (s.video ?? s.img)!,
+                isVideo: Boolean(s.video),
+                poster: s.poster,
+                title: s.title,
+                channel: s.channel,
+                size: s.size,
+              }));
+
+            const openSlotLightbox = (slot: EditorialKitSlot) => {
+              const idx = previewableItems.findIndex(entry => entry.id === slot.id);
+              if (idx >= 0) {
+                setLightboxMedia({ items: previewableItems, index: idx });
+                return;
+              }
+              if (agentWorking && agentTask && onOpenAgentChat) {
+                onOpenAgentChat(agentTask.chatId);
+                return;
+              }
+              const refineKind: 'image' | 'video' = slot.video || slot.category === 'video' ? 'video' : 'image';
+              openRefineInMediaStudio(refineKind, slot.channel, slot.size);
+            };
+
+            const openRefineInMediaStudio = (kind: 'image' | 'video', channel: string, size: string) => {
+              if (!onOpenStudioScene) return;
+              const productLabel = values.productName?.trim() || run?.title || t(studio.title);
+              const prompt = isZh
+                ? `基于 ${productLabel} 的「${channel}」（${size}）进行局部视觉微调`
+                : `Refine ${channel} (${size}) for ${productLabel}`;
+              onOpenStudioScene(
+                mediaEditorDestination(kind === 'video' ? 'text-to-video' : 'text-to-image'),
+                prompt,
+              );
+            };
+
+            const renderEditorialSlot = (slot: EditorialKitSlot) => {
+              const hasMedia = Boolean(slot.video || slot.img);
+              const refineKind: 'image' | 'video' = slot.video || slot.category === 'video' ? 'video' : 'image';
+              return (
+                <figure
+                  key={slot.id}
+                  className={`om-ads-ed-card om-ads-ed-card--${slot.slotRole}`}
+                  data-blueprint={slot.isBlueprint ? 'true' : undefined}
+                >
+                  <div
+                    className="om-ads-ed-frame"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openSlotLightbox(slot)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        openSlotLightbox(slot);
+                      }
+                    }}
+                  >
+                    {slot.video ? (
+                      <>
+                        <video
+                          src={slot.video}
+                          poster={slot.poster}
+                          muted
+                          loop
+                          playsInline
+                          autoPlay
+                          preload="metadata"
+                        />
+                        <div className="om-ads-ed-hover-bar">
+                          {onOpenStudioScene && (
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-ads-ed-refine-pill"
+                              data-refine-in-studio="video"
+                              onClick={event => {
+                                event.stopPropagation();
+                                openRefineInMediaStudio('video', slot.channel, slot.size);
+                              }}
+                            >
+                              <RemixIcon name="movie-line" size={12} />
+                              <span>{isZh ? '视频微调' : 'Edit video'}</span>
+                            </Button>
+                          )}
+                          <span className="om-ads-ed-hover-action" aria-hidden="true">
+                            <RemixIcon name="play-fill" size={13} />
+                          </span>
+                        </div>
+                      </>
+                    ) : slot.img ? (
+                      <>
+                        <img src={slot.img} alt={slot.title} loading="lazy" />
+                        <div className="om-ads-ed-hover-bar">
+                          {onOpenStudioScene && (
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-ads-ed-refine-pill"
+                              data-refine-in-studio="image"
+                              onClick={event => {
+                                event.stopPropagation();
+                                openRefineInMediaStudio('image', slot.channel, slot.size);
+                              }}
+                            >
+                              <RemixIcon name="edit-line" size={12} />
+                              <span>{isZh ? '图片微调' : 'Edit image'}</span>
+                            </Button>
+                          )}
+                          <span className="om-ads-ed-hover-action" aria-hidden="true">
+                            <RemixIcon name="fullscreen-line" size={13} />
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div
+                        className="om-ads-ed-blueprint"
+                        data-refine-in-studio={!agentWorking && onOpenStudioScene ? refineKind : undefined}
+                      >
+                        <span className="om-ads-ed-blueprint-ratio" lang="en">{slot.ratio}</span>
+                        <span className="om-ads-ed-blueprint-hint">
+                          {agentWorking
+                            ? (isZh ? 'Super Agent 生成中…' : 'Generating in Super Agent…')
+                            : refineKind === 'video'
+                              ? (isZh ? '进入视频工作室生成' : 'Open Video Studio')
+                              : (isZh ? '进入图片工作室生成' : 'Open Image Studio')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <figcaption className="om-ads-ed-meta">
+                    <span className="om-ads-channel-badge om-ads-ed-channel">{slot.channel}</span>
+                    <span className="om-ads-size-badge om-ads-ed-size" lang="en">{slot.size}</span>
+                  </figcaption>
+                </figure>
+              );
+            };
+
+            return (
+              <div className="om-ads-ed-landing" data-delivery-showcase="planned">
+                <div className="om-ads-ed-toolbar">
+                  <div className="om-ads-ed-tabs" role="tablist" aria-label={isZh ? '按发放渠道筛选全套产物' : 'Filter deliverables by channel'}>
+                    {filterTabs.map(tab => (
+                      <Button
+                        variant="plain"
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={outputFilterTab === tab.id}
+                        className="om-ads-ed-tab"
+                        onClick={() => setOutputFilterTab(tab.id)}
+                      >
+                        <span>{tab.label}</span>
+                      </Button>
+                    ))}
+                  </div>
+                  <span className="om-ads-ed-status-caption">
+                    {agentWorking
+                      ? (isZh ? 'Super Agent 正在后台生成全套素材，完成后自动写回此页' : 'Super Agent is generating deliverables — assets will appear here automatically')
+                      : agentTask && onOpenAgentChat
+                        ? (isZh ? '暂未写回素材 · 可点右上角回到对话继续，或点击槽位进入单素材工作室' : 'No deliverables saved yet · Continue in chat above or click a slot to create individually')
+                        : (isZh ? '暂无已写回素材 · 返回广告工作室粘贴链接或上传商品图即可直接生成' : 'No saved deliverables yet · Return to Ads Studio to generate with a link or product photo')}
+                  </span>
+                </div>
+
+                {outputFilterTab === 'all' ? (
+                  <div className="om-ads-ed-bento4" data-omnichannel-landing-grid="">
+                    <div className="om-ads-ed-bento4-col om-ads-ed-bento4-col--tall">
+                      {renderEditorialSlot(editorialSlots[0])}
+                    </div>
+                    <div className="om-ads-ed-bento4-col om-ads-ed-bento4-col--hero-stack">
+                      {renderEditorialSlot(editorialSlots[1])}
+                      {renderEditorialSlot(editorialSlots[2])}
+                    </div>
+                    <div className="om-ads-ed-bento4-col om-ads-ed-bento4-col--feed">
+                      {renderEditorialSlot(editorialSlots[3])}
+                    </div>
+                    <div className="om-ads-ed-bento4-col om-ads-ed-bento4-col--squares">
+                      {renderEditorialSlot(editorialSlots[4])}
+                      {renderEditorialSlot(editorialSlots[5])}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="om-ads-ed-filtered-grid" data-omnichannel-landing-grid="">
+                    {filteredSlots.map(slot => renderEditorialSlot(slot))}
+                  </div>
                 )}
               </div>
             );
@@ -2387,13 +2891,13 @@ export function ScenarioStudioView({
         >
         <aside className="om-ads-inspector om-ads-inspector--clean" data-layout={isFocusSetup ? 'focus' : 'split'} data-post-gen={hasRealOutputs ? 'true' : undefined} aria-label={isZh ? '控制面板' : 'Inspector'}>
           <div className="om-ads-inspector-body om-ads-inspector-body--compact">
-              {!isFocusSetup && hasRealOutputs && (
+              {!isFocusSetup && (hasRealOutputs || isDeliverablesShowcase) && (
                 <div className="om-ads-drawer-header">
                   <div className="om-ads-drawer-header-copy">
                     <strong>{t('Edit & regenerate')}</strong>
                     <span>{t('Tweak product, style, or deliverables to run a new pass')}</span>
                   </div>
-                  {isCompletedShowcase && (
+                  {isDeliverablesShowcase && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -2538,21 +3042,6 @@ export function ScenarioStudioView({
                           <span>{t('Upload photos')}</span>
                         </Button>
                       </div>
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-ads-rail-link"
-                        aria-expanded={importTab === 'paste' || showPasteHelper}
-                        onClick={() => {
-                          const nextOpen = !(importTab === 'paste' || showPasteHelper);
-                          setSourceMode('url');
-                          setImportTab(nextOpen ? 'paste' : 'url');
-                          setShowPasteHelper(nextOpen);
-                        }}
-                      >
-                        <RemixIcon name="file-text-line" size={12} />
-                        <span>{t('Paste copy')}</span>
-                      </Button>
                       {(urlSamples[0] || presets.length > 0) && (
                         <Button
                           variant="plain"
@@ -2614,8 +3103,8 @@ export function ScenarioStudioView({
                         <textarea
                           className="om-ads-clean-textarea om-ads-clean-textarea--compact"
                           rows={2}
-                          aria-label={t('Paste product text or JSON')}
-                          placeholder={t('Paste product copy, buyer reviews, or product JSON to auto-fill…')}
+                          aria-label={isZh ? '粘贴商品文本或商品 JSON' : 'Paste product text or JSON'}
+                          placeholder={isZh ? '直接粘贴商品页文案、评价片段或商品 JSON，一键结构化填入…' : 'Paste product copy, buyer reviews, or product JSON to auto-fill…'}
                           value={pastedStoreRaw}
                           onChange={event => setPastedStoreRaw(event.target.value)}
                         />
@@ -2630,7 +3119,7 @@ export function ScenarioStudioView({
                               setImportTab('url');
                             }}
                           >
-                            {t('Parse & fill')}
+                            {isZh ? '一键解析填入' : 'Parse & fill'}
                           </Button>
                         </div>
                       </div>
@@ -2735,8 +3224,8 @@ export function ScenarioStudioView({
                                 <span>
                                   {uploading
                                     ? t('Uploading…')
-                                    : previewPhotoCount > 1
-                                      ? t('{count} photos', { count: previewPhotoCount })
+                                    : references.length > 1
+                                      ? t('{count} photos', { count: references.length })
                                       : t('Replace')}
                                 </span>
                               </span>
@@ -2746,8 +3235,8 @@ export function ScenarioStudioView({
                               <img src={productPreviewThumb} alt="" className="om-ads-photo-row-thumb" />
                               <span className="om-ads-photo-row-copy">
                                 <strong>
-                                  {previewPhotoCount > 1
-                                    ? t('{count} product photos', { count: previewPhotoCount })
+                                  {references.length > 1
+                                    ? t('{count} product photos', { count: references.length })
                                     : t('Product photo added')}
                                 </strong>
                                 <small>{t('Click or drop to replace or add')}</small>
@@ -3113,7 +3602,7 @@ export function ScenarioStudioView({
                     {onOpenAgentChat && <Button variant="plain" size="sm" onClick={() => onOpenAgentChat(agentTask.chatId)}>{t('See the process')}</Button>}
                   </div>
                 )}
-                {!agentTask && run && (hasRealOutputs || runProgress.hasActivity) && (!isCompletedShowcase || showReferenceBoard) && (
+                {!agentTask && run && (hasRealOutputs || runProgress.hasActivity) && (!isDeliverablesShowcase || showReferenceBoard) && (
                   <div className="om-studio-handoff" role="status" data-lifecycle={runProgress.lifecycle}>
                     <RemixIcon name={runProgress.lifecycle === 'completed' ? 'checkbox-circle-line' : 'layout-grid-line'} size={14} />
                     <span>
@@ -3138,6 +3627,170 @@ export function ScenarioStudioView({
         </aside>
         </div>
       </div>
+
+      {/* Cinema Gallery Lightbox: fixed top utility bar + pure centered stage + bottom filmstrip */}
+      {lightboxMedia && (() => {
+        const activeMedia = lightboxMedia.items[lightboxMedia.index];
+        if (!activeMedia) return null;
+        const total = lightboxMedia.items.length;
+        const goPrev = () => setLightboxMedia(prev => prev
+          ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+          : null);
+        const goNext = () => setLightboxMedia(prev => prev
+          ? { ...prev, index: (prev.index + 1) % prev.items.length }
+          : null);
+        return (
+          <div
+            className="om-ads-cinema-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeMedia.channel}
+            onClick={() => setLightboxMedia(null)}
+          >
+            {/* Fixed Top Bar: metadata left, actions & close right (never shifts across aspect ratios) */}
+            <header className="om-ads-cinema-topbar" onClick={event => event.stopPropagation()}>
+              <div className="om-ads-cinema-topbar-left">
+                <strong className="om-ads-cinema-topbar-title">{activeMedia.channel}</strong>
+                <span className="om-ads-cinema-topbar-size" lang="en">{activeMedia.size}</span>
+                {total > 1 && (
+                  <span className="om-ads-cinema-counter" lang="en">
+                    {lightboxMedia.index + 1} / {total}
+                  </span>
+                )}
+              </div>
+
+              <div className="om-ads-cinema-topbar-actions">
+                <a
+                  href={activeMedia.src}
+                  download
+                  className="om-ads-cinema-icon-btn"
+                  aria-label={isZh ? '下载原文件' : 'Download'}
+                  title={isZh ? '下载原文件' : 'Download'}
+                >
+                  <RemixIcon name="download-2-line" size={16} />
+                </a>
+                {onOpenStudioScene && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-ads-cinema-studio-cta"
+                    onClick={() => {
+                      const productLabel = values.productName?.trim() || run?.title || t(studio.title);
+                      const prompt = isZh
+                        ? `基于 ${productLabel} 的「${activeMedia.channel}」（${activeMedia.size}）进行局部视觉微调`
+                        : `Refine ${activeMedia.channel} (${activeMedia.size}) for ${productLabel}`;
+                      setLightboxMedia(null);
+                      onOpenStudioScene(
+                        mediaEditorDestination(activeMedia.isVideo ? 'text-to-video' : 'text-to-image'),
+                        prompt,
+                      );
+                    }}
+                  >
+                    <span>{activeMedia.isVideo ? (isZh ? '视频工作室微调' : 'Edit in Video Studio') : (isZh ? '图片工作室微调' : 'Edit in Image Studio')}</span>
+                    <RemixIcon name="arrow-right-up-line" size={13} className="om-ads-cinema-studio-arrow" aria-hidden="true" />
+                  </Button>
+                )}
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-ads-cinema-icon-btn om-ads-cinema-close"
+                  aria-label={t('Close')}
+                  onClick={() => setLightboxMedia(null)}
+                >
+                  <RemixIcon name="close-line" size={18} />
+                </Button>
+              </div>
+            </header>
+
+            {/* Pure Centered Media Stage + Quiet Side Navigation Arrows */}
+            <div className="om-ads-cinema-viewport">
+              {total > 1 && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-ads-cinema-side-nav om-ads-cinema-side-nav--prev"
+                  aria-label={isZh ? '上一件' : 'Previous'}
+                  onClick={event => {
+                    event.stopPropagation();
+                    goPrev();
+                  }}
+                >
+                  <RemixIcon name="arrow-left-s-line" size={20} />
+                </Button>
+              )}
+
+              <div className="om-ads-cinema-stage" onClick={event => event.stopPropagation()}>
+                {activeMedia.isVideo ? (
+                  <video
+                    key={activeMedia.src}
+                    src={activeMedia.src}
+                    poster={activeMedia.poster}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="om-ads-cinema-media"
+                  />
+                ) : (
+                  <img
+                    key={activeMedia.src}
+                    src={activeMedia.src}
+                    alt={activeMedia.title}
+                    className="om-ads-cinema-media"
+                  />
+                )}
+              </div>
+
+              {total > 1 && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-ads-cinema-side-nav om-ads-cinema-side-nav--next"
+                  aria-label={isZh ? '下一件' : 'Next'}
+                  onClick={event => {
+                    event.stopPropagation();
+                    goNext();
+                  }}
+                >
+                  <RemixIcon name="arrow-right-s-line" size={20} />
+                </Button>
+              )}
+            </div>
+
+            {/* Minimal Bottom Filmstrip for Instant Kit Switching */}
+            {total > 1 && (
+              <nav
+                className="om-ads-cinema-filmstrip"
+                aria-label={isZh ? '切换套件资产' : 'Switch kit asset'}
+                onClick={event => event.stopPropagation()}
+              >
+                {lightboxMedia.items.map((item, idx) => {
+                  const isCurrent = idx === lightboxMedia.index;
+                  return (
+                    <Button
+                      variant="plain"
+                      key={`${item.src}-${idx}`}
+                      type="button"
+                      className="om-ads-cinema-thumb"
+                      data-active={isCurrent ? 'true' : undefined}
+                      aria-label={`${item.channel} (${item.size})`}
+                      aria-current={isCurrent ? 'true' : undefined}
+                      title={`${item.channel} · ${item.size}`}
+                      onClick={() => setLightboxMedia(prev => (prev ? { ...prev, index: idx } : null))}
+                    >
+                      <img src={item.poster || item.src} alt="" draggable={false} />
+                      {item.isVideo && (
+                        <span className="om-ads-cinema-thumb-play" aria-hidden="true">
+                          <RemixIcon name="play-fill" size={10} />
+                        </span>
+                      )}
+                    </Button>
+                  );
+                })}
+              </nav>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Lightbox for zooming any reference card */}
       {lightboxCard && (
