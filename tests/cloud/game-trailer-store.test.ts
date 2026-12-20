@@ -345,19 +345,22 @@ test('PostgreSQL trailer store: deleting a game cancels its running trailer inst
       assert.equal(await readGameTrailerRun(handle.db, at(done.runId)), null, 'a finished run goes with its game, as before');
       // The running run has a definite end the server can still find, with the reason, instead of vanishing.
       const cancelled = await readGameTrailerRun(handle.db, at(live.runId));
-      assert.deepEqual(cancelled, { state: 'cancelled', status: 'recording', deleted: true, error: GAME_DELETED_TRAILER_ERROR });
+      assert.deepEqual(cancelled, { state: 'cancelled', status: 'cancelled', deleted: true, error: GAME_DELETED_TRAILER_ERROR });
       assert.equal(gameTrailerStillRecording(cancelled), false, 'worker-render stops recording it');
       const [row] = (await handle.pool.query(
-        `SELECT stage, terminal_at IS NOT NULL AS terminal, deleted_at IS NOT NULL AS deleted FROM jobs WHERE request_id=$1`, [live.runId])).rows;
-      assert.deepEqual(row, { stage: 'recording', terminal: true, deleted: true });
+        `SELECT stage, state, result_json->>'status' AS result_status, result_json->>'error' AS result_error, terminal_at IS NOT NULL AS terminal, deleted_at IS NOT NULL AS deleted FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.deepEqual(row, {
+        stage: 'recording', state: 'cancelled', result_status: 'cancelled', result_error: GAME_DELETED_TRAILER_ERROR,
+        terminal: true, deleted: true,
+      });
       assert.deepEqual(logged.map(args => args[0]), ['[game-trailers] Cancelled a running trailer because its game was deleted']);
       assert.deepEqual(logged[0][1], { workspaceId: owner.workspaceId, gameId, runId: live.runId, stage: 'recording' });
 
       // A later clip or the recording that finishes afterwards does not revive it, and nothing else reads it as the game's trailer.
       assert.equal(await recordGameTrailerClip(handle.db, at(live.runId), { recordedClips: 2, totalClips: 3 }), false, 'a later clip does not revive it');
       const [kept] = (await handle.pool.query(
-        `SELECT state, progress, result_json->>'recordedClips' AS clips FROM jobs WHERE request_id=$1`, [live.runId])).rows;
-      assert.deepEqual(kept, { state: 'cancelled', progress: 10, clips: '1' });
+        `SELECT state, progress, result_json->>'status' AS result_status, result_json->>'recordedClips' AS clips FROM jobs WHERE request_id=$1`, [live.runId])).rows;
+      assert.deepEqual(kept, { state: 'cancelled', progress: 10, result_status: 'cancelled', clips: '1' });
       assert.equal(await finishGameTrailerRecording(handle.db, at(live.runId), {}), false);
       assert.equal((await readGameTrailerRun(handle.db, at(live.runId)))?.state, 'cancelled');
       const again = newRun();
