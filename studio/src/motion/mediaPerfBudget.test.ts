@@ -33,6 +33,7 @@ function eagerImportGraph(entry: string, read: (file: string) => string, resolve
   const visit = (file: string, chain: string[]) => {
     if (graph.has(file)) return;
     graph.set(file, chain);
+    if (file.endsWith('.json')) return;
     for (const specifier of eagerImportPaths(read(file))) {
       const target = resolve(file, specifier);
       if (target) visit(target, [...chain, target]);
@@ -47,7 +48,7 @@ function resolveLocalModule(from: string, specifier: string): string | null {
   const base = path.resolve(repoRoot, path.dirname(from), specifier);
   const candidates = [base, ...['.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.tsx'].map(extension => base + extension)];
   if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.ts');
-  const file = candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile() && /\.(?:[cm]?js|tsx?)$/.test(candidate));
+  const file = candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile() && /\.(?:[cm]?js|tsx?|json)$/.test(candidate));
   return file ? path.relative(repoRoot, file).split(path.sep).join('/') : null;
 }
 
@@ -125,6 +126,30 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     for (const [file] of graph) {
       expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
     }
+  });
+
+  it('keeps /explore eager graph free of bundled game templates and full repository-media.json', () => {
+    const graph = eagerImportGraph('studio/src/motion/ExploreStudios.tsx', readRepoFile, resolveLocalModule);
+    const forbidden = [...graph].filter(([file]) =>
+      /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file) || file === 'repository-media.json',
+    );
+    expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
+    for (const [file] of graph) {
+      if (file.endsWith('.json')) continue;
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+    }
+  });
+
+  it('keeps main boot shell eager graph free of heavy Agent tool schemas and repository-media.json', () => {
+    const graph = eagerImportGraph('studio/src/main.tsx', readRepoFile, resolveLocalModule);
+    const forbidden = [...graph].filter(([file]) =>
+      file === 'shared/super-agent.ts'
+      || file === 'shared/opendesign-kernel-tools.ts'
+      || file === 'shared/game-tools.ts'
+      || file === 'repository-media.json'
+      || /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file),
+    );
+    expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
   });
 
   it('checks transitive value imports and re-exports while excluding type-only and lazy imports', () => {

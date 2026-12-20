@@ -79,11 +79,8 @@ import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
 import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadLastCloudModel, saveLastCloudModel, savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
-import {
-  upsertChatSummary,
-  useBackgroundTasksPolling,
-  useOptionalAgentTasks,
-} from './AgentTasksContext';
+import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksContext';
+import { upsertChatSummary } from './chatSummaryHelpers';
 import { ConversationSidebar } from './ConversationSidebar';
 import {
   bindGamePublishChatIfUnbound,
@@ -1401,7 +1398,7 @@ export function SuperAgentWorkspace({
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
-      upsertGlobalConversation(next);
+      upsertGlobalConversation(next, summarizeSuperAgentChat(next));
     } else {
       setConversations(prev => upsertChatSummary(prev, next));
     }
@@ -1804,7 +1801,7 @@ export function SuperAgentWorkspace({
       ...(init?.turn ? { turn: init.turn } : {}),
     });
     if (routedChatIdRef.current !== routeAtRequest || composerScopeRef.current.key !== scopeKeyAtRequest) {
-      if (upsertGlobalConversation) upsertGlobalConversation(conversation);
+      if (upsertGlobalConversation) upsertGlobalConversation(conversation, summarizeSuperAgentChat(conversation));
       else setConversations(prev => upsertChatSummary(prev, conversation));
       return conversation;
     }
@@ -2059,7 +2056,7 @@ export function SuperAgentWorkspace({
           const confirmedModel = result.conversation.model || next.model;
           setSelection(previous => (previous.model === confirmedModel ? previous : { ...previous, model: confirmedModel }));
         } else if (upsertGlobalConversation) {
-          upsertGlobalConversation(result.conversation);
+          upsertGlobalConversation(result.conversation, summarizeSuperAgentChat(result.conversation));
         } else {
           setConversations(prev => upsertChatSummary(prev, result.conversation));
         }

@@ -10,7 +10,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { newTrackingId } from '../reporting';
 import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { useCardImpressions } from '../useTemplateImpressions';
-import { coverUrl, formatPlays } from './gameCatalog';
+import { coverUrl, formatPlays } from './gameCatalogRuntime';
 import { MECHANIC_DESCRIPTORS, type MarketTrendsSnapshot } from './gameMarketTrends';
 import { isReportableGameSearchQuery, reportTrendBoardShown } from './gameTracking';
 import {

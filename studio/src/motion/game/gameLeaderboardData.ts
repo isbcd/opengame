@@ -19,7 +19,7 @@ import {
   getExternalPlayableMetaById,
   isExternalEmbedRemixBlocked,
 } from './externalPlayableGames';
-import { communityPostViews, isMarketGame, isTopEarningGame } from './gameCatalog';
+import { communityPostViews, isMarketGame, isTopEarningGame } from './gameCatalogRuntime';
 import { gamesByDate } from './gameCatalogValidation';
 import {
   bundledMarketTrendsSnapshot,
