@@ -479,11 +479,23 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }
   }
 
-  /** The design projects attached to the turn's message, with their Shelf projects; each must exist in this workspace. */
-  async function attachedDesigns(turn: PilotTurn): Promise<Array<{ projectId: string; shelfProjectId?: string }>> {
-    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
-    const ids = [...new Set((message?.attachments ?? []).flatMap(item => item.kind === 'design-project' && item.id ? [item.id] : []))];
-    return Promise.all(ids.map(async projectId => {
+  /**
+   * The design projects this turn works on, with their Shelf projects:
+   * - Design projects explicitly attached to the turn's message (strict: each must exist in this workspace).
+   * - The currently visible design artifact (`chat.activeArtifactId`), if any (non-strict).
+   * - Otherwise, when no explicit design attachment, visible design artifact, or active game applies,
+   *   the latest design artifact in the conversation (non-strict), matching `turnGame` parity (OPEND-7996).
+   */
+  async function turnDesigns(
+    turn: PilotTurn,
+    hasGame: boolean,
+  ): Promise<Array<{ projectId: string; shelfProjectId?: string }>> {
+    const { chat } = turn;
+    const message = turn.turnUserMessageId ? chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
+    const attachedIds = [
+      ...new Set((message?.attachments ?? []).flatMap(item => item.kind === 'design-project' && item.id ? [item.id] : [])),
+    ];
+    const resolved = await Promise.all(attachedIds.map(async projectId => {
       let shelfProjectId: string | undefined;
       try {
         shelfProjectId = await locateDesign(projectId);
@@ -492,10 +504,42 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       }
       return { projectId, ...(shelfProjectId ? { shelfProjectId } : {}) };
     }));
+    const seen = new Set(resolved.map(item => item.projectId));
+
+    const tryAmbientDesign = async (projectId: string | undefined): Promise<boolean> => {
+      const id = projectId?.trim();
+      if (!id || seen.has(id)) return false;
+      let shelfProjectId: string | undefined;
+      try {
+        shelfProjectId = await locateDesign(id);
+      } catch {
+        return false;
+      }
+      if (!shelfProjectId) return false;
+      seen.add(id);
+      resolved.push({ projectId: id, shelfProjectId });
+      return true;
+    };
+
+    const activeArtifact = chat.activeArtifactId
+      ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+      : undefined;
+    const addedActive = activeArtifact?.kind === 'design-project'
+      ? await tryAmbientDesign(activeArtifact.projectId)
+      : false;
+
+    if (resolved.length === 0 && !addedActive && !hasGame) {
+      const latestDesign = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
+      if (latestDesign?.projectId) {
+        await tryAmbientDesign(latestDesign.projectId);
+      }
+    }
+
+    return resolved;
   }
 
   /**
-   * The conversation's projects, after recording the turn's game and attached design and Motion projects as ones
+   * The conversation's projects, after recording the turn's game and active/attached design and Motion projects as ones
    * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
@@ -508,7 +552,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         access: 'rw',
       });
     }
-    for (const design of await attachedDesigns(turn)) {
+    for (const design of await turnDesigns(turn, Boolean(game))) {
       await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
     }
     // Attached Motion projects were checked when the turn started (OPEND-6673). They stay in the cloud workspace, so

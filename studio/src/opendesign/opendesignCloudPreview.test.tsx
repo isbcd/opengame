@@ -3,8 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildInteractivePreviewSrcDoc,
   buildStaticPreviewSrcDoc,
+  projectScripts,
+  renderPreviewMarkup,
   STATIC_PREVIEW_STYLE_ATTR,
+  stripDocumentCspMetas,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
 import { CloudSpeakerNotes } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -844,5 +848,176 @@ describe('OPEND-7989 source edit, externalRevision sync, reload, and version his
     expect(container.textContent).toContain('v3');
     expect(container.textContent).toContain('v2');
     expect(container.textContent).toContain('v1');
+  });
+});
+
+describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive vs static preview sandboxes', () => {
+  it('strips author CSP meta tags so static and interactive srcdoc outputs always emit strictly one CSP meta', () => {
+    const authorHtml = [
+      '<!doctype html><html><head>',
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\';">',
+      '<meta http-equiv="Content-Security-Policy-Report-Only" content="default-src \'self\'">',
+      '</head><body>',
+      '<button id="btn" onclick="document.body.dataset.clicked=\'yes\'">Test</button>',
+      '<script>const example = "<meta http-equiv=\\"Content-Security-Policy\\" content=\\"foo\\">";</script>',
+      '</body></html>',
+    ].join('\n');
+
+    const stripped = stripDocumentCspMetas(authorHtml);
+    // Author <meta> tags removed, string literal inside <script> untouched.
+    expect(stripped).not.toContain("script-src 'unsafe-inline'");
+    expect(stripped).not.toContain('Content-Security-Policy-Report-Only');
+    expect(stripped).toContain('const example = "<meta http-equiv=');
+
+    const interactivePolicy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const interactiveDoc = buildInteractivePreviewSrcDoc(authorHtml, interactivePolicy);
+    const interactiveMetaMatches = interactiveDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? [];
+    expect(interactiveMetaMatches).toHaveLength(1);
+    expect(interactiveDoc).toContain(`content="${interactivePolicy}"`);
+    expect(interactiveDoc).not.toContain(STATIC_PREVIEW_STYLE_ATTR);
+
+    const staticPolicy = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+    const staticDoc = buildStaticPreviewSrcDoc(authorHtml, staticPolicy);
+    const staticMetaMatches = staticDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? [];
+    expect(staticMetaMatches).toHaveLength(1);
+    expect(staticDoc).toContain(`content="${staticPolicy}"`);
+    expect(staticDoc).toContain(STATIC_PREVIEW_STYLE_ATTR);
+  });
+
+  it('inlines local project .js scripts safely during interactive preview rendering without leaving external src', () => {
+    const html = '<!doctype html><html><head><script src="assets/deck-stage.js"></script></head><body><deck-stage></deck-stage></body></html>';
+    const paths = new Set(['index.html', 'assets/deck-stage.js']);
+    const scripts = projectScripts(html, 'index.html', paths);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]!.path).toBe('assets/deck-stage.js');
+
+    const rendered = renderPreviewMarkup(
+      html,
+      [],
+      {
+        urls: new Map(),
+        cssByUrl: new Map(),
+        jsByPath: new Map([['assets/deck-stage.js', 'window.__deckReady = true; const x = "</script>";']]),
+      },
+      chunk => chunk,
+      scripts,
+    );
+    expect(rendered).toContain('data-inlined="assets/deck-stage.js"');
+    expect(rendered).toContain('window.__deckReady = true;');
+    expect(rendered).not.toContain('src="assets/deck-stage.js"');
+    expect(rendered).toContain('<\\/script>');
+  });
+
+  it('uses sandbox="allow-scripts" (never combined with allow-same-origin) for default HTML preview and switches cleanly to static sandbox in Visual Edit', async () => {
+    const projectId = 'proj_7990_csp';
+    const workspaceId = 'ws_personal_7990';
+    const fixtureHtml = [
+      '<!doctype html><html><head>',
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\';">',
+      '</head><body>',
+      '<button id="test-btn">Test</button>',
+      '<script>document.getElementById("test-btn").onclick = () => { window.__clicked = true; };</script>',
+      '</body></html>',
+    ].join('\n');
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: fixtureHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+    ];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Matrix Fixture', description: '', templateId: null,
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        return new Response(fixtureHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+
+    // Default HTML preview -> interactive opaque sandbox with strictly one CSP permitting inline scripts.
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(iframe).not.toBeNull();
+    expect(iframe!.getAttribute('data-preview-mode')).toBe('interactive');
+    expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts');
+    const srcDoc = iframe!.getAttribute('srcdoc') ?? '';
+    expect(srcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
+    expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
+
+    // Enter Speaker Notes (static DOM-inspect mode) -> switches to scriptless allow-same-origin + explicit notice.
+    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
+    expect(notesToggle).toBeTruthy();
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+
+    const staticIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(staticIframe!.getAttribute('data-preview-mode')).toBe('static');
+    expect(staticIframe!.getAttribute('sandbox')).toBe('allow-same-origin');
+    const staticSrcDoc = staticIframe!.getAttribute('srcdoc') ?? '';
+    expect(staticSrcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
+    expect(staticSrcDoc).not.toContain('script-src');
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).not.toBeNull();
+
+    // Close Speaker Notes -> resumes interactive sandbox cleanly.
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    const resumedIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(resumedIframe!.getAttribute('data-preview-mode')).toBe('interactive');
+    expect(resumedIframe!.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
   });
 });

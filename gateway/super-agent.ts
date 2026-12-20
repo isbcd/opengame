@@ -6004,8 +6004,22 @@ export class SuperAgentConversations {
         ),
       );
       if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
-        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
-        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+        const activeId = input.activeArtifactId.trim();
+        const visibleArtifact = chat.artifacts.find(item => item.id === activeId);
+        if (visibleArtifact) {
+          chat.activeArtifactId = visibleArtifact.id;
+        } else if (activeId.startsWith('design:')) {
+          // A Design project opened in the right-hand preview pane of an existing chat may not
+          // yet be listed in `chat.artifacts`. Resolve it through the authorized Design store so
+          // the Pilot session mounts its workspace on this turn (OPEND-7996).
+          const designProjectId = activeId.slice('design:'.length).trim();
+          if (designProjectId) {
+            const resolved = await this.resolvePresentedArtifact({ kind: 'design-project', projectId: designProjectId }).catch(() => null);
+            if (resolved) {
+              upsertChatArtifact(chat, resolved, true);
+            }
+          }
+        }
       }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 

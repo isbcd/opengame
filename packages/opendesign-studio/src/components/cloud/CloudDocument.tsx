@@ -62,7 +62,13 @@ import {
   serializeExcalidrawSketchScene,
 } from '../sketch-model';
 import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisualEditPanel';
-import { buildStaticPreviewSrcDoc, projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
+import {
+  buildInteractivePreviewSrcDoc,
+  buildStaticPreviewSrcDoc,
+  projectScripts,
+  projectStylesheets,
+  renderPreviewMarkup,
+} from './preview-stylesheets';
 import { focusPreviewSlide } from '../../runtime/speaker-notes';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
 import { editorCopy } from './editor-copy';
@@ -97,6 +103,7 @@ interface Props extends CloudEditorProps {
   versionId?: string;
   historical: boolean;
   inspect: boolean;
+  staticPreview?: boolean;
   annotate?: boolean;
   focusedCommentId?: string | null;
   locateRequest?: CloudLocateRequest | null;
@@ -143,7 +150,7 @@ function toCommentTarget(path: string, el: CloudVisualSelectedElement): PreviewC
 export function CloudDocument(props: Props) {
   const {
     controller, state, cloud, path, manifest, versionId, historical, source, inspect,
-    annotate = false, focusedCommentId = null, locateRequest = null, slideRequest = null,
+    staticPreview = false, annotate = false, focusedCommentId = null, locateRequest = null, slideRequest = null,
     onPinClick, onBrokenAnchorsChange, capturePreview = captureCloudPreviewPng,
     comments, onReload, agentBusy = false,
   } = props;
@@ -212,6 +219,21 @@ export function CloudDocument(props: Props) {
   const showVisualPanel = inspect && !source && html;
   const showAnnotateControls = annotate && !source && html && !historical && Boolean(comments?.canComment);
   const interactiveElementPick = showVisualPanel || (showAnnotateControls && annotateTool === 'element');
+  // Normal HTML preview runs inside an opaque-origin sandbox (`allow-scripts` only, strictly
+  // without `allow-same-origin`) so project inline/local scripts execute safely with a single CSP.
+  // DOM-inspection modes (Visual Edit, Annotate, Comments, Speaker Notes, Archived, Markdown)
+  // switch to the mutually exclusive scriptless `allow-same-origin` sandbox.
+  const interactivePreview = html
+    && !markdown
+    && cloud.project.projectMode !== 'archived'
+    && !inspect
+    && !annotate
+    && !staticPreview
+    && !locateRequest
+    && !slideRequest;
+  const hasDocumentScripts = text !== undefined && /<script\b/i.test(text);
+  const showScriptsPausedNotice = html && !source && !interactivePreview && hasDocumentScripts;
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const { client, project: { projectId } } = cloud;
 
   const fileComments = useMemo(
@@ -726,6 +748,13 @@ export function CloudDocument(props: Props) {
     <>
       <div className={styles.surface}>
         {error && <div role="alert" className={styles.notice}>{error}</div>}
+        {showScriptsPausedNotice && (
+          <div role="status" className={styles.notice} data-testid="cloud-preview-scripts-paused">
+            {isZh
+              ? '当前处于编辑、批注、演讲者备注或归档查看模式，页面脚本已暂停执行；关闭侧边栏即可恢复交互预览。'
+              : 'Page scripts are paused in edit, comment, speaker-notes, or archive mode. Close the side panel to resume interactive preview.'}
+          </div>
+        )}
         {showAnnotateControls && (
           <div className={styles.annotateBar} data-testid="cloud-annotate-toolbar">
             <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
@@ -779,6 +808,7 @@ export function CloudDocument(props: Props) {
             <CloudPreview
               ref={previewRef}
               {...props}
+              interactivePreview={interactivePreview}
               inspect={interactiveElementPick && !submittingAnnotation}
               fileComments={fileComments}
               markup={markdown ? renderMarkdownToSafeHtml(previewMarkup) : previewMarkup}
@@ -1023,6 +1053,7 @@ function CloudImage({ cloud, path, versionId, manifest }: Pick<Props, 'cloud' | 
 }
 
 interface CloudPreviewProps extends Props {
+  interactivePreview: boolean;
   markup: string;
   reloadSeq: number;
   fileComments: DesignCommentRecord[];
@@ -1059,7 +1090,7 @@ function positionOutline(box: HTMLDivElement | null, target: Element | null) {
 
 const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function CloudPreview(
   {
-    markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
+    interactivePreview, markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
     path, inspect, slideRequest, selectedSelector, selectedElementId, restoreScrollY,
     onSyncPreviewMarkup, onShortcut, onPinsLayout, onSelect,
   },
@@ -1102,10 +1133,15 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   }, [paths, stagedAssets]);
 
   const sheets = useMemo(() => projectStylesheets(markup, path, paths), [markup, path, paths]);
+  const scripts = useMemo(
+    () => (interactivePreview ? projectScripts(markup, path, paths) : []),
+    [interactivePreview, markup, path, paths],
+  );
   const assets = useMemo(() => [...new Set([
     ...collectPreviewAssetPaths(markup, path, paths).filter(name => paths.has(name)),
     ...sheets.flatMap(sheet => sheet.path ? [sheet.path] : []),
-  ])], [markup, path, paths, sheets]);
+    ...scripts.map(script => script.path),
+  ])], [markup, path, paths, sheets, scripts]);
   const syncMarkupBeforeAssetsCommit = useCallback(() => {
     // Flush any 60fps live edits into previewMarkup in the same batch before srcDoc reloads.
     onSyncPreviewMarkupRef.current();
@@ -1206,10 +1242,17 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     }
   }, []);
 
-  // Recompute pins whenever comments for this file change.
+  // Recompute pins whenever comments for this file change; clear stale pins in opaque interactive mode.
   useEffect(() => {
+    if (interactivePreview) {
+      if (lastPinsSignatureRef.current !== '[[],[]]') {
+        lastPinsSignatureRef.current = '[[],[]]';
+        onPinsLayoutRef.current([], new Set());
+      }
+      return;
+    }
     recomputePins(iframeRef.current?.contentDocument);
-  }, [fileComments, recomputePins]);
+  }, [interactivePreview, fileComments, recomputePins]);
 
   const resolveLiveImageSrc = useCallback((rawSrc: string) => {
     if (!rawSrc || /^data:/i.test(rawSrc)) return rawSrc;
@@ -1378,21 +1421,32 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
 
   const body = useMemo(() => renderPreviewMarkup(markup, sheets, loaded, html =>
     rewriteProjectAssetRefsToRawUrls(html, path, effectivePaths,
-      name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name)))),
-  [markup, sheets, loaded, path, effectivePaths, stagedAssets]);
-  // The parent may inspect the DOM, but project scripts, forms and nested browsing contexts stay disabled.
-  const policy = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
-  const srcDoc = useMemo(() => buildStaticPreviewSrcDoc(body, policy), [body]);
+      name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name))),
+  scripts),
+  [markup, sheets, loaded, path, effectivePaths, stagedAssets, scripts]);
+  // Two mutually exclusive sandbox modes (never combining allow-scripts + allow-same-origin):
+  // - interactivePreview: opaque `null` origin (`allow-scripts` only) with a single authoritative CSP
+  //   allowing inline/inlined project scripts while blocking network egress and host access.
+  // - static DOM-inspect mode: scriptless `allow-same-origin` for Visual Edit, Annotate, Comments, and Notes.
+  const policy = interactivePreview
+    ? "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+  const srcDoc = useMemo(
+    () => (interactivePreview ? buildInteractivePreviewSrcDoc(body, policy) : buildStaticPreviewSrcDoc(body, policy)),
+    [interactivePreview, body, policy],
+  );
 
   return (
     <iframe
-      key={reloadSeq}
+      key={`${reloadSeq}:${interactivePreview ? 'interactive' : 'static'}`}
       ref={iframeRef}
       title={t('common.preview')}
-      sandbox="allow-same-origin"
+      data-preview-mode={interactivePreview ? 'interactive' : 'static'}
+      sandbox={interactivePreview ? 'allow-scripts' : 'allow-same-origin'}
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
       onLoad={event => {
+        if (interactivePreview) return;
         const iframe = event.currentTarget;
         const doc = iframe.contentDocument;
         if (!doc || doc.URL !== 'about:srcdoc') return;

@@ -22,7 +22,12 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
   versionId: string | undefined, manifest: DesignManifestFile[], names: string[],
   beforeCommit?: () => void) {
   const key = JSON.stringify([projectId, versionId, names]);
-  const [loaded, setLoaded] = useState<{ key: string; urls: Map<string, string>; cssByUrl: Map<string, string> }>();
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    urls: Map<string, string>;
+    cssByUrl: Map<string, string>;
+    jsByPath: Map<string, string>;
+  }>();
   const beforeCommitRef = useRef(beforeCommit);
   beforeCommitRef.current = beforeCommit;
   useEffect(() => {
@@ -32,6 +37,7 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
     const paths = new Set(hints.keys());
     const urls = new Map<string, string>();
     const cssByUrl = new Map<string, string>();
+    const jsByPath = new Map<string, string>();
     const styles = new Map<string, { text: string; refs: string[] }>();
     const queue: string[] = JSON.parse(key)[2];
     const seen = new Set(queue);
@@ -48,6 +54,10 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
             queue.push(asset);
           }
         }
+      } else if (ext === 'js' || ext === 'mjs') {
+        // Keep local scripts as text for sandboxed srcdoc inlining — never create a same-origin executable blob URL.
+        const text = await (await read(name)).text();
+        if (!signal.aborted) jsByPath.set(name, text);
       } else if (ext === 'svg') {
         const text = await (await read(name)).text();
         urls.set(name, 'data:image/svg+xml,' + encodeURIComponent(text).replaceAll("'", '%27'));
@@ -92,8 +102,8 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
         }
       }
       // Only a commit that can change rendered asset URLs needs the caller to flush live edits.
-      if (urls.size > 0) beforeCommitRef.current?.();
-      setLoaded({ key, urls, cssByUrl });
+      if (urls.size > 0 || jsByPath.size > 0) beforeCommitRef.current?.();
+      setLoaded({ key, urls, cssByUrl, jsByPath });
     });
     return () => {
       controller.abort();

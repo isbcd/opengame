@@ -1187,6 +1187,14 @@ export async function runPilotTurn(
         activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
           ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
+      if (!activeRecord) {
+        const latestDesignArtifact = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
+        if (latestDesignArtifact?.projectId) {
+          activeRecord = current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId && item.access === 'rw',
+          );
+        }
+      }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
         .reverse()

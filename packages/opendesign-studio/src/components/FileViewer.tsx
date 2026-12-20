@@ -21,6 +21,7 @@ import {
   exportProjectAsBrowserPdf,
   exportProjectAsBrowserPptx,
   exportProjectAsPrintPdf,
+  isExportAbortError,
   type CloudBrowserExportProgress,
 } from '../runtime/cloud-export';
 import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
@@ -168,7 +169,13 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [exportProgress, setExportProgress] = useState<CloudBrowserExportProgress | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const [detectedDeck, setDetectedDeck] = useState<boolean | null>(null);
+
+  useEffect(() => () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+  }, []);
   const { source, onSourceChange: setSource, onSelectFile } = props;
   const manifest: DesignManifestFile[] = version?.files_manifest ?? filesManifest;
   const path =
@@ -314,16 +321,29 @@ export function CloudFileViewer(props: CloudEditorProps) {
     setError('');
   }
 
-  async function run(action: () => Promise<unknown>, fallback: string) {
+  async function run(action: () => Promise<unknown>, fallback: string, opts?: { includeErrorDetail?: boolean }) {
     setPending(true);
     setError('');
     try {
       await action();
     } catch (cause) {
-      setError(cause instanceof DesignCloudApiError && cause.code === 'REVISION_GC_PURGED' ? purged : fallback);
+      if (isExportAbortError(cause)) return;
+      if (cause instanceof DesignCloudApiError && cause.code === 'REVISION_GC_PURGED') {
+        setError(purged);
+      } else if (opts?.includeErrorDetail && cause instanceof Error && cause.message.trim()) {
+        setError(`${fallback}: ${cause.message.trim().slice(0, 160)}`);
+      } else {
+        setError(fallback);
+      }
     } finally {
       setPending(false);
     }
+  }
+
+  function cancelBrowserExport() {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    setExportProgress(null);
   }
 
   function download(format: CloudExportFormat) {
@@ -360,6 +380,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
       return;
     }
     void run(async () => {
+      exportAbortRef.current?.abort();
+      const abortController = new AbortController();
+      exportAbortRef.current = abortController;
       setExportProgress({ done: 0, total: 1, phase: 'loading' });
       try {
         if (format === 'pdf') {
@@ -369,6 +392,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
             filePath,
             versionId,
             fallbackTitle: project.title,
+            signal: abortController.signal,
             onProgress: setExportProgress,
           });
         } else {
@@ -378,13 +402,17 @@ export function CloudFileViewer(props: CloudEditorProps) {
             filePath,
             versionId,
             fallbackTitle: project.title,
+            signal: abortController.signal,
             onProgress: setExportProgress,
           });
         }
       } finally {
+        if (exportAbortRef.current === abortController) {
+          exportAbortRef.current = null;
+        }
         setExportProgress(null);
       }
-    }, t('fileViewer.exportFailedTitle'));
+    }, t('fileViewer.exportFailedTitle'), { includeErrorDetail: true });
   }
 
   useEffect(() => {
@@ -571,6 +599,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           versionId={versionId}
           historical={!!version}
           inspect={!archived && panel === 'inspect'}
+          staticPreview={panel === 'notes' || panel === 'comments' || Boolean(locateRequest)}
           annotate={canAnnotateHtml && annotateMode}
           focusedCommentId={focusedCommentId}
           locateRequest={locateRequest}
@@ -713,16 +742,27 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {panel === 'export' && (
             <div className={editorStyles.exportList} data-testid="cloud-export-panel">
               {exportProgress && (
-                <div role="status" className={editorStyles.exportHint} data-testid="cloud-export-progress">
-                  {exportProgress.phase === 'loading'
-                    ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
-                    : exportProgress.phase === 'packaging'
-                      ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
-                      : exportProgress.total > 1
-                        ? (isZh
-                          ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
-                          : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
-                        : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+                <div role="status" className={`${editorStyles.row} ${editorStyles.exportHint}`} data-testid="cloud-export-progress">
+                  <span>
+                    {exportProgress.phase === 'loading'
+                      ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
+                      : exportProgress.phase === 'packaging'
+                        ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
+                        : exportProgress.total > 1
+                          ? (isZh
+                            ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
+                            : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
+                          : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+                  </span>
+                  <StudioButton
+                    size="xs"
+                    variant="ghost"
+                    type="button"
+                    data-testid="cloud-export-cancel"
+                    onClick={cancelBrowserExport}
+                  >
+                    {isZh ? '取消' : 'Cancel'}
+                  </StudioButton>
                 </div>
               )}
               {cloudExportMenuItems(capabilities, {

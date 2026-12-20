@@ -128,7 +128,7 @@ async function startFixture(t: TestContext) {
 }
 
 test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edits into preview, reload, and history', async t => {
-  const { shelf, req, callInternal } = await startFixture(t);
+  const { db, shelf, req, callInternal } = await startFixture(t);
   const projectId = randomUUID();
 
   // Step 1: SuperAgent creates the blank Design project (Shelf rev 1).
@@ -363,4 +363,36 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
   const shareSrc = await callInternal('projects/share-source', { actor: ACTOR, projectId });
   assert.equal(shareSrc.status, 200);
   assert.equal((shareSrc.json.project as { revision: string }).revision, '7');
+
+  // Step 6 (OPEND-7996): Team workspace members can read/mount/write back `visibility='team'`
+  // projects via Contract 2, while `visibility='private'` stays owner-only and delete remains owner-only.
+  await db.query("UPDATE design_projects SET visibility = 'team' WHERE project_id = $1", [projectId]);
+  const TEAMMATE = {
+    workspaceId: ACTOR.workspaceId,
+    userId: 'user_teammate_2',
+    appUserId: 'usr_teammate_2',
+    workspaceMemberId: 'mem_teammate_2',
+    workspaceType: 'team' as const,
+    effectiveWriteAccess: 'writable' as const,
+    displayName: 'Teammate Two',
+  };
+
+  const teammateGet = await callInternal('projects/get', { actor: TEAMMATE, projectId });
+  assert.equal(teammateGet.status, 200);
+  assert.equal((teammateGet.json.project as { id: string; shelfProjectId: string } | null)?.id, projectId);
+  assert.equal((teammateGet.json.project as { shelfProjectId: string } | null)?.shelfProjectId, shelfProjectId);
+
+  const teammateSnap = await callInternal('projects/files/snapshot', { actor: TEAMMATE, projectId });
+  assert.equal(teammateSnap.status, 200);
+  assert.equal(teammateSnap.json.revision, '7');
+
+  // Hard delete stays strictly owner-only even for team projects.
+  const teammateDelete = await callInternal('projects/delete', { actor: TEAMMATE, projectId });
+  assert.equal(teammateDelete.status, 403);
+
+  // Switching visibility back to private immediately blocks teammate access.
+  await db.query("UPDATE design_projects SET visibility = 'private' WHERE project_id = $1", [projectId]);
+  const privateGet = await callInternal('projects/get', { actor: TEAMMATE, projectId });
+  assert.equal(privateGet.status, 200);
+  assert.equal(privateGet.json.project, null);
 });

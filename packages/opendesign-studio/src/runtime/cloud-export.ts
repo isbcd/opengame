@@ -12,6 +12,7 @@
  *   so initial Studio load stays unaffected.
  */
 
+import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { renderMarkdownToSafeHtml } from '../artifacts/markdown';
 import { buildStaticPreviewSrcDoc } from '../components/cloud/preview-stylesheets';
 import { workbenchHost } from '../platform/hosted-runtime';
@@ -37,6 +38,7 @@ export interface CloudBrowserExportOptions {
   filePath: string;
   fallbackTitle: string;
   versionId?: string;
+  signal?: AbortSignal;
   onProgress?: (progress: CloudBrowserExportProgress) => void;
 }
 
@@ -65,6 +67,143 @@ const MAX_CANVAS_WIDTH_PX = 3_840;
 const MAX_PAGINATED_PDF_PAGES = 30;
 const PPTX_SLIDE_WIDTH_IN = 13.333;
 const JPEG_QUALITY = 0.92;
+const FETCH_EXPORT_HTML_TIMEOUT_MS = 30_000;
+const FONTS_READY_TIMEOUT_MS = 2_000;
+const NEXT_FRAME_FALLBACK_MS = 64;
+const SLIDE_CAPTURE_TIMEOUT_MS = 20_000;
+const SLIDE_CAPTURE_FALLBACK_TIMEOUT_MS = 15_000;
+const PPTX_PACKAGING_TIMEOUT_MS = 30_000;
+
+export function createExportAbortError(): Error {
+  const err = new Error('Export cancelled');
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isExportAbortError(cause: unknown): boolean {
+  return cause instanceof Error && cause.name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createExportAbortError();
+  }
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(createExportAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createExportAbortError());
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      err => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      },
+    );
+  });
+}
+
+const EXTERNAL_CSS_IMPORT_RE =
+  /@import\s+(?:url\(\s*(['"]?)(?:https?:)?\/\/[^)'"]+\1\s*\)|(['"])(?:https?:)?\/\/[^'"]+\2)[^;]*;?/gi;
+
+function isExternalHref(href: string | undefined): boolean {
+  return Boolean(href && /^(?:https?:)?\/\//i.test(href.trim()));
+}
+
+/**
+ * Strip remote stylesheet/font `<link>` tags and external `@import` statements before
+ * mounting the static export iframe. The export iframe enforces `default-src 'none'`,
+ * so remote stylesheets cannot load inside it anyway, whereas `@zumer/snapdom` scans
+ * `<link rel="stylesheet">` from the host window and would otherwise stall trying to
+ * fetch blocked/slow CDN font CSS and dozens of CJK woff2 subsets on every slide.
+ */
+export function stripExternalStylesheetLinks(html: string): string {
+  if (!/(?:<link\b|@import)/i.test(html)) return html;
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  const nodes: DefaultTreeAdapterMap['node'][] = [parse(html, { sourceCodeLocationInfo: true })];
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if ('childNodes' in node) {
+      for (const child of node.childNodes) nodes.push(child);
+    }
+    if (!('tagName' in node) || !node.sourceCodeLocation) continue;
+    if (node.tagName === 'link') {
+      const attrs = new Map(node.attrs.map(attr => [attr.name.toLowerCase(), attr.value]));
+      const href = attrs.get('href');
+      if (!isExternalHref(href)) continue;
+      const rel = (attrs.get('rel') ?? '').toLowerCase().split(/\s+/);
+      const asAttr = (attrs.get('as') ?? '').toLowerCase();
+      const shouldStrip = rel.includes('stylesheet')
+        || rel.includes('preconnect')
+        || rel.includes('dns-prefetch')
+        || (rel.includes('preload') && (asAttr === 'font' || asAttr === 'style'));
+      if (shouldStrip) {
+        edits.push({
+          start: node.sourceCodeLocation.startOffset,
+          end: node.sourceCodeLocation.endOffset,
+          replacement: '',
+        });
+      }
+    } else if (node.tagName === 'style' && node.sourceCodeLocation.startTag && node.sourceCodeLocation.endTag) {
+      const start = node.sourceCodeLocation.startTag.endOffset;
+      const end = node.sourceCodeLocation.endTag.startOffset;
+      const rawCss = html.slice(start, end);
+      if (/@import/i.test(rawCss)) {
+        const cleaned = rawCss.replace(EXTERNAL_CSS_IMPORT_RE, '');
+        if (cleaned !== rawCss) {
+          edits.push({ start, end, replacement: cleaned });
+        }
+      }
+    }
+  }
+  if (!edits.length) return html;
+  edits.sort((a, b) => a.start - b.start);
+  let output = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    output += html.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
+  }
+  return output + html.slice(cursor);
+}
+
+function hasEmbeddedFontData(html: string): boolean {
+  return /@font-face[\s\S]*?url\(\s*['"]?(?:data:|blob:)/i.test(html);
+}
 
 export function sanitizeExportBaseName(raw: string | undefined, fallback = 'design'): string {
   const stripped = (raw || '')
@@ -130,12 +269,19 @@ export function wrapMarkdownForExport(markdown: string, title: string): string {
 }
 
 export async function fetchSelfContainedExportHtml(
-  opts: Pick<CloudBrowserExportOptions, 'client' | 'projectId' | 'filePath' | 'fallbackTitle' | 'versionId'>,
+  opts: Pick<CloudBrowserExportOptions, 'client' | 'projectId' | 'filePath' | 'fallbackTitle' | 'versionId' | 'signal'>,
 ): Promise<string> {
+  throwIfAborted(opts.signal);
   if (/\.(?:md|markdown)$/i.test(opts.filePath)) {
-    const md = await opts.client.readProjectFileText(opts.projectId, opts.filePath, {
-      versionId: opts.versionId,
-    });
+    const md = await withTimeout(
+      opts.client.readProjectFileText(opts.projectId, opts.filePath, {
+        versionId: opts.versionId,
+        signal: opts.signal,
+      }),
+      FETCH_EXPORT_HTML_TIMEOUT_MS,
+      'Export file read timed out',
+      opts.signal,
+    );
     return wrapMarkdownForExport(md, opts.fallbackTitle || opts.filePath);
   }
   const host = workbenchHost();
@@ -147,44 +293,109 @@ export async function fetchSelfContainedExportHtml(
   });
   if (opts.versionId) params.set('versionId', opts.versionId);
   const url = `${baseUrl}/projects/${encodeURIComponent(opts.projectId)}/export?${params.toString()}`;
-  const response = await fetch(url, { credentials: 'include' });
+  const response = await withTimeout(
+    fetch(url, { credentials: 'include', signal: opts.signal }),
+    FETCH_EXPORT_HTML_TIMEOUT_MS,
+    'Export HTML fetch timed out',
+    opts.signal,
+  );
   if (!response.ok) {
     throw new DesignCloudApiError(response.status, 'EXPORT_FAILED', `Export HTML fetch failed (${response.status})`, false, false);
   }
-  return response.text();
+  return withTimeout(
+    response.text(),
+    FETCH_EXPORT_HTML_TIMEOUT_MS,
+    'Export HTML read timed out',
+    opts.signal,
+  );
 }
 
-function nextFrame(win: Window): Promise<void> {
-  return new Promise(resolve => {
-    if (typeof win.requestAnimationFrame === 'function') {
-      win.requestAnimationFrame(() => resolve());
-    } else {
-      setTimeout(resolve, 16);
+/**
+ * Wait for one animation frame with a bounded timer fallback so off-screen iframes or
+ * throttled background tabs never stall indefinitely waiting on `requestAnimationFrame`.
+ */
+export function nextFrameWithFallback(
+  win: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'>,
+  signal?: AbortSignal,
+  fallbackMs = NEXT_FRAME_FALLBACK_MS,
+): Promise<void> {
+  if (signal?.aborted) return Promise.reject(createExportAbortError());
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let rafId: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (rafId !== undefined && typeof win.cancelAnimationFrame === 'function') {
+        try {
+          win.cancelAnimationFrame(rafId);
+        } catch {
+          // Ignore cross-frame cancel failures.
+        }
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createExportAbortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!hidden && typeof win.requestAnimationFrame === 'function') {
+      timer = setTimeout(done, fallbackMs);
+      try {
+        rafId = win.requestAnimationFrame(done);
+      } catch {
+        done();
+      }
+      return;
     }
+    timer = setTimeout(done, 16);
   });
 }
 
-async function waitForDocumentReady(doc: Document): Promise<void> {
+async function waitForDocumentReady(doc: Document, signal?: AbortSignal): Promise<void> {
+  throwIfAborted(signal);
   const win = doc.defaultView ?? window;
   const imgs = Array.from(doc.images ?? []);
   for (const img of imgs) {
     if (img.loading === 'lazy') img.loading = 'eager';
   }
+  const fontsReady = doc.fonts?.ready
+    ? Promise.race([
+        doc.fonts.ready.catch(() => undefined),
+        new Promise<void>(resolve => setTimeout(resolve, FONTS_READY_TIMEOUT_MS)),
+      ])
+    : Promise.resolve();
   await Promise.all([
-    doc.fonts?.ready?.catch(() => undefined) ?? Promise.resolve(),
+    fontsReady,
     ...imgs.map(img => (
       img.complete
         ? Promise.resolve()
         : new Promise<void>(resolve => {
-            const done = () => resolve();
+            const done = () => {
+              clearTimeout(timer);
+              signal?.removeEventListener('abort', done);
+              resolve();
+            };
+            const timer = setTimeout(done, 4000);
+            signal?.addEventListener('abort', done, { once: true });
             img.addEventListener('load', done, { once: true });
             img.addEventListener('error', done, { once: true });
-            setTimeout(done, 4000);
           })
     )),
   ]);
-  await nextFrame(win);
-  await nextFrame(win);
+  throwIfAborted(signal);
+  await nextFrameWithFallback(win, signal);
+  await nextFrameWithFallback(win, signal);
 }
 
 function isTransparentColor(value: string | null | undefined): boolean {
@@ -210,21 +421,28 @@ function mountStaticExportIframe(
   html: string,
   width: number,
   height: number,
-): Promise<{ iframe: HTMLIFrameElement; doc: Document }> {
+  signal?: AbortSignal,
+): Promise<{ iframe: HTMLIFrameElement; doc: Document; sanitizedHtml: string }> {
+  if (signal?.aborted) return Promise.reject(createExportAbortError());
   return new Promise((resolve, reject) => {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-same-origin');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('aria-hidden', 'true');
     iframe.setAttribute('tabindex', '-1');
+    // Keep `opacity:0` (never `visibility:hidden`) and moderate off-screen offset so
+    // Chromium still paints the iframe and does not suspend layout/animation frames.
     iframe.style.cssText =
-      `position:fixed;left:-100000px;top:0;width:${width}px;height:${height}px;border:0;visibility:hidden;pointer-events:none;`;
+      `position:fixed;left:-10000px;top:0;width:${width}px;height:${height}px;border:0;opacity:0;pointer-events:none;z-index:-1;`;
+
+    const sanitizedHtml = stripExternalStylesheetLinks(html);
 
     let settled = false;
     const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       if (err) {
         iframe.remove();
         reject(err);
@@ -236,12 +454,14 @@ function mountStaticExportIframe(
         reject(new Error('Export iframe document unavailable'));
         return;
       }
-      resolve({ iframe, doc });
+      resolve({ iframe, doc, sanitizedHtml });
     };
+    const onAbort = () => finish(createExportAbortError());
 
     const timer = setTimeout(() => finish(new Error('Export iframe load timed out')), 15_000);
+    signal?.addEventListener('abort', onAbort, { once: true });
     iframe.addEventListener('load', () => finish(), { once: true });
-    const baseSrcDoc = buildStaticPreviewSrcDoc(html, EXPORT_PREVIEW_CSP);
+    const baseSrcDoc = buildStaticPreviewSrcDoc(sanitizedHtml, EXPORT_PREVIEW_CSP);
     const settleStyle = `<style data-od-export-settle="1">${EXPORT_SETTLE_ANIMATIONS_CSS}</style>`;
     const bodyClose = findRealTagOffset(baseSrcDoc, HTML_TAG_PATTERNS.bodyClose);
     iframe.srcdoc = bodyClose >= 0
@@ -284,26 +504,102 @@ async function loadSnapdom(): Promise<SnapdomModule['snapdom']> {
   return snapdomPromise;
 }
 
+async function runSingleSnapdomCapture(
+  element: HTMLElement,
+  opts: {
+    scale: number;
+    backgroundColor: string;
+    embedFonts: boolean;
+    width?: number;
+    height?: number;
+    timeoutMs: number;
+    signal?: AbortSignal;
+    label: string;
+  },
+): Promise<HTMLCanvasElement> {
+  const snapdom = await withTimeout(
+    loadSnapdom(),
+    opts.timeoutMs,
+    `${opts.label}: failed to load capture engine in time`,
+    opts.signal,
+  );
+  const captureTask = (async () => {
+    const snap = await snapdom(element, {
+      scale: opts.scale,
+      backgroundColor: opts.backgroundColor,
+      embedFonts: opts.embedFonts,
+      fast: true,
+      exclude: 'video',
+      ...(opts.width ? { width: opts.width } : {}),
+      ...(opts.height ? { height: opts.height } : {}),
+    });
+    const canvas = await snap.toCanvas();
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+      throw new Error('Captured canvas is empty');
+    }
+    return canvas;
+  })();
+  return withTimeout(
+    captureTask,
+    opts.timeoutMs,
+    `${opts.label} timed out after ${Math.round(opts.timeoutMs / 1000)}s`,
+    opts.signal,
+  );
+}
+
 async function captureElementCanvas(
   element: HTMLElement,
-  doc: Document,
-  opts: { scale: number; backgroundColor: string; width?: number; height?: number },
+  _doc: Document,
+  opts: {
+    scale: number;
+    backgroundColor: string;
+    embedFonts: boolean;
+    width?: number;
+    height?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    label?: string;
+  },
 ): Promise<HTMLCanvasElement> {
-  const snapdom = await loadSnapdom();
-  const snap = await snapdom(element, {
-    scale: opts.scale,
-    backgroundColor: opts.backgroundColor,
-    embedFonts: true,
-    fast: false,
-    exclude: 'video',
-    ...(opts.width ? { width: opts.width } : {}),
-    ...(opts.height ? { height: opts.height } : {}),
-  });
-  const canvas = await snap.toCanvas();
-  if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
-    throw new Error('Captured canvas is empty');
+  const label = opts.label || 'Export capture';
+  const primaryTimeout = opts.timeoutMs ?? SLIDE_CAPTURE_TIMEOUT_MS;
+  try {
+    return await runSingleSnapdomCapture(element, {
+      scale: opts.scale,
+      backgroundColor: opts.backgroundColor,
+      embedFonts: opts.embedFonts,
+      width: opts.width,
+      height: opts.height,
+      timeoutMs: primaryTimeout,
+      signal: opts.signal,
+      label,
+    });
+  } catch (firstErr) {
+    if (isExportAbortError(firstErr) || opts.signal?.aborted) {
+      throw createExportAbortError();
+    }
+    // Retry once in safe reduced-memory mode (scale=1, embedFonts=false) so a single
+    // slow font/high-res slide never stalls the entire deck export.
+    const fallbackTimeout = Math.min(primaryTimeout, SLIDE_CAPTURE_FALLBACK_TIMEOUT_MS);
+    try {
+      return await runSingleSnapdomCapture(element, {
+        scale: 1,
+        backgroundColor: opts.backgroundColor,
+        embedFonts: false,
+        width: opts.width,
+        height: opts.height,
+        timeoutMs: fallbackTimeout,
+        signal: opts.signal,
+        label: `${label} (fallback)`,
+      });
+    } catch (secondErr) {
+      if (isExportAbortError(secondErr) || opts.signal?.aborted) {
+        throw createExportAbortError();
+      }
+      const detail = secondErr instanceof Error ? secondErr.message : String(secondErr);
+      throw new Error(`${label} failed: ${detail}`);
+    }
   }
-  return canvas;
 }
 
 function detectDeckStageSize(html: string): { width: number; height: number } {
@@ -323,15 +619,24 @@ export async function captureHtmlForExport(
   html: string,
   options: {
     deck: boolean;
+    signal?: AbortSignal;
+    slideTimeoutMs?: number;
     onProgress?: (progress: CloudBrowserExportProgress) => void;
   },
 ): Promise<{ frames: CapturedExportFrame[]; isDeck: boolean }> {
+  throwIfAborted(options.signal);
   const isDeck = options.deck;
   const stage = isDeck ? detectDeckStageSize(html) : { width: 1280, height: 900 };
-  const { iframe, doc } = await mountStaticExportIframe(html, stage.width, stage.height);
+  const { iframe, doc, sanitizedHtml } = await mountStaticExportIframe(
+    html,
+    stage.width,
+    stage.height,
+    options.signal,
+  );
+  const embedFonts = hasEmbeddedFontData(sanitizedHtml);
 
   try {
-    await waitForDocumentReady(doc);
+    await waitForDocumentReady(doc, options.signal);
     const win = doc.defaultView ?? window;
 
     if (isDeck) {
@@ -344,9 +649,10 @@ export async function captureHtmlForExport(
         const preferredScale = total > 15 ? 1 : 1.5;
 
         for (let i = 0; i < total; i += 1) {
+          throwIfAborted(options.signal);
           options.onProgress?.({ done: i, total, phase: 'capturing' });
           focusPreviewSlide(doc, i);
-          await nextFrame(win);
+          await nextFrameWithFallback(win, options.signal);
           const slideEl = slides[i]!;
           const rect = slideEl.getBoundingClientRect();
           const slideW = Math.max(1, Math.round(rect.width || stage.width));
@@ -356,6 +662,10 @@ export async function captureHtmlForExport(
           const rawCanvas = await captureElementCanvas(slideEl, doc, {
             scale: Math.max(1, scale),
             backgroundColor: bg,
+            embedFonts,
+            timeoutMs: options.slideTimeoutMs,
+            signal: options.signal,
+            label: `Slide ${i + 1}/${total}`,
           });
           const jpeg = flattenCanvasToJpeg(rawCanvas, bg);
           frames.push({
@@ -370,6 +680,7 @@ export async function captureHtmlForExport(
 
     // Non-deck (or single-screen HTML without explicit `.slide` elements):
     // capture full document body at desktop width and paginate cleanly if tall.
+    throwIfAborted(options.signal);
     options.onProgress?.({ done: 0, total: 1, phase: 'capturing' });
     const bodyEl = doc.body ?? doc.documentElement;
     const docW = Math.max(
@@ -387,8 +698,12 @@ export async function captureHtmlForExport(
     const rawCanvas = await captureElementCanvas(bodyEl, doc, {
       scale,
       backgroundColor: pageBg,
+      embedFonts,
       width: docW,
       height: docH,
+      timeoutMs: options.slideTimeoutMs,
+      signal: options.signal,
+      label: 'Page export',
     });
 
     const frames: CapturedExportFrame[] = [];
@@ -448,8 +763,9 @@ export function resolvePptxConstructor(mod: unknown): PptxConstructor {
 
 export async function buildPptxBlobFromFrames(
   frames: readonly CapturedExportFrame[],
-  options: { title?: string } = {},
+  options: { title?: string; signal?: AbortSignal } = {},
 ): Promise<Blob> {
+  throwIfAborted(options.signal);
   if (frames.length === 0) {
     throw new Error('No slides available to build PPTX');
   }
@@ -484,18 +800,26 @@ export async function buildPptxBlobFromFrames(
     }
   }
 
-  return pptx.write({ outputType: 'blob' });
+  return withTimeout(
+    pptx.write({ outputType: 'blob' }),
+    PPTX_PACKAGING_TIMEOUT_MS,
+    'PPTX packaging timed out',
+    options.signal,
+  );
 }
 
 /** One-click programmatic PDF download (multi-page slides for decks, paginated A4 for pages). */
 export async function exportProjectAsBrowserPdf(opts: CloudBrowserExportOptions): Promise<void> {
+  throwIfAborted(opts.signal);
   opts.onProgress?.({ done: 0, total: 1, phase: 'loading' });
   const html = await fetchSelfContainedExportHtml(opts);
   const isDeck = !/\.(?:md|markdown)$/i.test(opts.filePath) && sourceLooksLikeExportableDeck(html);
   const { frames, isDeck: capturedAsDeck } = await captureHtmlForExport(html, {
     deck: isDeck,
+    signal: opts.signal,
     onProgress: opts.onProgress,
   });
+  throwIfAborted(opts.signal);
   opts.onProgress?.({ done: frames.length, total: frames.length, phase: 'packaging' });
 
   const pages: PdfImagePage[] = frames.map(frame => ({
@@ -512,14 +836,20 @@ export async function exportProjectAsBrowserPdf(opts: CloudBrowserExportOptions)
 
 /** One-click programmatic PPTX download for deck HTML projects (with embedded speaker notes). */
 export async function exportProjectAsBrowserPptx(opts: CloudBrowserExportOptions): Promise<void> {
+  throwIfAborted(opts.signal);
   opts.onProgress?.({ done: 0, total: 1, phase: 'loading' });
   const html = await fetchSelfContainedExportHtml(opts);
   const { frames } = await captureHtmlForExport(html, {
     deck: true,
+    signal: opts.signal,
     onProgress: opts.onProgress,
   });
+  throwIfAborted(opts.signal);
   opts.onProgress?.({ done: frames.length, total: frames.length, phase: 'packaging' });
-  const blob = await buildPptxBlobFromFrames(frames, { title: opts.fallbackTitle });
+  const blob = await buildPptxBlobFromFrames(frames, {
+    title: opts.fallbackTitle,
+    signal: opts.signal,
+  });
   triggerBlobDownload(blob, `${sanitizeExportBaseName(opts.fallbackTitle, 'presentation')}.pptx`);
 }
 

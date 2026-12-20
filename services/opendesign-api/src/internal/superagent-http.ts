@@ -124,6 +124,22 @@ function isOwnedByActor(row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_a
   return row.owner_member_id === actor.memberId || row.owner_app_user_id === actor.appUserId || row.owner_app_user_id === actor.userId;
 }
 
+function canReadProject(
+  row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_app_user_id' | 'owner_member_id' | 'visibility'>,
+  actor: ReturnType<typeof requireActor>,
+): boolean {
+  if (row.workspace_id !== actor.workspaceId) return false;
+  if (isOwnedByActor(row, actor)) return true;
+  return actor.workspaceType === 'team' && row.visibility === 'team';
+}
+
+function canEditProject(
+  row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_app_user_id' | 'owner_member_id' | 'visibility' | 'project_mode'>,
+  actor: ReturnType<typeof requireActor>,
+): boolean {
+  return actor.writable && row.project_mode === 'editable' && canReadProject(row, actor);
+}
+
 function mapDbSourceToSuperAgent(source: DesignVersionRecord['source']): string {
   switch (source) {
     case 'init':
@@ -352,9 +368,14 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           const { rows } = await deps.db.query<DesignProjectRecord>(
             `SELECT * FROM design_projects
               WHERE workspace_id = $1
-                AND (owner_member_id = $2 OR owner_app_user_id = $3 OR owner_app_user_id = $4)
+                AND (
+                  owner_member_id = $2
+                  OR owner_app_user_id = $3
+                  OR owner_app_user_id = $4
+                  OR ($5 = 'team' AND visibility = 'team')
+                )
               ORDER BY updated_at DESC, project_id ASC`,
-            [actor.workspaceId, actor.memberId, actor.appUserId, actor.userId],
+            [actor.workspaceId, actor.memberId, actor.appUserId, actor.userId, actor.workspaceType],
           );
           const response: InternalDesignListResponse = {
             projects: rows.map(rowToProjectDto),
@@ -374,7 +395,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             [actor.workspaceId, projectId],
           );
           const row = rows[0];
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             const empty: InternalDesignGetResponse = {
               project: null,
               currentVersionId: null,
@@ -556,7 +577,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const deletedAt = proj.trashedAt ? new Date(proj.trashedAt) : null;
@@ -633,7 +654,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
 
@@ -742,7 +763,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           try {
@@ -770,7 +791,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           const explicitRevision = payload.revision?.trim() || undefined;
@@ -818,7 +839,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const shelfRevision = ver.revision && /^\d+$/.test(ver.revision)
@@ -919,7 +940,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             await tx.query(
@@ -945,7 +966,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const incomingIds = payload.comments.map(c => c.id);
@@ -1052,7 +1073,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 AND deleted_at IS NULL',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           let exportsShelfProjectId = row.exports_shelf_project_id;
@@ -1208,7 +1229,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             sendJson(res, 200, { found: false } satisfies InternalDesignShareSourceResponse);
             return true;
           }
-          if (!isOwnedByActor(row, actor)) {
+          if (!canReadProject(row, actor)) {
             sendJson(res, 200, { found: true, forbidden: true } satisfies InternalDesignShareSourceResponse);
             return true;
           }
