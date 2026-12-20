@@ -60,6 +60,7 @@ import {
   communityGames, coverUrl, formatPlays, gameApi, genreCovers, genreFigures,
   genreLabels, isMarketGame, isTopEarningGame, loadBundledGames,
 } from '../motion/game/gameCatalogRuntime';
+import { starterBundledGames } from '../motion/game/starterBundledGames';
 import { localizedGameTitle, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import {
   buildGameSearchCreatePrompt,
@@ -1243,7 +1244,7 @@ export function ModeResourceShowcase({
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
-  const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => communityGames);
+  const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => (cloud ? communityGames : [...communityGames, ...starterBundledGames]));
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
   const [pickingTrial, setPickingTrial] = useState(false);

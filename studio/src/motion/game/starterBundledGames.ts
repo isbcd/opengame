@@ -1,6 +1,7 @@
 import type { GameCard } from '../../../../shared/game-contract';
 import apexDriftMeta from '../../../../templates/games/apex-drift-3d/game.json';
 import archeroBowMeta from '../../../../templates/games/archero-bow-legend/game.json';
+import goldMinerMeta from '../../../../templates/games/gold-miner/game.json';
 import ninjaParkourMeta from '../../../../templates/games/ninja-parkour-run/game.json';
 import watermelonMergeMeta from '../../../../templates/games/watermelon-merge-3d/game.json';
 import { genreCovers } from './gameCatalogRuntime';
@@ -26,6 +27,11 @@ const starterGamesById = new Map<string, GameCard>([
 ]);
 
 export const starterBundledGames: readonly GameCard[] = [...starterGamesById.values()];
+
+export const initialLocalFeedTemplates: readonly GameCard[] = [
+  ...starterBundledGames,
+  toStarterCard('gold-miner', goldMinerMeta as BundledMeta),
+];
 
 export function findStarterBundledGame(id: string): GameCard | undefined {
   const game = starterGamesById.get(id);

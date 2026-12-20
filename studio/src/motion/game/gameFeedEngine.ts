@@ -19,7 +19,7 @@ import {
   loadBundledGames,
   prefetchPublicTrialFrame,
 } from './gameCatalogRuntime';
-import { starterBundledGames } from './starterBundledGames';
+import { initialLocalFeedTemplates } from './starterBundledGames';
 import { readAllStoredGameReactions } from './gameReactions';
 import { isDeferredP2Error } from '../p2Deferred';
 
@@ -136,7 +136,7 @@ export function useGameFeedController({
 }): GameFeedController {
   const cloud = useCloudDisklessMode();
   const [poolGames, setPoolGames] = useState<GameCard[]>(() =>
-    cloud ? [] : mergeCatalogIntoPool(null, starterBundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]),
+    cloud ? [] : mergeCatalogIntoPool(null, initialLocalFeedTemplates, []),
   );
   const poolIndex = useMemo(() => indexGameFeedPool(poolGames), [poolGames]);
   const poolIndexRef = useRef(poolIndex);
