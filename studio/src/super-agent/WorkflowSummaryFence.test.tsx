@@ -137,4 +137,23 @@ describe('ExecutionTimeline workflow summary fence stripping', () => {
     expect(container?.querySelectorAll('article.om-sa-message[data-role="assistant"]').length).toBe(0);
     expect(container?.textContent ?? '').not.toContain('GhostBubbleBrand');
   });
+
+  it('hides truncated opendesign-workflow-summary tag prefixes in finalized interrupted replies', () => {
+    const chat = buildChat('已生成海报素材。\n\n```opendesign-work', 'completed');
+
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const renderedText = container?.textContent ?? '';
+    expect(renderedText).toContain('已生成海报素材');
+    expect(renderedText).not.toContain('opendesign-work');
+  });
 });

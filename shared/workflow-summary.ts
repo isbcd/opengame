@@ -21,7 +21,7 @@ function isWorkflowSummaryTagPrefix(rawTag: string): boolean {
   return lower.length > 0 && WORKFLOW_SUMMARY_FENCE.startsWith(lower);
 }
 
-function stripTrailingPartialOpeningFence(text: string): string {
+function stripTrailingPartialOpeningFence(text: string, includeBareBackticks: boolean): string {
   const namedMatch = /`{3,}[ \t]*([a-zA-Z0-9_-]+)[ \t]*$/.exec(text);
   if (namedMatch && isWorkflowSummaryTagPrefix(namedMatch[1])) {
     const prefix = text.slice(0, namedMatch.index);
@@ -30,6 +30,7 @@ function stripTrailingPartialOpeningFence(text: string): string {
       return prefix;
     }
   }
+  if (!includeBareBackticks) return text;
   const bareMatch = /(?:^|\r?\n)[ \t]*`{1,4}[ \t]*$/.exec(text);
   if (bareMatch) {
     const prefix = text.slice(0, bareMatch.index);
@@ -42,15 +43,16 @@ function stripTrailingPartialOpeningFence(text: string): string {
 }
 
 /**
- * Strips complete and unclosed `opendesign-workflow-summary` fenced blocks from finalized or
+ * Strips complete, unclosed, and truncated `opendesign-workflow-summary` fenced blocks from finalized or
  * historical assistant messages without touching ordinary markdown code fences.
  */
 export function stripWorkflowSummaryFence(text: string): string {
   if (!text || !text.includes('```')) return text;
   const withoutComplete = text.replace(WORKFLOW_SUMMARY_COMPLETE_FENCE_RE, '');
   const withoutTail = withoutComplete.replace(WORKFLOW_SUMMARY_OPEN_TAIL_RE, '');
-  if (withoutTail === text) return text;
-  return normalizeStrippedProse(withoutTail);
+  const withoutPartial = stripTrailingPartialOpeningFence(withoutTail, false);
+  if (withoutPartial === text) return text;
+  return normalizeStrippedProse(withoutPartial);
 }
 
 /**
@@ -61,7 +63,7 @@ export function stripStreamingWorkflowSummaryFence(text: string): string {
   if (!text || !text.includes('`')) return text;
   const withoutComplete = text.replace(WORKFLOW_SUMMARY_COMPLETE_FENCE_RE, '');
   const withoutTail = withoutComplete.replace(WORKFLOW_SUMMARY_OPEN_TAIL_RE, '');
-  const withoutPartial = stripTrailingPartialOpeningFence(withoutTail);
+  const withoutPartial = stripTrailingPartialOpeningFence(withoutTail, true);
   if (withoutPartial === text) return text;
   return normalizeStrippedProse(withoutPartial);
 }

@@ -257,8 +257,8 @@ function buildEcommerceKitGuidance(options: {
 }): string {
   const parts: string[] = [
     options.boundRun
-      ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
-      : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
+      ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
+      : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
   ];
   const aspectHint = options.aspect ? ` (${options.aspect})` : '';
   if (options.hasActiveProductImages) {
@@ -485,7 +485,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     payload.existingAssets = existingAssets;
   }
   const compactEcommerceRule = isEcommerceMediaKit
-    ? 'E-commerce AIGC kit: Deliver standalone raster PNG/JPG promo posters/visuals and AIGC MP4 promo video(s) under /workspace/projects/_outputs/assets/ (outputRole="deliverable"); only create HTML/Motion projects if explicitly asked.'
+    ? 'E-commerce AIGC kit: Deliver standalone raster PNG/JPG promo posters/visuals and AIGC MP4 promo video(s) under /workspace/projects/_outputs/assets/ (output_role="deliverable"); only create HTML/Motion projects if explicitly asked.'
     : null;
   const compactSummaryRule = needsSummarySync
     ? `Silent \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON at end (no intro, auto-hidden) with brief${hasActiveSocialStep ? ' and socialPosts' : ''}.`

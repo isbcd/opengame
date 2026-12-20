@@ -1158,7 +1158,7 @@ test('buildPilotWorkflowContext shapes Marketing Studio (black-friday) for AIGC 
   );
   const guidanceText = parsed.guidance.join('\n');
   assert.match(guidanceText, /\/workspace\/projects\/_outputs\/assets\//);
-  assert.match(guidanceText, /outputRole="deliverable"/);
+  assert.match(guidanceText, /output_role="deliverable"/);
   assert.match(guidanceText, /\/workspace\/projects\/_outputs\/\.refs\//);
   assert.match(guidanceText, /cohesive raster PNG\/JPG set \(9:16\).*pdp-banner\.png/);
   assert.match(guidanceText, /only if the user explicitly asks for an interactive webpage or editable Motion timeline/i);
@@ -1257,6 +1257,10 @@ test('parseWorkflowSummaryBlock accepts flat top-level brief keys and stripWorkf
   const unclosedValidJson = 'Done!\n\n```opendesign-workflow-summary\n{"brandName":"RecoveredBrand","productName":"Down Duvet"}';
   assert.equal(parseWorkflowSummaryBlock(unclosedValidJson, scenario)?.brief?.brandName, 'RecoveredBrand');
   assert.equal(stripWorkflowSummaryFence(unclosedValidJson), 'Done!');
+
+  // Finalized/interrupted replies also strip truncated workflow-summary opening tags without disturbing normal fences.
+  assert.equal(stripWorkflowSummaryFence('Done!\n\n```opendesign-work'), 'Done!');
+  assert.equal(stripWorkflowSummaryFence('```txt\n```opendesign-work'), '```txt\n```opendesign-work');
 
   assert.equal(
     stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```'),
