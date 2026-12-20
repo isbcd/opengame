@@ -1,4 +1,9 @@
 import { pilotGameToolError } from './tool-errors.ts';
+import {
+  classifyMcpToolError,
+  resolveMcpToolTimeoutMs,
+  runWithMcpToolTimeout,
+} from './tool-timeout.ts';
 import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
 import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
@@ -16,6 +21,7 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { queryHostedCommunityFeed } from '../services/game-community.ts';
 import {
   assertNotSandboxMountedFileTool,
+  isPilotGameTool,
   pilotDesignCreation,
   pilotGameCreation,
   pilotGameOperation,
@@ -37,6 +43,7 @@ import {
   normalizeMotionKernelArgs,
   preparePilotMotionOperation,
 } from './pilot-motion-kernel.ts';
+import { argumentHint, isArgumentObject, normalizeToolArguments, recoverableTools } from './tool-arguments.ts';
 import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
@@ -319,6 +326,7 @@ export function formatErrorResult(error: unknown): McpToolCallResponse {
         status: error.status,
         message: error.message,
         applied: error.applied ?? false,
+        ...(error.retryable !== undefined ? { retryable: error.retryable } : {}),
         ...(error.details ? { details: error.details } : {}),
       },
     };
@@ -369,16 +377,18 @@ export class McpToolDispatcher {
   private readonly config: AppConfig;
   private readonly ports: McpDomainPorts;
   private readonly cloudTracking?: CloudTrackingHandle;
+  private readonly toolTimeoutMs?: number;
   private readonly phase1ByName: Map<string, ReturnType<typeof cloudPhase1Tools>[number]>;
 
   constructor(
     config: AppConfig,
     ports: McpDomainPorts,
-    options?: { readonly cloudTracking?: CloudTrackingHandle },
+    options?: { readonly cloudTracking?: CloudTrackingHandle; readonly toolTimeoutMs?: number },
   ) {
     this.config = config;
     this.ports = ports;
     this.cloudTracking = options?.cloudTracking;
+    this.toolTimeoutMs = options?.toolTimeoutMs;
     this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
   }
 
@@ -393,70 +403,23 @@ export class McpToolDispatcher {
     const startedAt = Date.now();
     const startNs = process.hrtime.bigint();
     const callId = randomUUID();
-    const name = publicToolName(rawToolName);
-    const argsObj =
-      rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-        ? ({ ...(rawArgs as Record<string, unknown>) })
-        : {};
+    const name: string = publicToolName(rawToolName);
+    let argsObj = isArgumentObject(rawArgs) ? { ...rawArgs } : {};
     let accepted = false;
-
     const pilotTurn = ctx.auth.authMethod === 'pilot_turn' ? ctx.auth.pilotTurn : undefined;
+    const externalTool = ctx.externalGame?.definition;
+    const definition = pilotTurn ? pilotTurnToolsByName.get(name)
+      : externalTool?.name === name ? externalTool : this.phase1ByName.get(name);
+    // Studio's manual phase-one bridge checks project locks against the original arguments.
+    const agentCall = pilotTurn || ctx.auth.entry === 'mcp' || ctx.externalGame;
+    const argumentCategory = !agentCall && ctx.auth.entry === 'web' ? 'user' : 'product';
+    const inputSchema = agentCall && recoverableTools.has(name) ? definition?.inputSchema : undefined;
 
-    const classifyToolError = (
-      error: unknown,
-    ): { code: V2ToolFailureCode; category: V2FailureCategory } => {
-      if (isCloudError(error)) {
-        switch (error.code) {
-          case 'INVALID_ARGUMENT':
-          case 'INVALID_PATH':
-            return { code: 'invalid_arguments', category: 'user' };
-          case 'NOT_FOUND':
-          case 'PROJECT_NOT_FOUND':
-          case 'EXPORT_NOT_FOUND':
-            return { code: 'not_found', category: 'user' };
-          case 'UNAUTHORIZED':
-            return { code: 'unauthorized', category: 'user' };
-          case 'FORBIDDEN':
-            return { code: 'forbidden', category: 'user' };
-          case 'RATE_LIMITED':
-            return { code: 'rate_limited', category: 'user' };
-          case 'SERVICE_UNAVAILABLE':
-          case 'STORAGE_ERROR':
-            return { code: 'upstream_error', category: 'upstream' };
-          default:
-            return { code: 'execution_error', category: error.status >= 500 ? 'infra' : 'product' };
-        }
-      }
-      if (error instanceof ToolInputError) {
-        return { code: 'invalid_arguments', category: 'user' };
-      }
-      if (error instanceof GatewayError) {
-        if (error.status === 402) return { code: 'insufficient_balance', category: 'user' };
-        if (error.status === 429) return { code: 'rate_limited', category: 'user' };
-        if (error.status === 403) return { code: 'policy_blocked', category: 'policy' };
-        if (error.status === 408 || error.status === 504) return { code: 'timeout', category: 'upstream' };
-        return { code: 'upstream_error', category: 'upstream' };
-      }
-      if (error instanceof PublishError) {
-        return { code: 'execution_error', category: error.status >= 500 ? 'upstream' : 'user' };
-      }
-      return { code: 'internal_error', category: 'infra' };
-    };
+    const callTraceId = () => ctx.traceId
+      ?? (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined)
+      ?? callId;
 
-    // Kernel v2 calls name their studio; a cloud Pilot turn defaults game-scoped calls to the game studio (OPEND-6489).
-    const isPilotGameCall = Boolean(
-      pilotTurn
-      && name !== 'opendesign_catalog'
-      && name !== 'opendesign_asset_read'
-      && name !== 'opendesign_asset_write'
-      && !(name === 'opendesign_present' && argsObj.studio !== 'game')
-      && (argsObj.studio ?? 'game') === 'game',
-    );
-    const traceId =
-      ctx.traceId ??
-      (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined) ??
-      callId;
-
+    let finishedEmitted = false;
     const emitToolFinished = (
       outcome: 'success' | 'failure',
       extra?: {
@@ -468,6 +431,8 @@ export class McpToolDispatcher {
         metricOutcome?: 'ok' | 'error';
       },
     ): void => {
+      if (finishedEmitted) return;
+      finishedEmitted = true;
       if (!ctx.skipMcpToolTracking) {
         recordMcpToolCall({
           tool: name,
@@ -508,7 +473,7 @@ export class McpToolDispatcher {
       const workId = sanitizeV2EntityId(rawWorkId);
       const studioArg = typeof argsObj.studio === 'string' ? argsObj.studio : undefined;
       const isGameTool =
-        isPilotGameCall ||
+        (pilotTurn && isPilotGameTool(name, argsObj.studio)) ||
         Boolean(ctx.externalGame && ctx.externalGame.definition.name === name) ||
         name.startsWith('openmotion_game_') ||
         ((name === 'openmotion_assets_use' || name === 'openmotion_assets') &&
@@ -539,7 +504,7 @@ export class McpToolDispatcher {
         outcome === 'failure'
           ? extra?.failureCode && extra?.failureCategory
             ? { code: extra.failureCode, category: extra.failureCategory }
-            : classifyToolError(extra?.error)
+            : classifyMcpToolError(extra?.error, argumentCategory)
           : undefined;
       const canonicalToolName =
         name === 'opendesign_present' && argsObj.target === 'share'
@@ -555,7 +520,7 @@ export class McpToolDispatcher {
           studio,
           workType,
           surface: pilotTurn ? 'cloud_web' : 'external_mcp',
-          traceId,
+          traceId: callTraceId(),
         },
         {
           tool_call_id: callId,
@@ -577,13 +542,12 @@ export class McpToolDispatcher {
         },
       );
     };
-    try {
+    const execute = async (): Promise<McpToolCallResponse> => {
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
       // Game operations run against the Shelf revision Pilot committed (OPEND-6188/OPEND-6489), Motion operations
       // run against workspace project/export services, and Catalog queries serve read-only Motion/Design/Game catalogs.
       if (pilotTurn) {
-        const pilotToolDef = pilotTurnToolsByName.get(name);
-        if (!pilotToolDef) {
+        if (!definition) {
           throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${rawToolName}`, {
             status: 404,
             applied: false,
@@ -592,7 +556,7 @@ export class McpToolDispatcher {
 
         if (name === 'opendesign_catalog') {
           const catalogInput = normalizeCloudCatalogArgs(argsObj) as Record<string, unknown>;
-          validateInput(pilotToolDef.inputSchema, catalogInput);
+          validateInput(definition.inputSchema, catalogInput);
           requireToolScopes(ctx.auth, ['projects:read']);
           accepted = true;
           const rawResult = await dispatchCloudCatalog(ctx.auth, this.ports, catalogInput);
@@ -664,7 +628,6 @@ export class McpToolDispatcher {
           && (argsObj.studio === 'design'
             || (argsObj.studio === 'game' && (argsObj.action === 'list' || argsObj.action === 'versions')))
         ) {
-          accepted = true;
           const { result: rawResult, workId } = await handlePilotProjectReadExtra(
             ctx,
             this.ports,
@@ -699,12 +662,12 @@ export class McpToolDispatcher {
 
         assertNotSandboxMountedFileTool(name, argsObj);
         if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
-          validateInput(pilotToolDef.inputSchema, normalizeMotionKernelArgs(name, argsObj));
+          validateInput(definition.inputSchema, normalizeMotionKernelArgs(name, argsObj));
         }
 
         if (argsObj.studio === 'motion' && name !== 'opendesign_publish') {
           const motionInput = normalizeMotionKernelArgs(name, argsObj) as Record<string, unknown>;
-          validateInput(pilotToolDef.inputSchema, motionInput);
+          validateInput(definition.inputSchema, motionInput);
           const prepared = preparePilotMotionOperation(name, motionInput);
           requireToolScopes(ctx.auth, prepared.scopes);
           if (
@@ -820,7 +783,7 @@ export class McpToolDispatcher {
         const { definition, call } = ctx.externalGame;
         requireToolScopes(ctx.auth, []);
         requireExternalGameAccess(ctx.auth, definition.name, argsObj);
-        validateInput(definition.inputSchema, rawArgs);
+        validateInput(definition.inputSchema, inputSchema ? argsObj : rawArgs);
         if (!call) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { applied: false });
         accepted = true;
         let expectedPublication: string | undefined;
@@ -847,7 +810,7 @@ export class McpToolDispatcher {
             : ctx.clientInfo?.name;
         const result = await call(ctx.auth, definition.name, argsObj, expectedPublication, {
           clientName: resolveAuthClientAppRaw(ctx.auth, explicitClientName),
-          traceId,
+          traceId: callTraceId(),
         });
         emitToolFinished('success', {
           replayed: result.replayed === true,
@@ -931,7 +894,6 @@ export class McpToolDispatcher {
       }
 
       // 3. Domain tools.
-      const definition = this.phase1ByName.get(name);
       if (!definition) {
         throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${rawToolName}`, {
           status: 404,
@@ -1030,8 +992,21 @@ export class McpToolDispatcher {
         content: [{ type: 'text', text: JSON.stringify(normalized) }],
         structuredContent: normalized,
       };
+    };
+
+    try {
+      if (inputSchema) argsObj = normalizeToolArguments(name, inputSchema, rawArgs);
+      return await runWithMcpToolTimeout(
+        name,
+        argsObj,
+        resolveMcpToolTimeoutMs(name, this.toolTimeoutMs),
+        execute,
+      );
     } catch (error) {
       emitToolFinished('failure', { error });
+      if (inputSchema && error instanceof ToolInputError && !accepted) {
+        return formatErrorResult(argumentHint(name, argsObj, error));
+      }
       if (
         isCloudError(error) &&
         (error.code === 'PROJECT_NOT_FOUND' || error.code === 'SESSION_NOT_FOUND')
