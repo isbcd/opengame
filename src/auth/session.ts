@@ -16,6 +16,7 @@ export const SILENT_SESSION_COOKIE_NAME = 'om_sso_session';
 export const OIDC_TX_COOKIE_NAME = 'om_oidc_tx';
 export const ONETAP_CTX_COOKIE_NAME = 'om_onetap_ctx';
 export const ONETAP_CTX_COOKIE_PREFIX = 'om_onetap_ctx_';
+export const ONETAP_JOURNEY_COOKIE_PREFIX = 'om_onetap_journey_';
 export const ONETAP_CTX_TTL_SEC = 300;
 export const DESKTOP_OIDC_CTX_COOKIE_NAME = 'om_desktop_oidc_ctx';
 export const DEFAULT_SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
@@ -57,6 +58,10 @@ export function readBrowserSessionToken(cookies: Record<string, string>): string
 
 export function oneTapChallengeCookieName(challengeId: string): string {
   return `${ONETAP_CTX_COOKIE_PREFIX}${sha256Hex(challengeId).slice(0, 16)}`;
+}
+
+export function oneTapJourneyCookieName(challengeId: string): string {
+  return `${ONETAP_JOURNEY_COOKIE_PREFIX}${sha256Hex(challengeId).slice(0, 16)}`;
 }
 
 export function oneTapRevokedBindingCacheKey(bindingHash: string): string {
