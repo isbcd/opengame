@@ -24,6 +24,9 @@ it('retains the library return page and selected detail, and clears page-specifi
   const providers = new URL(workspacePageHref(library.href, { settings: 'providers', templates: false, provider: 'custom-a' }), source);
   expect(providers.pathname + providers.search).toBe('/settings/providers?provider=custom-a');
   expect(workspacePageHref(providers.href, { settings: 'general' })).toBe('/settings/general');
+  const channels = new URL(workspacePageHref(providers.href, { settings: 'channels' }), source);
+  expect(channels.pathname).toBe('/channels');
+  expect(readWorkspacePage(channels.search, channels.hash, channels.pathname).settings).toBe('channels');
 });
 
 it('keeps MCP setup inside settings until a standalone destination is explicitly selected', () => {

@@ -23,6 +23,11 @@ import { CAMPAIGN_BANNER_HEIGHT_VAR, resetBlackFridayImpression } from './BlackF
 import { clearAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, saveRunVisualSeed, setAdsStudioSeed } from '../scenario/adsStudioSeed';
 import { communityGames, coverUrl, isMarketGame } from './game/gameCatalog';
 import { LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
+import {
+  publishPersonalAgentPresence,
+  resetPersonalAgentPresenceForTest,
+} from './personal-agent/personalAgentPresence';
+import type { PersonalAgentStateSnapshot } from '../../../shared/personal-agent';
 
 const editor = vi.hoisted(() => ({ mounts: 0, fail: false, wait: async () => {} }));
 vi.mock('./AssetsPage', () => ({
@@ -142,7 +147,7 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetcher);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); setCachedCloudDisklessMode(null); setCloudFeatureOverridesForTest(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); history.replaceState(null, '', '/'); });
+afterEach(() => { act(() => root.unmount()); container.remove(); resetPersonalAgentPresenceForTest(); setCachedCloudDisklessMode(null); setCloudFeatureOverridesForTest(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); history.replaceState(null, '', '/'); });
 
 it.each(['/settings/account', '/settings/account?utm_source=campaign'])('returns home from a direct account entry at %s', async url => {
   history.replaceState(null, '', url);
@@ -224,7 +229,10 @@ it.each(settingsSections)('restores a copied %s page on a fresh mount', async se
       expect(container.querySelector('[role=tab][data-state=active]') || container.querySelector('a[download]')).toBeTruthy();
       expect(container.querySelector('a[download]')?.getAttribute('href')).toBe('/connect/config?host=claude');
     } else if (section === 'brand-kit') expect(document.querySelector('.om-gallery-collection-tabs [aria-current=page]')?.textContent).toContain('Official collection');
-    else expect(container.querySelector('.om-settings-sections [aria-current=page]')?.textContent).toBeTruthy();
+    else if (section === 'channels') {
+      expect(container.querySelector('.om-settings-navigation')).toBeNull();
+      expect(container.querySelector('.om-channels-standalone-main .om-channels-page')).toBeTruthy();
+    } else expect(container.querySelector('.om-settings-sections [aria-current=page]')?.textContent).toBeTruthy();
     expect(location.hash).toContain('t=12');
   }
 });
@@ -1565,6 +1573,12 @@ it('lists primary destinations in the persistent top bar and keeps personal work
   expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
   expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
+  const railPrimary = container.querySelector('.om-app-sidebar .om-app-sidebar-primary')!;
+  const primaryDestinations = [...railPrimary.querySelectorAll('.om-app-sidebar-item-label')].map(node => node.textContent?.trim());
+  expect(primaryDestinations).toEqual(['New task', 'Iris']);
+  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-iris')).toBeNull();
+  expect(railPrimary.querySelector('.om-app-sidebar-iris .om-pa-mini-icon')).not.toBeNull();
+  expect(railPrimary.querySelector('.om-app-sidebar-iris .om-app-sidebar-iris-status')).not.toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['Library']);
@@ -1613,10 +1627,99 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
+  const railPrimary = container.querySelector('.om-app-sidebar .om-app-sidebar-primary')!;
+  const primaryDestinations = [...railPrimary.querySelectorAll('.om-app-sidebar-item-label')].map(node => node.textContent?.trim());
+  expect(primaryDestinations).toEqual(['新任务', 'Iris']);
+  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-iris')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
+});
+
+it('updates the pinned Iris sidebar indicator from live presence state', async () => {
+  await mount();
+  const irisButton = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-primary .om-app-sidebar-iris')!;
+  const makeSnapshot = (overrides: Partial<PersonalAgentStateSnapshot> & { paused?: boolean; name?: string }): PersonalAgentStateSnapshot => ({
+    profile: {
+      name: overrides.name ?? 'Iris',
+      activeWorkerChatId: null,
+      compactedDigest: null,
+      paused: overrides.paused ?? false,
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    },
+    messages: [],
+    memories: [],
+    sessions: overrides.sessions ?? [],
+    activities: [],
+    schedules: [],
+    briefs: [],
+    memoryDigest: '',
+    workspaceSummary: {
+      activeSessions: 0,
+      runningSessions: 0,
+      totalArtifacts: 0,
+      pendingApprovals: 0,
+      activeSchedules: 0,
+      unreadProactiveCount: 0,
+      ...overrides.workspaceSummary,
+    },
+    limits: {
+      userProfileMaxChars: 1500,
+      workingMemoryMaxChars: 2500,
+      userProfileUsedChars: 0,
+      workingMemoryUsedChars: 0,
+    },
+  });
+
+  expect(irisButton().getAttribute('data-iris-status')).toBe('ready');
+
+  await act(async () => {
+    publishPersonalAgentPresence(makeSnapshot({
+      sessions: [
+        { chatId: 's1', title: 'Run 1', state: 'running', updatedAt: '2027-01-01T00:00:00.000Z', messageCount: 1, artifactCount: 0, pendingApprovalCount: 0 },
+        { chatId: 's2', title: 'Run 2', state: 'running', updatedAt: '2027-01-01T00:00:00.000Z', messageCount: 1, artifactCount: 0, pendingApprovalCount: 0 },
+      ],
+    }));
+  });
+  expect(irisButton().getAttribute('data-iris-status')).toBe('running');
+  expect(irisButton().querySelector('.om-app-sidebar-iris-count')?.textContent?.trim()).toBe('2');
+
+  await act(async () => {
+    publishPersonalAgentPresence(makeSnapshot({
+      sessions: [
+        { chatId: 's1', title: 'Approve 1', state: 'waiting', updatedAt: '2027-01-01T00:00:00.000Z', messageCount: 1, artifactCount: 0, pendingApprovalCount: 1 },
+      ],
+    }));
+  });
+  expect(irisButton().getAttribute('data-iris-status')).toBe('waiting');
+  expect(irisButton().querySelector('.om-app-sidebar-iris-count')?.textContent?.trim()).toBe('1');
+
+  await act(async () => {
+    publishPersonalAgentPresence(makeSnapshot({ paused: true }));
+  });
+  expect(irisButton().getAttribute('data-iris-status')).toBe('paused');
+  expect(irisButton().querySelector('.om-app-sidebar-iris-pause')).not.toBeNull();
+  expect(irisButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-paused')).toBe('true');
+});
+
+it('shows the pinned sidebar divider only when the sidebar list is scrolled', async () => {
+  await mount();
+  const primary = container.querySelector<HTMLElement>('.om-app-sidebar .om-app-sidebar-primary')!;
+  const scroller = container.querySelector<HTMLElement>('.om-app-sidebar .om-app-sidebar-scroll')!;
+  expect(primary.getAttribute('data-scrolled')).toBeNull();
+
+  await act(async () => {
+    Object.defineProperty(scroller, 'scrollTop', { value: 48, configurable: true, writable: true });
+    scroller.dispatchEvent(new Event('scroll'));
+  });
+  expect(primary.getAttribute('data-scrolled')).toBe('true');
+
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event('scroll'));
+  });
+  expect(primary.getAttribute('data-scrolled')).toBeNull();
 });
 
 it.each([

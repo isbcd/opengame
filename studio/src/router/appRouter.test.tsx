@@ -76,6 +76,7 @@ describe('createAppRouter semantic route handles', () => {
     ['/assets/asset-1', 'assets', true, true],
     ['/brand-kit', 'brand-kit', false, true],
     ['/brand-kit/mine', 'brand-kit', false, true],
+    ['/channels', 'channels', false, true],
     ['/settings', 'settings', false, true],
     ['/settings/providers', 'settings', false, true],
     ['/mcp-setup', 'mcp', false, true],
@@ -523,6 +524,7 @@ describe('LegacyQueryRedirect', () => {
       '/brand-kit/mine?embed=1#project/p1',
     );
     expect(resolveLegacyQueryRedirect('/', '?page=brand-kit')).toBe('/brand-kit');
+    expect(resolveLegacyQueryRedirect('/', '?page=channels')).toBe('/channels');
     expect(resolveLegacyQueryRedirect('/', '?page=mcp&host=claude&setup=manual&embed=1', '#project/p1?t=12')).toBe(
       '/mcp-setup?embed=1&host=claude&setup=manual#project/p1?t=12',
     );
