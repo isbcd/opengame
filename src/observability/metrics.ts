@@ -11,6 +11,8 @@ import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
+import { collectBullMqQueueDepth, type BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
+export type { BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
 
 export const metricsRegistry = new Registry();
 export const METRICS_CONTENT_TYPE = metricsRegistry.contentType;
@@ -321,18 +323,6 @@ export const mcpToolCallDurationSeconds = new Histogram({
   registers: [metricsRegistry],
 });
 
-export interface BullMqQueueCollectorTarget {
-  readonly name: string;
-  getJobCounts(...types: string[]): Promise<Record<string, number>>;
-  getWaiting(start?: number, end?: number): Promise<Array<{ timestamp?: number } | undefined>>;
-  getPrioritized?(start?: number, end?: number): Promise<Array<{ timestamp?: number } | undefined>>;
-}
-
-const BULLMQ_TRACKED_STATES: readonly BullMqQueueState[] = ['waiting', 'active', 'delayed', 'failed', 'prioritized'];
-const BULLMQ_COLLECT_TIMEOUT_MS = 2_000;
-// Prioritized jobs are ordered by priority, so inspect a small prefix and choose
-// the oldest timestamp. This bounds Redis work while covering the highest-impact backlog.
-const BULLMQ_PRIORITIZED_SAMPLE_SIZE = 16;
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
 let activeRegisteredQueuesCollection: Promise<void> | null = null;
 
@@ -565,67 +555,13 @@ export function registerBullMqQueuesForMetrics(queues: readonly BullMqQueueColle
   };
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  if (timeoutMs <= 0) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-    timer.unref?.();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
+export function collectBullMqQueueMetrics(queues: readonly BullMqQueueCollectorTarget[], options: { nowMs?: number; timeoutMs?: number } = {}): Promise<void> {
+  return collectBullMqQueueDepth(queues, {
+    ...options,
+    normalizeQueue: normalizeBullMqQueueLabel,
+    setCount: (queue, state, value) => bullMqQueueJobs.set({ queue, state }, value),
+    setOldest: (queue, value) => bullMqOldestWaitingSeconds.set({ queue }, value),
   });
-}
-
-export async function collectBullMqQueueMetrics(
-  queues: readonly BullMqQueueCollectorTarget[],
-  options: { nowMs?: number; timeoutMs?: number } = {},
-): Promise<void> {
-  const nowMs = options.nowMs ?? Date.now();
-  const timeoutMs = options.timeoutMs ?? BULLMQ_COLLECT_TIMEOUT_MS;
-
-  await Promise.all(
-    queues.map(async (queue) => {
-      const queueLabel = normalizeBullMqQueueLabel(queue.name);
-      try {
-        const [counts, [oldestWaiting, prioritizedWaiting]] = await withTimeout(
-          Promise.all([
-            queue.getJobCounts(...BULLMQ_TRACKED_STATES),
-            Promise.all([
-              queue.getWaiting(0, 0),
-              queue.getPrioritized?.(0, BULLMQ_PRIORITIZED_SAMPLE_SIZE - 1) ?? Promise.resolve([]),
-            ]),
-          ]),
-          timeoutMs,
-        );
-        for (const state of BULLMQ_TRACKED_STATES) {
-          const count = counts[state];
-          bullMqQueueJobs.set(
-            { queue: queueLabel, state },
-            typeof count === 'number' && Number.isFinite(count) ? count : 0,
-          );
-        }
-        const oldestTimestamp = [oldestWaiting[0]?.timestamp, ...prioritizedWaiting.map((job) => job?.timestamp)]
-          .filter((timestamp): timestamp is number => typeof timestamp === 'number' && Number.isFinite(timestamp))
-          .reduce<number | undefined>((oldest, timestamp) => oldest === undefined ? timestamp : Math.min(oldest, timestamp), undefined);
-        const oldestAgeSec =
-          typeof oldestTimestamp === 'number' && Number.isFinite(oldestTimestamp)
-            ? Math.max(0, (nowMs - oldestTimestamp) / 1000)
-            : 0;
-        bullMqOldestWaitingSeconds.set({ queue: queueLabel }, oldestAgeSec);
-      } catch {
-        // Keep /metrics available even if a queue count query times out or Redis blips.
-      }
-    }),
-  );
 }
 
 export function recordDependencyOperation(params: {
