@@ -425,15 +425,36 @@ describe('PersonalAgentPanel', () => {
     expect(identityBtn).toBeTruthy();
     await act(async () => { identityBtn!.click(); });
     expect(container.querySelector('.om-pa-drawer')).toBeTruthy();
+    // Drawer has 4 clean tabs with Sessions merged into Activity
+    const tabLabels = [...container.querySelectorAll('button[role="tab"]')].map((b) => b.textContent?.trim());
+    expect(tabLabels).toEqual(['Activity', 'Files', 'Memory', 'Customize']);
     expect(container.querySelector('.om-pa-activity-title')?.textContent).toBe('Retro Space Shooter');
 
-    // Switch to Sessions tab and inspect managed session
-    const sessionsTab = [...container.querySelectorAll('button[role="tab"]')].find(b => b.textContent?.trim() === 'Sessions') as HTMLButtonElement;
-    await act(async () => { sessionsTab.click(); });
-    const inspectBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Inspect');
-    expect(inspectBtn).toBeTruthy();
-    await act(async () => { inspectBtn!.click(); await Promise.resolve(); await Promise.resolve(); });
+    // Directly in Activity, open the row's More menu and inspect the managed session
+    const moreBtn = container.querySelector('.om-pa-activity-row button[aria-label="More"]') as HTMLButtonElement | null;
+    expect(moreBtn).toBeTruthy();
+    await act(async () => { moreBtn!.click(); await Promise.resolve(); });
+    const inspectItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((el) => el.textContent?.trim() === 'Inspect');
+    expect(inspectItem).toBeTruthy();
+    await act(async () => { inspectItem!.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(container.textContent).toContain('Inspected session digest.');
+
+    // Filter unified Activity list via Search activity…
+    const searchInput = container.querySelector<HTMLInputElement>('input[placeholder="Search activity…"]');
+    expect(searchInput).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(searchInput, 'nomatch-xyz');
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('.om-pa-activity-row')).toHaveLength(0);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(searchInput, '');
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('.om-pa-activity-row').length).toBeGreaterThanOrEqual(1);
 
     // Switch to Memory tab: auto-extracted note visible without permanent manual form clutter
     const memoryTab = [...container.querySelectorAll('button[role="tab"]')].find(b => b.textContent?.trim() === 'Memory') as HTMLButtonElement;
@@ -1556,6 +1577,8 @@ describe('PersonalAgentPanel', () => {
     };
 
     let compactPosted = false;
+    let exportFetched = false;
+    let deletedMessageId: string | null = null;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/personal-agent/messages?before=')) {
@@ -1567,7 +1590,29 @@ describe('PersonalAgentPanel', () => {
           newestMessageId: 'm-arch-1',
         });
       }
-      if (url.includes('/personal-agent/messages/search?q=')) {
+      if (url.includes('/personal-agent/messages/export')) {
+        exportFetched = true;
+        return Response.json({
+          exportedAt: '2026-12-20T00:00:00.000Z',
+          totalMessages: 3,
+          returnedCount: 3,
+          hasMore: false,
+          nextAfterMessageId: null,
+          redactedSecrets: true,
+          messages: [olderMsg],
+        });
+      }
+      if (url.includes('/personal-agent/messages/m-arch-1') && init?.method === 'DELETE') {
+        deletedMessageId = 'm-arch-1';
+        return Response.json({
+          ...archiveState,
+          contextStatus: {
+            ...archiveState.contextStatus!,
+            totalMessages: 2,
+          },
+        });
+      }
+      if (url.includes('/personal-agent/messages/search?')) {
         return Response.json({
           query: 'lantern',
           hits: [{
@@ -1660,5 +1705,117 @@ describe('PersonalAgentPanel', () => {
       await Promise.resolve();
     });
     expect(container.querySelector('.om-pa-archive-hit-row')?.textContent).toContain('Early sky lantern decision');
+
+    const exportBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Export archive"]')!;
+    await act(async () => {
+      exportBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(exportFetched).toBe(true);
+
+    const deleteHitBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Delete message"]')!;
+    await act(async () => {
+      deleteHitBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deletedMessageId).toBe('m-arch-1');
+  });
+
+  it('renders flex-sibling scroll arrows, fade masks, and wheel-to-horizontal scroll when drawer tabs overflow', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(baseState)));
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')!;
+    act(() => { toggleBtn.click(); });
+
+    const tabs = container.querySelector<HTMLDivElement>('.om-pa-drawer-tabs')!;
+    expect(tabs).toBeTruthy();
+
+    let currentScrollLeft = 0;
+    const maxScroll = 240;
+    Object.defineProperty(tabs, 'clientWidth', { configurable: true, get: () => 220 });
+    Object.defineProperty(tabs, 'scrollWidth', { configurable: true, get: () => 460 });
+    Object.defineProperty(tabs, 'scrollLeft', {
+      configurable: true,
+      get: () => currentScrollLeft,
+      set: (value: number) => {
+        currentScrollLeft = Math.max(0, Math.min(maxScroll, value));
+      },
+    });
+    tabs.scrollBy = ({ left = 0 }: ScrollToOptions) => {
+      currentScrollLeft = Math.max(0, Math.min(maxScroll, currentScrollLeft + left));
+    };
+
+    await act(async () => {
+      tabs.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+
+    const rightArrow = container.querySelector<HTMLButtonElement>('button[aria-label="Scroll tabs right"]');
+    expect(rightArrow).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Scroll tabs left"]')).toBeNull();
+    expect(tabs.getAttribute('data-fade-right')).toBe('true');
+    expect(tabs.getAttribute('data-fade-left')).toBeNull();
+
+    // Clicking the right arrow scrolls horizontally and reveals the left arrow
+    act(() => { rightArrow!.click(); });
+    expect(currentScrollLeft).toBeGreaterThan(0);
+    expect(container.querySelector('button[aria-label="Scroll tabs left"]')).toBeTruthy();
+    expect(tabs.getAttribute('data-fade-left')).toBe('true');
+
+    // Vertical wheel translates cleanly into horizontal scrollLeft
+    const beforeWheel = currentScrollLeft;
+    act(() => {
+      tabs.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true }));
+    });
+    expect(currentScrollLeft).toBeGreaterThan(beforeWheel);
+    expect(currentScrollLeft).toBe(beforeWheel + 60);
+  });
+
+  it('synthesizes sessions missing from activities into the unified Activity tab and filters them', async () => {
+    const stateWithExtraSession: PersonalAgentStateSnapshot = {
+      ...baseState,
+      sessions: [
+        ...baseState.sessions,
+        {
+          chatId: 'chat-extra-99',
+          title: 'Unlisted Audio Mix',
+          state: 'running',
+          previewText: 'Mastering background synth stem',
+          artifactCount: 0,
+          pendingApprovalCount: 1,
+          updatedAt: '2026-12-19T12:15:00.000Z',
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(stateWithExtraSession)));
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')!;
+    act(() => { toggleBtn.click(); });
+
+    expect(container.textContent).toContain('Unlisted Audio Mix');
+    expect(container.textContent).toContain('1 approval');
+
+    // Urgent inline Approve & Stop actions render directly on the running/approval row
+    const urgentRow = [...container.querySelectorAll('.om-pa-activity-row')]
+      .find((el) => el.textContent?.includes('Unlisted Audio Mix'));
+    expect(urgentRow?.querySelector('.om-pa-activity-urgent')?.textContent).toContain('Approve');
+    expect(urgentRow?.querySelector('.om-pa-activity-urgent')?.textContent).toContain('Stop');
+
+    // Search filters strictly to the synthesized session
+    const searchInput = container.querySelector<HTMLInputElement>('input[placeholder="Search activity…"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(searchInput, 'audio mix');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const rows = container.querySelectorAll('.om-pa-activity-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain('Unlisted Audio Mix');
   });
 });
