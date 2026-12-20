@@ -44,6 +44,7 @@
 - [Local Agent installation, sign-in and model selection](local-agents.md)
 - [Cross-Platform MCP-First Architecture (Web, Desktop, Cloud Bridge & Batch Content)](cross-platform-mcp-architecture.md) · [Interactive Visual Architecture & System Boundaries Diagram (HTML)](architecture-map.html)
 - [Agent Runtimes, Cloud Bridge & Self-Hosted Service Protocol (`openmotion-agent-v1`)](agent-runtime-architecture.md)
+- [Bot Channels for Super Agent (Feishu, Discord, WeChat, QQ, Telegram, Slack)](channels/README.md)
 - [openmotion-director.md](openmotion-director.md)
 - [motion-extension-scope.md](motion-extension-scope.md)
 - [npm application installation and diagnostics](npm-installation.md)
