@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ModelSelection, SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
-import type { PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
+import type { PilotSendInputOptions } from '../../gateway/cloud/pilot/client.ts';
 import {
   PILOT_MESSAGES,
   pilotInputRequestId,
   runPilotTurn,
   type PilotSessions,
   type PilotTurnDeps,
-} from '../gateway/cloud/pilot/run.ts';
-import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+} from '../../gateway/cloud/pilot/run.ts';
+import type { AgentRunEvent } from '../../shared/agent-runtimes.ts';
+import type { SuperAgentChat } from '../../shared/super-agent.ts';
 
 const sdkError = (code: string) => Object.assign(new Error(code), { code });
 const usage = { input: 1, output: 1, total: 2, cost: 0 };
@@ -42,7 +42,7 @@ class FakePilot {
   private readonly changed = new Set<() => void>();
 
   private notify() {
-    for (const wake of [...this.changed]) wake();
+    for (const wake of Array.from(this.changed)) wake();
   }
 
   private next(signal?: AbortSignal) {
@@ -133,6 +133,7 @@ class FakePilot {
       try {
         await this.next(signal);
       } catch {
+        // fail-open: fake SSE stream exits cleanly when aborted
         return;
       }
     }
