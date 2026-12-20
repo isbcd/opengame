@@ -34,6 +34,10 @@ interface PopoverProps extends Omit<ComponentPropsWithoutRef<typeof BasePopover.
   trigger: ReactElement;
   /** Standard hover/focus hint for the popover trigger. */
   tooltip?: string;
+  /** Optional plain-language explanation rendered below `tooltip`. */
+  tooltipDescription?: string;
+  /** Preferred side for the trigger tooltip. */
+  tooltipSide?: "top" | "bottom" | "left" | "right";
   /** Also reveal a hoverable help panel; activation still pins it open. */
   openOnHover?: boolean;
   /** Arbitrary content. The popover owns none of its keys. */
@@ -68,6 +72,8 @@ interface PopoverProps extends Omit<ComponentPropsWithoutRef<typeof BasePopover.
 export function Popover({
   trigger,
   tooltip,
+  tooltipDescription,
+  tooltipSide,
   openOnHover = false,
   children,
   side = "bottom",
@@ -92,7 +98,11 @@ export function Popover({
     aria-describedby={describedBy} />;
   return (
     <BasePopover.Root {...root} modal={modal}>
-      {tooltip === undefined ? menuTrigger : <Tooltip label={tooltip} wrap>{menuTrigger}</Tooltip>}
+      {tooltip === undefined ? menuTrigger : (
+        <Tooltip label={tooltip} description={tooltipDescription} side={tooltipSide} wrap>
+          {menuTrigger}
+        </Tooltip>
+      )}
       {inline.host}
       <BasePopover.Portal {...inline.portal} keepMounted={keepMounted}>
         {modal === true && (

@@ -103,6 +103,19 @@ function invalidateChatListCache(): void {
   inflightChatList = null;
 }
 
+/**
+ * Invalidates the cached chat list and optionally a single cached conversation so
+ * cross-surface mutations (e.g. from Iris / Personal Agent) always fetch fresh data.
+ */
+export function invalidateSuperAgentChat(chatId?: string): void {
+  synchronizeCacheOwner();
+  if (chatId) {
+    chatCache.delete(chatId);
+    inflightChats.delete(chatId);
+  }
+  invalidateChatListCache();
+}
+
 export function clearSuperAgentCache(): void {
   chatCacheGeneration++;
   listCacheGeneration++;

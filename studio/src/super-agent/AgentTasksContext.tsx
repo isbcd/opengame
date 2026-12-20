@@ -75,9 +75,15 @@ export function useBackgroundTasksPolling(
       setConversations(previous => {
         const next = previous.map(item => {
           const latest = latestById.get(item.id);
-          return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarizeSuperAgentChat(latest)
-            : item;
+          if (!isTaskInProgress(item) || !latest || latest.updatedAt < item.updatedAt) return item;
+          const nextSummary = summarizeSuperAgentChat(latest);
+          const changed = nextSummary.state !== item.state
+            || nextSummary.title !== item.title
+            || nextSummary.artifactCount !== item.artifactCount
+            || nextSummary.intent !== item.intent
+            || nextSummary.designScenario !== item.designScenario
+            || nextSummary.isGeneratedVideo !== item.isGeneratedVideo;
+          return changed ? nextSummary : item;
         });
         return next.some((item, index) => item !== previous[index]) ? next : previous;
       });

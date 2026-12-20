@@ -382,6 +382,13 @@
   --motion-nav-happywan-hover-bg: #f3ecff;
   --motion-nav-happywan-hover-border: #c59bff;
   --motion-nav-happywan-hover-ink: #44207c;
+  --motion-channel-feishu: #2b6cff;
+  --motion-channel-discord: #5865f2;
+  --motion-channel-wechat: #07c160;
+  --motion-channel-qq: #12b7f5;
+  --motion-channel-telegram: #229ed9;
+  --motion-channel-slack: #e01e5a;
+  --motion-channel-amber: #d97706;
 }
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) {
   color-scheme: dark;
@@ -539,6 +546,13 @@
   --motion-nav-happywan-hover-bg: #261f36;
   --motion-nav-happywan-hover-border: #6d52a8;
   --motion-nav-happywan-hover-ink: #e7d8ff;
+  --motion-channel-feishu: #5c92ff;
+  --motion-channel-discord: #7c88ff;
+  --motion-channel-wechat: #2fd67c;
+  --motion-channel-qq: #4cc9ff;
+  --motion-channel-telegram: #46b8f0;
+  --motion-channel-slack: #ff5c8a;
+  --motion-channel-amber: #fbbf24;
 }
 @media (prefers-color-scheme: dark) {
   :where([data-motion-ui]:not([data-theme]):not([data-motion-studio])) {
@@ -697,5 +711,12 @@
     --motion-nav-happywan-hover-bg: #261f36;
     --motion-nav-happywan-hover-border: #6d52a8;
     --motion-nav-happywan-hover-ink: #e7d8ff;
+    --motion-channel-feishu: #5c92ff;
+    --motion-channel-discord: #7c88ff;
+    --motion-channel-wechat: #2fd67c;
+    --motion-channel-qq: #4cc9ff;
+    --motion-channel-telegram: #46b8f0;
+    --motion-channel-slack: #ff5c8a;
+    --motion-channel-amber: #fbbf24;
   }
 }
