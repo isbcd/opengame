@@ -617,6 +617,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
+          getPrioritized: async () => [{ timestamp: 999_000 }],
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -626,7 +627,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       ], { nowMs: 1_042_000, timeoutMs: 20 });
       assert.equal(
         await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'media-generate' }),
-        42,
+        43,
       );
     } finally {
       await handle.close();
