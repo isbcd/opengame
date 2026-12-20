@@ -1800,18 +1800,19 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     // Count raw labels across ALL canvas nodes + attached inputAssets so duplicates never collide
     const rawLabelCounts = new Map<string, number>();
     for (const n of otherNodes) {
-      const key = n.data.label.trim().toLowerCase();
-      rawLabelCounts.set(key, (rawLabelCounts.get(key) ?? 0) + 1);
+      const label = typeof n.data?.label === 'string' ? n.data.label : '';
+      const key = label.trim().toLowerCase();
+      if (key) rawLabelCounts.set(key, (rawLabelCounts.get(key) ?? 0) + 1);
     }
     for (const a of node.data.inputAssets ?? []) {
-      const key = a.name.trim().toLowerCase();
-      rawLabelCounts.set(key, (rawLabelCounts.get(key) ?? 0) + 1);
+      const key = (a.name ?? '').trim().toLowerCase();
+      if (key) rawLabelCounts.set(key, (rawLabelCounts.get(key) ?? 0) + 1);
     }
 
     const reservedSlotLabels = new Set<string>();
     for (const item of rawItems) {
-      reservedSlotLabels.add(item.slotLabel.trim().toLowerCase());
-      reservedSlotLabels.add(item.altSlotLabel.trim().toLowerCase());
+      reservedSlotLabels.add((item.slotLabel ?? '').trim().toLowerCase());
+      reservedSlotLabels.add((item.altSlotLabel ?? '').trim().toLowerCase());
     }
 
     // Reserve all slot labels and non-colliding raw labels before allocating disambiguated tokens
@@ -1828,20 +1829,21 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     >();
     const dupSeq = new Map<string, number>();
     for (const n of otherNodes) {
-      const norm = n.data.label.trim().toLowerCase();
+      const rawLabel = (typeof n.data?.label === 'string' && n.data.label.trim()) ? n.data.label : n.id;
+      const norm = rawLabel.trim().toLowerCase();
       const isDup = (rawLabelCounts.get(norm) ?? 0) > 1 || reservedSlotLabels.has(norm);
       if (!isDup) {
         metaMap.set(n.id, {
-          token: n.data.label,
-          displayLabel: n.data.label,
+          token: rawLabel,
+          displayLabel: rawLabel,
           hasDuplicateLabel: false,
         });
       } else {
         let seq = (dupSeq.get(norm) ?? 0) + 1;
-        let candidate = `${n.data.label} #${seq}`;
+        let candidate = `${rawLabel} #${seq}`;
         while (usedTokensLower.has(candidate.trim().toLowerCase())) {
           seq += 1;
-          candidate = `${n.data.label} #${seq}`;
+          candidate = `${rawLabel} #${seq}`;
         }
         dupSeq.set(norm, seq);
         usedTokensLower.add(candidate.trim().toLowerCase());
@@ -1854,7 +1856,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
 
     const thumbs = rawItems.map((item) => {
-      const norm = item.label.trim().toLowerCase();
+      const itemLabel = item.label ?? '';
+      const norm = itemLabel.trim().toLowerCase();
       const nodeMeta = item.nodeId ? metaMap.get(item.nodeId) : undefined;
       const isDup =
         nodeMeta?.hasDuplicateLabel ??
@@ -1902,12 +1905,12 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         durationSec: item.durationSec,
         promptSnippet: item.promptSnippet,
       });
-      seenTokens.add(item.token.trim().toLowerCase());
+      seenTokens.add((item.token ?? '').trim().toLowerCase());
       if (item.nodeUniqueToken) {
         seenTokens.add(item.nodeUniqueToken.trim().toLowerCase());
       }
       if (!item.hasDuplicateLabel) {
-        seenTokens.add(item.label.trim().toLowerCase());
+        seenTokens.add((item.label ?? '').trim().toLowerCase());
       }
     }
 
@@ -1915,7 +1918,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       if (thumbNodeIds.has(n.id)) continue;
       const meta = metaMap.get(n.id);
       if (!meta) continue;
-      const tokenKey = meta.token.trim().toLowerCase();
+      const tokenKey = (meta.token ?? '').trim().toLowerCase();
       if (seenTokens.has(tokenKey)) continue;
       const out = n.data.outputAssets?.[0];
       const mediaUrl = out ? api.getAssetFileUrl(activeProjectId, out) : undefined;

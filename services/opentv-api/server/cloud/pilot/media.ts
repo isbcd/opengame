@@ -11,7 +11,7 @@ export const graphSchema = z.looseObject({
 });
 const mediaInput = z.object({
   model: z.string().min(1).max(256),
-  resolution: z.string().min(1).max(32),
+  resolution: z.string().min(1).max(32).optional(),
   durationSec: z.number().int().positive().optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),
@@ -57,7 +57,7 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         mode: 'exact',
         model: spec.model.replace(/^opendesign:/, ''),
         operation: 'generations',
-        resolution: spec.resolution,
+        ...(spec.resolution ? { resolution: spec.resolution } : {}),
         ratio: spec.aspectRatio,
         duration: spec.durationSec,
         size: spec.durationSec ? undefined : spec.resolution,

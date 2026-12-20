@@ -87,6 +87,20 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
       workspaces.push(entry);
     };
 
+    // Add the active session workspace first so its authoritative AMR memberId/writable state wins.
+    if (activeWorkspaceId) {
+      addWorkspace({
+        workspaceId: activeWorkspaceId,
+        memberId: resolved.auth.amrWorkspaceMemberId ?? appUserId,
+        role: resolved.auth.role,
+        writable:
+          resolved.auth.role !== 'viewer' &&
+          resolved.auth.effectiveWriteAccess !== 'read_only' &&
+          resolved.auth.amrWorkspaceLifecycleState !== 'locked',
+        frozen: resolved.auth.amrWorkspaceLifecycleState === 'locked',
+      });
+    }
+
     for (const ws of userWorkspaces) {
       const writable = ws.role !== 'viewer';
       if (ws.externalWorkspaceId) {
@@ -104,20 +118,6 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
         role: ws.role,
         writable,
         frozen: false,
-      });
-    }
-
-    // Ensure the active session workspace is always represented even if store listings lag.
-    if (activeWorkspaceId) {
-      addWorkspace({
-        workspaceId: activeWorkspaceId,
-        memberId: resolved.auth.amrWorkspaceMemberId ?? appUserId,
-        role: resolved.auth.role,
-        writable:
-          resolved.auth.role !== 'viewer' &&
-          resolved.auth.effectiveWriteAccess !== 'read_only' &&
-          resolved.auth.amrWorkspaceLifecycleState !== 'locked',
-        frozen: resolved.auth.amrWorkspaceLifecycleState === 'locked',
       });
     }
 

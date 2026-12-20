@@ -15,9 +15,31 @@ import {
   type TvInternalQuoteCard,
   type TvSuperAgentCanvasSummary,
 } from '../../../../../packages/opentv-contracts/index.ts';
+import { digest } from '../auth/amr.ts';
 import { fingerprint } from '../pilot/quotes.ts';
+import { orderKey } from '../workers/gen/plan.ts';
+import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import { transaction } from './projects/common.ts';
 import { createCanvas, createProject } from './projects/templates.ts';
+
+function invalidInputBody(error: z.ZodError) {
+  return {
+    error: 'invalid_input' as const,
+    issues: error.issues.slice(0, 8).map(issue => ({
+      path: issue.path.join('.'),
+      message: issue.message,
+    })),
+  };
+}
+
+function ensureNodeLabel<T extends { id: string; type?: string; data?: Record<string, unknown> }>(node: T): T {
+  const data = (node.data && typeof node.data === 'object' ? { ...node.data } : {}) as Record<string, unknown>;
+  if (typeof data.label !== 'string' || !data.label.trim()) {
+    const kind = typeof node.type === 'string' && node.type.trim() ? node.type.trim() : 'node';
+    data.label = `${kind} (${node.id})`;
+  }
+  return { ...node, data };
+}
 
 const idStr = z.string().trim().min(1).max(128);
 const workspaceIdStr = z.string().trim().regex(/^[\w-]+$/);
@@ -261,6 +283,8 @@ function verifyInternalToken(actual: string | undefined, expected: string): bool
 export interface InternalSuperAgentRoutesOptions {
   /** Secret used to sign quote preview IDs (defaults to serviceToken when omitted). */
   readonly quoteSecret?: string;
+  /** Optional Redis/BullMQ transport for real-time SSE & media job dispatch. */
+  readonly bus?: Transport;
   /** Optional node cost estimator returning exact positive integer credits per priced node. */
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
@@ -295,6 +319,22 @@ export function internalSuperAgentRoutes(
   const app = new Hono();
   const quoteSecret = options.quoteSecret || serviceToken;
   const estimateCredits = options.estimateNodeCredits ?? defaultEstimateNodeCredits;
+  let sharedBus: Transport | undefined = options.bus;
+  const getBus = (): Transport | null => {
+    if (sharedBus) return sharedBus;
+    if (!process.env.REDIS_URL) return null;
+    try {
+      sharedBus = transport(process.env);
+      const opened = sharedBus;
+      process.once('SIGTERM', () => {
+        void opened.close();
+      });
+      return sharedBus;
+    } catch {
+      // fail-open: Redis transport unavailable; authoring still succeeds in Postgres
+      return null;
+    }
+  };
 
   app.use('*', async (c, next) => {
     if (!verifyInternalToken(c.req.header(INTERNAL_SERVICE_TOKEN_HEADER), serviceToken)) {
@@ -353,7 +393,7 @@ export function internalSuperAgentRoutes(
   // 2. Create project + initial canvas
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
+    if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const { requestId, workspaceId, memberId, name, aspectRatio, initialPrompt } = parsed.data;
     const trimmedPrompt = initialPrompt?.trim();
 
@@ -405,7 +445,8 @@ export function internalSuperAgentRoutes(
             {
               id: nodeId,
               type: 'text',
-              data: { prompt: trimmedPrompt },
+              position: { x: 160, y: 160 },
+              data: { label: '初始提示词', prompt: trimmedPrompt },
             },
           ],
           edges: [],
@@ -552,7 +593,7 @@ export function internalSuperAgentRoutes(
   // 5. Batch DAG graph authoring with CAS revision lock and AI output-slot write protection
   app.post('/projects/:projectId/canvas/author', async c => {
     const parsed = authorRequestSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
+    if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
 
     // Defense-in-depth: forbid AI media output slot writes at the OpenTV service layer too.
@@ -574,8 +615,13 @@ export function internalSuperAgentRoutes(
     }
 
     const authored = await transaction(db, async client => {
-      const { rows } = await client.query<{ canvas_id: string; graph: TvCanvasGraphDocument; revision: string }>(
-        `SELECT canvas_id, graph, revision::text FROM tv_canvases
+      const { rows } = await client.query<{
+        canvas_id: string;
+        graph: TvCanvasGraphDocument;
+        node_positions?: Record<string, { x: number; y: number }>;
+        revision: string;
+      }>(
+        `SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases
          WHERE workspace_id = $1 AND project_id = $2 AND ($3::text IS NULL OR canvas_id = $3)
          ORDER BY canvas_id LIMIT 1 FOR UPDATE`,
         [input.workspaceId, input.projectId, input.canvasId ?? null],
@@ -589,10 +635,15 @@ export function internalSuperAgentRoutes(
         };
       }
 
+      const nextPositions: Record<string, { x: number; y: number }> =
+        current.node_positions && typeof current.node_positions === 'object'
+          ? { ...current.node_positions }
+          : {};
+
       let nextGraph: TvCanvasGraphDocument = input.graph
         ? {
             ...input.graph,
-            nodes: [...input.graph.nodes],
+            nodes: input.graph.nodes.map(n => ensureNodeLabel(n)),
             edges: [...input.graph.edges],
           }
         : {
@@ -601,24 +652,51 @@ export function internalSuperAgentRoutes(
             edges: Array.isArray(current.graph?.edges) ? [...current.graph.edges] : [],
           };
 
+      if (input.graph) {
+        for (const k of Object.keys(nextPositions)) delete nextPositions[k];
+        for (const n of nextGraph.nodes) {
+          if (n.position) nextPositions[n.id] = { x: n.position.x, y: n.position.y };
+        }
+      }
+
       for (const op of input.operations ?? []) {
         switch (op.op) {
           case 'replace_graph':
             if (!op.graph) return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
-            nextGraph = { ...op.graph, nodes: [...op.graph.nodes], edges: [...op.graph.edges] };
+            nextGraph = {
+              ...op.graph,
+              nodes: op.graph.nodes.map(n => ensureNodeLabel(n)),
+              edges: [...op.graph.edges],
+            };
+            for (const k of Object.keys(nextPositions)) delete nextPositions[k];
+            for (const n of nextGraph.nodes) {
+              if (n.position) nextPositions[n.id] = { x: n.position.x, y: n.position.y };
+            }
             break;
-          case 'add_node':
+          case 'add_node': {
             if (!op.node) return { status: 400 as const, body: { error: 'INVALID_NODE' } };
             if (nextGraph.nodes.some(n => n.id === op.node!.id)) {
               return { status: 409 as const, body: { error: 'DUPLICATE_NODE', nodeId: op.node.id } };
             }
-            nextGraph.nodes.push(op.node);
+            const normalized = ensureNodeLabel(op.node);
+            nextGraph.nodes.push(normalized);
+            if (normalized.position) {
+              nextPositions[normalized.id] = { x: normalized.position.x, y: normalized.position.y };
+            }
             break;
+          }
           case 'update_node': {
             if (!op.nodeId || !op.data) return { status: 400 as const, body: { error: 'INVALID_UPDATE' } };
             const target = nextGraph.nodes.find(n => n.id === op.nodeId);
             if (!target) return { status: 404 as const, body: { error: 'NODE_NOT_FOUND', nodeId: op.nodeId } };
             target.data = { ...target.data, ...op.data };
+            if (typeof target.data.label !== 'string' || !target.data.label.trim()) {
+              target.data.label = `${target.type || 'node'} (${target.id})`;
+            }
+            if (op.node?.position) {
+              target.position = op.node.position;
+              nextPositions[target.id] = { x: op.node.position.x, y: op.node.position.y };
+            }
             break;
           }
           case 'delete_node': {
@@ -628,6 +706,7 @@ export function internalSuperAgentRoutes(
             }
             nextGraph.nodes = nextGraph.nodes.filter(n => n.id !== op.nodeId);
             nextGraph.edges = nextGraph.edges.filter(e => e.source !== op.nodeId && e.target !== op.nodeId);
+            delete nextPositions[op.nodeId];
             break;
           }
           case 'connect_nodes': {
@@ -655,10 +734,17 @@ export function internalSuperAgentRoutes(
       }
 
       const updated = await client.query<{ revision: string }>(
-        `UPDATE tv_canvases SET graph = $5::jsonb
+        `UPDATE tv_canvases SET graph = $5::jsonb, node_positions = $6::jsonb
          WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3 AND revision = $4::bigint
          RETURNING revision::text`,
-        [input.workspaceId, input.projectId, current.canvas_id, input.expectedRevision, JSON.stringify(nextGraph)],
+        [
+          input.workspaceId,
+          input.projectId,
+          current.canvas_id,
+          input.expectedRevision,
+          JSON.stringify(nextGraph),
+          JSON.stringify(nextPositions),
+        ],
       );
       if (!updated.rowCount) {
         return { status: 409 as const, body: { error: 'REVISION_CONFLICT' } };
@@ -676,6 +762,26 @@ export function internalSuperAgentRoutes(
       };
       return { status: 200 as const, body: response };
     });
+
+    if (authored.status === 200) {
+      const bus = getBus();
+      if (bus) {
+        await bus.client
+          .publish(
+            channel(input.workspaceId) + 'proj:' + input.projectId,
+            JSON.stringify({
+              type: 'canvas:updated',
+              projectId: input.projectId,
+              canvasId: authored.body.canvasId,
+              payload: { revision: authored.body.revision },
+              timestamp: new Date().toISOString(),
+            }),
+          )
+          .catch(() => {
+            // fail-open: SSE notification failure must not roll back an already-committed canvas write
+          });
+      }
+    }
 
     return c.json(authored.body, authored.status);
   });
@@ -767,6 +873,7 @@ export function internalSuperAgentRoutes(
     const memberId = c.req.query('memberId') || c.req.header('x-od-member-id') || null;
     if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
 
+    const normalizedQuoteId = /^[0-9a-f]{128}$/.test(quoteId) ? quoteId.slice(0, 64) : quoteId;
     const { rows } = await db.query<{
       quote_id: string;
       batch_id: string;
@@ -783,9 +890,9 @@ export function internalSuperAgentRoutes(
        FROM tv_quote_confirmations q
        LEFT JOIN tv_dag_runs r
          ON r.workspace_id = q.workspace_id AND r.project_id = q.project_id AND r.run_id = q.execution_id
-       WHERE q.workspace_id = $1 AND q.project_id = $2 AND q.quote_id = $3
+       WHERE q.workspace_id = $1 AND q.project_id = $2 AND (q.quote_id = $3 OR q.quote_id = $5)
          AND ($4::text IS NULL OR q.member_id = $4)`,
-      [workspaceId, projectId, quoteId, memberId],
+      [workspaceId, projectId, quoteId, memberId, normalizedQuoteId],
     );
     if (!rows.length) return c.json({ error: 'QUOTE_NOT_FOUND' }, 404);
     const row = rows[0];
@@ -810,8 +917,16 @@ export function internalSuperAgentRoutes(
   // 8. Paid stage production execution — strictly requires human-confirmed `tv_quote_confirmations` + <=20% retake cap
   app.post('/projects/:projectId/produce', async c => {
     const parsed = produceRequestSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
+    if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
+
+    type DispatchPlan = {
+      runId: string;
+      sessionHash: string;
+      steps: Array<{ nodeId: string; parents: string[]; body: string }>;
+      enqueueJobs: Array<{ id: string; nodeId: string }>;
+    };
+    const dispatchRef: { current: DispatchPlan | null } = { current: null };
 
     const outcome = await transaction(db, async client => {
       const { rows: [canvas] } = await client.query<{
@@ -838,26 +953,48 @@ export function internalSuperAgentRoutes(
         graphText: canvas.graph_text,
       });
 
+      const normalizedQuoteId = /^[0-9a-f]{128}$/.test(input.quoteId) ? input.quoteId.slice(0, 64) : input.quoteId;
       const quoteRes = await client.query<{
+        quote_id: string;
         input_fingerprint: string;
         baseline_cost: string;
         reserved_cost: string;
         execution_id: string;
       }>(
-        `SELECT input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id
+        `SELECT quote_id, input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id
          FROM tv_quote_confirmations
-         WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
+         WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
            AND revoked_at IS NULL AND expires_at > clock_timestamp()
          FOR UPDATE`,
-        [input.workspaceId, input.projectId, input.quoteId, input.memberId],
+        [input.workspaceId, input.projectId, input.quoteId, input.memberId, normalizedQuoteId],
       );
       if (!quoteRes.rowCount) {
         return { status: 409 as const, body: { error: 'QUOTE_CONFIRMATION_REQUIRED' } };
       }
       const quoteRow = quoteRes.rows[0];
+      const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
       if (quoteRow.input_fingerprint !== expectedFingerprint) {
         return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
       }
+
+      const latestSeqRow = await client.query<{ seq: string }>(
+        `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
+         JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
+         WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3`,
+        [input.workspaceId, input.projectId, input.canvasId],
+      );
+      let seq = BigInt(latestSeqRow.rows[0]?.seq ?? '0');
+
+      const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
+      const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
+      const buildNodeBody = (node: { id: string; type?: string; data?: Record<string, unknown> }) =>
+        JSON.stringify({
+          model: String(node.data?.model ?? ''),
+          prompt: String(node.data?.prompt ?? ''),
+          ...(typeof node.data?.aspectRatio === 'string' ? { aspectRatio: node.data.aspectRatio } : {}),
+          ...(typeof node.data?.resolution === 'string' ? { resolution: node.data.resolution } : {}),
+          ...(typeof node.data?.durationSec === 'number' ? { durationSec: node.data.durationSec } : {}),
+        });
 
       const isRetake = input.stage === 'retake' && Boolean(input.targetNodeId);
       if (isRetake) {
@@ -877,18 +1014,44 @@ export function internalSuperAgentRoutes(
              WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
                AND revoked_at IS NULL AND expires_at > clock_timestamp()
                AND $5::bigint > 0 AND $5 <= baseline_cost / 5 - reserved_cost`,
-            [input.workspaceId, input.projectId, input.quoteId, input.memberId, String(retakeCost)],
+            [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
           );
           if (!reserved.rowCount) {
             throw Object.assign(new Error('RETAKE_BUDGET_EXCEEDED'), { statusCode: 409 });
           }
           const jobId = randomUUID();
+          const targetNode = graphNodes.find(n => n.id === input.targetNodeId) ?? { id: input.targetNodeId!, data: {} };
+          const stepBody = buildNodeBody(targetNode);
+          const orderSeq = String(++seq);
           await client.query(
             `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
              VALUES ($1, $2, $3, $4, $5, $6)`,
             [input.workspaceId, jobId, runId, input.targetNodeId, input.memberId, input.role ?? 'editor'],
           );
+          await client.query(
+            `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, retry_reason, status, inspect_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'user_confirmed_regenerate', 'queued', now())
+             ON CONFLICT DO NOTHING`,
+            [
+              input.workspaceId,
+              jobId,
+              input.projectId,
+              input.canvasId,
+              input.targetNodeId,
+              orderSeq,
+              orderKey(input.workspaceId, jobId, orderSeq),
+              digest(stepBody),
+              input.quoteId,
+              runId,
+            ],
+          );
           jobIds.push(jobId);
+          dispatchRef.current = {
+            runId,
+            sessionHash: digest(dbQuoteId),
+            steps: [{ nodeId: input.targetNodeId!, parents: [], body: stepBody }],
+            enqueueJobs: [{ id: jobId, nodeId: input.targetNodeId! }],
+          };
         }
         const response: TvInternalProduceResponse = {
           executedRunId: runId,
@@ -903,10 +1066,119 @@ export function internalSuperAgentRoutes(
         return { status: 202 as const, body: response };
       }
 
-      const existingJobs = await client.query<{ job_id: string }>(
-        `SELECT job_id FROM tv_jobs WHERE workspace_id = $1 AND run_id = $2 ORDER BY job_id`,
+      const existingJobs = await client.query<{
+        job_id: string;
+        node_id?: string | null;
+        has_order?: boolean | null;
+      }>(
+        `SELECT j.job_id, j.node_id, (o.job_id IS NOT NULL) AS has_order
+         FROM tv_jobs j
+         LEFT JOIN tv_video_orders o ON o.workspace_id = j.workspace_id AND o.job_id = j.job_id
+         WHERE j.workspace_id = $1 AND j.run_id = $2
+         ORDER BY j.job_id`,
         [input.workspaceId, quoteRow.execution_id],
       );
+      const jobIds = existingJobs.rows.map(r => r.job_id);
+      if (jobIds.length === 0) {
+        const selectedNodes = graphNodes.filter(n =>
+          input.nodeId ? n.id === input.nodeId : typeof n.data?.model === 'string' && n.data.model.trim().length > 0,
+        );
+        if (selectedNodes.length > 0) {
+          await client.query(
+            `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+            [input.workspaceId, input.projectId, input.canvasId, quoteRow.execution_id, input.expectedRevision],
+          );
+          const selectedSet = new Set(selectedNodes.map(n => n.id));
+          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
+          const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
+          for (const node of selectedNodes) {
+            const jobId = randomUUID();
+            const orderSeq = String(++seq);
+            const stepBody = buildNodeBody(node);
+            const parents = graphEdges
+              .filter(e => e.target === node.id && selectedSet.has(e.source))
+              .map(e => e.source);
+            await client.query(
+              `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
+               VALUES ($1, $2, $3, $4, $5, $6)`,
+              [input.workspaceId, jobId, quoteRow.execution_id, node.id, input.memberId, input.role ?? 'editor'],
+            );
+            await client.query(
+              `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', now())
+               ON CONFLICT DO NOTHING`,
+              [
+                input.workspaceId,
+                jobId,
+                input.projectId,
+                input.canvasId,
+                node.id,
+                orderSeq,
+                orderKey(input.workspaceId, jobId, orderSeq),
+                digest(stepBody),
+                input.quoteId,
+                quoteRow.execution_id,
+              ],
+            );
+            jobIds.push(jobId);
+            steps.push({ nodeId: node.id, parents, body: stepBody });
+            if (parents.length === 0) enqueueJobs.push({ id: jobId, nodeId: node.id });
+          }
+          dispatchRef.current = {
+            runId: quoteRow.execution_id,
+            sessionHash: digest(dbQuoteId),
+            steps,
+            enqueueJobs,
+          };
+        }
+      } else {
+        // Dispatch jobs pre-staged by pilot quote-confirmations that do not yet have video orders / BullMQ dispatch.
+        const undispatched = existingJobs.rows.filter(
+          (r): r is { job_id: string; node_id: string; has_order: boolean } =>
+            typeof r.node_id === 'string' && r.node_id.length > 0 && r.has_order === false,
+        );
+        if (undispatched.length > 0) {
+          const nodeById = new Map(graphNodes.map(n => [n.id, n]));
+          const selectedSet = new Set(undispatched.map(r => r.node_id));
+          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
+          const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
+          for (const row of undispatched) {
+            const node = nodeById.get(row.node_id) ?? { id: row.node_id, data: {} };
+            const orderSeq = String(++seq);
+            const stepBody = buildNodeBody(node);
+            const parents = graphEdges
+              .filter(e => e.target === row.node_id && selectedSet.has(e.source))
+              .map(e => e.source);
+            await client.query(
+              `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', now())
+               ON CONFLICT DO NOTHING`,
+              [
+                input.workspaceId,
+                row.job_id,
+                input.projectId,
+                input.canvasId,
+                row.node_id,
+                orderSeq,
+                orderKey(input.workspaceId, row.job_id, orderSeq),
+                digest(stepBody),
+                input.quoteId,
+                quoteRow.execution_id,
+              ],
+            );
+            steps.push({ nodeId: row.node_id, parents, body: stepBody });
+            if (parents.length === 0) enqueueJobs.push({ id: row.job_id, nodeId: row.node_id });
+          }
+          dispatchRef.current = {
+            runId: quoteRow.execution_id,
+            sessionHash: digest(dbQuoteId),
+            steps,
+            enqueueJobs,
+          };
+        }
+      }
+
       const response: TvInternalProduceResponse = {
         executedRunId: quoteRow.execution_id,
         quoteId: input.quoteId,
@@ -914,7 +1186,7 @@ export function internalSuperAgentRoutes(
         canvasId: input.canvasId,
         revision: input.expectedRevision,
         ...(input.stage ? { stage: input.stage } : {}),
-        jobIds: existingJobs.rows.map(r => r.job_id),
+        jobIds,
       };
       return { status: 202 as const, body: response };
     }).catch(error => {
@@ -923,6 +1195,45 @@ export function internalSuperAgentRoutes(
       }
       throw error;
     });
+
+    const dispatchPlan = dispatchRef.current;
+    if (outcome.status === 202 && dispatchPlan) {
+      const bus = getBus();
+      if (bus) {
+        await bus.save(input.workspaceId, dispatchPlan.runId, {
+          sessionHash: dispatchPlan.sessionHash,
+          steps: dispatchPlan.steps,
+        });
+        for (const job of dispatchPlan.enqueueJobs) {
+          await bus.enqueue(input.workspaceId, job.id);
+          await bus.client
+            .publish(
+              channel(input.workspaceId) + 'proj:' + input.projectId,
+              JSON.stringify({
+                type: 'job:progress',
+                projectId: input.projectId,
+                canvasId: input.canvasId,
+                nodeId: job.nodeId,
+                jobId: job.id,
+                payload: {
+                  job: {
+                    id: job.id,
+                    runId: dispatchPlan.runId,
+                    projectId: input.projectId,
+                    canvasId: input.canvasId,
+                    nodeId: job.nodeId,
+                    status: 'queued',
+                  },
+                },
+                timestamp: new Date().toISOString(),
+              }),
+            )
+            .catch(() => {
+              // fail-open: SSE notification failure must not undo queued BullMQ job
+            });
+        }
+      }
+    }
 
     return c.json(outcome.body, outcome.status);
   });

@@ -396,8 +396,8 @@ export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
     hasMinRole(auth, 'editor')
     && (auth.effectiveWriteAccess === undefined || auth.effectiveWriteAccess === 'writable');
   return {
-    workspaceId: auth.workspaceId,
-    memberId: auth.userId,
+    workspaceId: auth.externalWorkspaceId?.trim() || auth.workspaceId,
+    memberId: auth.amrWorkspaceMemberId?.trim() || auth.appUserId?.trim() || auth.userId,
     role: auth.role,
     writable,
   };
@@ -893,7 +893,7 @@ export async function dispatchPilotTvTool(
         if (!projectId) {
           throw new ToolInputError('projectId is required for stage_produce.', 'projectId', 'missing');
         }
-        const canvasId = typeof params.canvasId === 'string' ? params.canvasId.trim() : '';
+        const canvasId = (typeof params.canvasId === 'string' && params.canvasId.trim()) || (typeof rawArgs.canvasId === 'string' ? rawArgs.canvasId.trim() : '');
         const expectedRevision = typeof params.expectedRevision === 'string' ? params.expectedRevision.trim() : '';
         const batchId = typeof params.batchId === 'string' && params.batchId.trim()
           ? params.batchId.trim()
