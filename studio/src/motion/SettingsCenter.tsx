@@ -301,7 +301,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
                 : updater.state?.status === 'error'
                   ? updater.state.message || t('Update check failed')
                   : t('Desktop updates keep OpenMotion and local MCP tools current.');
-  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('An editable workspace for AI video and motion.')}</p>{version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}</section>}
+  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('Open. by design — the full-stack AI-native creative suite for design, video, audio, and playable games.')}</p>{version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}</section>}
     {about && desktopApp && (
       <section className="om-card om-card-stack">
         <div className="om-runtime-card-head">

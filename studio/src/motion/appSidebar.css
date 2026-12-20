@@ -999,15 +999,25 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--motion-muted);
-  opacity: 0.78;
+  color: var(--motion-channel-telegram);
+  opacity: 0.9;
 }
 
-.om-app-sidebar .om-sa-chat-icon[data-tone='coding'] { color: var(--motion-accent); opacity: 0.92; }
-.om-app-sidebar .om-sa-chat-icon[data-tone='image'] { color: var(--motion-creative-image); opacity: 0.92; }
-.om-app-sidebar .om-sa-chat-icon[data-tone='video'] { color: var(--motion-creative-video); opacity: 0.92; }
-.om-app-sidebar .om-sa-chat-icon[data-tone='audio'] { color: var(--motion-creative-audio); opacity: 0.92; }
-.om-app-sidebar .om-sa-chat-icon[data-tone='agent'] { color: var(--motion-creative-agent); opacity: 0.92; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='image'] { color: var(--motion-creative-image); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='coding'],
+.om-app-sidebar .om-sa-chat-icon[data-intent='website'] { color: var(--motion-channel-feishu); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-intent='design'],
+.om-app-sidebar .om-sa-chat-icon[data-intent='brand'],
+.om-app-sidebar .om-sa-chat-icon[data-intent='poster'] { color: var(--motion-channel-slack); opacity: 0.92; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='video'] { color: var(--motion-creative-video); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='audio'] { color: var(--motion-creative-audio); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-intent='slides'],
+.om-app-sidebar .om-sa-chat-icon[data-intent='document'] { color: var(--motion-channel-amber); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='agent'] { color: var(--motion-creative-agent); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-intent='game'] { color: var(--motion-channel-discord); opacity: 0.95; }
+.om-app-sidebar .om-sa-chat-icon[data-tone='neutral'] { color: var(--motion-channel-telegram); opacity: 0.9; }
+.om-app-sidebar .om-sa-chat-row[data-active] .om-sa-chat-icon { opacity: 1; }
+.om-app-sidebar .om-sa-chat-row[data-active] .om-sa-chat-icon[data-tone='neutral'] { color: var(--motion-channel-telegram); opacity: 1; }
 
 .om-app-sidebar .om-sa-chat-title {
   flex: 1 1 0;

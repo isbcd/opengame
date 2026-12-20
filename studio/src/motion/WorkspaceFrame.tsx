@@ -73,7 +73,7 @@ import type { McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { getSuperAgentMotionEmbedConfig } from './superAgentMotionBridge';
 import { Skeleton } from '../components/ui/Skeleton';
-import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
+import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledChannelsOrOdiHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
@@ -93,6 +93,7 @@ import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } f
 import { StudioRouterProvider } from '../router/createAppRouter';
 import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide, preloadAllWorkspacePages, preloadStudioRoute } from '../router/lazyPages';
+import { applyDocumentMetadata, resolveRouteMetadata } from '../router/routeSeo';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
 import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type WorkspaceSurfaceKey } from './WorkspaceChromeContext';
@@ -219,10 +220,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [routerLocation, routeCapabilities]);
   useEffect(() => scheduleIdleRouteWarmup(), []);
   useEffect(() => {
+    if (hostChrome) return;
+    applyDocumentMetadata(resolveRouteMetadata(page, locale, cloudDiskless));
+  }, [page, locale, cloudDiskless, hostChrome]);
+  useEffect(() => {
     const capabilities = routeCapabilitiesRef.current ?? peekCachedGateway()?.capabilities;
     if (isLegacyWorkspaceHref(location.search, page, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, { studio: page.studio }, capabilities), true);
-    else if (isUnsettledModelHubHref(location.search, location.hash, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, {}, capabilities), true);
-  }, [page]);
+    else if (isUnsettledModelHubHref(location.search, location.hash, location.pathname) || isUnsettledChannelsOrOdiHref(location.search, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, {}, capabilities), true);
+  }, [page, routerLocation.pathname, routerLocation.search]);
   const navigatePage = useCallback((patch: WorkspacePagePatch, replace = false, mode?: 'from-page' | 'keep') => {
     const current = new URL(location.href);
     const capabilities = routeCapabilitiesRef.current ?? peekCachedGateway()?.capabilities;
@@ -238,7 +243,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     const isSettingsCenter = (url: URL) => {
       const parsed = readWorkspacePage(url.search, url.hash, url.pathname);
-      return Boolean(parsed.settings) && parsed.settings !== 'brand-kit' && parsed.settings !== 'channels' && (parsed.settings !== 'mcp' || parsed.mcpInSettings);
+      return Boolean(parsed.settings) && parsed.settings !== 'brand-kit' && parsed.settings !== 'channels' && parsed.settings !== 'odi' && (parsed.settings !== 'mcp' || parsed.mcpInSettings);
     };
     let settingsSource = null;
     if (isSettingsCenter(target)) {
@@ -1161,7 +1166,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navDesignWorkflow = navPage.scenarioEntry === 'design';
   const collapsedPageTitle = (() => {
     if (navSettings === 'brand-kit') return t('Library');
-    if (navSettings === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
+    if (navSettings === 'odi') return DEFAULT_PERSONAL_AGENT_NAME;
+    if (navSettings === 'channels') return t('Channels');
     if (navSettings) return t('Settings');
     if (navPage.assets && !navSettings && !navTemplatesPage) return t('Library');
     if (navPage.modelHub) return t('Model Hub');

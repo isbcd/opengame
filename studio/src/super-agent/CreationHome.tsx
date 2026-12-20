@@ -181,7 +181,7 @@ export function CreationHome({ active, onEnterMode }: {
     <div className="om-sa-home">
       <div className="om-sa-home-hero">
         <h2>{t('What would you like to create today?')}</h2>
-        <p>{t('Start with an idea and bring it to life.')}</p>
+        <p>{t('Open. by design — the full-stack AI-native creative suite. Start with an idea and bring it to life.')}</p>
       </div>
       <div className="om-sa-starter-grid" ref={starterGridRef}>
         <Button type="button" variant="plain" className="om-sa-starter-card om-sa-game-feature" aria-label={t('Build a game')} onClick={() => enterMode('game', 'game', undefined, undefined, 1)}>

@@ -51,7 +51,8 @@ export function settingsSectionLabel(
   modelProvidersEnabled = true,
   cloudDiskless = false,
 ): string {
-  if (section === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
+  if (section === 'odi') return DEFAULT_PERSONAL_AGENT_NAME;
+  if (section === 'channels') return 'Channels';
   if (cloudDiskless && section === 'privacy') return 'General';
   return visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless, { activeSection: section }).find(item => item.id === section)?.label
     ?? settingsCenterSections.find(item => item.id === section)?.label

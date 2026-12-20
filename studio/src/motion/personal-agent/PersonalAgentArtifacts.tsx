@@ -65,10 +65,10 @@ function projectSubtitle(item: PersonalAgentArtifactItem, t: (key: string) => st
   return t('Output');
 }
 
-function projectIcon(kind: string): 'file-code-line' | 'file-image-line' | 'file-video-line' {
-  if (kind === 'game-project') return 'file-code-line';
-  if (kind === 'motion-project') return 'file-video-line';
-  return 'file-image-line';
+function projectIcon(kind: string): 'gamepad-line' | 'clapperboard-line' | 'palette-line' {
+  if (kind === 'game-project') return 'gamepad-line';
+  if (kind === 'motion-project') return 'clapperboard-line';
+  return 'palette-line';
 }
 
 function isDeckArtifact(item: PersonalAgentArtifactItem): boolean {
@@ -145,7 +145,9 @@ export function PersonalAgentArtifacts({
               </a>
               <figcaption className="om-pa-art-foot">
                 <span className="om-pa-art-meta">
-                  <RemixIcon name="image-line" size={13} />
+                  <span className="om-pa-art-meta-icon" data-tone="image" aria-hidden="true">
+                    <RemixIcon name="image-line" size={13} />
+                  </span>
                   <span className="om-pa-art-title">{item.title || t('Generated image')}</span>
                   {dims && <span className="om-pa-art-dim">{dims}</span>}
                 </span>
@@ -198,7 +200,9 @@ export function PersonalAgentArtifacts({
               />
               <div className="om-pa-art-foot">
                 <span className="om-pa-art-meta">
-                  <RemixIcon name="file-video-line" size={13} />
+                  <span className="om-pa-art-meta-icon" data-tone="video" aria-hidden="true">
+                    <RemixIcon name="file-video-line" size={13} />
+                  </span>
                   <span className="om-pa-art-title">{item.title || t('Video')}</span>
                 </span>
                 <span className="om-pa-art-actions">
@@ -234,7 +238,9 @@ export function PersonalAgentArtifacts({
             <div key={item.id} className="om-pa-art-audio-card">
               <div className="om-pa-art-foot">
                 <span className="om-pa-art-meta">
-                  <RemixIcon name="music-2-line" size={13} />
+                  <span className="om-pa-art-meta-icon" data-tone="audio" aria-hidden="true">
+                    <RemixIcon name="music-2-line" size={13} />
+                  </span>
                   <span className="om-pa-art-title">{item.title || t('Audio')}</span>
                 </span>
                 <span className="om-pa-art-actions">

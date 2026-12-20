@@ -42,12 +42,26 @@ type DrawerActivityMenuPayload = {
 
 type DrawerFileIcon =
   | 'image-line'
+  | 'palette-line'
+  | 'clapperboard-line'
   | 'file-video-line'
   | 'music-2-line'
   | 'slideshow-line'
+  | 'gamepad-line'
+  | 'code-s-slash-line'
   | 'file-text-line'
-  | 'file-code-line'
   | 'external-link-line';
+
+type DrawerFileTone =
+  | 'image'
+  | 'design'
+  | 'video'
+  | 'audio'
+  | 'slides'
+  | 'game'
+  | 'code'
+  | 'doc'
+  | 'link';
 
 type DrawerFileItem = {
   key: string;
@@ -58,7 +72,81 @@ type DrawerFileItem = {
   sessionId?: string;
   sessionTitle?: string;
   icon: DrawerFileIcon;
+  tone: DrawerFileTone;
 };
+
+function classifyArtifactVisual(
+  art: { kind: string; title?: string; mimeType?: string; url?: string; downloadUrl?: string },
+  internalPath?: string,
+): { icon: DrawerFileIcon; tone: DrawerFileTone } {
+  const haystack = `${art.kind} ${art.title ?? ''} ${art.mimeType ?? ''} ${art.url ?? ''} ${art.downloadUrl ?? ''}`;
+  if (
+    art.kind === 'asset-image'
+    || art.mimeType?.startsWith('image/')
+    || /\.(png|jpe?g|webp|gif|svg|avif)(?:$|[?#])/i.test(art.url ?? art.downloadUrl ?? art.title ?? '')
+  ) {
+    return { icon: 'image-line', tone: 'image' };
+  }
+  if (art.kind === 'presentation-deck' || /(ppt|pptx|presentation|slide|deck)/i.test(haystack)) {
+    return { icon: 'slideshow-line', tone: 'slides' };
+  }
+  if (art.kind === 'design-project' || internalPath?.startsWith('/design/projects/')) {
+    return { icon: 'palette-line', tone: 'design' };
+  }
+  if (art.kind === 'motion-project' || internalPath?.startsWith('/editor/')) {
+    return { icon: 'clapperboard-line', tone: 'video' };
+  }
+  if (
+    art.kind === 'asset-video'
+    || art.kind === 'motion-export'
+    || art.mimeType?.startsWith('video/')
+    || /\.(mp4|webm|mov)(?:$|[?#])/i.test(art.url ?? art.downloadUrl ?? art.title ?? '')
+  ) {
+    return { icon: 'file-video-line', tone: 'video' };
+  }
+  if (
+    art.kind === 'asset-audio'
+    || art.mimeType?.startsWith('audio/')
+    || /\.(mp3|wav|ogg|m4a|flac)(?:$|[?#])/i.test(art.url ?? art.downloadUrl ?? art.title ?? '')
+  ) {
+    return { icon: 'music-2-line', tone: 'audio' };
+  }
+  if (art.kind === 'game-project' || internalPath?.startsWith('/studios/game')) {
+    return { icon: 'gamepad-line', tone: 'game' };
+  }
+  if (/\.(html?|css|jsx?|tsx?|json)(?:$|[?#])/i.test(haystack) || /\b(html|code|web)\b/i.test(haystack)) {
+    return { icon: 'code-s-slash-line', tone: 'code' };
+  }
+  return { icon: 'file-text-line', tone: 'doc' };
+}
+
+function classifyLinkVisual(link: { label: string; url: string; internalPath?: string }): { icon: DrawerFileIcon; tone: DrawerFileTone } {
+  const target = `${link.internalPath ?? ''} ${link.url}`;
+  const label = link.label ?? '';
+  if (/\/studios\/game/i.test(target) || /\bplay\b/i.test(label)) {
+    return { icon: 'gamepad-line', tone: 'game' };
+  }
+  if (/\/(?:design\/projects|design-preview|share\/design)\//i.test(target) || /design|poster|海报/i.test(label)) {
+    return { icon: 'palette-line', tone: 'design' };
+  }
+  if (/\/(?:editor|share\/motion)\//i.test(target) || /video|mp4|webm|mov|视频/i.test(`${label} ${target}`)) {
+    return { icon: 'file-video-line', tone: 'video' };
+  }
+  if (/audio|mp3|wav|music|音频|配乐/i.test(`${label} ${target}`)) {
+    return { icon: 'music-2-line', tone: 'audio' };
+  }
+  if (/ppt|pptx|slide|deck|演示/i.test(`${label} ${target}`)) {
+    return { icon: 'slideshow-line', tone: 'slides' };
+  }
+  if (
+    /\.(png|jpe?g|webp|gif|svg|avif)(?:$|[?#])/i.test(`${label} ${target}`)
+    || /\/(?:motion-api|cloud-api|api)\/assets\//i.test(target)
+    || /download.*(?:image|png|jpg|webp|图|猫|海报)/i.test(label)
+  ) {
+    return { icon: 'image-line', tone: 'image' };
+  }
+  return { icon: 'external-link-line', tone: 'link' };
+}
 
 function normalizeFileDedupKey(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -346,18 +434,7 @@ export function PersonalAgentDrawer({
         if (hasSeenAny(candidateKeys)) continue;
         markSeen(candidateKeys);
         const downloadUrl = art.downloadUrl || (!internalPath && (art.previewUrl || art.url) ? appendDownloadParam(art.previewUrl || art.url!) : undefined);
-        const haystack = `${art.kind} ${art.title ?? ''} ${art.mimeType ?? ''}`;
-        const icon: DrawerFileIcon = art.kind === 'asset-image' || art.mimeType?.startsWith('image/')
-          ? 'image-line'
-          : art.kind === 'asset-video' || art.kind === 'motion-export' || art.mimeType?.startsWith('video/')
-            ? 'file-video-line'
-            : art.kind === 'asset-audio' || art.mimeType?.startsWith('audio/')
-              ? 'music-2-line'
-              : /(ppt|pptx|presentation|slide|deck)/i.test(haystack)
-                ? 'slideshow-line'
-                : art.kind === 'game-project'
-                  ? 'file-code-line'
-                  : 'file-text-line';
+        const visual = classifyArtifactVisual(art, internalPath);
         out.push({
           key: `art:${url}`,
           title: art.title || t('Saved file'),
@@ -366,7 +443,8 @@ export function PersonalAgentDrawer({
           internalPath,
           sessionId,
           sessionTitle,
-          icon,
+          icon: visual.icon,
+          tone: visual.tone,
         });
         if (out.length >= 40) break;
       }
@@ -379,6 +457,7 @@ export function PersonalAgentDrawer({
           .map(normalizeFileDedupKey);
         if (hasSeenAny(candidateKeys)) continue;
         markSeen(candidateKeys);
+        const visual = classifyLinkVisual(link);
         out.push({
           key: `link:${link.url}`,
           title: link.label,
@@ -386,7 +465,8 @@ export function PersonalAgentDrawer({
           internalPath: link.internalPath,
           sessionId,
           sessionTitle,
-          icon: 'external-link-line',
+          icon: visual.icon,
+          tone: visual.tone,
         });
         if (out.length >= 40) break;
       }
@@ -835,7 +915,9 @@ export function PersonalAgentDrawer({
                               title={f.title}
                               onClick={() => openFile(f)}
                             >
-                              <RemixIcon name={f.icon} size={12} />
+                              <span className="om-pa-activity-file-icon" data-tone={f.tone} aria-hidden="true">
+                                <RemixIcon name={f.icon} size={12} />
+                              </span>
                               <span className="om-pa-activity-file-label">{f.title}</span>
                             </Button>
                           ))}
@@ -901,7 +983,7 @@ export function PersonalAgentDrawer({
                     icon={<RemixIcon name="arrow-right-up-line" size={14} />}
                     onClick={() => onOpenChat(payload.chatId)}
                   >
-                    {t('Open session')}
+                    {t('View task')}
                   </MenuItem>
                 </>
               );
@@ -933,7 +1015,7 @@ export function PersonalAgentDrawer({
             <div className="om-pa-outputs-list">
               {filteredFiles.map((file) => (
                 <div key={file.key} className="om-pa-output-row">
-                  <span className="om-pa-output-icon" aria-hidden="true">
+                  <span className="om-pa-output-icon" data-tone={file.tone} aria-hidden="true">
                     <RemixIcon name={file.icon} size={14} />
                   </span>
                   <div className="om-pa-output-copy">
@@ -947,7 +1029,7 @@ export function PersonalAgentDrawer({
                       <span className="om-pa-output-title">{file.title}</span>
                     </Button>
                     {file.sessionId && file.sessionTitle && (
-                      <Tooltip label={t('Open source session')} description={file.sessionTitle} side="top">
+                      <Tooltip label={t('Open source task')} description={file.sessionTitle} side="top">
                         <Button
                           variant="plain"
                           type="button"
@@ -1004,12 +1086,12 @@ export function PersonalAgentDrawer({
                 {payload.sessionId && (
                   <>
                     <MenuGroup>
-                      <MenuGroupLabel>{t('Source session')}</MenuGroupLabel>
+                      <MenuGroupLabel>{t('Source task')}</MenuGroupLabel>
                       <MenuItem
                         icon={<RemixIcon name="chat-1-line" size={14} />}
                         onClick={() => onOpenChat(payload.sessionId!)}
                       >
-                        {payload.sessionTitle || t('Open session')}
+                        {payload.sessionTitle || t('View task')}
                       </MenuItem>
                     </MenuGroup>
                     <MenuSeparator />

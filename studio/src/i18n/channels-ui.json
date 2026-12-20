@@ -475,7 +475,12 @@
     "API accepted (delivery unconfirmed)": "接口已接受（客户端送达未确认）",
     "Sent": "已发送",
     "Failed": "失败",
-    "Ignored": "已忽略"
+    "Ignored": "已忽略",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "连接常用聊天工具，随时调用 Odi 与 OpenDesign（一站式全栈 AI 原生创意套件）创作设计、视频、游戏，发布在线链接并邀请协作。",
+    "View task": "查看任务",
+    "Source task": "来源任务",
+    "Open source task": "查看来源任务",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "打通网页与所有已连接聊天软件的唯一主线程，在 Design、Motion 与 Game Studio 中一站式创作并保持持续记忆。"
   },
   "ja": {
     "Channels": "チャネル",
@@ -953,7 +958,12 @@
     "API accepted (delivery unconfirmed)": "API 受付済み（端末配信は未確認）",
     "Sent": "送信済み",
     "Failed": "失敗",
-    "Ignored": "無視"
+    "Ignored": "無視",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "メッセージングアプリを Odi と OpenDesign（フルスタック AI ネイティブ・クリエイティブスイート）に接続し、デザイン・動画・ゲーム制作、公開、共同作業を行えます。",
+    "View task": "タスクを表示",
+    "Source task": "元のタスク",
+    "Open source task": "元のタスクを開く",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Web と接続済みのすべてのメッセージアプリを1つのスレッドでつなぎ、継続的なメモリとともに Design・Motion・Game Studio で制作できます。"
   },
   "ko": {
     "Channels": "채널",
@@ -1431,7 +1441,12 @@
     "API accepted (delivery unconfirmed)": "API 수락됨 (클라이언트 전달 미확인)",
     "Sent": "전송됨",
     "Failed": "실패",
-    "Ignored": "무시됨"
+    "Ignored": "무시됨",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "메시징 앱을 Odi 및 OpenDesign(풀스택 AI 네이티브 크리에이티브 스위트)에 연결해 디자인, 영상, 게임을 만들고 실시간 링크를 공유하며 협업하세요.",
+    "View task": "작업 보기",
+    "Source task": "원본 작업",
+    "Open source task": "원본 작업 열기",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "웹과 연결된 모든 메신저를 하나의 스레드로 잇고, 지속적인 메모리와 함께 Design·Motion·Game Studio에서 제작하세요."
   },
   "de": {
     "Channels": "Kanäle",
@@ -1909,7 +1924,12 @@
     "API accepted (delivery unconfirmed)": "Von API akzeptiert (Zustellung unbestätigt)",
     "Sent": "Gesendet",
     "Failed": "Fehlgeschlagen",
-    "Ignored": "Ignoriert"
+    "Ignored": "Ignoriert",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Verbinde Messaging-Apps mit Odi und OpenDesign — der Full-Stack AI-native Creative Suite — für Designs, Videos, Games, Live-Links und Zusammenarbeit.",
+    "View task": "Aufgabe ansehen",
+    "Source task": "Quellaufgabe",
+    "Open source task": "Quellaufgabe öffnen",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Ein persönlicher Thread über Web und alle verbundenen Messenger. Erstelle mit dauerhaftem Gedächtnis in Design, Motion und Game Studio."
   },
   "fr": {
     "Channels": "Canaux",
@@ -2387,7 +2407,12 @@
     "API accepted (delivery unconfirmed)": "Accepté par l’API (livraison non confirmée)",
     "Sent": "Envoyé",
     "Failed": "Échoué",
-    "Ignored": "Ignoré"
+    "Ignored": "Ignoré",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Connectez vos messageries à Odi et OpenDesign — la suite créative full-stack AI-native — pour créer designs, vidéos, jeux, publier des liens et collaborer.",
+    "View task": "Voir la tâche",
+    "Source task": "Tâche source",
+    "Open source task": "Ouvrir la tâche source",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Un fil personnel unique entre le Web et toutes vos messageries connectées. Créez dans Design, Motion et Game Studio avec une mémoire continue."
   },
   "ru": {
     "Channels": "Каналы",
@@ -2865,7 +2890,12 @@
     "API accepted (delivery unconfirmed)": "Принято API (доставка не подтверждена)",
     "Sent": "Отправлено",
     "Failed": "Ошибка",
-    "Ignored": "Игнорировано"
+    "Ignored": "Игнорировано",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Подключите мессенджеры к Odi и OpenDesign — полностековому AI-нативному креативному пакету — для создания дизайна, видео, игр, публикации ссылок и совместной работы.",
+    "View task": "Открыть задачу",
+    "Source task": "Исходная задача",
+    "Open source task": "Открыть исходную задачу",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Единая личная ветка для веба и всех подключённых мессенджеров. Создавайте в Design, Motion и Game Studio с непрерывной памятью."
   },
   "es": {
     "Channels": "Canales",
@@ -3343,7 +3373,12 @@
     "API accepted (delivery unconfirmed)": "Aceptado por la API (entrega sin confirmar)",
     "Sent": "Enviado",
     "Failed": "Fallido",
-    "Ignored": "Ignorado"
+    "Ignored": "Ignorado",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Conecta tus apps de mensajería con Odi y OpenDesign — la suite creativa full-stack AI-native — para crear diseños, vídeos, juegos, publicar enlaces y colaborar.",
+    "View task": "Ver tarea",
+    "Source task": "Tarea de origen",
+    "Open source task": "Abrir tarea de origen",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Un único hilo personal entre la web y todas tus apps de mensajería conectadas. Crea en Design, Motion y Game Studio con memoria continua."
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -3821,7 +3856,12 @@
     "API accepted (delivery unconfirmed)": "Aceito pela API (entrega não confirmada)",
     "Sent": "Enviado",
     "Failed": "Falhou",
-    "Ignored": "Ignorado"
+    "Ignored": "Ignorado",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Conecte apps de mensagem ao Odi e ao OpenDesign — a suíte criativa full-stack AI-native — para criar designs, vídeos, jogos, publicar links e colaborar.",
+    "View task": "Ver tarefa",
+    "Source task": "Tarefa de origem",
+    "Open source task": "Abrir tarefa de origem",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Um único fio pessoal entre a web e todos os apps de mensagem conectados. Crie em Design, Motion e Game Studio com memória contínua."
   },
   "it": {
     "Channels": "Canali",
@@ -4299,7 +4339,12 @@
     "API accepted (delivery unconfirmed)": "Accettato dall’API (consegna non confermata)",
     "Sent": "Inviato",
     "Failed": "Non riuscito",
-    "Ignored": "Ignorato"
+    "Ignored": "Ignorato",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Collega le app di messaggistica a Odi e OpenDesign — la suite creativa full-stack AI-native — per creare design, video, giochi, pubblicare link e collaborare.",
+    "View task": "Vedi attività",
+    "Source task": "Attività di origine",
+    "Open source task": "Apri attività di origine",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Un unico thread personale tra Web e tutte le app di messaggistica collegate. Crea in Design, Motion e Game Studio con memoria continua."
   },
   "tr": {
     "Channels": "Kanallar",
@@ -4777,6 +4822,11 @@
     "API accepted (delivery unconfirmed)": "API kabul etti (teslimat doğrulanmadı)",
     "Sent": "Gönderildi",
     "Failed": "Başarısız",
-    "Ignored": "Yoksayıldı"
+    "Ignored": "Yoksayıldı",
+    "Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.": "Mesajlaşma uygulamalarını Odi ve OpenDesign’a (tam yığın AI yerel yaratıcı paket) bağlayarak tasarım, video, oyun oluşturun, bağlantı yayınlayın ve iş birliği yapın.",
+    "View task": "Görevi görüntüle",
+    "Source task": "Kaynak görev",
+    "Open source task": "Kaynak görevi aç",
+    "One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.": "Web ve bağlı tüm mesajlaşma uygulamalarında tek bir kişisel akış. Sürekli bellekle Design, Motion ve Game Studio içinde üretin."
   }
 }

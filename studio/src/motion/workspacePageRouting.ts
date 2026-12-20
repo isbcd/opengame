@@ -45,8 +45,16 @@ export function isUnsettledModelHubHref(search: string, hash = '', pathname = ''
   return !hub || resolveModelHubRoute(hub) !== hub;
 }
 
+/** Legacy or leaked channel/Odi URLs rewritten in place to their canonical semantic path. */
+export function isUnsettledChannelsOrOdiHref(search: string, pathname = ''): boolean {
+  const query = new URLSearchParams(search);
+  if (query.get('tab') === 'channels') return true;
+  const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  return normalized === '/settings/channels' || normalized === '/settings/odi';
+}
+
 /** Canonical application pages live in semantic pathnames; `#project/<id>` remains owned by the editor. */
-export const settingsSections = ['account', 'subscription', 'providers', 'models', 'local', 'general', 'appearance', 'privacy', 'about', 'help', 'mcp', 'channels', 'brand-kit'] as const;
+export const settingsSections = ['account', 'subscription', 'providers', 'models', 'local', 'general', 'appearance', 'privacy', 'about', 'help', 'mcp', 'channels', 'odi', 'brand-kit'] as const;
 export type SettingsSection = typeof settingsSections[number];
 export type ExploreFilters = { community: ExploreCommunity['id'] | null; medium: StudioScene['modality'] | null };
 export { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
@@ -115,7 +123,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   }
   const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
   const query = new URLSearchParams(effectiveSearch), page = workspacePageName(query, hash), section = query.get('section');
-  const settings = page === 'brand-kit' ? 'brand-kit' : page === 'channels' ? 'channels' : page === 'mcp' ? 'mcp' : page === 'settings'
+  const settings = page === 'brand-kit' ? 'brand-kit' : page === 'channels' ? 'channels' : page === 'odi' ? 'odi' : page === 'mcp' ? 'mcp' : page === 'settings'
     ? settingsSections.find(value => value === section) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
@@ -227,6 +235,7 @@ export function workspacePageHref(
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
   const realCommunityCounts = url.searchParams.get('community') === 'real';
   for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'category', 'entry']) url.searchParams.delete(key);
+  if (url.searchParams.get('tab') === 'channels') url.searchParams.delete('tab');
   if (realCommunityCounts) url.searchParams.set('community', 'real');
   if (current.settings === 'mcp' || page.settings === 'mcp') url.searchParams.delete('example');
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
@@ -312,7 +321,7 @@ export function workspacePageHref(
     const view = url.searchParams.get('view');
     if (view === 'templates' || view === 'news') url.searchParams.delete('view');
   }
-  const inSettings = Boolean(page.settings) && page.settings !== 'brand-kit' && page.settings !== 'channels' && (page.settings !== 'mcp' || page.mcpInSettings);
+  const inSettings = Boolean(page.settings) && page.settings !== 'brand-kit' && page.settings !== 'channels' && page.settings !== 'odi' && (page.settings !== 'mcp' || page.mcpInSettings);
   if (!inSettings) {
     url.searchParams.delete('entry_from');
   } else if ('entryFrom' in patch) {
@@ -406,6 +415,8 @@ export function workspacePageHref(
     url.pathname = page.brandKit ? `/brand-kit/${encodeURIComponent(page.brandKit)}` : '/brand-kit';
   } else if (page.settings === 'channels') {
     url.pathname = '/channels';
+  } else if (page.settings === 'odi') {
+    url.pathname = '/odi';
   } else if (page.settings === 'mcp') {
     url.pathname = page.mcpInSettings ? '/settings/mcp' : '/mcp-setup';
     url.searchParams.set('host', page.client);

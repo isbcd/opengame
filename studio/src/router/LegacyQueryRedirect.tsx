@@ -14,6 +14,7 @@ const MIGRATED_LEGACY_QUERY_PAGES = new Set([
   // Phase 4a — low-coupling standalone surfaces
   'brand-kit',
   'channels',
+  'odi',
   'mcp',
   'model',
   'model-hub',

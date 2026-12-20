@@ -91,6 +91,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('brand-kit', 'brand-kit'),
         leaf('brand-kit/:id', 'brand-kit'),
         leaf('channels', 'channels'),
+        leaf('odi', 'odi'),
         leaf('settings', 'settings'),
         leaf('settings/:section', 'settings'),
         leaf('mcp-setup', 'mcp'),

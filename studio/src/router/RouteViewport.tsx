@@ -2,6 +2,7 @@ import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
@@ -717,10 +718,16 @@ export function RouteViewport({
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 
-      {visibleSettings === 'channels' ? (
-        <SettingsSurfaceBoundary key="channels">
-          <main className="om-channels-standalone-main" aria-label={t('Channels')}>
-            <LazyChannelSettings />
+      {(visibleSettings === 'odi' || visibleSettings === 'channels') ? (
+        <SettingsSurfaceBoundary key="odi-channels">
+          <main
+            className="om-channels-standalone-main"
+            aria-label={visibleSettings === 'odi' ? DEFAULT_PERSONAL_AGENT_NAME : t('Channels')}
+          >
+            <LazyChannelSettings
+              view={visibleSettings === 'odi' ? 'personal-agent' : 'channels'}
+              onNavigateView={(nextView) => openSettings(nextView === 'channels' ? 'channels' : 'odi')}
+            />
           </main>
         </SettingsSurfaceBoundary>
       ) : visibleSettings === 'brand-kit' && brandKitEnabled ? (

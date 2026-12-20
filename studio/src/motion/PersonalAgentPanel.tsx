@@ -2043,7 +2043,7 @@ export function PersonalAgentPanel({
               ) : messages.length === 0 && !pendingUserText ? (
                 <div className="om-pa-empty">
                   <p className="om-pa-empty-desc">
-                    {t('One personal thread across Web and every connected messaging app. Control all Agent sessions and keep automatic memory.')}
+                    {t('One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.')}
                   </p>
                   <div className="om-pa-starters">
                     <Button variant="plain" type="button" className="om-pa-chip-btn" onClick={() => openDrawerTo('activity')}>

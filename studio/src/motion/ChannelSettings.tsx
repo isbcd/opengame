@@ -28,6 +28,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { Select } from '../components/ui/Select';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
@@ -201,29 +202,28 @@ function copyText(text: string): Promise<boolean> {
   return Promise.resolve(false);
 }
 
-type HubTab = 'channels' | 'personal-agent';
+export type ChannelHubView = 'channels' | 'personal-agent';
 
-function readInitialHubTab(): HubTab {
+export type ChannelSettingsProps = {
+  view?: ChannelHubView;
+  onNavigateView?: (next: ChannelHubView) => void;
+};
+
+function readInitialHubView(): ChannelHubView {
   if (typeof window === 'undefined') return 'personal-agent';
-  return new URLSearchParams(window.location.search).get('tab') === 'channels'
-    ? 'channels'
-    : 'personal-agent';
+  return window.location.pathname === '/channels' ? 'channels' : 'personal-agent';
 }
 
-export function ChannelSettings() {
+export function ChannelSettings({ view, onNavigateView }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
 
-  const [hubTab, setHubTab] = useState<HubTab>(readInitialHubTab);
-  const switchHubTab = useCallback((next: HubTab) => {
-    setHubTab(next);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (next === 'channels') url.searchParams.set('tab', 'channels');
-      else url.searchParams.delete('tab');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    }
-  }, []);
+  const [localView, setLocalView] = useState<ChannelHubView>(readInitialHubView);
+  const hubTab: ChannelHubView = view ?? localView;
+  const switchHubTab = useCallback((next: ChannelHubView) => {
+    if (onNavigateView) onNavigateView(next);
+    else setLocalView(next);
+  }, [onNavigateView]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -575,8 +575,8 @@ export function ChannelSettings() {
   }, {});
 
   const openChannelPlatform = (platform: ChannelPlatform) => {
-    switchHubTab('channels');
     openNewPlatform(platform);
+    switchHubTab('channels');
   };
 
   return (
@@ -598,7 +598,7 @@ export function ChannelSettings() {
             </span>
             <div className="om-channels-header-copy">
               <h1 className="om-title">{t('Channels')}</h1>
-              <p className="om-muted">{t('Connect messaging apps to chat with Agent, create content, publish live links, and invite collaborators.')}</p>
+              <p className="om-muted">{t('Connect messaging apps to Odi and OpenDesign — the full-stack AI-native creative suite — to create designs, videos, games, publish live links, and invite collaborators.')}</p>
             </div>
           </div>
           <div className="om-channels-header-actions">
@@ -1434,8 +1434,9 @@ export function ChannelSettings() {
                             {isPersonalAgent ? (
                               <a
                                 className="om-channel-link"
-                                href="/channels"
+                                href="/odi"
                                 onClick={(e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                                   e.preventDefault();
                                   switchHubTab('personal-agent');
                                 }}
@@ -1444,7 +1445,15 @@ export function ChannelSettings() {
                                 {t('Open conversation')}
                               </a>
                             ) : (
-                              <a className="om-channel-link" href={`/agent/${encodeURIComponent(s.superAgentChatId)}`}>
+                              <a
+                                className="om-channel-link"
+                                href={`/agent/${encodeURIComponent(s.superAgentChatId)}`}
+                                onClick={(e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                                  e.preventDefault();
+                                  void navigateWorkspaceHistory(`/agent/${encodeURIComponent(s.superAgentChatId)}`);
+                                }}
+                              >
                                 <span className="om-ch-icon" data-tone="wechat"><RemixIcon name="external-link-line" size={12} /></span>
                                 {t('Open conversation')}
                               </a>

@@ -37,6 +37,7 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { CommunityLink } from './CommunityLink';
 import { OdiMiniIcon } from './PersonalAgentAvatar';
+import { ChannelsHubIcon } from './ChannelPlatformIcon';
 import { usePersonalAgentPresence } from './personal-agent/personalAgentPresence';
 import {
   mediaLabels,
@@ -1059,7 +1060,8 @@ export function AppSidebar({
     if (destination?.scene.modality === 'image') return t('Image');
     if (destination?.scene.modality === 'video') return t('Video');
     if (Boolean(soundTab) || destination?.scene.modality === 'audio') return t('Audio');
-    if (settings === 'channels') return DEFAULT_PERSONAL_AGENT_NAME;
+    if (settings === 'odi') return DEFAULT_PERSONAL_AGENT_NAME;
+    if (settings === 'channels') return t('Channels');
     if (assetsOpen || settings === 'brand-kit') return t('Library');
     if (settings) return t('Settings');
     return t('Workspace');
@@ -1458,9 +1460,9 @@ export function AppSidebar({
             variant="plain"
             type="button"
             className="om-app-sidebar-item om-app-sidebar-odi"
-            data-active={settings === 'channels' || undefined}
+            data-active={settings === 'odi' || undefined}
             data-odi-status={odiStatus}
-            aria-current={settings === 'channels' ? 'page' : undefined}
+            aria-current={settings === 'odi' ? 'page' : undefined}
             onPointerEnter={() => {
               scheduleCloseFlyout(70);
               preloadWorkspacePage('channels');
@@ -1473,9 +1475,9 @@ export function AppSidebar({
                 area: 'workspace_rail',
                 element: 'nav_item',
                 nav_target: 'settings',
-                option_value: 'channels',
+                option_value: 'odi',
               });
-              navigateAndClose(() => openSettings('channels'));
+              navigateAndClose(() => openSettings('odi'));
             }}
           >
             <span className="om-app-sidebar-item-icon om-app-sidebar-odi-icon" aria-hidden="true">
@@ -1544,6 +1546,35 @@ export function AppSidebar({
                 <span className="om-app-sidebar-item-label">{t('Explore')}</span>
               </Button>
             )}
+
+            <Button
+              variant="plain"
+              type="button"
+              className="om-app-sidebar-item om-app-sidebar-channels"
+              data-active={settings === 'channels' || undefined}
+              aria-current={settings === 'channels' ? 'page' : undefined}
+              onPointerEnter={() => {
+                scheduleCloseFlyout(70);
+                preloadWorkspacePage('channels');
+              }}
+              onFocus={() => preloadWorkspacePage('channels')}
+              onClick={() => {
+                trackV2ElementClicked({
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                  area: 'workspace_rail',
+                  element: 'nav_item',
+                  nav_target: 'settings',
+                  option_value: 'channels',
+                });
+                navigateAndClose(() => openSettings('channels'));
+              }}
+            >
+              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                <ChannelsHubIcon size={16} />
+              </span>
+              <span className="om-app-sidebar-item-label">{t('Channels')}</span>
+            </Button>
 
             <Button
               variant="plain"

@@ -140,6 +140,12 @@ export function PersonalAgentMessageBubble({
     setShowMoreReactions(false);
   };
 
+  const normalizeLinkLabel = (rawLabel: string) => {
+    const trimmed = rawLabel.trim();
+    if (trimmed === 'Open session' || trimmed === 'View task') return t('View task');
+    return trimmed;
+  };
+
   const replySenderLabel = msg.replyTo
     ? (msg.replyTo.role === 'user' ? t('You') : assistantName)
     : '';
@@ -265,7 +271,7 @@ export function PersonalAgentMessageBubble({
                         }}
                       >
                         <RemixIcon name="arrow-right-up-line" size={12} />
-                        {link.label}
+                        {normalizeLinkLabel(link.label)}
                       </a>
                     ) : (
                       <a
@@ -275,7 +281,7 @@ export function PersonalAgentMessageBubble({
                         className="om-pa-link-chip"
                       >
                         <RemixIcon name="external-link-line" size={12} />
-                        {link.label}
+                        {normalizeLinkLabel(link.label)}
                       </a>
                     )}
                   </Tooltip>

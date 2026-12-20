@@ -1445,5 +1445,6 @@
   "A non-empty message is required.": "Bitte gib eine nicht leere Nachricht ein.",
   "This message is too long for the cloud Agent. Shorten it and try again.": "Diese Nachricht ist zu lang für den Cloud-Agent. Bitte kürzen und erneut versuchen.",
   "The cloud Agent could not accept this message. Try again.": "Der Cloud-Agent konnte diese Nachricht nicht annehmen. Bitte erneut versuchen.",
-  "The cloud Agent is not configured.": "Der Cloud-Agent ist nicht konfiguriert."
+  "The cloud Agent is not configured.": "Der Cloud-Agent ist nicht konfiguriert.",
+  "Open. by design — the full-stack AI-native creative suite. Start with an idea and bring it to life.": "Open. by design — die Full-Stack AI-native Creative Suite. Erwecke deine Idee zum Leben."
 }

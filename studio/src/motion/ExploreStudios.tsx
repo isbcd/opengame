@@ -534,7 +534,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
     <p className="om-capability-meta-copy" lang="en">
       <a href={OPEN_DESIGN_SITE} target="_blank" rel="noopener noreferrer">open-design.ai</a>
       <span aria-hidden="true"> · </span>
-      <span>OpenDesign &amp; OpenMotion</span>
+      <span>OpenDesign · Open. by design</span>
     </p>
     <nav className="om-capability-social" aria-label={t('Social channels')}>
       {footerSocialLinks.map(link => (

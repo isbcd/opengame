@@ -1444,5 +1444,6 @@
   "A non-empty message is required.": "Требуется непустое сообщение.",
   "This message is too long for the cloud Agent. Shorten it and try again.": "Сообщение слишком длинное для облачного агента. Сократите его и повторите попытку.",
   "The cloud Agent could not accept this message. Try again.": "Облачный агент не смог принять это сообщение. Повторите попытку.",
-  "The cloud Agent is not configured.": "Облачный агент не настроен."
+  "The cloud Agent is not configured.": "Облачный агент не настроен.",
+  "Open. by design — the full-stack AI-native creative suite. Start with an idea and bring it to life.": "Open. by design — полностековый AI-нативный креативный пакет. Воплотите свою идею в жизнь."
 }

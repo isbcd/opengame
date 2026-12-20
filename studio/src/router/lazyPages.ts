@@ -155,6 +155,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'plugins': return 'plugins';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
+    case 'odi':
     case 'channels': return 'channels';
     case 'settings': return 'settings';
     case 'mcp': return 'mcp';
@@ -212,7 +213,7 @@ export function preloadStudioRoute(target: string): void {
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
   if (target === 'assets') { preloadWorkspacePage('assets'); return; }
   if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
-  if (target === 'channels') { preloadWorkspacePage('channels'); return; }
+  if (target === 'odi' || target === 'channels') { preloadWorkspacePage('channels'); return; }
   if (target === 'settings') { preloadWorkspacePage('settings'); return; }
   if (target === 'skills') { preloadWorkspacePage('skills'); return; }
   if (target === 'plugins') { preloadWorkspacePage('plugins'); return; }
