@@ -1067,7 +1067,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...callback, code, amrIdentity: deps.amrIdentity, amrPilotAuth,
       });
 
-      authJourney.emitOidcJourneyStage(emitJourneyStage, 'code_exchanged', attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta);
+      authJourney.emitOidcJourneyStage(emitJourneyStage, 'code_exchanged', attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta ?? undefined);
 
       attempt.reason = 'session_write_failed';
       const headers = new Headers();
@@ -1119,7 +1119,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (motionSessionProof) {
         await saveSessionProof(session.tokenHash, motionSessionProof, SESSION_PROOF_TTL_SEC);
       }
-      authJourney.emitOidcSessionEstablished(emitJourneyStage, attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta, membership.user.id, membership.workspace.id);
+      authJourney.emitOidcSessionEstablished(emitJourneyStage, attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta ?? undefined, membership.user.id, membership.workspace.id);
 
       if (silentSignIn && !await deps.oidc.readSilentSession(txCookieValue!)) {
         attempt.failed('binding_failed');
