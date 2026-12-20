@@ -39,8 +39,14 @@ function upsertSummaryItem(list: SuperAgentChatSummary[], summary: SuperAgentCha
   return next;
 }
 
-const loadSummarizeSuperAgentChat = () =>
-  import('../../../shared/super-agent').then(module => module.summarizeSuperAgentChat);
+const loadSummarizeSuperAgentChat = (): Promise<((chat: SuperAgentChat) => SuperAgentChatSummary) | null> =>
+  import('../../../shared/super-agent')
+    .then(module => module.summarizeSuperAgentChat)
+    .catch((error: unknown) => {
+      // fail-open: stale-tab/offline chunk load failures fall back to keeping or patching the existing sidebar summary.
+      console.warn('[AgentTasksContext] failed to load summarizeSuperAgentChat chunk', error);
+      return null;
+    });
 
 export function isTaskInProgress({ state }: SuperAgentChatSummary): boolean {
   return state === 'running' || state === 'waiting';
@@ -63,29 +69,36 @@ export function useBackgroundTasksPolling(
     let timer = window.setTimeout(refreshBackgroundTasks, 2000);
 
     async function refreshBackgroundTasks() {
-      const outcomes = await Promise.allSettled(
-        getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })),
-      );
-      if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
-      const latestById = new Map<string, SuperAgentChat>();
-      for (const outcome of outcomes) {
-        if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
-          const chat = outcome.value.conversation;
-          latestById.set(chat.id, chat);
+      try {
+        const outcomes = await Promise.allSettled(
+          getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })),
+        );
+        if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
+        const latestById = new Map<string, SuperAgentChat>();
+        for (const outcome of outcomes) {
+          if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
+            const chat = outcome.value.conversation;
+            latestById.set(chat.id, chat);
+          }
+        }
+        const summarize = latestById.size > 0 ? await loadSummarizeSuperAgentChat() : null;
+        if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
+        if (summarize) {
+          setConversations(previous => {
+            const next = previous.map(item => {
+              const latest = latestById.get(item.id);
+              return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
+                ? summarize(latest)
+                : item;
+            });
+            return next.some((item, index) => item !== previous[index]) ? next : previous;
+          });
+        }
+      } finally {
+        if (!cancelled && (ownerKey === 'local' || superAgentCacheOwner() === ownerKey)) {
+          timer = window.setTimeout(refreshBackgroundTasks, 2000);
         }
       }
-      const summarize = latestById.size > 0 ? await loadSummarizeSuperAgentChat() : null;
-      if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
-      setConversations(previous => {
-        const next = previous.map(item => {
-          const latest = latestById.get(item.id);
-          return summarize && isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarize(latest)
-            : item;
-        });
-        return next.some((item, index) => item !== previous[index]) ? next : previous;
-      });
-      timer = window.setTimeout(refreshBackgroundTasks, 2000);
     }
 
     return () => {
@@ -226,7 +239,7 @@ export function AgentTasksProvider({
     } else {
       const opOwner = superAgentCacheOwner();
       void loadSummarizeSuperAgentChat().then(summarize => {
-        if (mounted.current && superAgentCacheOwner() === opOwner) {
+        if (summarize && mounted.current && superAgentCacheOwner() === opOwner) {
           setConversations(previous => upsertSummaryItem(previous, summarize(chat)));
         }
       });
@@ -256,24 +269,32 @@ export function AgentTasksProvider({
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
     const opOwner = superAgentCacheOwner();
-    const [updated, summarize] = await Promise.all([
-      updateSuperAgentChat(id, { pinned }),
-      loadSummarizeSuperAgentChat(),
-    ]);
+    const updated = await updateSuperAgentChat(id, { pinned });
+    const summarize = await loadSummarizeSuperAgentChat();
     if (mounted.current && superAgentCacheOwner() === opOwner) {
-      setConversations(previous => upsertSummaryItem(previous, summarize(updated.conversation)));
+      setConversations(previous => {
+        if (summarize) return upsertSummaryItem(previous, summarize(updated.conversation));
+        const existing = previous.find(item => item.id === id);
+        return existing
+          ? upsertSummaryItem(previous, { ...existing, pinned, updatedAt: updated.conversation.updatedAt })
+          : previous;
+      });
     }
     return updated.conversation;
   }, []);
 
   const rename = useCallback(async (id: string, title: string) => {
     const opOwner = superAgentCacheOwner();
-    const [updated, summarize] = await Promise.all([
-      updateSuperAgentChat(id, { title }),
-      loadSummarizeSuperAgentChat(),
-    ]);
+    const updated = await updateSuperAgentChat(id, { title });
+    const summarize = await loadSummarizeSuperAgentChat();
     if (mounted.current && superAgentCacheOwner() === opOwner) {
-      setConversations(previous => upsertSummaryItem(previous, summarize(updated.conversation)));
+      setConversations(previous => {
+        if (summarize) return upsertSummaryItem(previous, summarize(updated.conversation));
+        const existing = previous.find(item => item.id === id);
+        return existing
+          ? upsertSummaryItem(previous, { ...existing, title: updated.conversation.title, updatedAt: updated.conversation.updatedAt })
+          : previous;
+      });
     }
     return updated.conversation;
   }, []);
