@@ -1904,6 +1904,15 @@ export class DesignProjects {
     return (await this.stored(id, { trashed: false })).shelfProjectId;
   }
 
+  /** Locate a design project's Shelf mount and whether the current actor may edit it in-place. */
+  async locateForAgent(id: string): Promise<{ shelfProjectId?: string; writable: boolean }> {
+    const project = await this.stored(id, { trashed: false });
+    return {
+      ...(project.shelfProjectId ? { shelfProjectId: project.shelfProjectId } : {}),
+      writable: project.writable !== false,
+    };
+  }
+
   /**
    * Records the files an Agent committed to the project's files directly, from a mounted cloud session (OPEND-6489),
    * as an Agent version; `version` is null when the latest version already has these files.

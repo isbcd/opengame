@@ -70,7 +70,54 @@ const STATIC_PREVIEW_FALLBACK_CSS = [
   '  aspect-ratio: 16 / 9;',
   '  overflow: hidden;',
   '}',
+  'html:root body [data-od-preview-fit-stage="1"],',
+  'html:root body #stage[data-od-preview-fit-stage="1"],',
+  'html:root body #deck[data-od-preview-fit-stage="1"] {',
+  '  position: fixed;',
+  '  left: 50%;',
+  '  top: 50%;',
+  '  margin: 0;',
+  '  transform-origin: center center;',
+  '  transform: translate(-50%, -50%) scale(var(--od-preview-stage-scale, 1));',
+  '}',
 ].join('\n');
+
+const INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT = `<script data-od-preview-stage-fit="1">(function(){function fit(){var vw=window.innerWidth||0,vh=window.innerHeight||0;if(vw<=0||vh<=0)return;var cands=document.querySelectorAll('#stage,.stage,.deck-stage,.slide-stage,#deck,.deck');for(var i=0;i<cands.length;i++){var el=cands[i];var sw=el.offsetWidth||0,sh=el.offsetHeight||0;if(sw<1000||sh<500)continue;var ratio=sw/sh;if(ratio<1.3||ratio>2.2)continue;if(el.querySelectorAll('.slide,[data-slide],section').length<2)continue;if(sw<=vw*1.02&&sh<=vh*1.02)continue;var r=el.getBoundingClientRect();var cx=(r.left+r.right)/2;var cy=(r.top+r.bottom)/2;var bad=r.left<-8||r.right>vw+8||r.top<-8||r.bottom>vh+8||Math.abs(cx-vw/2)>24||Math.abs(cy-vh/2)>24;if(bad){var sc=Math.min(vw/sw,vh/sh);el.style.position='fixed';el.style.left='50%';el.style.top='50%';el.style.margin='0';el.style.transformOrigin='center center';el.style.transform='translate(-50%,-50%) scale('+sc+')';}}}function schedule(){fit();requestAnimationFrame(fit);setTimeout(fit,80);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedule);}else{schedule();}window.addEventListener('load',schedule);window.addEventListener('resize',schedule);})();</script>`;
+
+function looksLikeFixedDimensionDeck(html: string): boolean {
+  return /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|deck-stage|slide-stage|deck)\b/i.test(html)
+    && /\b(?:1920|1280)\s*px\b/i.test(html);
+}
+
+/**
+ * In script-paused static preview modes (Speaker Notes, Comments, Visual Edit),
+ * fixed-pixel 16:9 deck stages (e.g. 1920x1080 `#stage`) lose their JS scale handler
+ * and overflow narrow preview panes. Detect and center-scale them cleanly without
+ * touching normal responsive pages.
+ */
+export function fitFixedDeckStageInDoc(doc: Document): boolean {
+  const vw = doc.documentElement?.clientWidth || 0;
+  const vh = doc.documentElement?.clientHeight || 0;
+  if (vw <= 0 || vh <= 0) return false;
+  const candidates = doc.querySelectorAll<HTMLElement>('#stage, .stage, .deck-stage, .slide-stage, #deck, .deck');
+  for (const el of candidates) {
+    const sw = el.offsetWidth || 0;
+    const sh = el.offsetHeight || 0;
+    if (sw < 1000 || sh < 500) continue;
+    const ratio = sw / sh;
+    if (ratio < 1.3 || ratio > 2.2) continue;
+    if (el.querySelectorAll('.slide, [data-slide], section').length < 2) continue;
+    if (sw <= vw * 1.02 && sh <= vh * 1.02) {
+      el.removeAttribute('data-od-preview-fit-stage');
+      continue;
+    }
+    const scale = Math.min(vw / sw, vh / sh);
+    el.setAttribute('data-od-preview-fit-stage', '1');
+    doc.documentElement.style.setProperty('--od-preview-stage-scale', String(scale));
+    return true;
+  }
+  return false;
+}
 
 /**
  * Remove author-supplied `<meta http-equiv="Content-Security-Policy">` tags using
@@ -107,17 +154,23 @@ export function stripDocumentCspMetas(html: string): string {
   return output + html.slice(cursor);
 }
 
+function injectBeforeClose(html: string, snippet: string): string {
+  const bodyClose = findRealTagOffset(html, HTML_TAG_PATTERNS.bodyClose);
+  const headClose = bodyClose >= 0 ? -1 : findRealTagOffset(html, HTML_TAG_PATTERNS.headClose);
+  const insertAt = bodyClose >= 0 ? bodyClose : headClose;
+  return insertAt >= 0
+    ? `${html.slice(0, insertAt)}${snippet}${html.slice(insertAt)}`
+    : `${html}${snippet}`;
+}
+
 function injectPreviewStyleAndSingleCsp(body: string, policy: string, includeFallbackCss: boolean): string {
   const sanitized = stripDocumentCspMetas(body);
   let patchedBody = sanitized;
   if (includeFallbackCss) {
     const styleTag = `<style ${STATIC_PREVIEW_STYLE_ATTR}="1">${STATIC_PREVIEW_FALLBACK_CSS}</style>`;
-    const bodyClose = findRealTagOffset(sanitized, HTML_TAG_PATTERNS.bodyClose);
-    const headClose = bodyClose >= 0 ? -1 : findRealTagOffset(sanitized, HTML_TAG_PATTERNS.headClose);
-    const insertAt = bodyClose >= 0 ? bodyClose : headClose;
-    patchedBody = insertAt >= 0
-      ? `${sanitized.slice(0, insertAt)}${styleTag}${sanitized.slice(insertAt)}`
-      : `${sanitized}${styleTag}`;
+    patchedBody = injectBeforeClose(sanitized, styleTag);
+  } else if (looksLikeFixedDimensionDeck(sanitized)) {
+    patchedBody = injectBeforeClose(sanitized, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
   }
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${patchedBody}`;
 }

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildInteractivePreviewSrcDoc,
   buildStaticPreviewSrcDoc,
+  fitFixedDeckStageInDoc,
   projectScripts,
   renderPreviewMarkup,
   STATIC_PREVIEW_STYLE_ATTR,
@@ -1114,5 +1115,30 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(hasVisibleBodyContent('<html><body><style>body{color:red}</style><script>1</script><div hidden>x</div><p style="display:none">y</p></body></html>')).toBe(false);
     expect(hasVisibleBodyContent('<html><body><main><h1>Visible heading</h1></main></body></html>')).toBe(true);
     expect(hasVisibleBodyContent('<html><body>Direct visible text</body></html>')).toBe(true);
+  });
+
+  it('scales fixed 1920x1080 deck stages cleanly in interactive and script-paused preview panes', () => {
+    const fixedDeckHtml = '<!doctype html><html><head><style>#stage{width:1920px;height:1080px}</style></head><body><div id="viewport"><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></div></body></html>';
+    const landingHtml = '<!doctype html><html><head><style>body{max-width:1280px}</style></head><body><main><h1>Landing</h1></main></body></html>';
+
+    const interactiveDeck = buildInteractivePreviewSrcDoc(fixedDeckHtml, "default-src 'none'; script-src 'unsafe-inline'");
+    expect(interactiveDeck).toContain('data-od-preview-stage-fit="1"');
+    const interactiveLanding = buildInteractivePreviewSrcDoc(landingHtml, "default-src 'none'; script-src 'unsafe-inline'");
+    expect(interactiveLanding).not.toContain('data-od-preview-stage-fit="1"');
+
+    const staticDeck = buildStaticPreviewSrcDoc(fixedDeckHtml, "default-src 'none'; style-src 'unsafe-inline'");
+    expect(staticDeck).toContain('[data-od-preview-fit-stage="1"]');
+
+    const doc = document.implementation.createHTMLDocument('deck');
+    doc.body.innerHTML = '<div id="viewport"><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></div>';
+    Object.defineProperty(doc.documentElement, 'clientWidth', { value: 520, configurable: true });
+    Object.defineProperty(doc.documentElement, 'clientHeight', { value: 680, configurable: true });
+    const stage = doc.getElementById('stage')!;
+    Object.defineProperty(stage, 'offsetWidth', { value: 1920, configurable: true });
+    Object.defineProperty(stage, 'offsetHeight', { value: 1080, configurable: true });
+
+    expect(fitFixedDeckStageInDoc(doc)).toBe(true);
+    expect(stage.getAttribute('data-od-preview-fit-stage')).toBe('1');
+    expect(Number(doc.documentElement.style.getPropertyValue('--od-preview-stage-scale'))).toBeCloseTo(520 / 1920, 4);
   });
 });

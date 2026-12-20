@@ -105,13 +105,13 @@ const gameScopedTools = [
 
 const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
 
-// Like game get, design get accepts no fields from other studios or actions.
+// Design read supports both listing mounted design projects and inspecting one by projectId.
 export const pilotDesignReadSchema = buildScopedKernelTool(
   'opendesign_project_read',
-  'Read the mount of a design project in this conversation.',
+  'List mounted design projects or read the mount of a design project in this conversation.',
   [],
-  { action: ['get'] },
-  { studios: ['design'], projectIdRequired: true },
+  { action: ['get', 'list'] },
+  { studios: ['design'], projectIdRequired: false },
 ).inputSchema;
 
 /**

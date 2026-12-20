@@ -1134,4 +1134,26 @@ describe('Pilot session outputs project (OPEND-6755)', () => {
       { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' },
     ]);
   });
+
+  it('mounts non-owned shared team Design projects read-only when locateDesign reports writable=false', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'team-shared-ro' ? { shelfProjectId: 'shelf-team-ro', writable: false } : undefined),
+    });
+    chat.artifacts.push({
+      id: 'design:team-shared-ro',
+      kind: 'design-project',
+      projectId: 'team-shared-ro',
+      title: 'Owner Team Project',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    chat.activeArtifactId = 'design:team-shared-ro';
+
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Try editing owner team project'));
+    assert.deepEqual(pilot.calls[0].config.projects, [
+      { name: 'team-shared-ro', shelfProjectId: 'shelf-team-ro', access: 'ro' },
+    ]);
+    assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'team-shared-ro' && p.access === 'ro'));
+  });
 });

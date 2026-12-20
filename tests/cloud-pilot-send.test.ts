@@ -5,11 +5,13 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   resolveCloudTurnClarification,
   resolveDesignProjectCategory,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
+import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
 import {
@@ -1600,10 +1602,12 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   });
   (docRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-doc-1';
   await runPilotTurn(docRun.turn, { requestId: 'req-doc-1', text: 'Q3 review' }, docRun.deps);
-  assert.equal(
-    docRun.pilot.sends[0].text,
-    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
+  assert.ok(
+    docRun.pilot.sends[0].text.startsWith(
+      'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
+    ),
   );
+  assert.match(docRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>/);
 
   // Brief prompt in Slides mode ("two pages A and B") sends <entry_mode>slides</entry_mode>.
   const slidesRun = setup({ session: { game: undefined } });
@@ -1621,10 +1625,12 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   });
   (slidesRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-slides-1';
   await runPilotTurn(slidesRun.turn, { requestId: 'req-slides-1', text: 'two pages A and B' }, slidesRun.deps);
-  assert.equal(
-    slidesRun.pilot.sends[0].text,
-    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
+  assert.ok(
+    slidesRun.pilot.sends[0].text.startsWith(
+      'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
+    ),
   );
+  assert.match(slidesRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>[\s\S]*16:9 split-pane/);
 
   // Active document design project renders category="document" instead of falling back to prototype.
   const docActiveRun = setup({
@@ -1682,4 +1688,82 @@ test('the turn context names the outputs folder of a conversation without a writ
   // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
   const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
   assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
+});
+
+test('pilotDesignRuntimeGuidance emits fast verification, template direct-create, read-only & 16:9 deck rules for design turns only', () => {
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'game',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+
+  const followUp = pilotDesignRuntimeGuidance({
+    entryMode: 'website',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(followUp);
+  assert.match(followUp, /Fast follow-up edits/);
+  assert.match(followUp, /do NOT launch headless Chromium/);
+
+  const deckWithTpl = pilotDesignRuntimeGuidance({
+    entryMode: 'slides',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: true,
+    isFollowUpTurn: false,
+    isSlidesDeck: true,
+    attachedTemplateIds: ['web-prototype-taste-soft'],
+  });
+  assert.ok(deckWithTpl);
+  assert.match(deckWithTpl, /templateId="web-prototype-taste-soft"/);
+  assert.match(deckWithTpl, /Read-only shared project/);
+  assert.match(deckWithTpl, /16:9 split-pane/);
+
+  const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
+  assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
+});
+
+test('collectToolChangedFiles ignores failed or blocked out-of-workspace file writes', () => {
+  const ops = collectToolChangedFiles([
+    {
+      id: 't1',
+      role: 'tool',
+      text: 'write index.html',
+      createdAt: 1,
+      toolEvent: {
+        callId: 'c1',
+        tool: 'write',
+        label: 'Created index.html',
+        status: 'completed',
+        startedAt: 1,
+        fileOp: { path: 'index.html', action: 'create', addedLines: 50 },
+      },
+    },
+    {
+      id: 't2',
+      role: 'tool',
+      text: 'write /tmp/check.mjs failed',
+      createdAt: 2,
+      toolEvent: {
+        callId: 'c2',
+        tool: 'write',
+        label: 'Created check.mjs',
+        status: 'failed',
+        startedAt: 2,
+        fileOp: { path: '/tmp/check.mjs', action: 'create', addedLines: 207 },
+      },
+    },
+  ]);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].path, 'index.html');
+  assert.equal(ops[0].addedLines, 50);
 });

@@ -38,6 +38,7 @@ import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projec
 
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
+export const DESIGN_RUNTIME_GUIDANCE_TAG = 'opendesign_design_runtime_guidance';
 
 export type PilotGame = Pick<
   GameCard,
@@ -494,6 +495,57 @@ export async function pilotPublishInstructions(
   ].join('\n');
 }
 
+const DESIGN_ENTRY_MODES = new Set<EntryMode>(['design', 'slides', 'document', 'poster', 'website', 'visualization']);
+
+export function pilotDesignRuntimeGuidance(params: {
+  entryMode: EntryMode;
+  hasWritableDesignProject: boolean;
+  hasReadOnlyDesignProject: boolean;
+  isFollowUpTurn: boolean;
+  isSlidesDeck: boolean;
+  attachedTemplateIds: readonly string[];
+}): string | undefined {
+  const isDesignTurn =
+    DESIGN_ENTRY_MODES.has(params.entryMode)
+    || params.hasWritableDesignProject
+    || params.hasReadOnlyDesignProject
+    || params.attachedTemplateIds.length > 0;
+  if (!isDesignTurn) return undefined;
+
+  const lines: string[] = [
+    '- **Immediate preview**: Right after writing your first complete `index.html` into `/workspace/projects/<projectId>/`, call `opendesign_present(target="artifact", studio="design", projectId=...)` immediately so the user sees the live preview right away instead of waiting on a blank pane.',
+  ];
+  if (params.attachedTemplateIds.length > 0) {
+    lines.push(
+      `- **Attached template ready**: Pass \`templateId="${params.attachedTemplateIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="templates")\` first.`,
+    );
+  }
+  if (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject) {
+    lines.push(
+      '- **Read-only shared project**: The active shared Design project is mounted read-only (`writable: false`). Do not attempt to overwrite it; explain clearly that it is read-only and instruct the user to click **Fork** to create an editable copy first.',
+    );
+  }
+  if (params.isFollowUpTurn && params.hasWritableDesignProject) {
+    lines.push(
+      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place, run at most one quick static check (`node -e` / syntax check, <2s), call `opendesign_present`, and finish immediately — do NOT launch headless Chromium or capture screenshots for minor follow-up edits.',
+    );
+  } else {
+    lines.push(
+      '- **Fast bounded verification**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`). Shell runs POSIX `/bin/sh` without `curl` or `file`. When `prototype_verify` is absent, verify HTML/CSS/JS integrity with one fast `node -e` static check (and at most one bounded `timeout 15` headless check only if Chromium starts cleanly on the first try — never retry failed Chromium launches or loop on screenshots; remove any temporary files from the project folder before `opendesign_present`).',
+    );
+  }
+  if (params.isSlidesDeck || params.entryMode === 'slides') {
+    lines.push(
+      '- **16:9 split-pane & paused-scripts Deck layout**: Slides are displayed in both a narrow split-pane (~760×700) and a script-paused Speaker Notes mode. NEVER wrap a fixed `1920×1080` `#stage` in `display: grid; place-items: center` with `transform-origin: center` (it pushes slides off-screen to the bottom-right). Size slides fluidly (`aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); margin: auto;` with `cqw`/responsive typography) OR use `position: fixed; left: 50%; top: 50%; transform-origin: center; transform: translate(-50%, -50%) scale(...)` so slides stay centered without clipping at any viewport size.',
+    );
+  } else {
+    lines.push(
+      '- **Initial visibility**: Keep above-the-fold and near-fold elements visible (`opacity: 1`) on initial load so scroll-reveal animations never leave visible cards faded out before scrolling.',
+    );
+  }
+  return lines.join('\n');
+}
+
 export type PilotInputParts = {
   /** The user's message exactly as sent. */
   text: string;
@@ -501,6 +553,8 @@ export type PilotInputParts = {
   attachments?: string;
   /** Server-generated instructions for this publish turn. */
   publishInstructions?: string;
+  /** Server-generated runtime guardrails for Design Studio turns. */
+  designGuidance?: string;
   /** The turn's `<opendesign_turn_context>` block. */
   turnContext?: string;
   /** Summary of the earlier conversation; only for a new Pilot session. */
@@ -508,13 +562,17 @@ export type PilotInputParts = {
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, publishInstructions, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, publishInstructions, designGuidance, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));
+  }
+  const design = stripNul(designGuidance ?? '').trim();
+  if (design) {
+    blocks.push(design.startsWith(`<${DESIGN_RUNTIME_GUIDANCE_TAG}>`) ? design : wrap(DESIGN_RUNTIME_GUIDANCE_TAG, design));
   }
   const history = stripNul(summary ?? '').trim();
   if (history) {

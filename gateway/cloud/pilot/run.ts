@@ -54,6 +54,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   publishTurnAttachment,
   resolveCloudTurnClarification,
@@ -1248,10 +1249,26 @@ export async function runPilotTurn(
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
       const context = await turnContext(current, Boolean(summary.trim()));
+      const entryMode = conversationEntryMode(chat);
+      const userTurnCount = chat.messages.filter(item => item.role === 'user').length;
+      const designMounts = current.projects.filter(item => item.studio === 'design');
+      const attachedTemplateIds = (turnUserMessage?.attachments ?? [])
+        .filter(item => item.kind === 'design-template' && typeof item.id === 'string' && item.id.trim())
+        .map(item => item.id.trim());
+      const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
+      const designGuidance = pilotDesignRuntimeGuidance({
+        entryMode,
+        hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
+        hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        isFollowUpTurn: userTurnCount > 1,
+        isSlidesDeck: entryMode === 'slides' || activeDesignArtifact?.scenario === 'deck',
+        attachedTemplateIds,
+      });
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
+        designGuidance,
         turnContext: context.text,
         summary,
       });

@@ -917,7 +917,23 @@ export async function handlePilotProjectReadExtra(
   requireScopes(ctx.auth, ['projects:read']);
 
   if (design) {
-    const id = String(input.projectId).trim();
+    const designAction = String(input.action || 'get');
+    if (designAction === 'list') {
+      const listDesigns = ports.pilotGames?.listDesigns;
+      if (!listDesigns) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Design listing is unavailable.', { status: 503, applied: false });
+      }
+      try {
+        const result = await listDesigns(claims, {
+          ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
+          ...(typeof input.cursor === 'string' ? { cursor: input.cursor } : {}),
+        });
+        return { result };
+      } catch (error) {
+        throw mapGameError(error);
+      }
+    }
+    const id = typeof input.projectId === 'string' ? input.projectId.trim() : '';
     if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
     const getDesign = ports.pilotGames?.getDesign;
     if (!getDesign) {

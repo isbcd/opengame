@@ -66,6 +66,7 @@ import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisua
 import {
   buildInteractivePreviewSrcDoc,
   buildStaticPreviewSrcDoc,
+  fitFixedDeckStageInDoc,
   projectScripts,
   projectStylesheets,
   renderPreviewMarkup,
@@ -1329,6 +1330,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   const applySlideFocusInDoc = useCallback((doc: Document, request: CloudSlideRequest): boolean => {
     if (doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) return false;
     const focused = focusPreviewSlide(doc, request.slideIndex);
+    fitFixedDeckStageInDoc(doc);
     if (focused) {
       const activeTarget = inspectRef.current ? selectedElRef.current : locatedElRef.current;
       if (activeTarget) positionOutline(selectBoxRef.current, activeTarget);
@@ -1508,9 +1510,11 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
           pendingSlideRef.current = null;
           applySlideFocusInDoc(doc, slideToFocus);
         }
+        fitFixedDeckStageInDoc(doc);
         recomputePins(doc);
 
         const syncOutlinePosition = () => {
+          fitFixedDeckStageInDoc(doc);
           const activeTarget = inspectRef.current ? selectedElRef.current : locatedElRef.current;
           if (activeTarget) {
             positionOutline(selectBoxRef.current, activeTarget);

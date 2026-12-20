@@ -137,7 +137,9 @@ function canEditProject(
   row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_app_user_id' | 'owner_member_id' | 'visibility' | 'project_mode'>,
   actor: ReturnType<typeof requireActor>,
 ): boolean {
-  return actor.writable && row.project_mode === 'editable' && canReadProject(row, actor);
+  // Match public Design Studio SSOT: non-owner team members have read/comment/export/fork access
+  // on visibility='team' projects, while in-place edits remain strictly owner-only.
+  return actor.writable && row.project_mode === 'editable' && isOwnedByActor(row, actor);
 }
 
 function mapDbSourceToSuperAgent(source: DesignVersionRecord['source']): string {
@@ -173,7 +175,10 @@ function mapSuperAgentSourceToDb(source: string | undefined): DesignVersionRecor
   }
 }
 
-function rowToProjectDto(row: DesignProjectRecord): InternalDesignProjectDto {
+function rowToProjectDto(
+  row: DesignProjectRecord,
+  actor?: ReturnType<typeof requireActor>,
+): InternalDesignProjectDto {
   return {
     id: row.project_id,
     title: row.title,
@@ -188,6 +193,7 @@ function rowToProjectDto(row: DesignProjectRecord): InternalDesignProjectDto {
     ...(row.exports_shelf_project_id ? { exportsShelfProjectId: row.exports_shelf_project_id } : {}),
     headRevision: row.head_revision,
     currentVersionId: row.current_version_id,
+    ...(actor ? { writable: canEditProject(row, actor) } : {}),
   };
 }
 
@@ -378,7 +384,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             [actor.workspaceId, actor.memberId, actor.appUserId, actor.userId, actor.workspaceType],
           );
           const response: InternalDesignListResponse = {
-            projects: rows.map(rowToProjectDto),
+            projects: rows.map(row => rowToProjectDto(row, actor)),
           };
           sendJson(res, 200, response);
           return true;
@@ -422,7 +428,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           ]);
 
           const response: InternalDesignGetResponse = {
-            project: rowToProjectDto(row),
+            project: rowToProjectDto(row, actor),
             currentVersionId: row.current_version_id,
             versions: versionsRes.rows.map((v, idx) => rowToVersionDto(v, idx, row.entry_path)),
             comments: commentsRes.rows.map(rowToCommentDto),
@@ -460,7 +466,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               throw new CloudError('FORBIDDEN', 'Project belongs to another member');
             }
             const replay: InternalDesignCreateResponse = {
-              project: rowToProjectDto(existing),
+              project: rowToProjectDto(existing, actor),
               revision: String(existing.head_revision),
               versionId: existing.current_version_id ?? '',
             };
@@ -525,7 +531,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                 throw new CloudError('CONFLICT', 'Project already exists');
               }
               return {
-                project: rowToProjectDto(prior),
+                project: rowToProjectDto(prior, actor),
                 revision: String(prior.head_revision),
                 versionId: prior.current_version_id ?? versionId,
               };
@@ -552,7 +558,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             );
 
             return {
-              project: rowToProjectDto(rows[0]!),
+              project: rowToProjectDto(rows[0]!, actor),
               revision: String(shelfCreated.revision),
               versionId,
             };
@@ -607,7 +613,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             return updated!;
           });
 
-          const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved) };
+          const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved, actor) };
           sendJson(res, 200, response);
           return true;
         }

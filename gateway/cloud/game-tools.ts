@@ -616,6 +616,43 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       };
     },
 
+    async listDesigns(claims, listOptions = {}) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId)).filter(item => item.studio === 'design');
+      const store = await storeFor(owner);
+      const designs = designProjectsFor(store.directory);
+      const start = typeof listOptions.cursor === 'string' && /^\d+$/.test(listOptions.cursor) ? Number(listOptions.cursor) : 0;
+      const safeLimit =
+        typeof listOptions.limit === 'number' && Number.isFinite(listOptions.limit)
+          ? Math.max(1, Math.min(200, Math.floor(listOptions.limit)))
+          : undefined;
+      const sliced = safeLimit !== undefined ? mounted.slice(start, start + safeLimit) : mounted.slice(start);
+      const nextCursor = safeLimit !== undefined && start + safeLimit < mounted.length ? String(start + safeLimit) : null;
+      const items = await Promise.all(
+        sliced.map(async record => {
+          const detail = await designs.get(record.projectId).catch(() => null);
+          return {
+            id: record.projectId,
+            projectId: record.projectId,
+            ...(detail ? { title: detail.title, scenario: detail.scenario, entry: detail.entry, revision: detail.revision } : {}),
+            access: record.access,
+            mount: {
+              path: projectMountPath(record.projectId, record.access),
+              writable: record.access === 'rw',
+            },
+          };
+        }),
+      );
+      return {
+        studio: 'design',
+        total: mounted.length,
+        projects: items,
+        nextCursor,
+      };
+    },
+
     async getDesign(claims, projectId, options) {
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');

@@ -119,6 +119,7 @@ function dtoToStoredProject(dto: InternalDesignProjectDto): StoredDesignProject 
     trashedAt: dto.trashedAt ?? null,
     ...(dto.shelfProjectId ? { shelfProjectId: dto.shelfProjectId } : {}),
     ...(dto.exportsShelfProjectId ? { exportsShelfProjectId: dto.exportsShelfProjectId } : {}),
+    ...(typeof dto.writable === 'boolean' ? { writable: dto.writable } : {}),
   };
 }
 
