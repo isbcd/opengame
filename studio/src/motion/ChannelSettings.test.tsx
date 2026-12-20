@@ -80,7 +80,7 @@ describe('Standalone Channels route and colorful platform picker', () => {
       }
       if (url.includes('personal-agent')) {
         return new Response(JSON.stringify({
-          profile: { name: 'Iris', activeWorkerChatId: null, compactedDigest: null, updatedAt: new Date().toISOString() },
+          profile: { name: 'Odi', activeWorkerChatId: null, compactedDigest: null, updatedAt: new Date().toISOString() },
           messages: [],
           memories: [],
           sessions: [],
@@ -104,7 +104,7 @@ describe('Standalone Channels route and colorful platform picker', () => {
 
     // Default landing opens directly into Personal Agent with clickable identity anchor & Connect channel action
     expect(container.querySelector('.om-pa-dot-orb')).toBeTruthy();
-    expect(container.querySelector('.om-pa-identity-btn')?.textContent).toContain('Iris');
+    expect(container.querySelector('.om-pa-identity-btn')?.textContent).toContain('Odi');
     const connectEntry = container.querySelector('.om-pa-top-ch-btn') as HTMLButtonElement | null;
     expect(connectEntry).toBeTruthy();
 
@@ -131,9 +131,113 @@ describe('Standalone Channels route and colorful platform picker', () => {
     expect(container.textContent).toContain('Super Agent Channel Help');
 
     // Return back to Personal Agent
-    const backBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Iris'));
+    const backBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Odi'));
     expect(backBtn).toBeTruthy();
     await act(async () => { backBtn!.click(); await Promise.resolve(); });
     expect(container.querySelector('.om-pa-dot-orb')).toBeTruthy();
+  });
+
+  it('shows Feishu 30s quick setup with Smart Paste & Verify & Connect, and auto-generates WeChat QR', async () => {
+    window.history.replaceState(null, '', '/channels?tab=channels');
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? init.body : undefined;
+      calls.push({ url, method, body });
+      if (url.endsWith('/cloud-api/channels') && method === 'GET') {
+        return new Response(JSON.stringify({ channels: [] }), { status: 200 });
+      }
+      if (url.endsWith('/cloud-api/channels/test') && method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, botIdentity: { botName: 'Odi Feishu Bot' }, message: 'Connected!' }), { status: 200 });
+      }
+      if (url.endsWith('/cloud-api/channels') && method === 'POST') {
+        return new Response(JSON.stringify({
+          channel: {
+            id: 'ch-feishu-new',
+            platform: 'feishu',
+            name: 'Feishu / Lark',
+            enabled: true,
+            transport: 'websocket',
+            config: {
+              accessPolicy: 'pairing',
+              autoClaimOwner: true,
+              allowedSenders: [],
+              collaboratorSenders: [],
+              groupRequireMention: true,
+              paidGenerationPolicy: 'auto',
+              allowWebDeploy: true,
+              requireDeployApproval: false,
+              domain: 'feishu',
+            },
+            credentials: { configured: true, hints: { appId: 'cli_****12' } },
+            botIdentity: { botName: 'Odi Feishu Bot' },
+            status: 'connected',
+            lastError: null,
+            lastConnectedAt: new Date().toISOString(),
+            lastEventAt: null,
+            webhookUrl: 'https://example.com/hook',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        }), { status: 200 });
+      }
+      if (url.endsWith('/cloud-api/channels/wechat/qr') && method === 'POST') {
+        return new Response(JSON.stringify({
+          session: {
+            sessionId: 'qr-1',
+            qrcodeSvg: '<svg data-testid="mock-qr" viewBox="0 0 10 10"></svg>',
+            status: 'wait',
+            expiresInSec: 120,
+          },
+        }), { status: 200 });
+      }
+      if (url.includes('/cloud-api/channels/wechat/qr/') && method === 'GET') {
+        return new Response(JSON.stringify({ status: 'wait' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const container = render(<ChannelSettings />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // Click Feishu / Lark tile
+    const feishuTile = [...container.querySelectorAll('.om-channel-tile')].find(el => el.getAttribute('data-platform') === 'feishu') as HTMLElement;
+    expect(feishuTile).toBeTruthy();
+    await act(async () => { feishuTile.click(); await Promise.resolve(); });
+    expect(container.textContent).toContain('Set up your Feishu app (30s)');
+    expect(container.textContent).toContain('Open Feishu Console');
+    expect(container.textContent).toContain('Copy permissions JSON');
+
+    // Smart Paste into App ID fills both App ID and App Secret
+    const appIdInput = container.querySelector('#om-ch-appId') as HTMLInputElement;
+    const appSecretInput = container.querySelector('#om-ch-appSecret') as HTMLInputElement;
+    expect(appIdInput).toBeTruthy();
+    expect(appSecretInput).toBeTruthy();
+    await act(async () => {
+      const pasteEvt = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(pasteEvt, 'clipboardData', {
+        value: { getData: () => 'app_id: cli_test123456\napp_secret: secret_xyz987654' },
+      });
+      appIdInput.dispatchEvent(pasteEvt);
+      await Promise.resolve();
+    });
+    expect(appIdInput.value).toBe('cli_test123456');
+    expect(appSecretInput.value).toBe('secret_xyz987654');
+
+    // Verify & Connect tests then saves
+    const verifyBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Verify & Connect'));
+    expect(verifyBtn).toBeTruthy();
+    await act(async () => { verifyBtn!.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls.some(c => c.url.endsWith('/cloud-api/channels/test') && c.method === 'POST')).toBe(true);
+    expect(calls.some(c => c.url.endsWith('/cloud-api/channels') && c.method === 'POST')).toBe(true);
+
+    // Click WeChat tile triggers instant auto-QR
+    const wechatTile = [...container.querySelectorAll('.om-channel-tile')].find(el => el.getAttribute('data-platform') === 'wechat') as HTMLElement;
+    expect(wechatTile).toBeTruthy();
+    await act(async () => { wechatTile.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls.some(c => c.url.endsWith('/cloud-api/channels/wechat/qr') && c.method === 'POST')).toBe(true);
+    expect(container.querySelector('[data-testid="mock-qr"]')).toBeTruthy();
   });
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { chunkChannelText, normalizeChannelConfig } from '../shared/channels.ts';
 import { discordAdapter, stripDiscordMentions } from '../src/channels/adapters/discord.ts';
-import { clearFeishuTokenCache, feishuAdapter, stripFeishuMentions } from '../src/channels/adapters/feishu.ts';
+import { clearFeishuTokenCache, feishuAdapter, sanitizeFeishuCardMarkdown, stripFeishuMentions } from '../src/channels/adapters/feishu.ts';
 import { clearQqTokenCache, qqAdapter } from '../src/channels/adapters/qq.ts';
 import { slackAdapter } from '../src/channels/adapters/slack.ts';
 import { telegramAdapter } from '../src/channels/adapters/telegram.ts';
@@ -31,6 +31,8 @@ import {
   verifySlackSignature,
   verifyWecomSignature,
 } from '../src/channels/crypto.ts';
+import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
+import { createChannelInteraction, humanizeWorkerStep } from '../src/channels/interaction.ts';
 import { createChannelRouter } from '../src/channels/router.ts';
 import { createLocalChannelStore } from '../src/channels/stores/local-store.ts';
 import { createLocalChannelCoordinator } from '../src/channels/stores/redis-coord.ts';
@@ -537,6 +539,619 @@ describe('ChannelRouter end-to-end flows', () => {
         senderId: 'stranger_1', chatType: 'dm', isMentioned: true, text: '/deploy',
       }, { adapter: mockAdapter });
       assert.match(sent[sent.length - 1]!.text, /https:\/\/preview\.example\.com\/share\/game\/game_9/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sanitizes Feishu card markdown images, embeds image_key, uploads files, falls back, and cycles reactions', async () => {
+    clearFeishuTokenCache();
+    // Local asset markdown stripped when real image is uploaded
+    assert.equal(
+      sanitizeFeishuCardMarkdown('画好啦\n\n![小橘猫](http://127.0.0.1:4173/motion-api/assets/abc/versions/v1/file)\n\n[下载原图](http://127.0.0.1:4173/dl)', { hasUploadedImages: true }),
+      '画好啦\n\n[下载原图](http://127.0.0.1:4173/dl)',
+    );
+    // Remote markdown image rewritten to safe clickable link when no binary upload
+    assert.equal(
+      sanitizeFeishuCardMarkdown('看这里 ![封面](https://cdn.example.com/cover.png)', { hasUploadedImages: false }),
+      '看这里 [🖼️ 封面](https://cdn.example.com/cover.png)',
+    );
+    // Valid img_key kept intact
+    assert.equal(
+      sanitizeFeishuCardMarkdown('![ok](img_v3_abc123)', { hasUploadedImages: false }),
+      '![ok](img_v3_abc123)',
+    );
+
+    const calls: Array<{ url: string; method: string; bodyText?: string }> = [];
+    let cardRejected = false;
+    let typingRejected = true;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const bodyText = typeof init?.body === 'string' ? init.body : undefined;
+      calls.push({ url, method, bodyText });
+
+      if (url.includes('/tenant_access_token/internal')) {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: 'tok_feishu', expire: 7200 }), { status: 200 });
+      }
+      if (url.includes('/im/v1/images')) {
+        return new Response(JSON.stringify({ code: 0, data: { image_key: 'img_uploaded_1' } }), { status: 200 });
+      }
+      if (url.includes('/im/v1/files')) {
+        return new Response(JSON.stringify({ code: 0, data: { file_key: 'file_uploaded_1' } }), { status: 200 });
+      }
+      if (url.includes('/reactions') && method === 'POST') {
+        const parsed = JSON.parse(bodyText || '{}') as { reaction_type?: { emoji_type?: string } };
+        if (parsed.reaction_type?.emoji_type === 'Typing' && typingRejected) {
+          return new Response(JSON.stringify({ code: 230001, msg: 'emoji not supported' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ code: 0, data: { reaction_id: `rx_${parsed.reaction_type?.emoji_type}` } }), { status: 200 });
+      }
+      if (url.includes('/reactions/') && method === 'DELETE') {
+        return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+      }
+      if (url.includes('/im/v1/messages/om_123') && method === 'PATCH') {
+        return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+      }
+      if (url.includes('/im/v1/messages')) {
+        if (cardRejected && bodyText?.includes('"msg_type":"interactive"')) {
+          return new Response(JSON.stringify({ code: 11310, msg: 'card rejected' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ code: 0, data: { message_id: 'om_123' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+    };
+
+    const feishuChannel = makeChannel('feishu', {
+      credentials: { appId: 'cli_test', appSecret: 'sec_test' },
+      config: normalizeChannelConfig('feishu', { domain: 'feishu' }),
+    });
+
+    // Embeds uploaded image inside card + sends non-image file
+    const sentRes = await feishuAdapter.sendMessage(feishuChannel, {
+      chatId: 'oc_1',
+      replyToMessageId: 'om_user_1',
+      title: 'Finished',
+      cardTone: 'done',
+      text: 'Done!\n\n![cat](http://127.0.0.1:4173/motion-api/assets/a1/versions/v1/file)',
+      media: [
+        { kind: 'image', filename: 'cat.png', mimeType: 'image/png', bytes: Buffer.from([1, 2, 3]) },
+        { kind: 'file', filename: 'deck.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: Buffer.from([4, 5]) },
+      ],
+    }, mockFetch);
+    assert.equal(sentRes.messageId, 'om_123');
+    const cardCall = calls.find((c) => c.bodyText?.includes('"msg_type":"interactive"'));
+    assert.ok(cardCall?.bodyText);
+    const outer = JSON.parse(cardCall!.bodyText!) as { content: string };
+    const cardJson = JSON.parse(outer.content) as { header?: { template?: string }; elements: Array<Record<string, unknown>> };
+    assert.equal(cardJson.header?.template, 'green');
+    assert.ok(cardJson.elements.some((el) => el.tag === 'img' && el.img_key === 'img_uploaded_1'));
+    assert.ok(!JSON.stringify(cardJson.elements[0]).includes('![cat]'));
+    assert.ok(calls.some((c) => c.bodyText?.includes('"msg_type":"file"') && c.bodyText?.includes('file_uploaded_1')));
+
+    // Card PATCH also embeds img_key
+    await feishuAdapter.updateMessage!(feishuChannel, 'om_123', {
+      chatId: 'oc_1',
+      title: 'Updated',
+      cardTone: 'done',
+      text: '![cat](http://127.0.0.1:4173/motion-api/assets/a1/versions/v1/file)',
+      media: [{ kind: 'image', filename: 'cat.png', mimeType: 'image/png', bytes: Buffer.from([1, 2, 3]) }],
+    }, mockFetch);
+    assert.ok(calls.some((c) => c.method === 'PATCH' && c.bodyText?.includes('img_uploaded_1')));
+
+    // Fallback to plain text when interactive card is rejected
+    cardRejected = true;
+    const fbRes = await feishuAdapter.sendMessage(feishuChannel, {
+      chatId: 'oc_1',
+      forceCard: true,
+      title: 'Fallback test',
+      text: 'Hello ![img](https://cdn.example.com/a.png)',
+    }, mockFetch);
+    assert.equal(fbRes.messageId, 'om_123');
+    assert.ok(calls.some((c) => c.bodyText?.includes('"msg_type":"text"') && c.bodyText?.includes('Fallback test')));
+
+    // Reactions fall back from Typing -> OnIt, support waiting (THINKING) and done (DONE)
+    const rx = await feishuAdapter.addReaction!(feishuChannel, { chatId: 'oc_1', messageId: 'om_user_1' }, 'working', mockFetch);
+    assert.deepEqual(rx, { emoji: 'OnIt', reactionId: 'rx_OnIt' });
+    await feishuAdapter.removeReaction!(feishuChannel, { chatId: 'oc_1', messageId: 'om_user_1' }, rx!, mockFetch);
+    assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.includes('/reactions/rx_OnIt')));
+    const rxWait = await feishuAdapter.addReaction!(feishuChannel, { chatId: 'oc_1', messageId: 'om_user_1' }, 'waiting', mockFetch);
+    assert.deepEqual(rxWait, { emoji: 'THINKING', reactionId: 'rx_THINKING' });
+    const rxDone = await feishuAdapter.addReaction!(feishuChannel, { chatId: 'oc_1', messageId: 'om_user_1' }, 'done', mockFetch);
+    assert.deepEqual(rxDone, { emoji: 'DONE', reactionId: 'rx_DONE' });
+  });
+
+  it('runs ChannelInteractionController lifecycle with throttled updates, handoff, superseded repost, and reaction swap', async () => {
+    const events: string[] = [];
+    const sentMsgs: Array<{ title?: string; text: string; tone?: string }> = [];
+    const updatedMsgs: Array<{ id: string; title?: string; text: string; tone?: string }> = [];
+
+    const mockAdapter = {
+      platform: 'feishu' as const,
+      async testConnection() { return { ok: true }; },
+      async sendMessage(_ch: unknown, msg: { title?: string; text: string; cardTone?: string }) {
+        events.push(`send:${msg.cardTone ?? 'none'}`);
+        sentMsgs.push({ title: msg.title, text: msg.text, tone: msg.cardTone });
+        return { messageId: `msg_${sentMsgs.length}` };
+      },
+      async updateMessage(_ch: unknown, id: string, msg: { title?: string; text: string; cardTone?: string }) {
+        events.push(`patch:${id}:${msg.cardTone ?? 'none'}`);
+        updatedMsgs.push({ id, title: msg.title, text: msg.text, tone: msg.cardTone });
+      },
+      async sendTyping() {
+        events.push('typing');
+      },
+      async addReaction(_ch: unknown, _t: unknown, emoji: string) {
+        events.push(`react_add:${emoji}`);
+        return { emoji, reactionId: `rx_${emoji}` };
+      },
+      async removeReaction(_ch: unknown, _t: unknown, handle: { emoji: string }) {
+        events.push(`react_del:${handle.emoji}`);
+      },
+    };
+
+    const ch = makeChannel('feishu');
+    const interaction = createChannelInteraction({
+      channel: ch,
+      event: {
+        channelId: ch.id, platform: 'feishu', eventId: 'ev1', chatId: 'oc_1',
+        threadKey: 'oc_1', messageId: 'om_u1', senderId: 'u1', chatType: 'dm',
+        isMentioned: true, text: '帮我画一只小猫',
+      },
+      adapter: mockAdapter,
+      fetchImpl: fetch,
+      dryRun: false,
+      ackDelayMs: 5000,
+      throttleMs: 5,
+      typingIntervalMs: 0,
+    });
+
+    await interaction.start();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(events.includes('react_add:working'));
+    assert.ok(events.includes('typing'));
+
+    const step = humanizeWorkerStep({ role: 'tool', text: 'opendesign_present: 小橘猫' }, true);
+    assert.equal(step?.step, '正在保存作品《小橘猫》');
+
+    await interaction.reportProgress('正在匹配最合适的创作能力');
+    await new Promise((r) => setTimeout(r, 25));
+    await interaction.handOffBackground({
+      chatId: 'oc_1',
+      text: '正在后台生成啦',
+      links: [{ label: 'Open session', url: 'https://example.com/agent/1' }],
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.ok(sentMsgs.length === 1);
+    assert.ok(sentMsgs[0]!.title?.includes('Odi'));
+    assert.ok(!sentMsgs[0]!.title?.includes('Iris'));
+    assert.ok(updatedMsgs.some((u) => u.text.includes('正在后台生成啦')));
+
+    await interaction.finish(
+      { chatId: 'oc_1', title: '完成', text: '成品好了' },
+      { tone: 'done', superseded: true },
+    );
+    assert.equal(sentMsgs.length, 2);
+    assert.equal(sentMsgs[1]!.text, '成品好了');
+    assert.ok(updatedMsgs.some((u) => u.title?.includes('Odi · 已完成')));
+    assert.ok(events.includes('react_del:working'));
+    assert.ok(events.includes('react_add:done'));
+
+    // Approval finish swaps working reaction -> waiting reaction and defaults Odi title
+    const approvalEvents: string[] = [];
+    const approvalSent: Array<{ title?: string }> = [];
+    const approvalIx = createChannelInteraction({
+      channel: ch,
+      event: {
+        channelId: ch.id, platform: 'feishu', eventId: 'ev2', chatId: 'oc_1',
+        threadKey: 'oc_1', messageId: 'om_u2', senderId: 'u1', chatType: 'dm',
+        isMentioned: true, text: '部署到线上',
+      },
+      adapter: {
+        platform: 'feishu' as const,
+        async testConnection() { return { ok: true }; },
+        async sendMessage(_ch: unknown, msg: { title?: string }) {
+          approvalSent.push({ title: msg.title });
+          return { messageId: `ap_${approvalSent.length}` };
+        },
+        async updateMessage(_ch: unknown, _id: string, msg: { title?: string }) {
+          approvalSent.push({ title: msg.title });
+        },
+        async addReaction(_ch: unknown, _t: unknown, emoji: string) {
+          approvalEvents.push(`add:${emoji}`);
+          return { emoji, reactionId: `rx_${emoji}` };
+        },
+        async removeReaction(_ch: unknown, _t: unknown, handle: { emoji: string }) {
+          approvalEvents.push(`del:${handle.emoji}`);
+        },
+      },
+      fetchImpl: fetch,
+      dryRun: false,
+      ackDelayMs: 5000,
+      throttleMs: 5,
+      typingIntervalMs: 0,
+    });
+    await approvalIx.start();
+    await approvalIx.finish({ chatId: 'oc_1', text: '请确认发布' }, { tone: 'approval' });
+    assert.ok(approvalEvents.includes('add:waiting'));
+    assert.ok(approvalSent.some((m) => m.title?.includes('Odi · 等你确认')));
+  });
+
+  it('auto-claims the first DM sender when autoClaimOwner is enabled and still protects against a second sender', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'om-ch-autoclaim-'));
+    try {
+      const cipher = new ChannelCredentialCipher({
+        PILOT_GRANT_ENCRYPTION_KEY: 'autoclaim-test-key',
+        AUTH_MODE: 'dev',
+        ALLOW_INSECURE_DEV_AUTH: true,
+        NODE_ENV: 'development',
+      });
+      const store = createLocalChannelStore(dir, cipher);
+      const coord = createLocalChannelCoordinator();
+      const owner = { workspaceId: '00000000-0000-4000-8000-000000000001', ownerId: '00000000-0000-4000-8000-000000000002' };
+      const ch = await store.create({
+        id: '33333333-3333-4333-8333-333333333333',
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: 'feishu',
+        name: 'AutoClaim Bot',
+        enabled: true,
+        transport: 'websocket',
+        config: normalizeChannelConfig('feishu', { accessPolicy: 'pairing', autoClaimOwner: true }),
+        credentials: { appId: 'cli_a', appSecret: 'sec_a' },
+        webhookSecretHash: null,
+        botIdentity: null,
+      });
+
+      const sent: Array<{ text: string }> = [];
+      const mockAdapter = {
+        platform: 'feishu' as const,
+        async testConnection() { return { ok: true }; },
+        async sendMessage(_c: unknown, msg: { text: string }) {
+          sent.push({ text: msg.text });
+          return { messageId: 'm1' };
+        },
+      };
+
+      const router = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          async runTurn() {
+            return { chatId: 'c_auto', state: 'idle', assistantText: 'Welcome owner!', artifacts: [], approvals: [] };
+          },
+          async stopTurn() {},
+          async answerApproval() {
+            return { chatId: 'c_auto', state: 'idle', assistantText: '', artifacts: [], approvals: [] };
+          },
+          async getChat() { return null; },
+        },
+        publicOrigin: 'https://studio.example.com',
+      });
+
+      const firstRes = await router.handleInbound(ch, {
+        channelId: ch.id, platform: 'feishu', eventId: 'ac_1', chatId: 'oc_owner', threadKey: 'oc_owner',
+        senderId: 'owner_dm_1', chatType: 'dm', isMentioned: true, text: 'hello',
+      }, { adapter: mockAdapter });
+      assert.equal(firstRes.handled, true);
+      assert.equal(sent[0]?.text, 'Welcome owner!');
+
+      const freshCh = (await store.getByOwner(owner, ch.id))!;
+      assert.deepEqual(freshCh.config.allowedSenders, ['owner_dm_1']);
+
+      const secondRes = await router.handleInbound(freshCh, {
+        channelId: ch.id, platform: 'feishu', eventId: 'ac_2', chatId: 'oc_other', threadKey: 'oc_other',
+        senderId: 'stranger_dm_2', chatType: 'dm', isMentioned: true, text: 'hello',
+      }, { adapter: mockAdapter });
+      assert.equal(secondRes.handled, false);
+      assert.equal(secondRes.ignoredReason, 'pairing_required');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not tear down persistent transports during reconcile when runtime state updates', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'om-ch-reconcile-'));
+    try {
+      const cipher = new ChannelCredentialCipher({
+        PILOT_GRANT_ENCRYPTION_KEY: 'reconcile-test-key',
+        AUTH_MODE: 'dev',
+        ALLOW_INSECURE_DEV_AUTH: true,
+        NODE_ENV: 'development',
+      });
+      const store = createLocalChannelStore(dir, cipher);
+      const coord = createLocalChannelCoordinator();
+      const owner = { workspaceId: '00000000-0000-4000-8000-000000000001', ownerId: '00000000-0000-4000-8000-000000000002' };
+      const ch = await store.create({
+        id: '44444444-4444-4444-8444-444444444444',
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: 'telegram',
+        name: 'Stable Poll Bot',
+        enabled: true,
+        transport: 'polling',
+        config: normalizeChannelConfig('telegram', {}),
+        credentials: { botToken: '12345:stable-token' },
+        webhookSecretHash: null,
+        botIdentity: null,
+      });
+
+      const beforeUpdatedAt = ch.updatedAt;
+      await new Promise((r) => setTimeout(r, 10));
+      await store.updateRuntimeState(ch.id, {
+        status: 'connected',
+        lastConnectedAt: new Date().toISOString(),
+        lastEventAt: new Date().toISOString(),
+      });
+      const afterRuntime = (await store.getByOwner(owner, ch.id))!;
+      assert.equal(afterRuntime.updatedAt, beforeUpdatedAt, 'updateRuntimeState must not mutate updatedAt');
+      assert.equal(afterRuntime.status, 'connected');
+
+      let pollRequests = 0;
+      const fakeFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.includes('/getUpdates')) {
+          pollRequests += 1;
+          await new Promise((r) => setTimeout(r, 40));
+          return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, result: { id: 1, username: 'stable_bot' } }), { status: 200 });
+      };
+
+      const router = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          async runTurn() { return { chatId: 'c1', state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }; },
+          async stopTurn() {},
+          async answerApproval() { return { chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async getChat() { return null; },
+        },
+        publicOrigin: 'https://studio.example.com',
+        fetchImpl: fakeFetch,
+      });
+
+      const gw = createChannelGatewayManager({ store, coordinator: coord, router, fetchImpl: fakeFetch });
+      await gw.reconcile();
+      const baselineUpdatedAt = (await store.getByOwner(owner, ch.id))!.updatedAt;
+      await store.updateRuntimeState(ch.id, { status: 'connected', lastEventAt: new Date().toISOString() });
+      const callsBefore = pollRequests;
+      await gw.reconcile();
+      assert.equal((await store.getByOwner(owner, ch.id))!.updatedAt, baselineUpdatedAt);
+      assert.ok(pollRequests >= callsBefore);
+      await gw.stopChannel(ch.id);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sends immediate initial card for edit-capable adapters without native typing and falls back cleanly if PATCH fails', async () => {
+    const channel: DecryptedChannel = {
+      id: 'ch-fast-ack',
+      workspaceId: 'ws-1',
+      ownerId: 'u-1',
+      platform: 'feishu',
+      name: 'Feishu Fast Ack',
+      enabled: true,
+      transport: 'websocket',
+      config: normalizeChannelConfig('feishu', {}),
+      credentials: { appId: 'cli_a', appSecret: 'sec_a' },
+      webhookSecretHash: null,
+      status: 'connected',
+      lastError: null,
+      lastConnectedAt: null,
+      lastEventAt: null,
+      botIdentity: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const event: InboundChannelEvent = {
+      channelId: channel.id,
+      platform: 'feishu',
+      eventId: 'ev-fast',
+      chatId: 'oc_fast',
+      threadKey: 'oc_fast',
+      messageId: 'om_fast',
+      senderId: 'ou_fast',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '请回复“渠道复测正常”。',
+    };
+
+    const sent: Array<{ op: 'send' | 'patch'; text: string; tone?: string }> = [];
+    let failPatch = true;
+    const adapter: ChannelAdapter = {
+      platform: 'feishu',
+      async testConnection() { return { ok: true }; },
+      async sendMessage(_ch, msg) {
+        sent.push({ op: 'send', text: msg.text, tone: msg.cardTone });
+        return { messageId: `om_bot_${sent.length}` };
+      },
+      async updateMessage(_ch, _id, msg) {
+        sent.push({ op: 'patch', text: msg.text, tone: msg.cardTone });
+        if (failPatch) throw new Error('missing im:message scope');
+      },
+    };
+
+    const ix = createChannelInteraction({
+      channel,
+      event,
+      adapter,
+      fetchImpl: fetch,
+      dryRun: false,
+      throttleMs: 5,
+      typingIntervalMs: 0,
+    });
+    await ix.start();
+    await new Promise((r) => setTimeout(r, 15));
+    // Initial card must be sent immediately without waiting 450ms.
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.op, 'send');
+    assert.equal(sent[0]?.tone, 'working');
+
+    // When PATCH fails (e.g. missing im:message), finish() falls back to sendMessage.
+    await ix.reportProgress('生成任务失败');
+    await ix.reportProgress('已提交内容生成任务');
+    await new Promise((r) => setTimeout(r, 15));
+    const failedPatch = sent.find((s) => s.op === 'patch' && s.text.includes('生成任务失败'));
+    assert.ok(failedPatch, 'should patch failed progress honestly');
+    assert.ok(!failedPatch.text.includes('✓ 生成任务失败'), 'failed step must not be marked with ✓');
+    assert.ok(failedPatch.text.includes('⚠ 生成任务失败'), 'failed step should be marked with ⚠');
+
+    await ix.finish({ chatId: 'oc_fast', text: '渠道复测正常' }, { tone: 'done' });
+    assert.equal(sent.some((s) => s.op === 'patch' && s.text === '渠道复测正常'), true);
+    assert.equal(sent.some((s) => s.op === 'send' && s.text === '渠道复测正常'), true);
+    failPatch = false;
+  });
+
+  it('humanizes design exports, verification, deployment, and failed generation without mislabeling video rendering', () => {
+    const designExport = humanizeWorkerStep({ role: 'tool', text: 'opendesign_studio_action: export' }, true);
+    assert.equal(designExport?.step, '正在导出设计成品');
+    assert.ok(!designExport?.step?.includes('视频'));
+
+    const verifyStep = humanizeWorkerStep({ role: 'tool', text: 'opendesign_verify: verify' }, true);
+    assert.equal(verifyStep?.step, '正在校验画面与成品效果');
+
+    const fileWrite = humanizeWorkerStep({ role: 'tool', text: 'opendesign_file_write: Spring Coffee' }, true);
+    assert.equal(fileWrite?.step, '正在更新设计与项目文件');
+
+    const publishStep = humanizeWorkerStep({ role: 'tool', text: 'opendesign_publish: Spring Coffee' }, true);
+    assert.equal(publishStep?.step, '正在发布在线预览链接');
+
+    const failedJob = humanizeWorkerStep({ role: 'tool', text: 'opendesign_job_read: Job failed' }, true);
+    assert.equal(failedJob?.step, '生成任务失败');
+
+    const videoExport = humanizeWorkerStep({ role: 'tool', text: 'openmotion_export_request: mp4' }, true);
+    assert.equal(videoExport?.step, '正在剪辑与渲染视频');
+  });
+
+  it('rewrites relative design export/preview URLs and simulates design deployment cards', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'om-ch-design-deploy-'));
+    try {
+      const cipher = new ChannelCredentialCipher({
+        PILOT_GRANT_ENCRYPTION_KEY: 'design-deploy-test-key',
+        AUTH_MODE: 'dev',
+        ALLOW_INSECURE_DEV_AUTH: true,
+        NODE_ENV: 'development',
+      });
+      const store = createLocalChannelStore(dir, cipher);
+      const coord = createLocalChannelCoordinator();
+      const owner = { workspaceId: '00000000-0000-4000-8000-000000000001', ownerId: '00000000-0000-4000-8000-000000000002' };
+      const ch = await store.create({
+        id: '55555555-5555-4555-8555-555555555555',
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: 'feishu',
+        name: 'Design Deploy Bot',
+        enabled: true,
+        transport: 'websocket',
+        config: normalizeChannelConfig('feishu', { accessPolicy: 'open', routingMode: 'direct_session', allowWebDeploy: true }),
+        credentials: { appId: 'cli_d', appSecret: 'sec_d' },
+        webhookSecretHash: null,
+        botIdentity: null,
+      });
+
+      const sentMsgs: OutboundChannelMessage[] = [];
+      const mockAdapter: ChannelAdapter = {
+        platform: 'feishu',
+        async testConnection() { return { ok: true }; },
+        async sendMessage(_c, msg) {
+          sentMsgs.push(msg);
+          return { messageId: `m_${sentMsgs.length}` };
+        },
+      };
+
+      // 1. Personal Agent relative design export/preview URL rewrite (dryRun simulation).
+      const paRouter = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          async runTurn() { return { chatId: 'c_pa', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async stopTurn() {},
+          async answerApproval() { return { chatId: 'c_pa', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async getChat() { return null; },
+        },
+        personalAgent: {
+          async handleChannelTurn() {
+            return {
+              text: '海报已完成。\n[下载高清 PNG](/motion-api/design/projects/p1/exports/e1?download=1)\n[在线预览](/design-preview/p1/index.html)',
+              links: [{ label: 'Preview', url: '/design-preview/p1/index.html' }],
+              actions: [],
+            };
+          },
+        },
+        publicOrigin: 'https://studio.example.com',
+        previewOrigin: 'https://preview.example.com',
+      });
+
+      const paRes = await paRouter.handleInbound(
+        { ...ch, config: { ...ch.config, routingMode: 'personal_agent', accessPolicy: 'pairing', allowedSenders: ['u_owner'] } },
+        {
+          channelId: ch.id, platform: 'feishu', eventId: 'ev_pa_link', chatId: 'oc_1', threadKey: 'oc_1',
+          senderId: 'u_owner', chatType: 'dm', isMentioned: true, text: '导出海报',
+        },
+        { dryRun: true, adapter: mockAdapter },
+      );
+      assert.equal(paRes.handled, true);
+      assert.ok(paRes.replies[0]?.text.includes('https://studio.example.com/motion-api/design/projects/p1/exports/e1?download=1'));
+      assert.ok(paRes.replies[0]?.text.includes('https://preview.example.com/design-preview/p1/index.html'));
+
+      // 2. Simulated /deploy design (approval_required + published) without real publishing.
+      let deployMode: 'approval_required' | 'published' = 'approval_required';
+      const directRouter = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          async runTurn() { return { chatId: 'c_design', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async stopTurn() {},
+          async answerApproval() { return { chatId: 'c_design', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async getChat() {
+            return {
+              chatId: 'c_design',
+              state: 'idle',
+              assistantText: '',
+              artifacts: [{ id: 'a1', kind: 'design-project', title: 'Spring Coffee', projectId: 'p1' }],
+              approvals: [],
+            };
+          },
+        },
+        deploy: {
+          async publishProject(_o, input) {
+            assert.equal(input.targetKind, 'design');
+            if (deployMode === 'approval_required') {
+              return { status: 'approval_required', approvalUrl: 'https://studio.example.com/approve/p1', targetKind: 'design', projectId: 'p1' };
+            }
+            return { status: 'published', url: 'https://spring-coffee.example.com', targetKind: 'design', projectId: 'p1' };
+          },
+          async getPublicationStatus() { return { status: 'not_published', targetKind: 'design', projectId: 'p1' }; },
+          async stopPublication() { return { status: 'stopped', targetKind: 'design', projectId: 'p1' }; },
+        },
+        publicOrigin: 'https://studio.example.com',
+      });
+
+      await store.upsertSession({
+        channelId: ch.id,
+        externalThreadKey: 'oc_design',
+        externalChatId: 'oc_design',
+        externalSenderId: 'u1',
+        superAgentChatId: 'c_design',
+      });
+
+      await directRouter.handleInbound(ch, {
+        channelId: ch.id, platform: 'feishu', eventId: 'ev_dep_1', chatId: 'oc_design', threadKey: 'oc_design',
+        senderId: 'u1', chatType: 'dm', isMentioned: true, text: '/deploy design',
+      }, { adapter: mockAdapter });
+      assert.equal(sentMsgs.at(-1)?.cardTone, 'approval');
+      assert.equal(sentMsgs.at(-1)?.links?.[0]?.url, 'https://studio.example.com/approve/p1');
+
+      deployMode = 'published';
+      await directRouter.handleInbound(ch, {
+        channelId: ch.id, platform: 'feishu', eventId: 'ev_dep_2', chatId: 'oc_design', threadKey: 'oc_design',
+        senderId: 'u1', chatType: 'dm', isMentioned: true, text: '/deploy design',
+      }, { adapter: mockAdapter });
+      assert.equal(sentMsgs.at(-1)?.cardTone, 'done');
+      assert.equal(sentMsgs.at(-1)?.links?.[0]?.url, 'https://spring-coffee.example.com');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

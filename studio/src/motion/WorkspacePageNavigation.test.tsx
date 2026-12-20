@@ -1575,10 +1575,11 @@ it('lists primary destinations in the persistent top bar and keeps personal work
   expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
   const railPrimary = container.querySelector('.om-app-sidebar .om-app-sidebar-primary')!;
   const primaryDestinations = [...railPrimary.querySelectorAll('.om-app-sidebar-item-label')].map(node => node.textContent?.trim());
-  expect(primaryDestinations).toEqual(['New task', 'Iris']);
-  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-iris')).toBeNull();
-  expect(railPrimary.querySelector('.om-app-sidebar-iris .om-pa-mini-icon')).not.toBeNull();
-  expect(railPrimary.querySelector('.om-app-sidebar-iris .om-app-sidebar-iris-status')).not.toBeNull();
+  expect(primaryDestinations).toEqual(['New task', 'Odi']);
+  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-odi')).toBeNull();
+  expect(railPrimary.querySelector('.om-app-sidebar-odi .om-pa-mini-icon')).not.toBeNull();
+  expect(railPrimary.querySelector('.om-pa-mini-icon .om-pa-dew')).not.toBeNull();
+  expect(railPrimary.querySelector('.om-app-sidebar-odi .om-app-sidebar-odi-status')).not.toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['Library']);
@@ -1629,20 +1630,20 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   const railPrimary = container.querySelector('.om-app-sidebar .om-app-sidebar-primary')!;
   const primaryDestinations = [...railPrimary.querySelectorAll('.om-app-sidebar-item-label')].map(node => node.textContent?.trim());
-  expect(primaryDestinations).toEqual(['新任务', 'Iris']);
-  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-iris')).toBeNull();
+  expect(primaryDestinations).toEqual(['新任务', 'Odi']);
+  expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-odi')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railDestinations).toEqual(['库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
-it('updates the pinned Iris sidebar indicator from live presence state', async () => {
+it('updates the pinned Odi sidebar indicator from live presence state', async () => {
   await mount();
-  const irisButton = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-primary .om-app-sidebar-iris')!;
+  const odiButton = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-primary .om-app-sidebar-odi')!;
   const makeSnapshot = (overrides: Partial<PersonalAgentStateSnapshot> & { paused?: boolean; name?: string }): PersonalAgentStateSnapshot => ({
     profile: {
-      name: overrides.name ?? 'Iris',
+      name: overrides.name ?? 'Odi',
       activeWorkerChatId: null,
       compactedDigest: null,
       paused: overrides.paused ?? false,
@@ -1672,7 +1673,7 @@ it('updates the pinned Iris sidebar indicator from live presence state', async (
     },
   });
 
-  expect(irisButton().getAttribute('data-iris-status')).toBe('ready');
+  expect(odiButton().getAttribute('data-odi-status')).toBe('ready');
 
   await act(async () => {
     publishPersonalAgentPresence(makeSnapshot({
@@ -1682,8 +1683,9 @@ it('updates the pinned Iris sidebar indicator from live presence state', async (
       ],
     }));
   });
-  expect(irisButton().getAttribute('data-iris-status')).toBe('running');
-  expect(irisButton().querySelector('.om-app-sidebar-iris-count')?.textContent?.trim()).toBe('2');
+  expect(odiButton().getAttribute('data-odi-status')).toBe('running');
+  expect(odiButton().querySelector('.om-app-sidebar-odi-count')?.textContent?.trim()).toBe('2');
+  expect(odiButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-mood')).toBe('working');
 
   await act(async () => {
     publishPersonalAgentPresence(makeSnapshot({
@@ -1692,15 +1694,16 @@ it('updates the pinned Iris sidebar indicator from live presence state', async (
       ],
     }));
   });
-  expect(irisButton().getAttribute('data-iris-status')).toBe('waiting');
-  expect(irisButton().querySelector('.om-app-sidebar-iris-count')?.textContent?.trim()).toBe('1');
+  expect(odiButton().getAttribute('data-odi-status')).toBe('waiting');
+  expect(odiButton().querySelector('.om-app-sidebar-odi-count')?.textContent?.trim()).toBe('1');
+  expect(odiButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-mood')).toBe('waiting');
 
   await act(async () => {
     publishPersonalAgentPresence(makeSnapshot({ paused: true }));
   });
-  expect(irisButton().getAttribute('data-iris-status')).toBe('paused');
-  expect(irisButton().querySelector('.om-app-sidebar-iris-pause')).not.toBeNull();
-  expect(irisButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-paused')).toBe('true');
+  expect(odiButton().getAttribute('data-odi-status')).toBe('paused');
+  expect(odiButton().querySelector('.om-app-sidebar-odi-pause')).not.toBeNull();
+  expect(odiButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-paused')).toBe('true');
 });
 
 it('shows the pinned sidebar divider only when the sidebar list is scrolled', async () => {

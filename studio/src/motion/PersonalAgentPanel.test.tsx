@@ -31,7 +31,7 @@ function render(node: React.ReactElement) {
 
 const baseState: PersonalAgentStateSnapshot = {
   profile: {
-    name: 'Iris',
+    name: 'Odi',
     activeWorkerChatId: 'chat-game-1',
     compactedDigest: null,
     updatedAt: '2026-12-19T12:00:00.000Z',
@@ -126,13 +126,30 @@ const baseState: PersonalAgentStateSnapshot = {
 const idleState: PersonalAgentStateSnapshot = { ...baseState, activities: [] };
 
 describe('PersonalAgentPanel', () => {
+  it.each([
+    ['Iris', 'Odi'],
+    ['Personal Agent', 'Odi'],
+    ['Pip', 'Pip'],
+  ])('shows the correct identity for a server profile named %s', async (name, expected) => {
+    const profile = { ...idleState.profile, name };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...idleState, profile })));
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => {});
+    const identity = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn')!;
+    expect(identity.querySelector('.om-pa-identity-title-row')?.textContent).toBe(expected);
+    expect(container.querySelector('.om-pa-dot-orb')?.getAttribute('aria-label')).toBe(`Write to ${expected}`);
+    await act(async () => { identity.click(); });
+    expect(container.querySelector('.om-pa-drawer-name')?.textContent).toBe(expected);
+    expect(container.querySelectorAll('.om-pa-sprig .om-pa-dew')).toHaveLength(2);
+  });
+
   it('focuses the existing draft without sending and settles after greeting', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => Response.json(idleState));
     vi.stubGlobal('fetch', fetchMock);
     const container = render(<PersonalAgentPanel />);
     await act(async () => {});
-    const avatar = container.querySelector<HTMLButtonElement>('button[aria-label="Write to Iris"]')!;
+    const avatar = container.querySelector<HTMLButtonElement>('button[aria-label="Write to Odi"]')!;
     expect(avatar.type).toBe('button');
     expect(avatar.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(avatar.dataset.expression).toBe('idle');
@@ -843,7 +860,7 @@ describe('PersonalAgentPanel', () => {
     expect(container.querySelector('[data-testid="sidebar-probe"]')?.textContent).toContain('Retro Space Shooter');
     expect(container.querySelector('[data-testid="sidebar-probe"]')?.textContent).not.toContain('Neon Poster Task');
 
-    // Send a new task in Iris -> sidebar immediately shows Neon Poster Task AND triggers fresh /chats fetch
+    // Send a new task in Odi -> sidebar immediately shows Neon Poster Task AND triggers fresh /chats fetch
     const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => {
@@ -1234,7 +1251,7 @@ describe('PersonalAgentPanel', () => {
     // Active conversation hides the onboarding banner to keep focus on messages.
     expect(container.querySelector('.om-pa-channel-banner')).toBeNull();
 
-    // Only the last bubble in a consecutive Iris group shows the avatar icon.
+    // Only the last bubble in a consecutive Odi group shows the avatar icon.
     const slots = [...container.querySelectorAll('.om-pa-msg-row[data-role="assistant"] .om-pa-msg-avatar-slot')];
     expect(slots).toHaveLength(2);
     expect(slots[0]?.querySelector('.om-pa-mini-icon')).toBeNull();
@@ -1256,7 +1273,7 @@ describe('PersonalAgentPanel', () => {
     const typingRow = container.querySelector('.om-pa-typing-row');
     expect(typingRow).not.toBeNull();
     expect(typingRow?.querySelector('.om-pa-mini-icon')).not.toBeNull();
-    expect(typingRow?.textContent).toContain('Iris is replying…');
+    expect(typingRow?.textContent).toContain('Odi is replying…');
 
     await act(async () => {
       resolveTurn(Response.json({

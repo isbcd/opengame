@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,8 @@ import type {
   OutboundChannelMessage,
 } from '../src/channels/types.ts';
 import type { ManagedSessionDetail, ManagedSessionSummary, PersonalAgentStateSnapshot } from '../shared/personal-agent.ts';
+import { defaultPersonalAgentPersona } from '../shared/personal-agent.ts';
+import { buildOdiSystemInstructions } from '../src/personal-agent/brain.ts';
 import { createHttpLlmBrainPort } from '../src/personal-agent/llm-client.ts';
 import { createLocalPersonalAgentStore } from '../src/personal-agent/local-store.ts';
 import { buildSessionLinks } from '../src/personal-agent/meta-tools.ts';
@@ -165,6 +167,58 @@ function createFakeSessions() {
 
   return { port, details, hiddenInstructionsSeen, callOrder };
 }
+
+test('Odi adopts former defaults on read and preserves explicit names and custom personas', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pa-identity-'));
+  try {
+    const store = createLocalPersonalAgentStore(dir);
+    const initial = await store.getProfile(OWNER);
+    assert.equal(initial.name, 'Odi');
+    assert.match(initial.persona!, /^I'm Odi,/);
+    await store.updateProfile(OWNER, { paused: true });
+    const file = path.join(dir, 'personal-agent', `${OWNER.workspaceId}_${OWNER.ownerId}`, 'profile.json');
+    for (const name of ['Personal Agent', 'Iris']) {
+      const old = JSON.stringify({ ...initial, name, persona: defaultPersonalAgentPersona(name), paused: true });
+      await writeFile(file, old);
+      const migrated = await store.getProfile(OWNER);
+      assert.equal(migrated.name, 'Odi');
+      assert.equal(migrated.persona, initial.persona);
+      assert.equal(migrated.paused, true);
+      assert.equal(await readFile(file, 'utf8'), old);
+    }
+    const renamed = await store.updateProfile(OWNER, { name: 'Pip' });
+    assert.match(renamed.persona!, /^I'm Pip,/);
+    assert.doesNotMatch(buildOdiSystemInstructions(renamed), /Odi|欧滴/);
+    const persona = 'Iris is my project name. Keep your answers short.';
+    await store.updateProfile(OWNER, { persona });
+    assert.equal((await store.getProfile(OWNER)).name, 'Pip');
+    await store.updateProfile(OWNER, { name: 'Iris' });
+    const custom = await store.getProfile(OWNER);
+    assert.equal(custom.name, 'Iris');
+    assert.equal(custom.persona, persona);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Odi recognizes its English and Chinese names without starting a worker for greetings', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pa-greeting-'));
+  try {
+    const store = createLocalPersonalAgentStore(dir);
+    const sessions = createFakeSessions();
+    const runtime = createPersonalAgentRuntime({ store, sessions: sessions.port, publicOrigin: 'https://studio.example.com' });
+    for (const text of ['Hi Odi!', '欧弟，在吗？', '欧滴，你是谁？', 'Odi 可以并行执行多个任务吗？']) {
+      const turn = await runtime.handleTurn(OWNER, { text }, { kind: 'web' });
+      if (text.includes('谁')) assert.match(turn.assistantMessage.text, /Odi（欧滴）/);
+      assert.deepEqual(sessions.callOrder, []);
+    }
+    const prompt = buildOdiSystemInstructions(await store.getProfile(OWNER));
+    assert.match(prompt, /^You are Odi,/);
+    assert.match(prompt, /欧滴/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('Personal Agent minimal closed loop across Web + Channels + isolation + concurrency', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'pa-test-'));
@@ -924,7 +978,7 @@ test('Personal Agent delivers completed results + binary media back to originati
     assert.equal(completion.media?.[0]?.mimeType, 'image/png');
     assert.equal(completion.media?.[0]?.filename, 'cat.png');
 
-    // Persisted Iris timeline event also carries structured artifacts
+    // Persisted Odi timeline event also carries structured artifacts
     const state = await paRuntime.getState(OWNER);
     const eventMsg = state.messages.find((m) => m.role === 'event' && m.title?.includes('Finished'));
     assert.ok(eventMsg?.artifacts && eventMsg.artifacts.length === 1);
@@ -939,8 +993,8 @@ test('Personal Agent delivers completed results + binary media back to originati
   }
 });
 
-test('Iris Brain answers conversational Q&A directly without spawning Work Agent sessions', async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'iris-brain-qa-'));
+test('Odi Brain answers conversational Q&A directly without spawning Work Agent sessions', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'odi-brain-qa-'));
   try {
     const store = createLocalPersonalAgentStore(tmpDir);
     await store.updateProfile(OWNER, { persona: 'Warm, concise creative companion.' });
@@ -989,8 +1043,8 @@ test('Iris Brain answers conversational Q&A directly without spawning Work Agent
   }
 });
 
-test('Iris Brain executes multi-tool turn (memory_remember + sessions_list + workspace_publish)', async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'iris-brain-multitool-'));
+test('Odi Brain executes multi-tool turn (memory_remember + sessions_list + workspace_publish)', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'odi-brain-multitool-'));
   try {
     const store = createLocalPersonalAgentStore(tmpDir);
     const fake = createFakeSessions();
@@ -1053,13 +1107,13 @@ test('Iris Brain executes multi-tool turn (memory_remember + sessions_list + wor
   }
 });
 
-test('Iris Brain dispatches async Work Agent from channel and pushes completion back via onAsyncResult', async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'iris-brain-dispatch-'));
+test('Odi Brain dispatches async Work Agent from channel and pushes completion back via onAsyncResult', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'odi-brain-dispatch-'));
   try {
     const store = createLocalPersonalAgentStore(tmpDir);
     const fake = createFakeSessions();
-    const assetId = 'asset-iris-99';
-    const versionId = 'ver-iris-99';
+    const assetId = 'asset-odi-99';
+    const versionId = 'ver-odi-99';
     const pendingSettlers: Array<() => Promise<void>> = [];
     const sessionsWithAsync: PersonalAgentSessionsPort = {
       ...fake.port,
@@ -1136,8 +1190,8 @@ test('Iris Brain dispatches async Work Agent from channel and pushes completion 
   }
 });
 
-test('Iris Brain falls back cleanly to deterministic routing when Brain returns null or throws', async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'iris-brain-fallback-'));
+test('Odi Brain falls back cleanly to deterministic routing when Brain returns null or throws', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'odi-brain-fallback-'));
   try {
     const store = createLocalPersonalAgentStore(tmpDir);
     const fake = createFakeSessions();
@@ -1209,7 +1263,7 @@ test('createHttpLlmBrainPort runs multi-step OpenAI-compatible tool-calling loop
   const executed: string[] = [];
   const res = await port.runTurn({
     owner: OWNER,
-    instructions: 'You are Iris.',
+    instructions: 'You are Odi.',
     contextBlock: 'No extra context.',
     history: [],
     userText: 'How many sessions do I have?',
@@ -1350,4 +1404,72 @@ test('buildSessionLinks preserves saved links for images, audio, decks, and desi
   assert.ok(links.some((l) => l.label === 'Open Pitch Deck.pptx' && l.url.includes('https://studio.example.com/motion-api/assets/deck-1/')));
   assert.ok(links.some((l) => l.label === 'Preview Landing Page' && l.internalPath === '/design/projects/proj-web-1'));
   assert.ok(links.some((l) => l.label === 'Open session' && l.internalPath === '/agent/chat-startup-1'));
+});
+
+test('Odi channelPort exposes assistant name and streams progress events for background dispatches', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'odi-channel-progress-'));
+  try {
+    const store = createLocalPersonalAgentStore(tmpDir);
+    const fake = createFakeSessions();
+    const pendingSettlers: Array<() => Promise<void>> = [];
+    const sessionsWithProgress: PersonalAgentSessionsPort = {
+      ...fake.port,
+      async startAsyncSession(_owner, input, onSettled, onProgress) {
+        await onProgress?.({ step: '正在等待模型渲染出图', phase: 'worker' });
+        pendingSettlers.push(async () => {
+          await onSettled({
+            chatId: 'chat-odi-prog-1',
+            state: 'idle',
+            assistantText: `Done: ${input.text}`,
+            artifacts: [],
+            approvals: [],
+          });
+        });
+        return { chatId: 'chat-odi-prog-1', state: 'running' };
+      },
+    };
+    const brain: PersonalAgentBrainPort = {
+      async runTurn(req) {
+        await req.executeTool('sessions_dispatch', {
+          mode: 'new',
+          title: 'Cat Illustration',
+          prompt: 'Draw an orange cat',
+        });
+        return { text: '已经在后台开画啦！', provider: 'mock' };
+      },
+    };
+    const runtime = createPersonalAgentRuntime({
+      store,
+      sessions: sessionsWithProgress,
+      publicOrigin: 'https://studio.example.com',
+      brain,
+    });
+
+    assert.equal(await runtime.channelPort.getAssistantName?.(OWNER), 'Odi');
+    await store.updateProfile(OWNER, { name: 'Pip' });
+    assert.equal(await runtime.channelPort.getAssistantName?.(OWNER), 'Pip');
+
+    const progressSteps: string[] = [];
+    const turn = await runtime.channelPort.handleChannelTurn(OWNER, {
+      channelId: 'ch-feishu',
+      channelName: 'Feishu',
+      platform: 'feishu',
+      senderId: 'user-1',
+      text: '画一只橘猫',
+      paidGenerationPolicy: 'auto',
+      allowWebDeploy: true,
+      requireDeployApproval: false,
+      waitForResult: false,
+      onProgress(ev) {
+        progressSteps.push(ev.step);
+      },
+    });
+
+    assert.equal(turn.dispatchedBackground, true);
+    assert.ok(progressSteps.some((s) => s.includes('Cat Illustration')));
+    assert.ok(progressSteps.some((s) => s.includes('正在等待模型渲染出图')));
+    await pendingSettlers[0]!();
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
