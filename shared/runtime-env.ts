@@ -140,6 +140,7 @@ export const ENV = {
   desktopDevUrl: 'APP_DESKTOP_DEV_URL',
   devOpentvApiOrigin: 'APP_DEV_OPENTV_API_ORIGIN',
   devOpentvWebOrigin: 'APP_DEV_OPENTV_WEB_ORIGIN',
+  sessionResolveToken: 'APP_SESSION_RESOLVE_TOKEN',
   desktopApiUrl: 'APP_DESKTOP_API_URL',
   devBackendPort: 'APP_DEV_BACKEND_PORT',
   devBackendProxy: 'APP_DEV_BACKEND_PROXY',

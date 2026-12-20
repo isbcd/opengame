@@ -28,7 +28,22 @@ export function requireWorkspace(
         if (!resolved) continue;
         if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
         c.set('actor', resolved.actor);
-        if (resolved.sessionSecret) c.set('sessionSecret', resolved.sessionSecret);
+        if (resolved.sessionSecret) {
+          c.set('sessionSecret', resolved.sessionSecret);
+          if (resolved.authUserId) {
+            await db.query(
+              `INSERT INTO tv_auth_sessions (session_sha256, auth_user_id, app_user_id, workspace_id, expires_at, revoked_at)
+               VALUES ($1, $2, $3, $4, clock_timestamp() + interval '15 minutes', NULL)
+               ON CONFLICT (session_sha256) DO UPDATE
+               SET auth_user_id = EXCLUDED.auth_user_id,
+                   app_user_id = EXCLUDED.app_user_id,
+                   workspace_id = EXCLUDED.workspace_id,
+                   expires_at = GREATEST(tv_auth_sessions.expires_at, EXCLUDED.expires_at),
+                   revoked_at = NULL`,
+              [digest(resolved.sessionSecret), resolved.authUserId, resolved.actor.appUserId, resolved.actor.workspaceId],
+            );
+          }
+        }
         if (resolved.projectId) c.set('projectId', resolved.projectId);
         await next();
         return;

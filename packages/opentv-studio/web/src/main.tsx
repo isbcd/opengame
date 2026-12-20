@@ -1,4 +1,4 @@
-import { isCloud, standaloneWorkspace, switchWorkspace } from './api/cloud';
+import { cloudScope, isCloud, standaloneWorkspace, switchWorkspace } from './api/cloud';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'open-design-ui/fonts.css';
@@ -21,11 +21,7 @@ installVitePreloadErrorHandler();
 const initialUrl = new URL(window.location.href);
 const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
 const studioEmbed = isStudioEmbed();
-if (studioEmbed && !initialWorkspace) {
-  switchWorkspace('ws-local-dev');
-} else {
-  switchWorkspace(initialWorkspace);
-}
+switchWorkspace(initialWorkspace);
 if (!isCloud()) installGlobalClientDiagnostics();
 const prefs = localPreferences();
 if (studioEmbed) {
@@ -50,7 +46,10 @@ if (studioEmbed) {
       useAppStore.getState().setLocale(nextLocale);
     }
     if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
-      switchWorkspace(data.workspaceId);
+      tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
+      if (cloudScope()?.id !== data.workspaceId) {
+        switchWorkspace(data.workspaceId);
+      }
     }
   });
 } else {

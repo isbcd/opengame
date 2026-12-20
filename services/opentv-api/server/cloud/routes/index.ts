@@ -51,11 +51,12 @@ export function cloudApp(
   }
 
   const resolvers: IdentityResolver[] = [];
-  if (env.OPENGAME_INTERNAL_BASE_URL && env.OPENGAME_SESSION_RESOLVE_TOKEN) {
+  const sessionResolveToken = env.APP_SESSION_RESOLVE_TOKEN || env.OPENGAME_SESSION_RESOLVE_TOKEN;
+  if (env.OPENGAME_INTERNAL_BASE_URL && sessionResolveToken) {
     resolvers.push(
       createOpengameSessionResolver({
         baseUrl: env.OPENGAME_INTERNAL_BASE_URL,
-        serviceToken: env.OPENGAME_SESSION_RESOLVE_TOKEN,
+        serviceToken: sessionResolveToken,
         allowedOrigins: [publicUrl.origin],
         amr,
       }),
@@ -120,8 +121,8 @@ export function cloudApp(
   }
 
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
-  app.get(standaloneApiPrefix + '/health/live', liveHandler);
-  app.get(standaloneApiPrefix + '/health/ready', readyHandler);
+  app.get(cloudPrefix + '/health/live', liveHandler);
+  app.get(cloudPrefix + '/health/ready', readyHandler);
   registerOidc(app, db, amr, env, publicUrl.origin, oidcOptions);
   app.get(cloudPrefix + '/:dir{stills|covers}/:file', async c => {
     const dir = c.req.param('dir');

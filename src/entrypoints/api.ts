@@ -4804,7 +4804,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
-  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders, sessionResolve: { authStore, authCache, authMode: config.AUTH_MODE, amrIdentity } });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 

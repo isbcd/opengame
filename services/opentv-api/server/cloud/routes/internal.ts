@@ -354,11 +354,35 @@ export function internalSuperAgentRoutes(
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
-    const { workspaceId, memberId, name, aspectRatio } = parsed.data;
+    const { requestId, workspaceId, memberId, name, aspectRatio, initialPrompt } = parsed.data;
+    const trimmedPrompt = initialPrompt?.trim();
 
-    const { project, canvas } = await transaction(db, async client => {
+    const result = await transaction(db, async client => {
+      // Serialize concurrent retries for the same (workspaceId, requestId).
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [workspaceId, requestId]);
+      const existing = await client.query<{ project_id: string; canvas_id: string; title: string }>(
+        `SELECT project_id, canvas_id, title FROM tv_internal_canvas_requests
+         WHERE workspace_id = $1 AND request_id = $2`,
+        [workspaceId, requestId],
+      );
+      if (existing.rows.length > 0) {
+        const row = existing.rows[0];
+        const revRow = await client.query<{ revision: string }>(
+          `SELECT revision::text FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+          [workspaceId, row.project_id, row.canvas_id],
+        );
+        return {
+          replayed: true,
+          projectId: row.project_id,
+          canvasId: row.canvas_id,
+          title: row.title,
+          revision: String(revRow.rows[0]?.revision ?? '1'),
+        };
+      }
+
       const createdProject = await createProject(client, workspaceId, memberId ?? 'super-agent', name);
       const { canvas: createdCanvas } = await createCanvas(client, workspaceId, createdProject.id);
+
       if (aspectRatio) {
         const updated = await client.query<{ revision: string }>(
           `UPDATE tv_canvases
@@ -371,17 +395,57 @@ export function internalSuperAgentRoutes(
           createdCanvas.revision = updated.rows[0].revision;
         }
       }
-      return { project: createdProject, canvas: createdCanvas };
+
+      if (trimmedPrompt) {
+        const nodeId = 'node-initial-prompt';
+        const graph = {
+          name: 'Canvas 1',
+          ...(aspectRatio ? { aspectRatio } : {}),
+          nodes: [
+            {
+              id: nodeId,
+              type: 'text',
+              data: { prompt: trimmedPrompt },
+            },
+          ],
+          edges: [],
+        };
+        const nodePositions = { [nodeId]: { x: 160, y: 160 } };
+        const updatedPrompt = await client.query<{ revision: string }>(
+          `UPDATE tv_canvases
+           SET graph = $4::jsonb, node_positions = $5::jsonb
+           WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3
+           RETURNING revision::text`,
+          [workspaceId, createdProject.id, createdCanvas.id, JSON.stringify(graph), JSON.stringify(nodePositions)],
+        );
+        if (updatedPrompt.rows[0]?.revision) {
+          createdCanvas.revision = updatedPrompt.rows[0].revision;
+        }
+      }
+
+      await client.query(
+        `INSERT INTO tv_internal_canvas_requests (workspace_id, request_id, project_id, canvas_id, title)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [workspaceId, requestId, createdProject.id, createdCanvas.id, createdProject.title],
+      );
+
+      return {
+        replayed: false,
+        projectId: createdProject.id,
+        canvasId: createdCanvas.id,
+        title: createdProject.title,
+        revision: String(createdCanvas.revision ?? '1'),
+      };
     });
 
     const summary: TvSuperAgentCanvasSummary = {
-      projectId: project.id,
-      canvasId: canvas.id,
-      name: project.title,
-      revision: String(canvas.revision ?? '1'),
-      embedPath: embedPathFor(project.id, canvas.id),
+      projectId: result.projectId,
+      canvasId: result.canvasId,
+      name: result.title,
+      revision: result.revision,
+      embedPath: embedPathFor(result.projectId, result.canvasId),
     };
-    return c.json(summary, 201);
+    return c.json(summary, result.replayed ? 200 : 201);
   });
 
   // 3. Rename project metadata

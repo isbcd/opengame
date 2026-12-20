@@ -76,5 +76,7 @@ test('createOpengameSessionResolver forwards om_session cookie + internal servic
       role: 'owner',
       writable: true,
     },
+    authUserId: 'auth-u1',
+    sessionSecret: 'om-session:abc123',
   });
 });

@@ -9,6 +9,7 @@ import type { Amr } from './amr.ts';
 
 export type ResolvedIdentity = {
   actor: WorkspaceActor;
+  authUserId?: string;
   sessionSecret?: string;
   projectId?: string;
 };
@@ -60,6 +61,7 @@ function normalizeResolvedIdentity(payload: unknown): TvSessionResolveIdentity |
     activeWorkspaceId: typeof candidate.activeWorkspaceId === 'string' ? candidate.activeWorkspaceId : workspaces[0]?.workspaceId,
     workspaces,
     frozen: candidate.frozen === true,
+    sessionId: typeof candidate.sessionId === 'string' && candidate.sessionId.trim() ? candidate.sessionId.trim() : undefined,
   };
 }
 
@@ -109,6 +111,9 @@ export function createOpengameSessionResolver(options: {
       if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
+      const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
+      const sessionSeed = identity.sessionId || omCookieMatch?.[1];
+      const sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
       if (matched) {
         return {
           actor: {
@@ -118,6 +123,8 @@ export function createOpengameSessionResolver(options: {
             role: matched.role ?? 'member',
             writable: matched.writable && !identity.frozen && !matched.frozen,
           },
+          authUserId: identity.authUserId,
+          sessionSecret,
         };
       }
 
@@ -129,6 +136,8 @@ export function createOpengameSessionResolver(options: {
           ...actor,
           writable: actor.writable && !identity.frozen,
         },
+        authUserId: identity.authUserId,
+        sessionSecret,
       };
     },
   };

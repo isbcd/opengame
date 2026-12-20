@@ -15,10 +15,20 @@ export function readTvHostTheme(): 'light' | 'dark' {
   return attr === 'light' || attr === 'paper' ? 'light' : 'dark';
 }
 
+const TV_WORKSPACE_ID_RE = /^[\w-]+$/;
+
+export function readValidTvWorkspaceId(value?: string | null): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return TV_WORKSPACE_ID_RE.test(trimmed) ? trimmed : undefined;
+}
+
 export function bindTvHostSync(
   getFrame: () => HTMLIFrameElement | null,
   locale: string,
+  workspaceId?: string | null,
 ): () => void {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
   const pushSync = () => {
     const target = getFrame()?.contentWindow;
     if (!target || typeof window === 'undefined') return;
@@ -27,6 +37,7 @@ export function bindTvHostSync(
         type: 'opentv:host-sync',
         theme: readTvHostTheme(),
         locale: toTvLocale(locale),
+        ...(validWorkspaceId ? { workspaceId: validWorkspaceId } : {}),
       },
       window.location.origin,
     );
@@ -40,8 +51,14 @@ export function bindTvHostSync(
   return () => observer.disconnect();
 }
 
-export function buildTvCanvasArtifactUrl(projectId: string, canvasId: string): string {
-  const path = `/opentv-app/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}?cloud=1&embed=studio`;
+export function buildTvCanvasArtifactUrl(
+  projectId: string,
+  canvasId: string,
+  workspaceId?: string | null,
+): string {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  const wsQuery = validWorkspaceId ? `&workspaceId=${encodeURIComponent(validWorkspaceId)}` : '';
+  const path = `/opentv-app/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}?cloud=1&embed=studio${wsQuery}`;
   if (typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)) {
     return `${window.location.origin}${path}`;
   }

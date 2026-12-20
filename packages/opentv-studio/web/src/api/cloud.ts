@@ -2,6 +2,7 @@ import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-featu
 import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { abortJobRequests } from './job-poll.ts';
+import { isStudioEmbed } from '../utils/studioEmbed.ts';
 
 type Features = Partial<Record<keyof typeof cloudFeatures, boolean>>;
 let generation = 0;
@@ -36,9 +37,12 @@ export function switchWorkspace(id?: string) {
 
 export function scopedRequest(init: RequestInit = {}) {
   if (!scope) return init;
-  if (!/^[\w-]+$/.test(scope.id)) throw new Error('Workspace required');
   const headers = new Headers(init.headers);
-  headers.set(workspaceHeader, scope.id);
+  if (/^[\w-]+$/.test(scope.id)) {
+    headers.set(workspaceHeader, scope.id);
+  } else if (!isStudioEmbed()) {
+    throw new Error('Workspace required');
+  }
   const signal = scope.controller.signal;
   return { ...init, headers, signal: init.signal ? AbortSignal.any([signal, init.signal]) : signal };
 }
