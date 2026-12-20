@@ -1363,8 +1363,14 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
         pendingSlideRef.current = request;
         return false;
       }
+      const focused = applySlideFocusInDoc(doc, request);
+      if (!focused) {
+        // Document may still be parsing immediately after mode switch; defer until onLoad.
+        pendingSlideRef.current = request;
+        return false;
+      }
       pendingSlideRef.current = null;
-      return applySlideFocusInDoc(doc, request);
+      return true;
     },
     clearLocatedOutline() {
       locatedElRef.current = null;

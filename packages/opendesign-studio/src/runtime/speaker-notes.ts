@@ -954,10 +954,12 @@ export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
         const scrollerRect = hScroller.getBoundingClientRect();
         const rawLeft = targetRect.left - scrollerRect.left + hScroller.scrollLeft;
         const nextLeft = slideIndex === 0 && rawLeft <= 48 ? 0 : Math.max(0, Math.round(rawLeft));
-        if (typeof hScroller.scrollTo === 'function') {
+        if (getStyle && getStyle(hScroller).scrollBehavior === 'smooth') {
+          hScroller.style.scrollBehavior = 'auto';
+        }
+        hScroller.scrollLeft = nextLeft;
+        if (typeof hScroller.scrollTo === 'function' && Math.abs(hScroller.scrollLeft - nextLeft) > 2) {
           hScroller.scrollTo({ left: nextLeft, behavior: 'auto' });
-        } else {
-          hScroller.scrollLeft = nextLeft;
         }
       }
       return true;
@@ -991,6 +993,41 @@ export function focusPreviewSlide(doc: Document, slideIndex: number): boolean {
     } else {
       innerScroller.scrollTop = nextTop;
     }
+    return true;
+  }
+
+  const hasHiddenVerticalClip = (el: HTMLElement | null): boolean => {
+    if (!getStyle) return false;
+    let cur: HTMLElement | null = el;
+    while (cur) {
+      const cs = getStyle(cur);
+      const ovY = cs.overflowY || cs.overflow || '';
+      if (/^(?:hidden|clip)$/i.test(ovY.trim())) return true;
+      if (cur === doc.documentElement) break;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  // Detect vertical transform-track decks (e.g. `.slides-container` inside `overflow: hidden`
+  // `.deck` / `body`) where window scrolling is disabled and slides advance via `translateY`.
+  const verticalTrack = target.parentElement;
+  if (
+    slides.length > 1
+    && verticalTrack
+    && verticalTrack !== doc.body
+    && verticalTrack !== doc.documentElement
+    && slides.every((slide) => slide.parentElement === verticalTrack)
+    && hasHiddenVerticalClip(verticalTrack.parentElement)
+  ) {
+    const slideHeight = firstRect?.height || target.offsetHeight || verticalTrack.clientHeight || win?.innerHeight || 0;
+    const offsetTop = target.offsetTop > 0 || slideIndex === 0
+      ? target.offsetTop
+      : Math.round(slideIndex * slideHeight);
+    verticalTrack.style.transition = 'none';
+    verticalTrack.style.transform = slideIndex === 0 && offsetTop <= 0
+      ? 'translate3d(0, 0, 0)'
+      : `translate3d(0, -${offsetTop}px, 0)`;
     return true;
   }
 

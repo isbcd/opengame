@@ -292,6 +292,92 @@ describe('OPEND-7956 speaker notes slide count and preview synchronization', () 
     expect(hiddenSlides[1]!.classList.contains('active')).toBe(true);
     expect(hiddenSlides[1]!.getAttribute('data-od-preview-show-block')).toBe('1');
   });
+
+  it('translates vertical transform-track decks inside overflow:hidden parents and resets smooth horizontal scrollers (79/79 deck parity)', () => {
+    // Vertical transform-track deck (e.g. html-ppt-zhangzara-8-bit-orbit).
+    const vDoc = document.implementation.createHTMLDocument('vertical-track');
+    vDoc.body.innerHTML = `<div class="deck"><div class="slides-container">${Array.from({ length: 8 }, (_, idx) =>
+      `<section class="slide">V${idx + 1}</section>`,
+    ).join('')}</div></div>`;
+    const deck = vDoc.querySelector('.deck') as HTMLElement;
+    const track = vDoc.querySelector('.slides-container') as HTMLElement;
+    const vSlides = collectPreviewSlideElements(vDoc);
+    vSlides.forEach((slide, idx) => {
+      Object.defineProperty(slide, 'offsetTop', { configurable: true, value: idx * 760 });
+      Object.defineProperty(slide, 'offsetHeight', { configurable: true, value: 760 });
+      slide.getBoundingClientRect = () => ({
+        x: 0, y: idx * 760, left: 0, right: 900, top: idx * 760, bottom: (idx + 1) * 760, width: 900, height: 760, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(vDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        innerHeight: 760,
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === track ? 'block' : 'flex',
+          flexDirection: 'column',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: el === deck || el === vDoc.body ? 'hidden' : 'visible',
+          overflowY: el === deck || el === vDoc.body ? 'hidden' : 'visible',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(vDoc, 6)).toBe(true);
+    expect(track.style.transform).toBe('translate3d(0, -4560px, 0)');
+    expect(focusPreviewSlide(vDoc, 0)).toBe(true);
+    expect(track.style.transform).toBe('translate3d(0, 0, 0)');
+
+    // Horizontal smooth-scrolling deck (e.g. weekly-update) clears scrollBehavior before scrolling.
+    const hDoc = document.implementation.createHTMLDocument('horizontal-smooth');
+    hDoc.body.innerHTML = `<div class="deck">${Array.from({ length: 8 }, (_, idx) =>
+      `<section class="slide">H${idx + 1}</section>`,
+    ).join('')}</div>`;
+    const hDeck = hDoc.querySelector('.deck') as HTMLElement;
+    Object.defineProperty(hDeck, 'scrollWidth', { configurable: true, value: 7200 });
+    Object.defineProperty(hDeck, 'clientWidth', { configurable: true, value: 900 });
+    hDeck.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, right: 900, top: 0, bottom: 760, width: 900, height: 760, toJSON: () => ({}),
+    });
+    const hSlides = collectPreviewSlideElements(hDoc);
+    hSlides.forEach((slide, idx) => {
+      slide.getBoundingClientRect = () => ({
+        x: idx * 900, y: 0, left: idx * 900, right: (idx + 1) * 900, top: 0, bottom: 760, width: 900, height: 760, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(hDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === hDeck ? 'flex' : 'block',
+          flexDirection: 'row',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: el === hDeck ? 'auto' : 'visible',
+          overflowX: el === hDeck ? 'auto' : 'visible',
+          overflowY: 'hidden',
+          scrollBehavior: el === hDeck ? 'smooth' : 'auto',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(hDoc, 6)).toBe(true);
+    expect(hDeck.style.scrollBehavior).toBe('auto');
+    expect(hDeck.scrollLeft).toBe(5400);
+
+    // Static fallback CSS enforces instant transitions/animations and visible undefined <deck-stage>.
+    const srcDoc = buildStaticPreviewSrcDoc('<deck-stage><section>1</section></deck-stage>', "default-src 'none'");
+    expect(srcDoc).toContain('animation: none;');
+    expect(srcDoc).toContain('html:root body deck-stage');
+    expect(srcDoc).toContain('visibility: visible;');
+  });
 });
 
 describe('OPEND-7957 speaker notes per-slide draft retention', () => {
