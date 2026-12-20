@@ -18,6 +18,7 @@ import {
   createAuthRoutes,
   type AuthEnv,
 } from '../../src/auth/index.ts';
+import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 
 function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
@@ -860,5 +861,66 @@ describe('Hosted OIDC failure responses stay as users saw them before diagnostic
       assert.equal(res.headers.get('location'), null);
       assert.equal(await res.text(), 'Internal Server Error');
     }
+  });
+});
+
+describe('Auth journey instrumentation', () => {
+  it('propagates one journey id from OIDC begin into the transaction record', async () => {
+    const cache = new InMemoryAuthCache();
+    const oidc = new OidcService({
+      issuer: 'https://idp.example.test',
+      clientId: 'client',
+      callbackUrl: 'https://motion.example.test/auth/callback',
+      scopes: 'openid',
+      claimSub: 'sub',
+      claimEmail: 'email',
+      claimName: 'name',
+      discovery: {
+        issuer: 'https://idp.example.test',
+        authorization_endpoint: 'https://idp.example.test/authorize',
+        token_endpoint: 'https://idp.example.test/token',
+      },
+    }, cache);
+    const journeyId = '11111111-1111-4111-8111-111111111111';
+    const events: Array<Record<string, unknown>> = [];
+    const login = await oidc.startLogin('/studio', {
+      journeyId,
+      trackingSuppressed: false,
+      v2Handoff: { hook_id: 'header_signin', entry_id: journeyId, attempt_id: '22222222-2222-4222-8222-222222222222' },
+      onJourneyStage: event => events.push(event),
+    });
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0], {
+      journeyId,
+      stage: 'oidc_begin',
+      method: 'google_oauth',
+      hookId: 'header_signin',
+      entryId: journeyId,
+      attemptId: '22222222-2222-4222-8222-222222222222',
+    });
+    const transaction = JSON.parse((await cache.get(`om:oidc:tx:${login.state}`))!);
+    assert.equal(transaction.journeyId, journeyId);
+  });
+
+  it('suppresses journey events and probe cookies when tracking is off', () => {
+    const attempt = new OidcAttempt(false);
+    attempt.journeyId = '33333333-3333-4333-8333-333333333333';
+    attempt.trackingSuppressed = true;
+    assert.equal(attempt.probeCookie(makeConfig()), undefined);
+    const events: unknown[] = [];
+    assert.equal(finishOidcProbe(makeConfig(), {}, true, event => events.push(event)), undefined);
+    assert.deepEqual(events, []);
+
+    const tracked = new OidcAttempt(false);
+    tracked.journeyId = '44444444-4444-4444-8444-444444444444';
+    const marker = tracked.probeCookie(makeConfig());
+    assert.ok(marker);
+    const probeEvents: unknown[] = [];
+    finishOidcProbe(makeConfig(), { om_oidc_probe: extractCookieValue([marker], 'om_oidc_probe')! }, true, event => probeEvents.push(event));
+    assert.deepEqual(probeEvents, [{
+      journeyId: tracked.journeyId,
+      stage: 'first_probe_succeeded',
+      method: 'google_oauth',
+    }]);
   });
 });

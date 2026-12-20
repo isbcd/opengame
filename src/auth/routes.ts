@@ -4,9 +4,10 @@ import { billingReturnUrl } from '../../shared/billing-return-page.ts';
 import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
-import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTrackingHandle } from '../cloud-tracking.ts';
+import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId } from '../cloud-tracking-identifiers.ts';
 import { V2_COOKIE_NAMES, V2_HEADER_NAMES } from '../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2ShortText, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -28,7 +29,9 @@ import {
 } from './desktop-handoff.ts';
 import { finishOidcProbe, OIDC_PROBE_COOKIE, OidcAttempt } from './oidc-diagnostics.ts';
 import { OIDC_RESTART_TTL_SEC, OIDC_TX_TTL_SEC, type VerifiedOidcTransaction } from './oidc.ts';
+import * as authJourney from './journey.ts';
 import { createAuthMiddleware, getAuthContext, type AuthEnv, type AuthMiddlewareDeps } from './middleware.ts';
+import { readOAuthTokenRequest } from './oauth-request.ts';
 import {
   buildAuthorizationServerMetadata,
   buildOAuth21Config,
@@ -502,45 +505,6 @@ function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   });
 }
 
-function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
-  if (!header || !header.startsWith('Basic ')) return null;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
-    const sep = decoded.indexOf(':');
-    if (sep <= 0) return null;
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, sep)),
-      clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The fields of a `POST /oauth/token` request and the client it names (HTTP Basic or body credentials).
- * Hono caches the body, so the request can be read again by a later handler.
- */
-export async function readOAuthTokenRequest(c: Context): Promise<{
-  body: Record<string, string>;
-  clientId?: string;
-  clientSecret?: string;
-}> {
-  const contentType = c.req.header('content-type') ?? '';
-  const body: Record<string, string> = {};
-  if (contentType.includes('application/json')) {
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(raw)) {
-      if (typeof v === 'string') body[k] = v;
-    }
-  } else {
-    const params = new URLSearchParams(await c.req.text());
-    for (const [k, v] of params.entries()) body[k] = v;
-  }
-  const basic = parseBasicClientAuth(c.req.header('authorization'));
-  return { body, clientId: basic?.clientId ?? body.client_id, clientSecret: basic?.clientSecret ?? body.client_secret };
-}
-
 export interface AuthRoutesDeps extends AuthMiddlewareDeps {
   motionLane?: boolean;
   amrPilotAuth?: AmrPilotAuthClient;
@@ -642,6 +606,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   const authMiddleware = createAuthMiddleware({ ...deps, oauth21: oauthCfg });
   const desktopOidcProvenanceStore = new DesktopOidcProvenanceStore(deps.cache);
   const trackingAttestationSecret = resolveTrackingAttestationSecret(deps.config);
+
+  const emitJourneyStage = authJourney.createAuthJourneyEmitter(deps.cloudTracking);
 
   // Server-side AMR Motion sessionProof store (keyed by session tokenHash) required by
   // AMR /api/internal/auth/one-tap/handoff-ticket so Motion proves AMR actually authenticated
@@ -875,6 +841,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       sanitizeV2Uuid(cookies[V2_COOKIE_NAMES.testRunId]);
     if (testRunId) v2Handoff.test_run_id = testRunId;
 
+    const journey = authJourney.createOidcLoginJourney(
+      emitJourneyStage, dntSuppressed,
+      c.req.query('journey_id') ?? c.req.header('x-od-journey-id'), entryId,
+      hookId, v2Handoff.attempt_id, deviceId,
+    );
+
     const rawSession = readBrowserSessionToken(cookies);
     // An explicit switch revokes the original session before the callback can compare users.
     const previous = motionLane && !silent && rawSession && deps.config.AUTH_MODE !== 'dev'
@@ -918,6 +890,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     try {
       login = await deps.oidc.startLogin(returnTo, {
         popup, popupAttemptId, trackingSuppressed: dntSuppressed,
+        ...journey,
         ...(previous ? { previousUserId: previous.auth.userId } : {}),
         prompt: switchAccount ? 'login' : prompt,
         ...(silent ? { statePrefix: SILENT_SIGNIN_STATE_PREFIX } : { v2Handoff }),
@@ -1049,7 +1022,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
     const callback = {
       state, txCookieValue, iss, attempt,
-      onTransactionVerified: (meta: VerifiedOidcTransaction) => { verifiedPopupMeta = meta; },
+      onTransactionVerified: (meta: VerifiedOidcTransaction) => {
+        verifiedPopupMeta = meta;
+        authJourney.captureOidcTransactionJourney(attempt, emitJourneyStage, meta);
+      },
     };
 
     try {
@@ -1089,6 +1065,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const { membership, returnTo, popup, popupAttemptId, sameAccount, oneTapVerified, idToken, motionSessionProof, amrPilotIdentity } = await deps.oidc.completeCallback(deps.store, {
         ...callback, code, amrIdentity: deps.amrIdentity, amrPilotAuth,
       });
+
+      authJourney.emitOidcJourneyStage(emitJourneyStage, 'code_exchanged', attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta);
 
       attempt.reason = 'session_write_failed';
       const headers = new Headers();
@@ -1140,6 +1118,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (motionSessionProof) {
         await saveSessionProof(session.tokenHash, motionSessionProof, SESSION_PROOF_TTL_SEC);
       }
+      authJourney.emitOidcSessionEstablished(emitJourneyStage, attempt.journeyId, attempt.trackingSuppressed, verifiedPopupMeta, membership.user.id, membership.workspace.id);
 
       if (silentSignIn && !await deps.oidc.readSilentSession(txCookieValue!)) {
         attempt.failed('binding_failed');
@@ -1184,7 +1163,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           }),
         );
       }
-      if (!desktopTarget) headers.append('Set-Cookie', attempt.probeCookie(deps.config));
+      if (!desktopTarget) authJourney.appendProbeCookie(headers, authJourney.getOidcProbeCookie(attempt, deps.config));
       const switchScript = sameAccount ? clearSwitch : accountSwitchScript(state, { phase: 'callback' });
       if (popup && !desktopTarget) {
         return renderAuthPopupCallbackResponse({
@@ -1357,8 +1336,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           cache: deps.cache,
         })
       : false;
-    const clearProbe = finishOidcProbe(deps.config, cookies, authenticated);
-    if (clearProbe) c.header('Set-Cookie', clearProbe, { append: true });
+    authJourney.appendAuthJourneyProbe(c.res.headers, deps.config, cookies, authenticated, emitJourneyStage);
     return c.json({ authenticated, authMode: deps.config.AUTH_MODE }, 200);
   });
 
@@ -1372,6 +1350,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
   app.get('/auth/me', authMiddleware, async (c) => {
     const auth = getAuthContext(c);
+    authJourney.appendAuthJourneyProbe(c.res.headers, deps.config, parseCookies(c.req.header('cookie')), true, emitJourneyStage, {
+      accountId: auth.userId, workspaceId: auth.workspaceId,
+    });
     const workspaces = await deps.store.listUserWorkspaces(auth.userId);
     return c.json({
       authenticated: true,
@@ -1492,6 +1473,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (embeddedAuthConfigured(deps.config) && embeddedCookie && !explicit) {
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
       }
+
+      const challengeTrackingSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1' || c.req.query('tracking') === 'off';
+      authJourney.emitOneTapChallengeEntry(emitJourneyStage, challengeTrackingSuppressed, attemptId);
 
       // Issue an isolated per-challenge binding cookie (Path=/auth) so concurrent cookieless tabs
       // never overwrite each other's challenge bindings, while /auth/logout can revoke all active bindings.
@@ -1626,7 +1610,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         );
       }
 
-      const dntSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1';
+      const dntSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1' || c.req.query('tracking') === 'off';
       const baseAttribution = sanitizeOneTapAttribution(rawBody.attribution);
       const explicitDeviceIdConsent =
         baseAttribution?.odDeviceIdConsent === false || rawBody.odDeviceIdConsent === false
@@ -1881,6 +1865,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           }
         } else {
           headers.append('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
+        }
+
+        if (!dntSuppressed) {
+          const probeCookie = authJourney.emitOneTapSessionEstablished(
+            emitJourneyStage, sanitizeV2Uuid(v2AttemptId), v2HookId, v2EntryId, v2AttemptId,
+            membership.user.id, membership.workspace.id, deps.config,
+          );
+          if (probeCookie) headers.append('Set-Cookie', probeCookie);
         }
 
         return new Response(

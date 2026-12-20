@@ -20,6 +20,12 @@ type FailureReason =
   | 'session_write_failed'
   | 'return_probe_failed';
 
+export type OidcProbeJourneyEvent = {
+  journeyId: string;
+  stage: 'first_probe_succeeded';
+  method: 'google_oauth' | 'google_onetap';
+};
+
 // AMR alone emits signin_finished. Keep operational failures out of the login denominator
 // and out of request loggers that enrich records with request or session identifiers.
 const log = createLogger();
@@ -37,6 +43,9 @@ function signature(config: AppConfig, value: string) {
 
 export class OidcAttempt {
   id: string = randomUUID();
+  journeyId?: string;
+  trackingSuppressed = false;
+  method: 'google_oauth' | 'google_onetap' = 'google_oauth';
   readonly mode: Mode;
   reason: FailureReason = 'state_failed';
 
@@ -51,7 +60,8 @@ export class OidcAttempt {
   // This short-lived marker carries no authority. It distinguishes a failed return
   // from an ordinary signed-out visitor, even when the session cookie is missing.
   probeCookie(config: AppConfig) {
-    const value = [this.mode, this.id, Date.now() + PROBE_TTL_SEC * 1000].join('.');
+    if (this.trackingSuppressed || !this.journeyId) return undefined;
+    const value = [this.mode, this.id, Date.now() + PROBE_TTL_SEC * 1000, this.journeyId, this.method].join('.');
     return serializeCookie(OIDC_PROBE_COOKIE, value + '.' + signature(config, value), {
       secure: isHttpsOrigin(config.APP_PUBLIC_ORIGIN), maxAgeSec: PROBE_TTL_SEC,
     });
@@ -59,13 +69,29 @@ export class OidcAttempt {
 }
 
 /** Observe an existing Studio session check. Never accept a caller-supplied log identifier. */
-export function finishOidcProbe(config: AppConfig, cookies: Record<string, string>, authenticated: boolean) {
+export function finishOidcProbe(
+  config: AppConfig,
+  cookies: Record<string, string>,
+  authenticated: boolean,
+  onJourneyStage?: (event: OidcProbeJourneyEvent) => void,
+) {
   const marker = cookies[OIDC_PROBE_COOKIE];
   if (!marker) return;
-  const [mode, id, expires, mac, extra] = marker.split('.');
-  if (!authenticated && (mode === 'interactive' || mode === 'silent') && isUuid(id) && mac && extra === undefined &&
-      Number(expires) > Date.now() && timingSafeStringEqual(mac, signature(config, [mode, id, expires].join('.')))) {
+  const parts = marker.split('.');
+  const [mode, id, expires] = parts;
+  const legacyMac = parts.length === 4 ? parts[3] : undefined;
+  const journeyId = parts.length === 6 ? parts[3] : undefined;
+  const method = parts.length === 6 ? parts[4] : undefined;
+  const mac = parts.length === 6 ? parts[5] : legacyMac;
+  const validMarker = Number(expires) > Date.now() && (
+    (parts.length === 4 && mac && timingSafeStringEqual(mac, signature(config, [mode, id, expires].join('.')))) ||
+    (parts.length === 6 && mac && journeyId && method && timingSafeStringEqual(mac, signature(config, [mode, id, expires, journeyId, method].join('.'))))
+  );
+  if (!authenticated && (mode === 'interactive' || mode === 'silent') && isUuid(id) && validMarker) {
     report(mode, id, 'return_probe_failed');
+  }
+  if (authenticated && isUuid(journeyId) && (method === 'google_oauth' || method === 'google_onetap') && validMarker) {
+    onJourneyStage?.({ journeyId, stage: 'first_probe_succeeded', method });
   }
   return clearCookie(OIDC_PROBE_COOKIE, isHttpsOrigin(config.APP_PUBLIC_ORIGIN));
 }
