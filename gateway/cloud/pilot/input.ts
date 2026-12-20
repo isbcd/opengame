@@ -501,6 +501,9 @@ export function pilotDesignRuntimeGuidance(params: {
   entryMode: EntryMode;
   hasWritableDesignProject: boolean;
   hasReadOnlyDesignProject: boolean;
+  activeDesignAccess?: 'rw' | 'ro';
+  activeDesignProjectId?: string;
+  activeDesignTitle?: string;
   isFollowUpTurn: boolean;
   isSlidesDeck: boolean;
   attachedTemplateIds: readonly string[];
@@ -515,7 +518,7 @@ export function pilotDesignRuntimeGuidance(params: {
     && attachedDesignSystemIds.length === 0;
   if (isImageOnlyTurn) {
     return [
-      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (and read uploaded user reference files directly inside `/workspace/projects/_attachments/`; place any resized preview inside `_outputs/` and remove the temp copy before finishing). Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing.',
+      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (and read uploaded user reference files directly inside `/workspace/refs/_attachments/`; place any resized preview inside `_outputs/` and remove the temp copy before finishing). Run `bash` commands sequentially (never in parallel — concurrent `bash` calls fail with `沙箱工作区正忙`). Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing.',
     ].join('\n');
   }
 
@@ -527,9 +530,25 @@ export function pilotDesignRuntimeGuidance(params: {
     || attachedDesignSystemIds.length > 0;
   if (!isDesignTurn) return undefined;
 
+  const isActiveReadOnly =
+    params.activeDesignAccess === 'ro'
+    || (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject && params.activeDesignAccess !== 'rw');
+
+  if (isActiveReadOnly) {
+    const targetDesc = params.activeDesignTitle && params.activeDesignProjectId
+      ? ` ("${params.activeDesignTitle}", id \`${params.activeDesignProjectId}\`)`
+      : params.activeDesignProjectId
+        ? ` (id \`${params.activeDesignProjectId}\`)`
+        : '';
+    return [
+      `- **Read-only Design project (HARD GUARDRAIL)**: The targeted Design project${targetDesc} is mounted read-only (\`writable="false"\`, e.g., an imported archived project or another teammate's shared team project). NEVER attempt to overwrite it, and **NEVER fall back to editing a different writable project mounted in this conversation** unless the user explicitly names that other project. Explain clearly that this project is read-only and instruct the user to click **Fork** (or ask you to create a brand-new editable copy) before applying changes.`,
+      '- **Cloud sandbox rules**: Run `bash` commands sequentially (never in parallel, which fails with `沙箱工作区正忙`), and do NOT call `prototype_verify` or launch headless Chromium.',
+    ].join('\n');
+  }
+
   const lines: string[] = [
     '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes.',
-    '- **Complete delivery & immediate preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Author a concise, complete, self-contained `index.html` (~350–900 lines to avoid oversized single-write stalls), then immediately call `opendesign_present(target="artifact", studio="design", projectId=...)` so the user sees the live preview right away. For Design projects, `opendesign_project_write` only supports `action="create"` (never call `action="update"` — edit mounted files directly and call `opendesign_present`).',
+    '- **Complete delivery & immediate preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. For new HTML projects, author a concise, complete, self-contained `index.html` (~350–900 lines to avoid oversized single-write stalls); when editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). Then immediately call `opendesign_present(target="artifact", studio="design", projectId=...)` so the user sees the live preview right away. For Design projects, `opendesign_project_write` only supports `action="create"` (never call `action="update"` — edit mounted files directly and call `opendesign_present`).',
   ];
   if (params.attachedTemplateIds.length > 0) {
     lines.push(
@@ -541,18 +560,13 @@ export function pilotDesignRuntimeGuidance(params: {
       `- **Attached design system ready**: Pass \`designSystemId="${attachedDesignSystemIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="design_systems")\` first.`,
     );
   }
-  if (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject) {
-    lines.push(
-      '- **Read-only shared project**: The active shared Design project is mounted read-only (`writable: false`). Do not attempt to overwrite it; explain clearly that it is read-only and instruct the user to click **Fork** to create an editable copy first.',
-    );
-  }
   if (params.isFollowUpTurn && params.hasWritableDesignProject) {
     lines.push(
-      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place, run at most one quick static check (`node -e` / syntax check, <2s), call `opendesign_present`, and finish immediately — do NOT call `prototype_verify` or launch headless Chromium.',
+      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place, run at most one quick static check (`node -e` / syntax check, <2s; run `bash` sequentially, never in parallel), call `opendesign_present`, and finish immediately — do NOT call `prototype_verify` or launch headless Chromium.',
     );
   } else {
     lines.push(
-      '- **Fast static verification (no Chromium/Playwright loops)**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`; read uploaded user reference files directly inside `/workspace/projects/_attachments/` and project files inside `/workspace/projects/<projectId>/`). Shell runs POSIX `/bin/sh` without `curl` or `file`. Verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify`, do NOT launch `/usr/bin/chromium`, Playwright, or CDP scripts, and do NOT run `fc-list`/`ffmpeg` screenshot loops (even for WebGL or print-ready / "适合打印与导出 PDF" HTML — Studio provides browser print/export directly; only generate binary `.pdf`/`.pptx` files if the user explicitly asks you to create a downloadable file artifact). If any browser tool ever fails or times out, never fall back to manual Chromium — call `opendesign_present` and finish.',
+      '- **Fast static verification (no Chromium/Playwright loops)**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/...` with `路径超出工程目录`; read uploaded/library user reference files inside `/workspace/refs/_attachments/`, read-only projects inside `/workspace/refs/<projectId>/`, and writable project files inside `/workspace/projects/<projectId>/`). Run `bash` commands sequentially (never invoke multiple `bash` tool calls in parallel — the sandbox rejects concurrent bash calls with `沙箱工作区正忙`). Shell runs POSIX `/bin/sh` without `curl` or `file`. Verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify`, do NOT launch `/usr/bin/chromium`, Playwright, or CDP scripts, and do NOT run `fc-list`/`ffmpeg` screenshot loops (even for WebGL or print-ready / "适合打印与导出 PDF" HTML — Studio provides browser print/export directly; only generate binary `.pdf`/`.pptx` files if the user explicitly asks you to create a downloadable file artifact). If any browser tool ever fails or times out, never fall back to manual Chromium — call `opendesign_present` and finish.',
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {

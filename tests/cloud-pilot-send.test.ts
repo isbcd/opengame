@@ -1734,7 +1734,7 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
     hasWritableDesignProject: false,
-    hasReadOnlyDesignProject: true,
+    hasReadOnlyDesignProject: false,
     isFollowUpTurn: false,
     isSlidesDeck: true,
     attachedTemplateIds: ['web-prototype-taste-soft'],
@@ -1743,9 +1743,26 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(deckWithTpl);
   assert.match(deckWithTpl, /templateId="web-prototype-taste-soft"/);
   assert.match(deckWithTpl, /designSystemId="vercel"/);
-  assert.match(deckWithTpl, /Read-only shared project/);
   assert.match(deckWithTpl, /16:9 split-pane/);
-  assert.match(deckWithTpl, /\/workspace\/projects\/_attachments\//);
+  assert.match(deckWithTpl, /\/workspace\/refs\/_attachments\//);
+  assert.match(deckWithTpl, /沙箱工作区正忙/);
+
+  const readOnlyActive = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: true,
+    activeDesignAccess: 'ro',
+    activeDesignProjectId: 'arch-ro-1',
+    activeDesignTitle: 'Archived Spec',
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(readOnlyActive);
+  assert.match(readOnlyActive, /Read-only Design project \(HARD GUARDRAIL\)/);
+  assert.match(readOnlyActive, /Archived Spec/);
+  assert.match(readOnlyActive, /NEVER fall back to editing a different writable project/);
+  assert.doesNotMatch(readOnlyActive, /Fast follow-up edits/);
 
   const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
   assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
@@ -1785,4 +1802,44 @@ test('collectToolChangedFiles ignores failed or blocked out-of-workspace file wr
   assert.equal(ops.length, 1);
   assert.equal(ops[0].path, 'index.html');
   assert.equal(ops[0].addedLines, 50);
+});
+
+test('pilot turn: keeps explicitly attached read-only Design project as active_project instead of silently hijacking another writable project', async () => {
+  const projects = [
+    { studio: 'design' as const, projectId: 'd-writable', shelfProjectId: 'shelf-rw', access: 'rw' as const, addedAt: 1 },
+    { studio: 'design' as const, projectId: 'd-archived-ro', shelfProjectId: 'shelf-ro', access: 'ro' as const, addedAt: 2 },
+  ];
+  const { pilot, turn, deps } = setup({ session: { game: undefined, projects } });
+  turn.chat.projectKind = 'design';
+  turn.chat.artifacts.push({
+    id: 'design:d-writable',
+    kind: 'design-project',
+    projectId: 'd-writable',
+    title: 'Writable Landing',
+    scenario: 'prototype',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  turn.chat.activeArtifactId = 'design:d-writable';
+  turn.chat.messages.push({
+    id: 'u-ro-turn',
+    role: 'user',
+    text: 'Update the title of the attached archived project',
+    createdAt: 2,
+    attachments: [{ id: 'd-archived-ro', kind: 'design-project', title: 'Archived Spec' }],
+  });
+  (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-ro-turn';
+
+  await runPilotTurn(turn, { requestId: 'req-ro-guard', text: 'Update the title of the attached archived project' }, deps);
+  const [send] = pilot.sends;
+  assert.match(
+    send.text,
+    /<active_project studio="design" category="prototype" id="d-archived-ro">[^]*<title>Archived Spec<\/title>[^]*<mount writable="false"/,
+  );
+  assert.match(
+    send.text,
+    /<referenced_projects>[^]*<project studio="design" category="prototype" id="d-writable">/,
+  );
+  assert.match(send.text, /Read-only Design project \(HARD GUARDRAIL\)/);
+  assert.match(send.text, /NEVER fall back to editing a different writable project/);
 });

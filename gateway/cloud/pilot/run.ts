@@ -1172,8 +1172,10 @@ export async function runPilotTurn(
         })
         .findLast((item): item is { studio: 'game' | 'design' | 'motion'; projectId: string } => item !== null);
       if (explicitProjectTarget) {
+        // Match the explicitly attached or annotated project even when mounted read-only (`ro`), so a read-only
+        // target never silently falls back to editing an unrelated writable project in the same conversation.
         activeRecord = current.projects.find(
-          item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId && item.access === 'rw',
+          item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId,
         );
       }
       if (!activeRecord && chat.activeArtifactId) {
@@ -1186,7 +1188,7 @@ export async function runPilotTurn(
               ? 'motion'
               : undefined;
         if (activeStudio && activeArtifact?.projectId) {
-          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
+          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
         }
       }
       if (!activeRecord && activeId) {
@@ -1198,6 +1200,8 @@ export async function runPilotTurn(
         if (latestDesignArtifact?.projectId) {
           activeRecord = current.projects.find(
             item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId && item.access === 'rw',
+          ) ?? current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId,
           );
         }
       }
@@ -1229,7 +1233,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
-      return { text, workId: activeRecord?.projectId };
+      return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1267,10 +1271,14 @@ export async function runPilotTurn(
           return id ? [id] : [];
         });
       const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
+      const activeDesignRecord = context.activeRecord?.studio === 'design' ? context.activeRecord : undefined;
       const designGuidance = pilotDesignRuntimeGuidance({
         entryMode,
         hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
         hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        activeDesignAccess: activeDesignRecord?.access,
+        activeDesignProjectId: activeDesignRecord?.projectId,
+        activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,
         isFollowUpTurn: userTurnCount > 1,
         isSlidesDeck: entryMode === 'slides' || activeDesignArtifact?.scenario === 'deck',
         attachedTemplateIds,
