@@ -211,5 +211,8 @@ export function emitOneTapSessionEstablished(
   const attempt = new OidcAttempt(false);
   attempt.journeyId = journeyId;
   attempt.transport = 'onetap';
+  attempt.hookId = hookId;
+  attempt.entryId = entryId;
+  attempt.attemptId = attemptId;
   return attempt.probeCookie(config);
 }

@@ -130,7 +130,9 @@ describe('One Tap auth journey instrumentation', () => {
   it('emits first_probe_succeeded when the One Tap callback marker is consumed', async () => {
     const h = await harness();
     try {
-      const result = await oneTapLogin(h.app as Hono<AuthEnv>, { attemptId: 'att-probe' });
+      const result = await oneTapLogin(h.app as Hono<AuthEnv>, { attemptId: 'att-probe', headers: {
+        'x-od-hook-id': 'hook-probe', 'x-od-entry-id': 'entry-probe', 'x-od-attempt-id': 'att-probe',
+      } });
       const probeToken = cookie(result.exchange.headers.getSetCookie(), 'om_oidc_probe');
       assert.ok(probeToken);
       const html = await h.app.request('/', { headers: { Cookie: `${SESSION_COOKIE_NAME}=${result.sessionToken}; om_oidc_probe=${probeToken}` } });
@@ -139,6 +141,11 @@ describe('One Tap auth journey instrumentation', () => {
       const probes = h.tracking.events.filter(event => event.event === 'auth_journey_stage_reached' && event.properties.stage === 'first_probe_succeeded');
       assert.equal(probes.length, 1);
       assert.equal(probes[0].properties.transport, 'onetap');
+      const session = h.tracking.events.find(event => event.event === 'auth_journey_stage_reached' && event.properties.stage === 'session_established');
+      assert.ok(session);
+      for (const key of ['journey_id', 'hook_id', 'entry_id', 'attempt_id']) {
+        assert.equal(probes[0].properties[key], session.properties[key]);
+      }
     } finally { await h.cleanup(); }
   });
 
