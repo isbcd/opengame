@@ -42,6 +42,7 @@ import { isPhase1MotionWriteTool, phase1MotionWriteProjectId } from '../../share
 import { readMcpProjectFile, type ProjectFileQuery } from '../mcp/project-file-read.ts';
 import {
   createCloudTracking,
+  resolveCloudTrackingAppCommit,
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
@@ -4687,20 +4688,41 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   });
 
+  app.get('/api/version', (c) => {
+    c.header('Cache-Control', 'no-store');
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    return c.json(
+      {
+        ok: true,
+        service: 'api',
+        appVersion: VERSION,
+        appCommit: resolveCloudTrackingAppCommit(effectiveTrackingEnv),
+        env: cloudTracking.env(),
+      },
+      200,
+    );
+  });
+
   app.get('/api/health/live', (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     return c.json({ ok: true, status: 'live', service: 'api', version: VERSION, ts: Date.now() }, 200);
   });
 
   app.get('/api/health/ready', async (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     const report = await checkReadiness();
     return c.json(report, report.ok ? 200 : 503);
   });
 
   app.get('/api/health', async (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     const report = await checkReadiness();
     return c.json(
       {
         ...report,
+        env: cloudTracking.env(),
+        appVersion: VERSION,
+        appCommit: resolveCloudTrackingAppCommit(effectiveTrackingEnv),
         mcp: externalMcpCapabilities,
       },
       report.ok ? 200 : 503,

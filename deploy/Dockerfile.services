@@ -176,12 +176,19 @@ COPY --from=deps-build /app/packages/observability/dist ./packages/observability
 
 ARG APP_PRODUCT
 ARG APP_COMMIT=
+ARG GIT_SHA=
+ARG SOURCE_SHA=
+ARG ORBIT_SOURCE_SHA=
 ENV APP_PRODUCT=${APP_PRODUCT}
 # Bake build commit metadata into shared/build-info.json so K8s deployments with empty
-# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2.
-RUN if [ -n "${APP_COMMIT}" ]; then \
-      node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
-    fi
+# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2
+# and /api/health + /api/version. Falls back to the detached .git/HEAD kept by .dockerignore.
+RUN --mount=type=bind,target=/source \
+    SHA="${APP_COMMIT:-${GIT_SHA:-${SOURCE_SHA:-${ORBIT_SOURCE_SHA:-}}}}"; \
+    if [ -z "$SHA" ] && [ -f /source/.git/HEAD ]; then \
+      SHA="$(cat /source/.git/HEAD | tr -d '\r\n')"; \
+    fi; \
+    node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "$SHA"
 
 # -----------------------------------------------------------------------------
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)

@@ -22,7 +22,7 @@ import {
   extractSpeakerNotesFromHtml,
   focusPreviewSlide,
 } from '../../../packages/opendesign-studio/src/runtime/speaker-notes';
-import { isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
+import { hasVisibleBodyContent, isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1105,5 +1105,14 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(resumedIframe!.getAttribute('data-preview-mode')).toBe('interactive');
     expect(resumedIframe!.getAttribute('sandbox')).toBe('allow-scripts');
     expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
+  });
+
+  it('hasVisibleBodyContent detects empty, comment-only, and non-visible HTML bodies (OPEND-7910 / EDIT-06)', () => {
+    expect(hasVisibleBodyContent('')).toBe(false);
+    expect(hasVisibleBodyContent('<!doctype html><html><body></body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body>   <!-- comment only -->  </body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body><style>body{color:red}</style><script>1</script><div hidden>x</div><p style="display:none">y</p></body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body><main><h1>Visible heading</h1></main></body></html>')).toBe(true);
+    expect(hasVisibleBodyContent('<html><body>Direct visible text</body></html>')).toBe(true);
   });
 });

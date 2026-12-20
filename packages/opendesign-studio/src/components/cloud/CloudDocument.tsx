@@ -23,6 +23,7 @@ import {
   canUndoVisualHistory,
   createVisualHistory,
   describeVisualElement,
+  hasVisibleBodyContent,
   inspectElementInHtml,
   isVisualHistoryDirty,
   isVisualOutlineNode,
@@ -331,6 +332,26 @@ export function CloudDocument(props: Props) {
   const save = useCallback(async (content: string, manual = visual, overwrite = false) => {
     if (!writable || saving || agentBusy) return false;
     if (!overwrite && hasConflict) return false;
+    if (html && !hasVisibleBodyContent(content)) {
+      const promptMessage = locale === 'zh-CN'
+        ? '当前保存后页面正文将没有任何可见内容，确认继续保存吗？'
+        : locale === 'zh-TW'
+          ? '目前儲存後頁面正文將沒有任何可見內容，確定要繼續儲存嗎？'
+          : 'Saving now will leave no visible content in the page body. Save anyway?';
+      const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(promptMessage)
+        : false;
+      if (!confirmed) {
+        setError(
+          locale === 'zh-CN'
+            ? '已取消保存空白正文。'
+            : locale === 'zh-TW'
+              ? '已取消儲存空白正文。'
+              : 'Cancelled saving an empty page body.',
+        );
+        return false;
+      }
+    }
     setSaving(true);
     setError('');
     try {
@@ -366,7 +387,7 @@ export function CloudDocument(props: Props) {
       setSaving(false);
     }
   }, [
-    writable, saving, agentBusy, hasConflict, visual, controller, path, file.contentType,
+    writable, saving, agentBusy, hasConflict, html, visual, controller, path, file.contentType,
     locale, state.remoteHeadRevision, state.headRevision,
   ]);
 
