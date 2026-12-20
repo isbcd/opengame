@@ -1,4 +1,4 @@
-import { V2_AUTH_JOURNEY_STAGES } from './auth-journey-enums.ts';
+import { V2_AUTH_JOURNEY_STAGES, V2_AUTH_JOURNEY_TRANSPORTS } from './auth-journey-enums.ts';
 export { V2_CLIENT_EVENT_NAMES, type V2ClientEventName } from './client-enums.ts';
 
 /**
@@ -992,6 +992,7 @@ const ENUM_GROUP_SPECS: readonly EnumGroupSpec[] = [
   { group: 'sample_reason', scope: 'scoped', owner: 'opendesign', values: V2_SAMPLE_REASONS },
   { group: 'signin_method', scope: 'scoped', owner: 'amr', values: V2_SIGNIN_METHODS },
   { group: 'auth_journey_stage_reached', scope: 'scoped', owner: 'opendesign', values: V2_AUTH_JOURNEY_STAGES },
+  { group: 'auth_journey_transport', scope: 'scoped', owner: 'opendesign', values: V2_AUTH_JOURNEY_TRANSPORTS },
   { group: 'signin_failure_stage', scope: 'scoped', owner: 'amr', values: V2_SIGNIN_FAILURE_STAGES },
   { group: 'signin_failure_code', scope: 'scoped', owner: 'amr', values: V2_SIGNIN_FAILURE_CODES },
   { group: 'checkout_kind', scope: 'scoped', owner: 'amr', values: V2_CHECKOUT_KINDS },

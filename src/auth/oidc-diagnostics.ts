@@ -4,6 +4,7 @@ import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { clearCookie, isHttpsOrigin, resolveTrackingAttestationSecret, serializeCookie } from './session.ts';
 import { timingSafeStringEqual } from './store.ts';
+import type { V2AuthJourneyTransport } from '../../tracking/v2/auth-journey-enums.ts';
 
 type Mode = 'interactive' | 'silent';
 type FailureReason =
@@ -23,7 +24,7 @@ type FailureReason =
 export type OidcProbeJourneyEvent = {
   journeyId: string;
   stage: 'first_probe_succeeded';
-  method: 'google_oauth' | 'google_onetap';
+  transport: V2AuthJourneyTransport;
 };
 
 // AMR alone emits signin_finished. Keep operational failures out of the login denominator
@@ -45,7 +46,7 @@ export class OidcAttempt {
   id: string = randomUUID();
   journeyId?: string;
   trackingSuppressed = false;
-  method: 'google_oauth' | 'google_onetap' = 'google_oauth';
+  transport: V2AuthJourneyTransport = 'oidc_redirect';
   readonly mode: Mode;
   reason: FailureReason = 'state_failed';
 
@@ -61,7 +62,7 @@ export class OidcAttempt {
   // from an ordinary signed-out visitor, even when the session cookie is missing.
   probeCookie(config: AppConfig) {
     if (this.trackingSuppressed || !this.journeyId) return undefined;
-    const value = [this.mode, this.id, Date.now() + PROBE_TTL_SEC * 1000, this.journeyId, this.method].join('.');
+    const value = [this.mode, this.id, Date.now() + PROBE_TTL_SEC * 1000, this.journeyId, this.transport].join('.');
     return serializeCookie(OIDC_PROBE_COOKIE, value + '.' + signature(config, value), {
       secure: isHttpsOrigin(config.APP_PUBLIC_ORIGIN), maxAgeSec: PROBE_TTL_SEC,
     });
@@ -81,17 +82,22 @@ export function finishOidcProbe(
   const [mode, id, expires] = parts;
   const legacyMac = parts.length === 4 ? parts[3] : undefined;
   const journeyId = parts.length === 6 ? parts[3] : undefined;
-  const method = parts.length === 6 ? parts[4] : undefined;
+  const markerTransport = parts.length === 6 ? parts[4] : undefined;
   const mac = parts.length === 6 ? parts[5] : legacyMac;
+  const legacyTransport = markerTransport === 'google_onetap'
+    ? 'onetap'
+    : markerTransport === 'google_oauth'
+      ? (mode === 'silent' ? 'oidc_silent' : 'oidc_redirect')
+      : markerTransport;
   const validMarker = Number(expires) > Date.now() && (
     (parts.length === 4 && mac && timingSafeStringEqual(mac, signature(config, [mode, id, expires].join('.')))) ||
-    (parts.length === 6 && mac && journeyId && method && timingSafeStringEqual(mac, signature(config, [mode, id, expires, journeyId, method].join('.'))))
+    (parts.length === 6 && mac && journeyId && markerTransport && timingSafeStringEqual(mac, signature(config, [mode, id, expires, journeyId, markerTransport].join('.'))))
   );
   if (!authenticated && (mode === 'interactive' || mode === 'silent') && isUuid(id) && validMarker) {
     report(mode, id, 'return_probe_failed');
   }
-  if (authenticated && isUuid(journeyId) && (method === 'google_oauth' || method === 'google_onetap') && validMarker) {
-    onJourneyStage?.({ journeyId, stage: 'first_probe_succeeded', method });
+  if (authenticated && isUuid(journeyId) && legacyTransport && ['oidc_redirect', 'oidc_popup', 'oidc_silent', 'onetap'].includes(legacyTransport) && validMarker) {
+    onJourneyStage?.({ journeyId, stage: 'first_probe_succeeded', transport: legacyTransport as V2AuthJourneyTransport });
   }
   return clearCookie(OIDC_PROBE_COOKIE, isHttpsOrigin(config.APP_PUBLIC_ORIGIN));
 }

@@ -304,18 +304,6 @@
           "required": true,
           "nullable": false
         },
-        "method": {
-          "type": "enum",
-          "required": true,
-          "nullable": false,
-          "enumValues": [
-            "google_onetap",
-            "google_oauth",
-            "github",
-            "email",
-            "device_code"
-          ]
-        },
         "stage": {
           "type": "enum",
           "required": true,
@@ -327,6 +315,17 @@
             "code_exchanged",
             "session_established",
             "first_probe_succeeded"
+          ]
+        },
+        "transport": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "oidc_redirect",
+            "oidc_popup",
+            "oidc_silent",
+            "onetap"
           ]
         }
       }

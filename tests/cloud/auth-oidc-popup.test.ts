@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { describe, it, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -20,6 +20,7 @@ import {
 } from '../../src/auth/index.ts';
 import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import { resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
 
 function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
   return parseConfig({
@@ -893,7 +894,7 @@ describe('Auth journey instrumentation', () => {
     assert.deepEqual(events[0], {
       journeyId,
       stage: 'oidc_begin',
-      method: 'google_oauth',
+      transport: 'oidc_redirect',
       hookId: 'header_signin',
       entryId: journeyId,
       attemptId: '22222222-2222-4222-8222-222222222222',
@@ -920,7 +921,25 @@ describe('Auth journey instrumentation', () => {
     assert.deepEqual(probeEvents, [{
       journeyId: tracked.journeyId,
       stage: 'first_probe_succeeded',
-      method: 'google_oauth',
+      transport: 'oidc_redirect',
     }]);
+  });
+
+  it('accepts the legacy four-part and previous six-part probe markers while emitting transport', () => {
+    const config = makeConfig();
+    const journeyId = '55555555-5555-4555-8555-555555555555';
+    const attemptId = '66666666-6666-4666-8666-666666666666';
+    const expires = String(Date.now() + 60_000);
+    const sign = (value: string) => createHmac('sha256', resolveTrackingAttestationSecret(config))
+      .update('oidc-return-probe:' + value).digest('base64url');
+    const previous = ['interactive', attemptId, expires, journeyId, 'google_oauth'].join('.');
+    const oldMarker = previous + '.' + sign(previous);
+    const events: unknown[] = [];
+    finishOidcProbe(config, { om_oidc_probe: oldMarker }, true, event => events.push(event));
+    assert.deepEqual(events, [{ journeyId, stage: 'first_probe_succeeded', transport: 'oidc_redirect' }]);
+
+    const legacy = ['interactive', attemptId, expires, sign(['interactive', attemptId, expires].join('.'))].join('.');
+    const cleared = finishOidcProbe(config, { om_oidc_probe: legacy }, true, () => { throw new Error('legacy marker must not emit'); });
+    assert.match(cleared ?? '', /^om_oidc_probe=; Path=\/; Max-Age=0;/);
   });
 });

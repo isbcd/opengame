@@ -811,6 +811,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const popup = c.req.query('popup') === '1' && !parseDesktopStartReturnTo(returnTo);
     const popupAttemptId = popup ? sanitizeAuthPopupAttemptId(c.req.query('popup_id')) : undefined;
     const silent = prompt === 'none' && !switchAccount && !popup && !parseDesktopStartReturnTo(returnTo);
+    const journeyTransport = popup ? 'oidc_popup' : silent ? 'oidc_silent' : ('oidc_redirect' as const);
 
     // Build Tracking v2 login handoff parameters forwarded to AMR (AMR owns `signin_finished`).
     const v2Handoff: Record<string, string> = { surface: 'cloud_web' };
@@ -844,7 +845,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const journey = authJourney.createOidcLoginJourney(
       emitJourneyStage, dntSuppressed,
       c.req.query('journey_id') ?? c.req.header('x-od-journey-id'), entryId,
-      hookId, v2Handoff.attempt_id, deviceId,
+      hookId, v2Handoff.attempt_id, deviceId, journeyTransport,
     );
 
     const rawSession = readBrowserSessionToken(cookies);

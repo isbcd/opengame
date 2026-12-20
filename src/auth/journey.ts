@@ -33,10 +33,11 @@ export function createOidcLoginJourney(
   hookId: string | undefined,
   attemptId: string | undefined,
   deviceId: string | undefined,
-): { journeyId: string | undefined; onJourneyStage: (event: OidcJourneyStageEvent) => void } {
+  transport: OidcJourneyStageEvent['transport'],
+): { journeyId: string | undefined; transport: OidcJourneyStageEvent['transport']; onJourneyStage: (event: OidcJourneyStageEvent) => void } {
   const journeyId = resolveAuthJourneyId(trackingSuppressed, requested, entryId);
-  emitGoogleOAuthEntry(emit, journeyId, hookId, entryId, attemptId, deviceId);
-  return { journeyId, onJourneyStage: event => emit(event, { deviceId }) };
+  emitOidcEntry(emit, journeyId, transport, hookId, entryId, attemptId, deviceId);
+  return { journeyId, transport, onJourneyStage: event => emit(event, { deviceId }) };
 }
 
 export function emitAuthJourneyStage(
@@ -56,7 +57,7 @@ export function emitAuthJourneyStage(
     {
       journey_id: event.journeyId,
       stage: event.stage,
-      method: event.method,
+      transport: event.transport,
       ...(hookId ? { hook_id: hookId } : {}),
       ...(event.entryId ? { entry_id: event.entryId } : {}),
       ...(event.attemptId && isUuid(event.attemptId) ? { attempt_id: event.attemptId } : {}),
@@ -69,14 +70,14 @@ export function emitOidcJourneyStage(
   stage: OidcJourneyStage,
   journeyId: string | undefined,
   trackingSuppressed: boolean,
-  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId'> | undefined,
+  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId' | 'transport'> | undefined,
   context?: { deviceId?: string; accountId?: string; workspaceId?: string },
 ): void {
   if (trackingSuppressed || !journeyId || !meta) return;
   emit({
     journeyId,
     stage,
-    method: 'google_oauth',
+    transport: meta.transport,
     ...(meta.hookId ? { hookId: meta.hookId } : {}),
     ...(meta.entryId ? { entryId: meta.entryId } : {}),
     ...(meta.attemptId ? { attemptId: meta.attemptId } : {}),
@@ -86,23 +87,24 @@ export function emitOidcJourneyStage(
 export function emitJourneyEntryStart(
   emit: AuthJourneyEmitter,
   journeyId: string | undefined,
-  method: OidcJourneyStageEvent['method'],
+  transport: OidcJourneyStageEvent['transport'],
   meta: Pick<OidcJourneyStageEvent, 'hookId' | 'entryId' | 'attemptId'> = {},
   context?: { deviceId?: string },
 ): void {
   if (!journeyId) return;
-  emit({ journeyId, stage: 'entry_start', method, ...meta }, context);
+  emit({ journeyId, stage: 'entry_start', transport, ...meta }, context);
 }
 
-export function emitGoogleOAuthEntry(
+export function emitOidcEntry(
   emit: AuthJourneyEmitter,
   journeyId: string | undefined,
+  transport: OidcJourneyStageEvent['transport'],
   hookId: string | undefined,
   entryId: string | undefined,
   attemptId: string | undefined,
   deviceId: string | undefined,
 ): void {
-  emitJourneyEntryStart(emit, journeyId, 'google_oauth', {
+  emitJourneyEntryStart(emit, journeyId, transport, {
     ...(hookId ? { hookId } : {}),
     ...(entryId ? { entryId } : {}),
     ...(attemptId ? { attemptId } : {}),
@@ -110,7 +112,7 @@ export function emitGoogleOAuthEntry(
 }
 
 export function emitOneTapEntry(emit: AuthJourneyEmitter, journeyId: string | undefined, attemptId: string): void {
-  emitJourneyEntryStart(emit, journeyId, 'google_onetap', { attemptId });
+  emitJourneyEntryStart(emit, journeyId, 'onetap', { attemptId });
 }
 
 export function captureOidcTransactionJourney(
@@ -120,6 +122,7 @@ export function captureOidcTransactionJourney(
 ): void {
   attempt.journeyId = meta.journeyId;
   attempt.trackingSuppressed = meta.trackingSuppressed;
+  attempt.transport = meta.transport;
   emitOidcJourneyStage(emit, 'callback_received', meta.journeyId, meta.trackingSuppressed, meta);
 }
 
@@ -175,17 +178,17 @@ export function finishAuthJourneyProbe(
 export function emitJourneySessionEstablished(
   emit: AuthJourneyEmitter,
   journeyId: string | undefined,
-  method: OidcJourneyStageEvent['method'],
+  transport: OidcJourneyStageEvent['transport'],
   meta: Pick<OidcJourneyStageEvent, 'hookId' | 'entryId' | 'attemptId'>,
   context: { accountId: string; workspaceId: string },
   config?: AppConfig,
 ): string | undefined {
   if (!journeyId) return undefined;
-  emit({ journeyId, stage: 'session_established', method, ...meta }, context);
+  emit({ journeyId, stage: 'session_established', transport, ...meta }, context);
   if (!config) return undefined;
   const attempt = new OidcAttempt(false);
   attempt.journeyId = journeyId;
-  attempt.method = method;
+  attempt.transport = transport;
   return attempt.probeCookie(config);
 }
 
@@ -193,7 +196,7 @@ export function emitOidcSessionEstablished(
   emit: AuthJourneyEmitter,
   journeyId: string | undefined,
   trackingSuppressed: boolean,
-  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId'> | undefined,
+  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId' | 'transport'> | undefined,
   accountId: string,
   workspaceId: string,
 ): void {
@@ -210,7 +213,7 @@ export function emitOneTapSessionEstablished(
   workspaceId: string,
   config: AppConfig,
 ): string | undefined {
-  return emitJourneySessionEstablished(emit, journeyId, 'google_onetap', {
+  return emitJourneySessionEstablished(emit, journeyId, 'onetap', {
     ...(hookId ? { hookId } : {}),
     ...(entryId ? { entryId } : {}),
     ...(attemptId ? { attemptId } : {}),

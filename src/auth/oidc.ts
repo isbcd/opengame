@@ -13,6 +13,7 @@ import type { OidcAttempt } from './oidc-diagnostics.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { AmrPilotAuthClient, AmrPilotIdentity } from './amr-pilot-auth.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
+import type { V2AuthJourneyTransport } from '../../tracking/v2/auth-journey-enums.ts';
 import {
   assertSafeReturnTo,
   intersectScopesWithRole,
@@ -119,13 +120,14 @@ export interface VerifiedOidcTransaction {
   entryId?: string;
   journeyId?: string;
   attemptId?: string;
+  transport: V2AuthJourneyTransport;
 }
 
 export type OidcJourneyStage = 'entry_start' | 'oidc_begin' | 'callback_received' | 'code_exchanged' | 'session_established' | 'first_probe_succeeded';
 export type OidcJourneyStageEvent = {
   journeyId: string;
   stage: OidcJourneyStage;
-  method: 'google_oauth' | 'google_onetap';
+  transport: V2AuthJourneyTransport;
   hookId?: string;
   entryId?: string;
   attemptId?: string;
@@ -145,6 +147,7 @@ interface OidcTransactionRecord {
   hookId?: string;
   entryId?: string;
   journeyId?: string;
+  transport?: V2AuthJourneyTransport;
   nonce: string;
   codeVerifier: string;
   returnTo: string;
@@ -307,6 +310,7 @@ export class OidcService {
       v2Handoff?: Record<string, string>;
       trackingSuppressed?: boolean;
       journeyId?: string;
+      transport?: V2AuthJourneyTransport;
       onJourneyStage?: (event: OidcJourneyStageEvent) => void;
     } = {},
   ): Promise<{
@@ -334,6 +338,7 @@ export class OidcService {
       hookId: options.v2Handoff?.hook_id,
       entryId: options.v2Handoff?.entry_id,
       journeyId: options.journeyId,
+      transport: options.transport ?? 'oidc_redirect',
       trackingSuppressed: options.trackingSuppressed,
       createdAt: Date.now(),
     };
@@ -342,7 +347,7 @@ export class OidcService {
       options.onJourneyStage?.({
         journeyId: options.journeyId,
         stage: 'oidc_begin',
-        method: 'google_oauth',
+        transport: options.transport ?? 'oidc_redirect',
         ...(options.v2Handoff?.hook_id ? { hookId: options.v2Handoff.hook_id } : {}),
         ...(options.v2Handoff?.entry_id ? { entryId: options.v2Handoff.entry_id } : {}),
         ...(options.v2Handoff?.attempt_id ? { attemptId: options.v2Handoff.attempt_id } : {}),
@@ -448,6 +453,7 @@ export class OidcService {
       popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId, returnTo: tx.returnTo,
       hookId: tx.hookId, entryId: tx.entryId,
       journeyId: tx.journeyId, attemptId: tx.attemptId,
+      transport: tx.transport ?? (tx.popup ? 'oidc_popup' : 'oidc_redirect'),
       trackingSuppressed: tx.trackingSuppressed !== false,
     });
     return tx;
