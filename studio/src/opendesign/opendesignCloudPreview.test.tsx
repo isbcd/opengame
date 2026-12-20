@@ -24,6 +24,8 @@ import {
   focusPreviewSlide,
 } from '../../../packages/opendesign-studio/src/runtime/speaker-notes';
 import { hasVisibleBodyContent, isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
+import { bytesToPreviewAssetUrl } from '../../../packages/opendesign-studio/src/components/cloud/usePreviewAssets';
+import { rewriteProjectAssetRefsToRawUrls } from '../../../packages/opendesign-studio/src/components/file-viewer-preview-assets';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1140,5 +1142,24 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(fitFixedDeckStageInDoc(doc)).toBe(true);
     expect(stage.getAttribute('data-od-preview-fit-stage')).toBe('1');
     expect(Number(doc.documentElement.style.getPropertyValue('--od-preview-stage-scale'))).toBeCloseTo(520 / 1920, 4);
+  });
+
+  it('inlines raster preview assets as data URLs for opaque-origin interactive srcdoc without corrupting query suffixes', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer;
+    const dataUrl = await bytesToPreviewAssetUrl(pngBytes, 'image/png');
+    expect(dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+    expect(dataUrl).not.toContain('blob:');
+
+    const html = '<main><img src="./assets/hero.png?v=2" alt="Hero" /><div style="background-image:url(\'assets/hero.png?v=3\')"></div></main>';
+    const rewritten = rewriteProjectAssetRefsToRawUrls(
+      html,
+      'index.html',
+      new Set(['index.html', 'assets/hero.png']),
+      () => dataUrl,
+    );
+    expect(rewritten).toContain(`src="${dataUrl}"`);
+    expect(rewritten).toContain(`url('${dataUrl}')`);
+    expect(rewritten).not.toContain('?v=2');
+    expect(rewritten).not.toContain('?v=3');
   });
 });

@@ -11,6 +11,46 @@ const types: Record<string, string> = {
   otf: 'font/otf', ttf: 'font/ttf',
 };
 const rasterTypes = new Set(Object.values(types).filter(type => type.startsWith('image/')));
+// Inline binary preview assets up to 32 MiB as data URLs so `<iframe sandbox="allow-scripts">`
+// (opaque `null` origin) can render project images and fonts without Chromium's cross-partition
+// `blob:` URL block.
+const MAX_INLINE_DATA_URL_BYTES = 32 * 1024 * 1024;
+
+function arrayBufferToBase64(bytes: ArrayBuffer): string {
+  const view = new Uint8Array(bytes);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let offset = 0; offset < view.length; offset += chunkSize) {
+    binary += String.fromCharCode(...view.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function bytesToPreviewAssetUrl(bytes: ArrayBuffer, type: string): Promise<string> {
+  if (bytes.byteLength > MAX_INLINE_DATA_URL_BYTES) {
+    return URL.createObjectURL(new Blob([bytes], { type }));
+  }
+  if (typeof FileReader !== 'undefined') {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+            resolve(reader.result);
+          } else {
+            reject(new Error('FileReader did not produce a data URL'));
+          }
+        };
+        reader.onerror = () => reject(reader.error ?? new Error('FileReader error'));
+        reader.readAsDataURL(new Blob([bytes], { type }));
+      });
+      return dataUrl;
+    } catch {
+      // Fall through to pure JS base64 encoding when FileReader fails in non-browser runtimes.
+    }
+  }
+  return `data:${type};base64,${arrayBufferToBase64(bytes)}`;
+}
 
 // The shared URL rewriter preserves cache-busting query strings. Put them in a
 // fragment because a query changes a blob's identity and makes Chromium reject it.
@@ -68,7 +108,12 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
         const type = Object.hasOwn(types, ext) ? types[ext] : hint && rasterTypes.has(hint) ? hint : undefined;
         if (!type) return;
         const bytes = await (await read(name)).arrayBuffer();
-        if (!signal.aborted) urls.set(name, URL.createObjectURL(new Blob([bytes], { type })));
+        const resolvedUrl = await bytesToPreviewAssetUrl(bytes, type);
+        if (!signal.aborted) {
+          urls.set(name, resolvedUrl);
+        } else if (resolvedUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(resolvedUrl);
+        }
       }
     }
     async function worker() {

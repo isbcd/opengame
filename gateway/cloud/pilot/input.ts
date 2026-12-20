@@ -505,6 +505,17 @@ export function pilotDesignRuntimeGuidance(params: {
   isSlidesDeck: boolean;
   attachedTemplateIds: readonly string[];
 }): string | undefined {
+  const isImageOnlyTurn =
+    params.entryMode === 'image'
+    && !params.hasWritableDesignProject
+    && !params.hasReadOnlyDesignProject
+    && params.attachedTemplateIds.length === 0;
+  if (isImageOnlyTurn) {
+    return [
+      '- **Cloud sandbox path rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/projects/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (or place any resized preview inside `_outputs/` and remove the temp copy before finishing).',
+    ].join('\n');
+  }
+
   const isDesignTurn =
     DESIGN_ENTRY_MODES.has(params.entryMode)
     || params.hasWritableDesignProject
@@ -513,8 +524,8 @@ export function pilotDesignRuntimeGuidance(params: {
   if (!isDesignTurn) return undefined;
 
   const lines: string[] = [
-    '- **Runtime precedence**: This runtime guidance overrides Skill / Task Profile browser-screenshot loops whenever native `prototype_verify` is not in your active tool list.',
-    '- **Immediate preview & project tool contract**: Right after writing your first complete `index.html` into `/workspace/projects/<projectId>/`, call `opendesign_present(target="artifact", studio="design", projectId=...)` immediately so the user sees the live preview right away instead of waiting on a blank pane. For Design projects, `opendesign_project_write` only supports `action="create"` (never call `action="update"` — edit mounted files directly and call `opendesign_present`).',
+    '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes.',
+    '- **Complete delivery & immediate preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Author a concise, complete, self-contained `index.html` (~350–900 lines to avoid oversized single-write stalls), then immediately call `opendesign_present(target="artifact", studio="design", projectId=...)` so the user sees the live preview right away. For Design projects, `opendesign_project_write` only supports `action="create"` (never call `action="update"` — edit mounted files directly and call `opendesign_present`).',
   ];
   if (params.attachedTemplateIds.length > 0) {
     lines.push(
@@ -528,11 +539,11 @@ export function pilotDesignRuntimeGuidance(params: {
   }
   if (params.isFollowUpTurn && params.hasWritableDesignProject) {
     lines.push(
-      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place, run at most one quick static check (`node -e` / syntax check, <2s), call `opendesign_present`, and finish immediately — do NOT launch headless Chromium or capture screenshots for minor follow-up edits.',
+      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place, run at most one quick static check (`node -e` / syntax check, <2s), call `opendesign_present`, and finish immediately — do NOT call `prototype_verify` or launch headless Chromium.',
     );
   } else {
     lines.push(
-      '- **Fast verification without manual Chromium loops**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`). Shell runs POSIX `/bin/sh` without `curl` or `file`. When `prototype_verify` is not in your active tool list, verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT launch `/usr/bin/chromium`, write Playwright/CDP scripts, run `fc-list`/`ffmpeg`, or generate/read screenshot JPEGs unless the user explicitly asks for screenshots or PPTX/PDF file export — the live preview pane is the visual review surface.',
+      '- **Fast static verification (no Chromium/Playwright loops)**: Never call `write` or `read` on paths outside `/workspace/projects/<projectId>/` (the harness rejects `/tmp/*` with `路径超出工程目录`; if inspecting a generated image asset, read it directly inside the project directory). Shell runs POSIX `/bin/sh` without `curl` or `file`. Verify your deliverable with **one** fast `node -e` static integrity check (<3s: balanced HTML/CSS braces, inline `<script>` parses via `new Function`, required slides/notes/sections and relative asset paths exist), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify`, do NOT launch `/usr/bin/chromium`, Playwright, or CDP scripts, and do NOT run `fc-list`/`ffmpeg` screenshot loops (even for WebGL or print-ready / "适合打印与导出 PDF" HTML — Studio provides browser print/export directly; only generate binary `.pdf`/`.pptx` files if the user explicitly asks you to create a downloadable file artifact). If any browser tool ever fails or times out, never fall back to manual Chromium — call `opendesign_present` and finish.',
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {

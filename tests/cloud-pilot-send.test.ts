@@ -1631,6 +1631,22 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
     ),
   );
   assert.match(slidesRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>[\s\S]*16:9 split-pane/);
+  assert.match(slidesRun.pilot.sends[0].text, /Do NOT call `prototype_verify`/);
+
+  // Image-only mode still receives the /tmp/* cloud sandbox path rule without HTML authoring instructions.
+  const imgRun = setup({ session: { game: undefined } });
+  imgRun.turn.chat.intent = 'image';
+  imgRun.turn.chat.messages.push({
+    id: 'u-img-1',
+    role: 'user',
+    text: 'Minimal coffee machine product photo',
+    mode: 'image',
+    createdAt: 2,
+  });
+  (imgRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-img-1';
+  await runPilotTurn(imgRun.turn, { requestId: 'req-img-1', text: 'Minimal coffee machine product photo' }, imgRun.deps);
+  assert.match(imgRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>[\s\S]*\/tmp\/\*/);
+  assert.doesNotMatch(imgRun.pilot.sends[0].text, /16:9 split-pane/);
 
   // Active document design project renders category="document" instead of falling back to prototype.
   const docActiveRun = setup({
@@ -1713,7 +1729,7 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(followUp);
   assert.match(followUp, /Fast follow-up edits/);
-  assert.match(followUp, /do NOT launch headless Chromium/);
+  assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
