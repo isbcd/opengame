@@ -177,11 +177,37 @@ it('resolves and signs out the AMR session, then broadcasts signed_out', async (
   expect(fetcher.mock.calls[1]?.[0]).toBe('https://vela-api.example.test/api/auth/sign-out');
   expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
     method: 'POST', credentials: 'include',
+    keepalive: true,
     body: JSON.stringify({ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }),
   });
   await settle();
   expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
   page.close();
+});
+
+it('gives AMR account resolve its own 2 second timeout', async () => {
+  vi.useFakeTimers();
+  useAmrMergedSite();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetcher = vi.fn((_input: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  }));
+  try {
+    const logout = signOutMergedSiteAmrSession(fetcher);
+    expect(fetcher).toHaveBeenCalledOnce();
+    const resolveSignal = fetcher.mock.calls[0]?.[1]?.signal;
+    expect(resolveSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(resolveSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await logout;
+    expect(resolveSignal?.aborted).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it.each([401, 404])('treats AMR %i sign-out as already signed out', async status => {
@@ -210,9 +236,10 @@ it('re-resolves after AMR account mismatch and broadcasts changed', async () => 
   page.close();
 });
 
-it('retries AMR failures, starts revoke in the background and broadcasts changed', async () => {
+it('retries AMR 5xx failures once, then broadcasts changed without revoke', async () => {
   useAmrMergedSite();
   const { received, page } = amrChannel();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -224,14 +251,15 @@ it('retries AMR failures, starts revoke in the background and broadcasts changed
     'https://vela-api.example.test/api/auth/account/resolve',
     'https://vela-api.example.test/api/auth/sign-out',
     'https://vela-api.example.test/api/auth/sign-out',
-    'https://vela-api.example.test/api/auth/account/revoke',
   ]);
   await settle();
   expect(received).toEqual(['changed']);
+  expect(warn).toHaveBeenCalled();
+  warn.mockRestore();
   page.close();
 });
 
-it('retries network errors and falls back to revoke without blocking logout', async () => {
+it('retries network errors once, then broadcasts changed without revoke', async () => {
   useAmrMergedSite();
   const { received, page } = amrChannel();
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -246,7 +274,6 @@ it('retries network errors and falls back to revoke without blocking logout', as
     'https://vela-api.example.test/api/auth/account/resolve',
     'https://vela-api.example.test/api/auth/sign-out',
     'https://vela-api.example.test/api/auth/sign-out',
-    'https://vela-api.example.test/api/auth/account/revoke',
   ]);
   await settle();
   expect(received).toEqual(['changed']);

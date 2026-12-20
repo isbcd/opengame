@@ -142,7 +142,7 @@ export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch)
   let transientFailure = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await postAmrSessionAction(fetcher, config.origin, 'sign-out', target);
+      const response = await postAmrSessionAction(fetcher, config.origin, target);
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() });
         return;
@@ -164,12 +164,7 @@ export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch)
     }
     if (!transientFailure) break;
   }
-  if (transientFailure) {
-    console.warn('[auth] AMR sign-out unavailable, falling back to account revoke');
-    void postAmrSessionAction(fetcher, config.origin, 'account-revoke', target).catch(error => {
-      console.warn('[auth] AMR account revoke failed during merged-site logout', error);
-    });
-  }
+  if (transientFailure) console.warn('[auth] AMR sign-out unavailable after retry');
   broadcastAmrAuthSession('changed');
 }
 

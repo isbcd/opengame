@@ -9,12 +9,11 @@ interface AmrSessionResponse {
   readonly sessionId?: unknown;
 }
 
+const AMR_RESOLVE_TIMEOUT_MS = 2_000;
 const AMR_SIGNOUT_TIMEOUT_MS = 5_000;
 
-type AmrSessionAction = 'sign-out' | 'account-revoke';
-
-async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: RequestInit): Promise<Response> {
-  const timeout = AbortSignal.timeout(AMR_SIGNOUT_TIMEOUT_MS);
+async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return fetcher(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
 }
 
@@ -33,7 +32,7 @@ export async function resolveAmrSession(fetcher: typeof fetch, origin: string): 
   try {
     const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
       method: 'GET', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' },
-    });
+    }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401 || response.status === 404) return { target: null, failed: false };
     if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
     return { target: parseAmrSession(await response.json().catch(() => {
@@ -49,16 +48,12 @@ export async function resolveAmrSession(fetcher: typeof fetch, origin: string): 
 export async function postAmrSessionAction(
   fetcher: typeof fetch,
   origin: string,
-  action: AmrSessionAction,
   target: AmrSessionTarget,
 ): Promise<Response> {
-  const endpoint = action === 'sign-out'
-    ? `${origin}/api/auth/sign-out`
-    : `${origin}/api/auth/account/revoke`;
-  return fetchWithTimeout(fetcher, endpoint, {
+  return fetchWithTimeout(fetcher, `${origin}/api/auth/sign-out`, {
     method: 'POST', credentials: 'include', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     keepalive: true,
     body: JSON.stringify({ expectedAppUserId: target.appUserId, expectedSessionId: target.sessionId }),
-  });
+  }, AMR_SIGNOUT_TIMEOUT_MS);
 }
