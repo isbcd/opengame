@@ -132,7 +132,7 @@ export type PilotRequestOp =
   | 'update_settings';
 export type BinaryOutcome = 'ok' | 'error';
 export type PilotGrantTokenOp = 'issue' | 'refresh';
-export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';
+export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed' | 'prioritized';
 export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
 
@@ -325,10 +325,14 @@ export interface BullMqQueueCollectorTarget {
   readonly name: string;
   getJobCounts(...types: string[]): Promise<Record<string, number>>;
   getWaiting(start?: number, end?: number): Promise<Array<{ timestamp?: number } | undefined>>;
+  getPrioritized?(start?: number, end?: number): Promise<Array<{ timestamp?: number } | undefined>>;
 }
 
-const BULLMQ_TRACKED_STATES: readonly BullMqQueueState[] = ['waiting', 'active', 'delayed', 'failed'];
+const BULLMQ_TRACKED_STATES: readonly BullMqQueueState[] = ['waiting', 'active', 'delayed', 'failed', 'prioritized'];
 const BULLMQ_COLLECT_TIMEOUT_MS = 2_000;
+// Prioritized jobs are ordered by priority, so inspect a small prefix and choose
+// the oldest timestamp. This bounds Redis work while covering the highest-impact backlog.
+const BULLMQ_PRIORITIZED_SAMPLE_SIZE = 16;
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
 let activeRegisteredQueuesCollection: Promise<void> | null = null;
 
@@ -592,10 +596,13 @@ export async function collectBullMqQueueMetrics(
     queues.map(async (queue) => {
       const queueLabel = normalizeBullMqQueueLabel(queue.name);
       try {
-        const [counts, oldestWaiting] = await withTimeout(
+        const [counts, [oldestWaiting, prioritizedWaiting]] = await withTimeout(
           Promise.all([
             queue.getJobCounts(...BULLMQ_TRACKED_STATES),
-            queue.getWaiting(0, 0),
+            Promise.all([
+              queue.getWaiting(0, 0),
+              queue.getPrioritized?.(0, BULLMQ_PRIORITIZED_SAMPLE_SIZE - 1) ?? Promise.resolve([]),
+            ]),
           ]),
           timeoutMs,
         );
@@ -606,7 +613,9 @@ export async function collectBullMqQueueMetrics(
             typeof count === 'number' && Number.isFinite(count) ? count : 0,
           );
         }
-        const oldestTimestamp = oldestWaiting[0]?.timestamp;
+        const oldestTimestamp = [oldestWaiting[0]?.timestamp, ...prioritizedWaiting.map((job) => job?.timestamp)]
+          .filter((timestamp): timestamp is number => typeof timestamp === 'number' && Number.isFinite(timestamp))
+          .reduce<number | undefined>((oldest, timestamp) => oldest === undefined ? timestamp : Math.min(oldest, timestamp), undefined);
         const oldestAgeSec =
           typeof oldestTimestamp === 'number' && Number.isFinite(oldestTimestamp)
             ? Math.max(0, (nowMs - oldestTimestamp) / 1000)
