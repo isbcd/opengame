@@ -158,6 +158,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
   beforeEach(() => {
     vi.clearAllMocks();
     closeMonetizationGate();
+    clearActiveTemplateAttribution();
     window.history.replaceState(null, '', '/studios/game');
     (window as unknown as { __OM_SOURCE_PRODUCT__?: string }).__OM_SOURCE_PRODUCT__ = 'opengame';
 
@@ -262,6 +263,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     });
     container.remove();
     closeMonetizationGate();
+    clearActiveTemplateAttribution();
     delete (window as unknown as { __OM_SOURCE_PRODUCT__?: string }).__OM_SOURCE_PRODUCT__;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
