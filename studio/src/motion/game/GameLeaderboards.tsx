@@ -17,6 +17,7 @@ import {
   warmExternalGameOrigins,
 } from './externalPlayableGames';
 import { coverUrl, formatPlays, genreCovers, genreLabels, settingCovers } from './gameCatalog';
+import { gameTimestamp } from './gameCatalogValidation';
 import {
   buildGameLeaderboards,
   buildOpportunityBoard,
@@ -674,16 +675,13 @@ function LeaderboardRow({
       data-guided-row={guided || undefined}
       data-game-id={entry.game.id}
       data-provider={externalMeta?.provider}
-      onPointerEnter={() => intent.warm(entry.game)}
-      onPointerLeave={intent.cancel}
+      {...intent.bind(entry.game)}
     >
       <Button
         variant="plain"
         type="button"
         className="om-game-board-main"
         aria-label={`${t('Rank {rank}', { rank: entry.rank })} · ${t('Play {title}', { title })} · ${metric}`}
-        onFocus={() => intent.warm(entry.game)}
-        onBlur={intent.cancel}
         onClick={onOpen}
       >
         <span className="om-game-board-rank" data-rank={entry.rank} aria-hidden="true">{entry.rank}</span>
@@ -891,10 +889,9 @@ export function formatMetric(
     case 'opportunity_gap': return t('Opportunity {value}', { value: metric.value });
     case 'genre': return t('Portrait · {genre}', { genre: t(genreLabels[metric.value as keyof typeof genreLabels] ?? String(metric.value)) });
     case 'date': {
-      const date = new Date(String(metric.value));
-      const label = Number.isNaN(date.getTime()) ? String(metric.value)
-        : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date);
-      return t('Added {date}', { date: label });
+      const time = gameTimestamp(metric.value);
+      if (time === null) return '';
+      return t('Added {date}', { date: new Date(time).toLocaleDateString(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' }) });
     }
     case 'views': return t('{value} views', { value: formatPlays(Number(metric.value), locale) });
     case 'chart_rank': return t('Chart #{value}', { value: metric.value });
