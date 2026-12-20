@@ -13,6 +13,7 @@ import {
   type PersonalAgentMessage,
 } from '../../shared/personal-agent.ts';
 import { formatMessageOrigin } from './archive-search.ts';
+import { redactSensitiveSecrets } from './security.ts';
 import type { PersonalAgentBrainPort, PersonalAgentOwner } from './types.ts';
 
 export const ACTIVE_VERBATIM_WINDOW = 16;
@@ -41,6 +42,7 @@ export type SynthesizedCompaction = {
   chapterSummary: string;
   memoriesToSave: CompactionCandidateMemory[];
   mode: 'llm' | 'extractive';
+  redactedSecretKinds: string[];
 };
 
 /**
@@ -219,7 +221,7 @@ function parseLlmCompactionOutput(
   existingDigest: string | null | undefined,
   batch: readonly PersonalAgentMessage[],
   focus?: string,
-): SynthesizedCompaction {
+): Omit<SynthesizedCompaction, 'redactedSecretKinds'> {
   const cleaned = stripCodeFences(rawText);
   try {
     const parsed = JSON.parse(cleaned) as Record<string, unknown>;
@@ -258,6 +260,26 @@ function parseLlmCompactionOutput(
   return { ...fallback, memoriesToSave: [], mode: 'extractive' };
 }
 
+function scrubCompactionSecrets(result: Omit<SynthesizedCompaction, 'redactedSecretKinds'>): SynthesizedCompaction {
+  const kinds = new Set<string>();
+  const rolling = redactSensitiveSecrets(result.rollingSummary);
+  for (const k of rolling.kinds) kinds.add(k);
+  const chapter = redactSensitiveSecrets(result.chapterSummary);
+  for (const k of chapter.kinds) kinds.add(k);
+  const memoriesToSave = result.memoriesToSave.map((mem) => {
+    const cleaned = redactSensitiveSecrets(mem.content);
+    for (const k of cleaned.kinds) kinds.add(k);
+    return { ...mem, content: cleaned.text };
+  });
+  return {
+    ...result,
+    rollingSummary: rolling.text,
+    chapterSummary: chapter.text,
+    memoriesToSave,
+    redactedSecretKinds: [...kinds],
+  };
+}
+
 export async function synthesizeCompaction(params: {
   owner: PersonalAgentOwner;
   brain?: PersonalAgentBrainPort;
@@ -269,7 +291,7 @@ export async function synthesizeCompaction(params: {
 }): Promise<SynthesizedCompaction> {
   const { owner, brain, existingDigest, batch, existingMemories, focus, model } = params;
   if (!brain) {
-    return { ...buildExtractiveCompaction(existingDigest, batch, focus), memoriesToSave: [], mode: 'extractive' };
+    return scrubCompactionSecrets({ ...buildExtractiveCompaction(existingDigest, batch, focus), memoriesToSave: [], mode: 'extractive' });
   }
 
   const instructions = [
@@ -323,15 +345,15 @@ export async function synthesizeCompaction(params: {
     }
 
     if (raw && raw.trim()) {
-      return parseLlmCompactionOutput(raw, existingDigest, batch, focus);
+      return scrubCompactionSecrets(parseLlmCompactionOutput(raw, existingDigest, batch, focus));
     }
   } catch (err) {
     console.warn('[personal-agent] LLM compaction failed, using extractive fallback:', err instanceof Error ? err.message : err);
   }
 
-  return {
+  return scrubCompactionSecrets({
     ...buildExtractiveCompaction(existingDigest, batch, focus),
     memoriesToSave: [],
     mode: 'extractive',
-  };
+  });
 }

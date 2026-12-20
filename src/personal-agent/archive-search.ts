@@ -86,6 +86,37 @@ function buildHaystack(msg: PersonalAgentMessage): string {
   return parts.join('\n');
 }
 
+/**
+ * Lowercased searchable text snapshot indexed in PostgreSQL (`search_text`)
+ * so parameterized `ILIKE` pre-filtering works across titles, bodies, origins,
+ * artifacts, and links.
+ */
+export function buildMessageSearchText(msg: PersonalAgentMessage): string {
+  return buildHaystack(msg).replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 16_000);
+}
+
+/**
+ * Extracts up to `maxTokens` high-signal lowercase tokens (Latin words and CJK
+ * bigrams/unigrams) for safe SQL `ILIKE` pre-filtering.
+ */
+export function extractPreFilterTokens(raw: string, maxTokens = 6): string[] {
+  const tokens = tokenizeQuery(raw);
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  const add = (tok: string) => {
+    const clean = tok.trim().toLowerCase();
+    if (!clean || seen.has(clean) || picked.length >= maxTokens) return;
+    seen.add(clean);
+    picked.push(clean);
+  };
+  for (const t of tokens.terms) add(t);
+  for (const bg of tokens.bigrams) add(bg);
+  if (picked.length === 0) {
+    for (const ug of tokens.unigrams) add(ug);
+  }
+  return picked;
+}
+
 function extractSnippet(msg: PersonalAgentMessage, tokens: SearchTokens): string {
   const raw = (msg.text || msg.title || '').replace(/\s+/g, ' ').trim();
   const maxLen = 280;
@@ -123,6 +154,8 @@ export function searchArchivedMessages(
     query: string;
     role?: PersonalAgentMessage['role'];
     platform?: string;
+    workerChatId?: string;
+    hasArtifacts?: boolean;
     since?: string;
     until?: string;
     limit?: number;
@@ -132,9 +165,17 @@ export function searchArchivedMessages(
   const limit = Math.max(1, Math.min(30, rawLimit));
   const tokens = tokenizeQuery(opts.query ?? '');
   const platformFilter = opts.platform?.trim().toLowerCase() || '';
+  const workerFilter = opts.workerChatId?.trim() || '';
   const sinceMs = opts.since ? Date.parse(opts.since) : Number.NaN;
   const untilMs = opts.until ? Date.parse(opts.until) : Number.NaN;
-  const hasFilters = Boolean(opts.role || platformFilter || !Number.isNaN(sinceMs) || !Number.isNaN(untilMs));
+  const hasFilters = Boolean(
+    opts.role
+    || platformFilter
+    || workerFilter
+    || opts.hasArtifacts !== undefined
+    || !Number.isNaN(sinceMs)
+    || !Number.isNaN(untilMs),
+  );
 
   if (!tokens.phrase && !hasFilters) return [];
 
@@ -148,6 +189,14 @@ export function searchArchivedMessages(
       const msgPlatform = msg.source.platform?.toLowerCase() ?? '';
       const msgKind = msg.source.kind.toLowerCase();
       if (msgPlatform !== platformFilter && msgKind !== platformFilter) continue;
+    }
+    if (workerFilter) {
+      const linkedWorker = msg.source.workerChatId ?? msg.activeWorkerChatId ?? '';
+      if (linkedWorker !== workerFilter) continue;
+    }
+    if (opts.hasArtifacts !== undefined) {
+      const hasArts = Boolean(msg.artifacts && msg.artifacts.length > 0);
+      if (hasArts !== opts.hasArtifacts) continue;
     }
     const createdMs = Date.parse(msg.createdAt);
     if (!Number.isNaN(sinceMs) && (Number.isNaN(createdMs) || createdMs < sinceMs)) continue;

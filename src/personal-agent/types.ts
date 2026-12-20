@@ -10,6 +10,7 @@ import type {
   PersonalAgentActivityKind,
   PersonalAgentActivityStatus,
   PersonalAgentArtifactItem,
+  PersonalAgentAuditEvent,
   PersonalAgentBriefFeedback,
   PersonalAgentCompactionSummary,
   PersonalAgentHistoryHit,
@@ -43,8 +44,18 @@ export type PersonalAgentHistorySearchOptions = {
   query: string;
   role?: PersonalAgentMessage['role'];
   platform?: string;
+  workerChatId?: string;
+  hasArtifacts?: boolean;
   since?: string;
   until?: string;
+  limit?: number;
+};
+
+export type PersonalAgentExportOptions = {
+  since?: string;
+  until?: string;
+  platform?: string;
+  afterId?: string;
   limit?: number;
 };
 
@@ -70,6 +81,11 @@ export type PersonalAgentStorePort = {
   ) => Promise<PersonalAgentProfile>;
   listMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessage[]>;
   listAllMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessage[]>;
+  listUncompactedMessages: (
+    owner: PersonalAgentOwner,
+    compactedThroughMessageId?: string | null,
+    limit?: number,
+  ) => Promise<{ compactedCount: number; uncompacted: PersonalAgentMessage[] }>;
   countMessages: (owner: PersonalAgentOwner) => Promise<PersonalAgentMessageCounts>;
   listMessagesPage: (
     owner: PersonalAgentOwner,
@@ -85,6 +101,21 @@ export type PersonalAgentStorePort = {
     owner: PersonalAgentOwner,
     opts: PersonalAgentHistorySearchOptions,
   ) => Promise<PersonalAgentHistoryHit[]>;
+  deleteMessage: (owner: PersonalAgentOwner, messageId: string) => Promise<boolean>;
+  exportMessages: (
+    owner: PersonalAgentOwner,
+    opts?: PersonalAgentExportOptions,
+  ) => Promise<{
+    messages: PersonalAgentMessage[];
+    hasMore: boolean;
+    totalMessages: number;
+    nextAfterMessageId: string | null;
+  }>;
+  appendAuditLog: (
+    owner: PersonalAgentOwner,
+    entry: Omit<PersonalAgentAuditEvent, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
+  ) => Promise<PersonalAgentAuditEvent>;
+  listAuditLogs: (owner: PersonalAgentOwner, limit?: number) => Promise<PersonalAgentAuditEvent[]>;
   listCompactions: (owner: PersonalAgentOwner) => Promise<PersonalAgentCompactionSummary[]>;
   appendCompaction: (
     owner: PersonalAgentOwner,

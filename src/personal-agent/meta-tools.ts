@@ -20,6 +20,7 @@ import {
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
   type PersonalAgentToolCallSummary,
+  type PersonalAgentUnifiedRecallResult,
 } from '../../shared/personal-agent.ts';
 import type {
   ChannelDeployPort,
@@ -28,6 +29,7 @@ import type {
   ChannelSuperAgentTurnResult,
 } from '../channels/types.ts';
 import { formatMessageOrigin } from './archive-search.ts';
+import { redactSensitiveSecrets, sanitizeRecalledTextForPrompt } from './security.ts';
 import type {
   PersonalAgentHistorySearchOptions,
   PersonalAgentOwner,
@@ -595,12 +597,25 @@ export async function toolMemoryUpsert(
   ctx: PersonalAgentMetaToolContext,
   input: { scope: PersonalAgentMemoryScope; key: string; content: string },
 ): Promise<MetaToolResult<PersonalAgentMemoryItem>> {
-  const saved = await ctx.store.upsertMemory(ctx.owner, input);
+  const scrubbed = redactSensitiveSecrets(input.content);
+  const saved = await ctx.store.upsertMemory(ctx.owner, {
+    ...input,
+    content: scrubbed.text,
+  });
+  if (scrubbed.redactedCount > 0) {
+    await ctx.store.appendAuditLog(ctx.owner, {
+      action: 'security.secret_redacted',
+      actorSource: 'agent',
+      targetId: saved.id,
+      outcome: 'redacted',
+      detail: { surface: 'memory', kinds: scrubbed.kinds, count: scrubbed.redactedCount },
+    }).catch(() => {});
+  }
   return {
     data: saved,
     toolCall: {
       name: 'memory_upsert',
-      summary: `Saved ${saved.key}`,
+      summary: scrubbed.redactedCount > 0 ? `Saved ${saved.key} (redacted)` : `Saved ${saved.key}`,
       ok: true,
     },
   };
@@ -621,38 +636,107 @@ export async function toolMemoryDelete(
   };
 }
 
-function serializeRecallMessage(msg: PersonalAgentMessage) {
-  const text = msg.text.trim();
-  const maxChars = 1200;
+function sanitizeHitForModel(hit: PersonalAgentHistoryHit): {
+  hit: PersonalAgentHistoryHit;
+  flagged: boolean;
+  signals: string[];
+} {
+  const redactedSnippet = redactSensitiveSecrets(hit.snippet);
+  const sanitizedSnippet = sanitizeRecalledTextForPrompt(redactedSnippet.text);
+  const titleRes = hit.title ? sanitizeRecalledTextForPrompt(redactSensitiveSecrets(hit.title).text) : null;
+  const signals = [...new Set([...sanitizedSnippet.signals, ...(titleRes?.signals ?? [])])];
   return {
-    messageId: msg.id,
-    createdAt: msg.createdAt,
-    role: msg.role,
-    origin: formatMessageOrigin(msg.source),
-    ...(msg.title ? { title: msg.title } : {}),
-    text: text.length > maxChars ? `${text.slice(0, maxChars)}…` : text,
-    ...(msg.source.workerChatId || msg.activeWorkerChatId
-      ? { workerChatId: msg.source.workerChatId ?? msg.activeWorkerChatId }
-      : {}),
-    ...(msg.artifacts && msg.artifacts.length > 0
-      ? { artifacts: msg.artifacts.slice(0, 4).map((a) => ({ kind: a.kind, title: a.title, url: a.url ?? a.previewUrl ?? a.downloadUrl })) }
-      : {}),
-    ...(msg.links && msg.links.length > 0
-      ? { links: msg.links.slice(0, 4).map((l) => ({ label: l.label, url: l.url })) }
-      : {}),
+    hit: {
+      ...hit,
+      snippet: sanitizedSnippet.text,
+      ...(titleRes ? { title: titleRes.text } : {}),
+    },
+    flagged: signals.length > 0,
+    signals,
+  };
+}
+
+function serializeRecallMessage(msg: PersonalAgentMessage): {
+  item: {
+    messageId: string;
+    createdAt: string;
+    role: PersonalAgentMessage['role'];
+    origin: string;
+    title?: string;
+    text: string;
+    workerChatId?: string;
+    artifacts?: Array<{ kind: string; title?: string; url?: string }>;
+    links?: Array<{ label: string; url: string }>;
+  };
+  flagged: boolean;
+  signals: string[];
+} {
+  const rawText = msg.text.trim();
+  const maxChars = 1200;
+  const clipped = rawText.length > maxChars ? `${rawText.slice(0, maxChars)}…` : rawText;
+  const redacted = redactSensitiveSecrets(clipped);
+  const sanitized = sanitizeRecalledTextForPrompt(redacted.text);
+  const titleRes = msg.title ? sanitizeRecalledTextForPrompt(redactSensitiveSecrets(msg.title).text) : null;
+  const signals = [...new Set([...sanitized.signals, ...(titleRes?.signals ?? [])])];
+  return {
+    item: {
+      messageId: msg.id,
+      createdAt: msg.createdAt,
+      role: msg.role,
+      origin: formatMessageOrigin(msg.source),
+      ...(titleRes ? { title: titleRes.text } : {}),
+      text: sanitized.text,
+      ...(msg.source.workerChatId || msg.activeWorkerChatId
+        ? { workerChatId: msg.source.workerChatId ?? msg.activeWorkerChatId ?? undefined }
+        : {}),
+      ...(msg.artifacts && msg.artifacts.length > 0
+        ? { artifacts: msg.artifacts.slice(0, 4).map((a) => ({ kind: a.kind, title: a.title, url: a.url ?? a.previewUrl ?? a.downloadUrl })) }
+        : {}),
+      ...(msg.links && msg.links.length > 0
+        ? { links: msg.links.slice(0, 4).map((l) => ({ label: l.label, url: l.url })) }
+        : {}),
+    },
+    flagged: signals.length > 0,
+    signals,
   };
 }
 
 export async function toolHistorySearch(
   ctx: PersonalAgentMetaToolContext,
   input: PersonalAgentHistorySearchOptions,
-): Promise<MetaToolResult<{ query: string; totalMatches: number; hits: PersonalAgentHistoryHit[] }>> {
-  const hits = await ctx.store.searchMessages(ctx.owner, input);
+): Promise<MetaToolResult<{
+  query: string;
+  totalMatches: number;
+  untrustedHistoricalData: true;
+  flaggedInjectionCount: number;
+  hits: PersonalAgentHistoryHit[];
+}>> {
+  const rawHits = await ctx.store.searchMessages(ctx.owner, input);
+  let flaggedInjectionCount = 0;
+  const allSignals = new Set<string>();
+  const hits = rawHits.map((h) => {
+    const clean = sanitizeHitForModel(h);
+    if (clean.flagged) {
+      flaggedInjectionCount += 1;
+      for (const s of clean.signals) allSignals.add(s);
+    }
+    return clean.hit;
+  });
+  if (flaggedInjectionCount > 0) {
+    await ctx.store.appendAuditLog(ctx.owner, {
+      action: 'security.injection_flagged',
+      actorSource: 'agent',
+      outcome: 'redacted',
+      detail: { tool: 'history_search', count: flaggedInjectionCount, signals: [...allSignals] },
+    }).catch(() => {});
+  }
   const label = input.query.trim() || input.platform || input.role || 'archive';
   return {
     data: {
       query: input.query,
       totalMatches: hits.length,
+      untrustedHistoricalData: true,
+      flaggedInjectionCount,
       hits,
     },
     toolCall: {
@@ -673,7 +757,9 @@ export async function toolHistoryRead(
   },
 ): Promise<MetaToolResult<{
   targetFound: boolean;
-  messages: ReturnType<typeof serializeRecallMessage>[];
+  untrustedHistoricalData: true;
+  flaggedInjectionCount: number;
+  messages: ReturnType<typeof serializeRecallMessage>['item'][];
   hasBefore: boolean;
   hasAfter: boolean;
   oldestMessageId: string | null;
@@ -681,27 +767,63 @@ export async function toolHistoryRead(
   totalMessages: number;
 }>> {
   const safeLimit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 8)));
-  if (input.aroundMessageId?.trim()) {
-    const radius = Math.max(1, Math.min(10, Math.ceil(safeLimit / 2)));
-    const around = await ctx.store.listMessagesAround(ctx.owner, input.aroundMessageId.trim(), radius);
+  const finalize = async (
+    rawMessages: PersonalAgentMessage[],
+    meta: {
+      targetFound: boolean;
+      hasBefore: boolean;
+      hasAfter: boolean;
+      oldestMessageId: string | null;
+      newestMessageId: string | null;
+      totalMessages: number;
+    },
+  ) => {
+    let flaggedInjectionCount = 0;
+    const allSignals = new Set<string>();
+    const messages = rawMessages.map((m) => {
+      const clean = serializeRecallMessage(m);
+      if (clean.flagged) {
+        flaggedInjectionCount += 1;
+        for (const s of clean.signals) allSignals.add(s);
+      }
+      return clean.item;
+    });
+    if (flaggedInjectionCount > 0) {
+      await ctx.store.appendAuditLog(ctx.owner, {
+        action: 'security.injection_flagged',
+        actorSource: 'agent',
+        outcome: 'redacted',
+        detail: { tool: 'history_read', count: flaggedInjectionCount, signals: [...allSignals] },
+      }).catch(() => {});
+    }
     return {
       data: {
-        targetFound: around.targetFound,
-        messages: around.messages.map(serializeRecallMessage),
-        hasBefore: around.hasBefore,
-        hasAfter: around.hasAfter,
-        oldestMessageId: around.oldestMessageId,
-        newestMessageId: around.newestMessageId,
-        totalMessages: around.totalMessages,
+        ...meta,
+        untrustedHistoricalData: true as const,
+        flaggedInjectionCount,
+        messages,
       },
       toolCall: {
         name: 'history_read',
-        summary: around.targetFound
-          ? `Loaded ${around.messages.length} message${around.messages.length === 1 ? '' : 's'}`
+        summary: meta.targetFound
+          ? `Loaded ${messages.length} message${messages.length === 1 ? '' : 's'}`
           : 'Message not found',
-        ok: around.targetFound,
+        ok: meta.targetFound,
       },
     };
+  };
+
+  if (input.aroundMessageId?.trim()) {
+    const radius = Math.max(1, Math.min(10, Math.ceil(safeLimit / 2)));
+    const around = await ctx.store.listMessagesAround(ctx.owner, input.aroundMessageId.trim(), radius);
+    return finalize(around.messages, {
+      targetFound: around.targetFound,
+      hasBefore: around.hasBefore,
+      hasAfter: around.hasAfter,
+      oldestMessageId: around.oldestMessageId,
+      newestMessageId: around.newestMessageId,
+      totalMessages: around.totalMessages,
+    });
   }
 
   const page = await ctx.store.listMessagesPage(ctx.owner, {
@@ -709,19 +831,93 @@ export async function toolHistoryRead(
     afterId: input.afterMessageId?.trim() || undefined,
     limit: safeLimit,
   });
+  return finalize(page.messages, {
+    targetFound: page.messages.length > 0,
+    hasBefore: input.beforeMessageId ? page.hasMore : Boolean(input.afterMessageId && page.messages.length > 0) || page.hasMore,
+    hasAfter: input.afterMessageId ? page.hasMore : Boolean(input.beforeMessageId && page.messages.length > 0),
+    oldestMessageId: page.oldestMessageId,
+    newestMessageId: page.newestMessageId,
+    totalMessages: page.totalMessages,
+  });
+}
+
+export async function toolRecallUnified(
+  ctx: PersonalAgentMetaToolContext,
+  input: {
+    query: string;
+    platform?: string;
+    since?: string;
+    until?: string;
+    limit?: number;
+  },
+): Promise<MetaToolResult<PersonalAgentUnifiedRecallResult>> {
+  const query = input.query.trim();
+  const needle = query.toLowerCase();
+  const limit = Math.max(1, Math.min(15, Math.floor(input.limit ?? 6)));
+
+  const [allMemories, sessions, allCompactions, rawHits] = await Promise.all([
+    ctx.store.listMemories(ctx.owner),
+    needle ? ctx.sessions.searchSessions(ctx.owner, query) : ctx.sessions.listSessions(ctx.owner),
+    ctx.store.listCompactions(ctx.owner),
+    ctx.store.searchMessages(ctx.owner, {
+      query,
+      platform: input.platform,
+      since: input.since,
+      until: input.until,
+      limit,
+    }),
+  ]);
+
+  const matchedMemories = needle
+    ? allMemories.filter((m) =>
+        m.key.toLowerCase().includes(needle) || m.content.toLowerCase().includes(needle),
+      )
+    : allMemories.slice(0, 6);
+
+  const matchedChapters = (needle
+    ? allCompactions.filter((c) =>
+        c.summary.toLowerCase().includes(needle) || (c.focus?.toLowerCase().includes(needle) ?? false),
+      )
+    : allCompactions
+  ).slice(-4).map((c) => ({
+    ...c,
+    summary: sanitizeRecalledTextForPrompt(redactSensitiveSecrets(c.summary).text).text,
+  }));
+
+  let flaggedInjectionCount = 0;
+  const allSignals = new Set<string>();
+  const messages = rawHits.map((h) => {
+    const clean = sanitizeHitForModel(h);
+    if (clean.flagged) {
+      flaggedInjectionCount += 1;
+      for (const s of clean.signals) allSignals.add(s);
+    }
+    return clean.hit;
+  });
+
+  if (flaggedInjectionCount > 0) {
+    await ctx.store.appendAuditLog(ctx.owner, {
+      action: 'security.injection_flagged',
+      actorSource: 'agent',
+      outcome: 'redacted',
+      detail: { tool: 'recall_unified', count: flaggedInjectionCount, signals: [...allSignals] },
+    }).catch(() => {});
+  }
+
+  const totalMatches = matchedMemories.length + sessions.length + matchedChapters.length + messages.length;
   return {
     data: {
-      targetFound: page.messages.length > 0,
-      messages: page.messages.map(serializeRecallMessage),
-      hasBefore: input.beforeMessageId ? page.hasMore : Boolean(input.afterMessageId && page.messages.length > 0) || page.hasMore,
-      hasAfter: input.afterMessageId ? page.hasMore : Boolean(input.beforeMessageId && page.messages.length > 0),
-      oldestMessageId: page.oldestMessageId,
-      newestMessageId: page.newestMessageId,
-      totalMessages: page.totalMessages,
+      query,
+      ...(input.platform ? { platform: input.platform } : {}),
+      memories: matchedMemories.slice(0, 6),
+      sessions: sessions.slice(0, 6),
+      compactionChapters: matchedChapters,
+      messages,
+      flaggedInjectionCount,
     },
     toolCall: {
-      name: 'history_read',
-      summary: `Loaded ${page.messages.length} message${page.messages.length === 1 ? '' : 's'}`,
+      name: 'recall_unified',
+      summary: `${totalMatches} match${totalMatches === 1 ? '' : 'es'} across memory, sessions & archive`,
       ok: true,
     },
   };

@@ -20,6 +20,13 @@ import { hasMinRole, hasScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { RateLimiter } from '../infra/redis.ts';
 import type { PersonalAgentRuntime } from './runtime.ts';
+import {
+  createInMemoryRateLimiter,
+  validateCompactFocus,
+  validateExportQueryParams,
+  validateMessageId,
+  validateSearchQueryParams,
+} from './security.ts';
 
 function requireRead(c: Context<AuthEnv>) {
   const auth = getAuthContext(c);
@@ -74,6 +81,25 @@ export type PersonalAgentRoutesDeps = {
 
 export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<AuthEnv> {
   const app = new Hono<AuthEnv>();
+  const limiter = deps.rateLimiter ?? createInMemoryRateLimiter();
+
+  async function enforceRateLimit(
+    owner: { workspaceId: string; ownerId: string },
+    bucket: string,
+    limit: number,
+    windowSec: number,
+  ): Promise<void> {
+    const res = await limiter.consume(`pa-${bucket}:${owner.workspaceId}:${owner.ownerId}`, limit, windowSec * 1000);
+    if (!res.allowed) {
+      await deps.runtime.recordAuditEvent(owner, {
+        action: 'security.rate_limited',
+        actorSource: 'web',
+        outcome: 'blocked',
+        detail: { bucket, limit, windowSec, retryAfterSec: res.retryAfterSec },
+      });
+      throw new CloudError('RATE_LIMITED', 'Too many requests. Try again in a moment.', { status: 429 });
+    }
+  }
 
   app.onError((err, c) => {
     if (isCloudError(err)) {
@@ -197,12 +223,7 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
 
   app.post('/turns', async (c) => {
     const owner = requireWrite(c);
-    if (deps.rateLimiter) {
-      const ok = await deps.rateLimiter.consume(`pa-turn:${owner.workspaceId}:${owner.ownerId}`, 60, 60);
-      if (!ok.allowed) {
-        throw new CloudError('RATE_LIMITED', 'Too many requests. Try again in a moment.', { status: 429 });
-      }
-    }
+    await enforceRateLimit(owner, 'turn', 60, 60);
     const body = await readJsonObject(c);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!text) {
@@ -286,8 +307,10 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
 
   app.get('/messages', async (c) => {
     const owner = requireRead(c);
-    const beforeId = c.req.query('before')?.trim() || undefined;
-    const afterId = c.req.query('after')?.trim() || undefined;
+    const rawBefore = c.req.query('before')?.trim();
+    const rawAfter = c.req.query('after')?.trim();
+    const beforeId = rawBefore ? validateMessageId(rawBefore) : undefined;
+    const afterId = rawAfter ? validateMessageId(rawAfter) : undefined;
     const rawLimit = Number(c.req.query('limit') ?? '40');
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 40;
     return c.json(await deps.runtime.listMessagesPage(owner, { beforeId, afterId, limit }));
@@ -295,24 +318,79 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
 
   app.get('/messages/search', async (c) => {
     const owner = requireRead(c);
-    const query = c.req.query('q') ?? '';
-    const rawRole = c.req.query('role')?.trim();
-    const role = rawRole === 'user' || rawRole === 'assistant' || rawRole === 'event' ? rawRole : undefined;
-    const platform = c.req.query('platform')?.trim() || undefined;
-    const since = c.req.query('since')?.trim() || undefined;
-    const until = c.req.query('until')?.trim() || undefined;
-    const rawLimit = Number(c.req.query('limit') ?? '12');
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(30, Math.floor(rawLimit))) : 12;
-    const hits = await deps.runtime.searchMessages(owner, { query, role, platform, since, until, limit });
-    return c.json({ query, hits });
+    await enforceRateLimit(owner, 'search', 40, 60);
+    const params = validateSearchQueryParams({
+      q: c.req.query('q'),
+      role: c.req.query('role'),
+      platform: c.req.query('platform'),
+      workerChatId: c.req.query('workerChatId'),
+      hasArtifacts: c.req.query('hasArtifacts'),
+      since: c.req.query('since'),
+      until: c.req.query('until'),
+      limit: c.req.query('limit'),
+    });
+    const hits = await deps.runtime.searchMessages(owner, params);
+    await deps.runtime.recordAuditEvent(owner, {
+      action: 'archive.search',
+      actorSource: 'web',
+      outcome: 'allowed',
+      detail: {
+        query: params.query.slice(0, 80),
+        hitCount: hits.length,
+        ...(params.platform ? { platform: params.platform } : {}),
+      },
+    });
+    return c.json({ query: params.query, hits });
+  });
+
+  app.get('/messages/export', async (c) => {
+    const owner = requireRead(c);
+    await enforceRateLimit(owner, 'export', 5, 300);
+    const params = validateExportQueryParams({
+      format: c.req.query('format'),
+      since: c.req.query('since'),
+      until: c.req.query('until'),
+      platform: c.req.query('platform'),
+      after: c.req.query('after'),
+      limit: c.req.query('limit'),
+      redactSecrets: c.req.query('redactSecrets'),
+    });
+    const result = await deps.runtime.exportMessages(owner, {
+      since: params.since,
+      until: params.until,
+      platform: params.platform,
+      afterId: params.afterId,
+      limit: params.limit,
+      redactSecrets: params.redactSecrets,
+      actorSource: 'web',
+    });
+    if (params.format === 'jsonl') {
+      const body = result.messages.map((m) => JSON.stringify(m)).join('\n');
+      return new Response(body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="odi-archive.jsonl"',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+    return c.json(result);
   });
 
   app.get('/messages/around/:messageId', async (c) => {
     const owner = requireRead(c);
-    const messageId = c.req.param('messageId');
+    const messageId = validateMessageId(c.req.param('messageId'));
     const rawRadius = Number(c.req.query('radius') ?? '6');
     const radius = Number.isFinite(rawRadius) ? Math.max(1, Math.min(20, Math.floor(rawRadius))) : 6;
     return c.json(await deps.runtime.listMessagesAround(owner, messageId, radius));
+  });
+
+  app.delete('/messages/:messageId', async (c) => {
+    const owner = requireWrite(c);
+    await enforceRateLimit(owner, 'delete', 30, 60);
+    const messageId = validateMessageId(c.req.param('messageId'));
+    return c.json(await deps.runtime.deleteMessage(owner, messageId, 'web'));
   });
 
   app.get('/compactions', async (c) => {
@@ -322,12 +400,20 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
 
   app.post('/compact', async (c) => {
     const owner = requireWrite(c);
+    await enforceRateLimit(owner, 'compact', 10, 60);
     const body = await readJsonObject(c);
-    const focus = typeof body.focus === 'string' && body.focus.trim() ? body.focus.trim().slice(0, 120) : undefined;
+    const focus = validateCompactFocus(body.focus);
     const keepRecent = typeof body.keepRecent === 'number' && Number.isFinite(body.keepRecent)
       ? Math.max(0, Math.floor(body.keepRecent))
       : undefined;
     return c.json(await deps.runtime.compactNow(owner, { trigger: 'manual', focus, keepRecent }));
+  });
+
+  app.get('/audit', async (c) => {
+    const owner = requireRead(c);
+    const rawLimit = Number(c.req.query('limit') ?? '50');
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 50;
+    return c.json({ events: await deps.runtime.listAuditLogs(owner, limit) });
   });
 
   app.post('/messages/:messageId/reactions', async (c) => {

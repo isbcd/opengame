@@ -16,9 +16,11 @@ import {
   type PersonalAgentActivityItem,
   type PersonalAgentActivityStatus,
   type PersonalAgentArtifactItem,
+  type PersonalAgentAuditEvent,
   type PersonalAgentBriefFeedback,
   type PersonalAgentCompactResult,
   type PersonalAgentContextStatus,
+  type PersonalAgentExportResult,
   type PersonalAgentLinkItem,
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
@@ -65,6 +67,7 @@ import {
   toolMemoryDelete,
   toolMemoryList,
   toolMemoryUpsert,
+  toolRecallUnified,
   toolSessionsControl,
   toolSessionsCreateAndRun,
   toolSessionsInspect,
@@ -86,11 +89,13 @@ import {
   formatScheduleLabel,
   type PersonalAgentScheduler,
 } from './scheduler.ts';
+import { redactMessageForExport, redactSensitiveSecrets, validateMessageId } from './security.ts';
 import type {
   PersonalAgentBrainPort,
   PersonalAgentChannelPort,
   PersonalAgentChannelTurnInput,
   PersonalAgentChannelTurnResult,
+  PersonalAgentExportOptions,
   PersonalAgentHistorySearchOptions,
   PersonalAgentOwner,
   PersonalAgentProgressEvent,
@@ -162,7 +167,7 @@ type DetectedIntent =
   | { kind: 'memory_upsert'; scope: PersonalAgentMemoryScope; key: string; content: string }
   | { kind: 'memory_delete'; idOrKey: string }
   | { kind: 'compact'; focus?: string }
-  | { kind: 'history_search'; query: string }
+  | { kind: 'history_search'; query: string; platform?: string }
   | { kind: 'schedule_create'; title: string; prompt: string; cadence: PersonalAgentScheduleCadence }
   | { kind: 'persona_update'; persona: string }
   | { kind: 'new_task'; prompt?: string }
@@ -310,13 +315,37 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
   const forgetZh = /^(?:忘掉|忘记|删除记忆)\s+(.+)$/.exec(trimmed);
   if (forgetZh) return { kind: 'memory_delete', idOrKey: forgetZh[1]!.trim() };
 
-  // Natural-language compaction & archive recall
+  // Natural-language compaction & unified archive/session recall
   if (/^(?:压缩上下文|整理上下文|总结上下文|compact\s+context|compact\s+history)$/i.test(trimmed)) {
     return { kind: 'compact' };
   }
-  const recallZh = /^(?:回忆一下|回想一下|搜索历史|查一下历史|查找历史)\s*(.+)$/.exec(trimmed);
-  if (recallZh?.[1]?.trim()) {
-    return { kind: 'history_search', query: recallZh[1].trim() };
+  const extractPlatformHint = (raw: string): string | undefined => {
+    const lowerRaw = raw.toLowerCase();
+    if (/飞书|lark|feishu/.test(lowerRaw)) return 'feishu';
+    if (/微信|wechat/.test(lowerRaw)) return 'wechat';
+    if (/discord/.test(lowerRaw)) return 'discord';
+    if (/\bqq\b/.test(lowerRaw)) return 'qq';
+    if (/telegram|\btg\b/.test(lowerRaw)) return 'telegram';
+    if (/slack/.test(lowerRaw)) return 'slack';
+    return undefined;
+  };
+  const extractCleanRecallQuery = (raw: string): string => raw
+    .replace(/(?:之前|以前|上周|昨天|前几天|刚才|历史记录|历史消息|历史|会话和|会话|对话|消息|聊过什么|说过什么|讨论过什么|关于|的|在飞书上?|在微信上?|在\s*(?:discord|slack|telegram|qq|feishu|lark|wechat)\s*上?)/gi, ' ')
+    .replace(/[？?！!。,.，]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const recallZh = /^(?:回忆一下|回想一下|搜索历史|查一下历史|查找历史|帮我?查(?:一下)?.*(?:历史|会话|聊过|讨论过)|找一下.*(?:之前|历史|会话))\s*(.*)$/.exec(trimmed);
+  if (recallZh) {
+    const tail = (recallZh[1] || trimmed).trim();
+    const platform = extractPlatformHint(trimmed);
+    const cleaned = extractCleanRecallQuery(tail);
+    return { kind: 'history_search', query: cleaned || (platform ? '' : tail), platform };
+  }
+  const recallEn = /^(?:what did we (?:discuss|talk about|decide|build)(?:\s+about)?|find (?:past|earlier|archived) (?:messages|history|sessions)(?:\s+about)?|recall)\s+(.+)$/i.exec(trimmed);
+  if (recallEn?.[1]?.trim()) {
+    const platform = extractPlatformHint(recallEn[1]);
+    return { kind: 'history_search', query: recallEn[1].replace(/[?.!]+$/g, '').trim(), platform };
   }
 
   // Natural-language continuation on focused worker
@@ -542,12 +571,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     owner: PersonalAgentOwner,
     options?: { locked?: boolean },
   ): Promise<PersonalAgentStateSnapshot> {
-    let [profile, page, counts, compactions, allMessages, memories, sessions, activities, schedules, briefPrefs] = await Promise.all([
+    let [profile, page, counts, compactions, memories, sessions, activities, schedules, briefPrefs] = await Promise.all([
       deps.store.getProfile(owner),
       deps.store.listMessagesPage(owner, { limit: DEFAULT_STATE_MESSAGE_PAGE_SIZE }),
       deps.store.countMessages(owner),
       deps.store.listCompactions(owner),
-      deps.store.listAllMessages(owner),
       deps.store.listMemories(owner),
       deps.sessions.listSessions(owner),
       deps.store.listActivities(owner),
@@ -565,9 +593,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       page = refreshedPage;
       messages = refreshedPage.messages;
       counts = await deps.store.countMessages(owner);
-      allMessages = await deps.store.listAllMessages(owner);
     }
-    const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
+    const { compactedCount, uncompacted } = await deps.store.listUncompactedMessages(
+      owner,
+      profile.compactedThroughMessageId,
+      200,
+    );
     const activeChars = (profile.compactedDigest ?? '')
       + '\n'
       + uncompacted.slice(-28).map((m) => m.text).join('\n')
@@ -600,7 +631,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       totalArtifacts: sessions.reduce((sum, s) => sum + s.artifactCount, 0),
       pendingApprovals: sessions.reduce((sum, s) => sum + s.pendingApprovalCount, 0),
       activeSchedules: schedules.filter((s) => s.status === 'active').length,
-      unreadProactiveCount: allMessages.filter((m) => m.proactive).length,
+      unreadProactiveCount: messages.filter((m) => m.proactive).length,
     };
     return {
       profile,
@@ -620,19 +651,19 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
   async function buildArchiveContextInfo(
     owner: PersonalAgentOwner,
     profile: PersonalAgentProfile,
-    allMessages: readonly PersonalAgentMessage[],
+    uncompactedCount: number,
+    compactedCount: number,
   ): Promise<OdiArchiveContextInfo> {
     const [counts, compactions] = await Promise.all([
       deps.store.countMessages(owner),
       deps.store.listCompactions(owner),
     ]);
-    const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
     return {
       totalMessages: counts.total,
       archivedMessages: counts.archived,
       compactedCount: Math.max(profile.compactedMessageCount ?? 0, compactedCount),
       compactionChapters: compactions.length,
-      uncompactedCount: uncompacted.length,
+      uncompactedCount,
       lastCompactedAt: profile.lastCompactedAt ?? compactions.at(-1)?.createdAt ?? null,
     };
   }
@@ -698,6 +729,30 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       status: 'completed',
     });
 
+    await deps.store.appendAuditLog(owner, {
+      action: 'context.compact',
+      actorSource: trigger === 'manual' ? 'web' : 'system',
+      targetId: chapter.id,
+      outcome: synthesized.redactedSecretKinds.length > 0 ? 'redacted' : 'allowed',
+      detail: {
+        coveredCount: batch.length,
+        mode: synthesized.mode,
+        trigger,
+        promotedMemories,
+        ...(focus?.trim() ? { focus: focus.trim().slice(0, 80) } : {}),
+      },
+    }).catch(() => {});
+
+    if (synthesized.redactedSecretKinds.length > 0) {
+      await deps.store.appendAuditLog(owner, {
+        action: 'security.secret_redacted',
+        actorSource: 'system',
+        targetId: chapter.id,
+        outcome: 'redacted',
+        detail: { surface: 'compaction', kinds: synthesized.redactedSecretKinds },
+      }).catch(() => {});
+    }
+
     try {
       await deps.brain?.resetSession?.(owner);
     } catch {
@@ -712,12 +767,16 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     opts?: { trigger?: 'auto' | 'manual'; focus?: string; keepRecent?: number; model?: string },
   ): Promise<Omit<PersonalAgentCompactResult, 'state'>> {
     const trigger = opts?.trigger ?? 'manual';
-    const [allMessages, profile, memories] = await Promise.all([
-      deps.store.listAllMessages(owner),
+    const [profile, memories] = await Promise.all([
       deps.store.getProfile(owner),
       deps.store.listMemories(owner),
     ]);
-    const selected = selectCompactionBatch(allMessages, profile.compactedThroughMessageId, {
+    const { uncompacted } = await deps.store.listUncompactedMessages(
+      owner,
+      profile.compactedThroughMessageId,
+      400,
+    );
+    const selected = selectCompactionBatch(uncompacted, null, {
       trigger,
       keepRecent: opts?.keepRecent,
     });
@@ -792,12 +851,16 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     const key = ownerKey(owner);
     if (autoCompactingOwners.has(key)) return;
     const job = (async () => {
-      const [allMessages, profile, memories] = await Promise.all([
-        deps.store.listAllMessages(owner),
+      const [profile, memories] = await Promise.all([
         deps.store.getProfile(owner),
         deps.store.listMemories(owner),
       ]);
-      const selected = selectCompactionBatch(allMessages, profile.compactedThroughMessageId, {
+      const { uncompacted } = await deps.store.listUncompactedMessages(
+        owner,
+        profile.compactedThroughMessageId,
+        400,
+      );
+      const selected = selectCompactionBatch(uncompacted, null, {
         trigger: 'auto',
       });
       if (!selected) return;
@@ -1590,22 +1653,64 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       }
     } else if (intent.kind === 'history_search') {
       command = 'recall';
-      const res = await toolHistorySearch(ctx, { query: intent.query, limit: 8 });
+      const res = await toolRecallUnified(ctx, {
+        query: intent.query,
+        platform: intent.platform,
+        limit: 8,
+      });
       toolCalls.push(res.toolCall);
-      const zh = isZhText(intent.query);
-      title = zh ? `历史检索：${intent.query || '全部'}` : `Archive search: ${intent.query || 'all'}`;
-      if (res.data.hits.length === 0) {
+      const zh = isZhText(intent.query) || Boolean(intent.platform && /[\u4e00-\u9fff]/.test(intent.query));
+      const { memories, sessions, compactionChapters, messages: msgHits } = res.data;
+      title = zh
+        ? `统一召回：${intent.query || intent.platform || '全部'}`
+        : `Unified recall: ${intent.query || intent.platform || 'all'}`;
+      if (memories.length === 0 && sessions.length === 0 && compactionChapters.length === 0 && msgHits.length === 0) {
         text = zh
-          ? `在完整历史归档中没有找到与「${intent.query}」相关的消息。`
-          : `No archived messages matched "${intent.query}".`;
+          ? `在记忆、会话与完整历史归档中没有找到与「${intent.query || intent.platform}」相关的记录。`
+          : `No matching notes, sessions, or archived messages found for "${intent.query || intent.platform}".`;
       } else {
-        text = res.data.hits
-          .map((h, i) => {
-            const stamp = h.createdAt ? h.createdAt.slice(0, 16).replace('T', ' ') : '';
-            return `${i + 1}. [${stamp} · ${h.origin} · ${h.role}] ${h.snippet}`;
-          })
-          .join('\n');
+        const sections: string[] = [];
+        if (memories.length > 0) {
+          sections.push(
+            (zh ? '**记忆偏好**' : '**Memories**'),
+            ...memories.slice(0, 4).map((m) => `• ${m.key}: ${m.content}`),
+          );
+        }
+        if (sessions.length > 0) {
+          sections.push(
+            (sections.length > 0 ? '\n' : '') + (zh ? '**相关会话**' : '**Work Agent Sessions**'),
+            ...sessions.slice(0, 4).map((s, i) => `• ${formatSessionLine(s, i, profile.activeWorkerChatId)}`),
+          );
+          links = buildSessionLinks(sessions[0]!.chatId, deps.publicOrigin);
+        }
+        if (compactionChapters.length > 0) {
+          sections.push(
+            (sections.length > 0 ? '\n' : '') + (zh ? '**历史摘要章节**' : '**Summary Chapters**'),
+            ...compactionChapters.slice(-2).map((c) => `• ${c.summary.slice(0, 180)}`),
+          );
+        }
+        if (msgHits.length > 0) {
+          sections.push(
+            (sections.length > 0 ? '\n' : '') + (zh ? '**归档消息**' : '**Archived Messages**'),
+            ...msgHits.map((h, i) => {
+              const stamp = h.createdAt ? h.createdAt.slice(0, 16).replace('T', ' ') : '';
+              return `${i + 1}. [${stamp} · ${h.origin} · ${h.role}] ${h.snippet}`;
+            }),
+          );
+        }
+        text = sections.join('\n');
       }
+      await deps.store.appendAuditLog(owner, {
+        action: 'archive.search',
+        actorSource: source.kind === 'channel' ? 'channel' : 'web',
+        outcome: res.data.flaggedInjectionCount > 0 ? 'redacted' : 'allowed',
+        detail: {
+          query: intent.query.slice(0, 80),
+          ...(intent.platform ? { platform: intent.platform } : {}),
+          hitCount: msgHits.length,
+          sessionCount: sessions.length,
+        },
+      }).catch(() => {});
     } else if (intent.kind === 'schedule_create') {
       command = 'schedule';
       const nextRunAt = computeNextRunAt(intent.cadence, new Date(), true);
@@ -1761,14 +1866,23 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         : 'Web';
       for (const candidate of extracted) {
         try {
+          const scrubbed = redactSensitiveSecrets(candidate.content);
           await deps.store.upsertMemory(owner, {
             scope: candidate.scope,
             key: candidate.key,
-            content: candidate.content,
+            content: scrubbed.text,
             origin: 'auto',
             sourceLabel,
           });
-          autoSaved.push(candidate);
+          if (scrubbed.redactedCount > 0) {
+            await deps.store.appendAuditLog(owner, {
+              action: 'security.secret_redacted',
+              actorSource: source.kind === 'channel' ? 'channel' : 'web',
+              outcome: 'redacted',
+              detail: { surface: 'auto_memory', kinds: scrubbed.kinds, count: scrubbed.redactedCount },
+            }).catch(() => {});
+          }
+          autoSaved.push({ ...candidate, content: scrubbed.text });
           await deps.store.upsertActivity(owner, {
             kind: 'memory',
             title: `Remembered: ${candidate.key}`,
@@ -1797,17 +1911,28 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       // Natural-language turns use the configured model. Explicit commands stay deterministic.
       if (!isExplicitSlash && deps.brain) {
         try {
-          const [liveProfile, allMessages] = await Promise.all([
-            deps.store.getProfile(owner),
-            deps.store.listAllMessages(owner),
-          ]);
-          const archiveInfo = await buildArchiveContextInfo(owner, liveProfile, allMessages);
+          const liveProfile = await deps.store.getProfile(owner);
+          const { compactedCount, uncompacted } = await deps.store.listUncompactedMessages(
+            owner,
+            liveProfile.compactedThroughMessageId,
+            200,
+          );
+          const archiveInfo = await buildArchiveContextInfo(
+            owner,
+            liveProfile,
+            uncompacted.length,
+            compactedCount,
+          );
           outcome = await runOdiBrainTurn({
             brain: deps.brain,
             metaCtx: ctxFor(owner),
             owner,
-            profile: liveProfile,
-            messages: allMessages,
+            profile: {
+              ...liveProfile,
+              // Pass `compactedThroughMessageId: null` because `uncompacted` is already sliced to the watermark.
+              compactedThroughMessageId: null,
+            },
+            messages: uncompacted,
             currentUserMessageId: userMessage.id,
             userText: reasoningText,
             source,
@@ -2068,13 +2193,16 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     searchMessages: (owner: PersonalAgentOwner, opts: PersonalAgentHistorySearchOptions) =>
       deps.store.searchMessages(owner, opts),
     async listCompactions(owner: PersonalAgentOwner) {
-      const [compactions, profile, counts, allMessages] = await Promise.all([
+      const [compactions, profile, counts] = await Promise.all([
         deps.store.listCompactions(owner),
         deps.store.getProfile(owner),
         deps.store.countMessages(owner),
-        deps.store.listAllMessages(owner),
       ]);
-      const { compactedCount, uncompacted } = sliceUncompactedMessages(allMessages, profile.compactedThroughMessageId);
+      const { compactedCount, uncompacted } = await deps.store.listUncompactedMessages(
+        owner,
+        profile.compactedThroughMessageId,
+        200,
+      );
       const contextStatus: PersonalAgentContextStatus = {
         totalMessages: counts.total,
         archivedMessages: counts.archived,
@@ -2094,6 +2222,79 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         contextStatus,
       };
     },
+    async deleteMessage(
+      owner: PersonalAgentOwner,
+      messageId: string,
+      actorSource: PersonalAgentAuditEvent['actorSource'] = 'web',
+    ) {
+      const cleanId = validateMessageId(messageId);
+      return withOwnerTurnLock(owner, async () => {
+        const deleted = await deps.store.deleteMessage(owner, cleanId);
+        if (!deleted) {
+          throw new CloudError('NOT_FOUND', 'Message not found.', { status: 404 });
+        }
+        await deps.store.appendAuditLog(owner, {
+          action: 'message.delete',
+          actorSource,
+          targetId: cleanId,
+          outcome: 'allowed',
+        }).catch(() => {});
+        return buildState(owner, { locked: true });
+      });
+    },
+    async exportMessages(
+      owner: PersonalAgentOwner,
+      opts?: PersonalAgentExportOptions & { redactSecrets?: boolean; actorSource?: PersonalAgentAuditEvent['actorSource'] },
+    ): Promise<PersonalAgentExportResult> {
+      const shouldRedact = opts?.redactSecrets !== false;
+      const exported = await deps.store.exportMessages(owner, opts);
+      let redactedTotal = 0;
+      const redactedKinds = new Set<string>();
+      const messages = shouldRedact
+        ? exported.messages.map((msg) => {
+            const res = redactMessageForExport(msg);
+            redactedTotal += res.redactedCount;
+            for (const k of res.kinds) redactedKinds.add(k);
+            return res.message;
+          })
+        : exported.messages;
+
+      await deps.store.appendAuditLog(owner, {
+        action: 'archive.export',
+        actorSource: opts?.actorSource ?? 'web',
+        outcome: redactedTotal > 0 ? 'redacted' : 'allowed',
+        detail: {
+          returnedCount: messages.length,
+          totalMessages: exported.totalMessages,
+          redactedSecrets: shouldRedact,
+          redactedCount: redactedTotal,
+          ...(opts?.platform ? { platform: opts.platform } : {}),
+        },
+      }).catch(() => {});
+      if (redactedTotal > 0) {
+        await deps.store.appendAuditLog(owner, {
+          action: 'security.secret_redacted',
+          actorSource: 'system',
+          outcome: 'redacted',
+          detail: { surface: 'export', count: redactedTotal, kinds: [...redactedKinds] },
+        }).catch(() => {});
+      }
+
+      return {
+        exportedAt: new Date().toISOString(),
+        totalMessages: exported.totalMessages,
+        returnedCount: messages.length,
+        hasMore: exported.hasMore,
+        nextAfterMessageId: exported.nextAfterMessageId,
+        redactedSecrets: shouldRedact,
+        messages,
+      };
+    },
+    listAuditLogs: (owner: PersonalAgentOwner, limit?: number) => deps.store.listAuditLogs(owner, limit),
+    recordAuditEvent: (
+      owner: PersonalAgentOwner,
+      entry: Omit<PersonalAgentAuditEvent, 'id' | 'createdAt'>,
+    ) => deps.store.appendAuditLog(owner, entry).catch(() => null),
     compactNow,
     waitForIdleCompactions,
     inspectSession: (owner: PersonalAgentOwner, chatId: string) => deps.sessions.inspectSession(owner, chatId),
@@ -2107,13 +2308,38 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       input: { scope: PersonalAgentMemoryScope; key: string; content: string },
     ) {
       return withOwnerTurnLock(owner, async () => {
-        await deps.store.upsertMemory(owner, input);
+        const scrubbed = redactSensitiveSecrets(input.content);
+        const saved = await deps.store.upsertMemory(owner, { ...input, content: scrubbed.text });
+        await deps.store.appendAuditLog(owner, {
+          action: 'memory.upsert',
+          actorSource: 'web',
+          targetId: saved.id,
+          outcome: scrubbed.redactedCount > 0 ? 'redacted' : 'allowed',
+          detail: { scope: saved.scope, key: saved.key },
+        }).catch(() => {});
+        if (scrubbed.redactedCount > 0) {
+          await deps.store.appendAuditLog(owner, {
+            action: 'security.secret_redacted',
+            actorSource: 'system',
+            targetId: saved.id,
+            outcome: 'redacted',
+            detail: { surface: 'memory', kinds: scrubbed.kinds, count: scrubbed.redactedCount },
+          }).catch(() => {});
+        }
         return buildState(owner, { locked: true });
       });
     },
     async deleteMemory(owner: PersonalAgentOwner, idOrKey: string) {
       return withOwnerTurnLock(owner, async () => {
-        await deps.store.deleteMemory(owner, idOrKey);
+        const deleted = await deps.store.deleteMemory(owner, idOrKey);
+        if (deleted) {
+          await deps.store.appendAuditLog(owner, {
+            action: 'memory.delete',
+            actorSource: 'web',
+            targetId: idOrKey.slice(0, 80),
+            outcome: 'allowed',
+          }).catch(() => {});
+        }
         return buildState(owner, { locked: true });
       });
     },
