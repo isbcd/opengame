@@ -12,9 +12,13 @@ import {
   type PersonalAgentActionButton,
   type PersonalAgentBriefFeedback,
   type PersonalAgentBriefItem,
+  type PersonalAgentCompactResult,
+  type PersonalAgentHistoryHit,
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
   type PersonalAgentMessageReplyRef,
+  type PersonalAgentMessagesAroundResult,
+  type PersonalAgentMessagesPage,
   type PersonalAgentScheduleCreateInput,
   type PersonalAgentSchedulePatchInput,
   type PersonalAgentSessionAction,
@@ -167,6 +171,19 @@ function normalizeSnapshot(data: PersonalAgentStateSnapshot): PersonalAgentState
       activeSchedules: schedules.filter((s) => s.status === 'active').length,
       unreadProactiveCount: messages.filter((m) => m.proactive).length,
     },
+    contextStatus: data.contextStatus ?? {
+      totalMessages: messages.length,
+      archivedMessages: 0,
+      activeWindowMessages: messages.length,
+      uncompactedMessages: messages.length,
+      compactedThroughMessageId: profile.compactedThroughMessageId ?? null,
+      compactedMessageCount: profile.compactedMessageCount ?? 0,
+      compactionCount: profile.compactionCount ?? 0,
+      lastCompactedAt: profile.lastCompactedAt ?? null,
+      hasMoreOlderMessages: false,
+      estimatedActiveTokens: 0,
+      latestCompaction: null,
+    },
   };
 }
 
@@ -221,12 +238,135 @@ export function PersonalAgentPanel({
   const [savedMsgId, setSavedMsgId] = useState<string | null>(null);
   const [busySessionId, setBusySessionId] = useState<string | null>(null);
 
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('activity');
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('om.pa.drawerWidth'));
+      if (Number.isFinite(saved) && saved >= 320 && saved <= 640) return Math.round(saved);
+    } catch {
+      // Ignore storage failures in sandboxed browsers.
+    }
+    return 380;
+  });
+
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+  }, []);
+
+  const clampDrawerWidth = useCallback((raw: number) => {
+    const containerW = canvasRef.current?.clientWidth || 1200;
+    const maxW = Math.min(640, Math.max(360, Math.floor(containerW * 0.56)));
+    return Math.max(320, Math.min(maxW, Math.round(raw)));
+  }, []);
+
+  const persistDrawerWidth = useCallback((nextWidth: number) => {
+    try {
+      window.localStorage.setItem('om.pa.drawerWidth', String(nextWidth));
+    } catch {
+      // Ignore storage failures.
+    }
+  }, []);
+
+  const handleDrawerResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragCleanupRef.current?.();
+    const canvasEl = canvasRef.current;
+    const resizerEl = e.currentTarget;
+    const startX = e.clientX;
+    const startWidth = drawerWidth;
+    // Measure container width once per drag to avoid layout thrashing on every pointermove.
+    const containerW = canvasEl?.clientWidth || 1200;
+    const maxW = Math.min(640, Math.max(360, Math.floor(containerW * 0.56)));
+    let latestWidth = startWidth;
+    let rafId = 0;
+
+    if (canvasEl) canvasEl.dataset.resizing = 'true';
+    resizerEl.dataset.resizing = 'true';
+    try {
+      resizerEl.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore synthetic events without an active pointer ID.
+    }
+
+    const applyWidth = () => {
+      rafId = 0;
+      if (canvasEl) {
+        canvasEl.style.setProperty('--om-pa-drawer-width', `${latestWidth}px`);
+      }
+      resizerEl.setAttribute('aria-valuenow', String(latestWidth));
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(320, Math.min(maxW, Math.round(startWidth + (startX - ev.clientX))));
+      if (next === latestWidth) return;
+      latestWidth = next;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyWidth);
+      }
+    };
+
+    const finish = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (canvasEl) {
+        canvasEl.style.setProperty('--om-pa-drawer-width', `${latestWidth}px`);
+        delete canvasEl.dataset.resizing;
+      }
+      delete resizerEl.dataset.resizing;
+      resizerEl.setAttribute('aria-valuenow', String(latestWidth));
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      if (dragCleanupRef.current === finish) {
+        dragCleanupRef.current = null;
+      }
+      if (latestWidth !== startWidth) {
+        setDrawerWidth(latestWidth);
+        persistDrawerWidth(latestWidth);
+      }
+    };
+
+    dragCleanupRef.current = finish;
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }, [drawerWidth, persistDrawerWidth]);
+
+  const handleDrawerResizeReset = useCallback(() => {
+    const reset = clampDrawerWidth(380);
+    setDrawerWidth(reset);
+    persistDrawerWidth(reset);
+  }, [clampDrawerWidth, persistDrawerWidth]);
+
+  const handleDrawerResizeKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const next = clampDrawerWidth(drawerWidth + 24);
+      setDrawerWidth(next);
+      persistDrawerWidth(next);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = clampDrawerWidth(drawerWidth - 24);
+      setDrawerWidth(next);
+      persistDrawerWidth(next);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      handleDrawerResizeReset();
+    }
+  }, [clampDrawerWidth, drawerWidth, handleDrawerResizeReset, persistDrawerWidth]);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [scheduleComposerOpen, setScheduleComposerOpen] = useState(false);
+  const [archivedPrefix, setArchivedPrefix] = useState<PersonalAgentMessage[]>([]);
+  const [archivedHasMore, setArchivedHasMore] = useState<boolean | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [compacting, setCompacting] = useState(false);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -237,6 +377,7 @@ export function PersonalAgentPanel({
   const copiedTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const skipNextAutoScrollRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -473,6 +614,10 @@ export function PersonalAgentPanel({
 
   useEffect(() => {
     if (mainView !== 'chat') return;
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      return;
+    }
     const el = streamRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [state?.messages?.length, pendingUserText, sending, mainView]);
@@ -701,13 +846,128 @@ export function PersonalAgentPanel({
     window.setTimeout(() => composerRef.current?.focus(), 0);
   };
 
-  const handleJumpToMessage = (messageId: string) => {
-    const el = streamRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setHighlightedMsgId(messageId);
-    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = window.setTimeout(() => setHighlightedMsgId(null), 1600);
+  const mergeArchivedMessages = useCallback((incoming: readonly PersonalAgentMessage[]) => {
+    if (incoming.length === 0) return;
+    setArchivedPrefix((prev) => {
+      const byId = new Map<string, PersonalAgentMessage>();
+      for (const m of incoming) byId.set(m.id, m);
+      for (const m of prev) byId.set(m.id, m);
+      const merged = [...byId.values()];
+      merged.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      return merged;
+    });
+  }, []);
+
+  const highlightMessageWhenReady = (messageId: string) => {
+    const focusEl = () => {
+      const el = streamRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+      if (!el) return false;
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedMsgId(messageId);
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => setHighlightedMsgId(null), 1600);
+      return true;
+    };
+    if (!focusEl()) {
+      window.setTimeout(() => {
+        focusEl();
+      }, 60);
+    }
+  };
+
+  const handleJumpToMessage = async (messageId: string) => {
+    setMainView('chat');
+    const existingEl = streamRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+    if (existingEl) {
+      highlightMessageWhenReady(messageId);
+      return;
+    }
+    try {
+      const around = await gatewayRequest<PersonalAgentMessagesAroundResult>(
+        `personal-agent/messages/around/${encodeURIComponent(messageId)}?radius=6`,
+        'GET',
+      );
+      if (around?.targetFound && Array.isArray(around.messages) && around.messages.length > 0) {
+        skipNextAutoScrollRef.current = true;
+        mergeArchivedMessages(around.messages);
+        if (around.hasBefore !== undefined) {
+          setArchivedHasMore(around.hasBefore);
+        }
+        highlightMessageWhenReady(messageId);
+      }
+    } catch (err) {
+      toast.showToast(err instanceof Error ? err.message : t('Could not load earlier messages.'), 'error');
+    }
+  };
+
+  const handleLoadOlderMessages = async () => {
+    if (loadingOlder) return;
+    const liveIds = new Set((state?.messages ?? []).map((m) => m.id));
+    const mergedFirst = archivedPrefix.find((m) => !liveIds.has(m.id)) ?? state?.messages?.[0];
+    if (!mergedFirst) return;
+    const el = streamRef.current;
+    const prevScrollHeight = el?.scrollHeight ?? 0;
+    const prevScrollTop = el?.scrollTop ?? 0;
+    setLoadingOlder(true);
+    try {
+      const page = await gatewayRequest<PersonalAgentMessagesPage>(
+        `personal-agent/messages?before=${encodeURIComponent(mergedFirst.id)}&limit=40`,
+        'GET',
+      );
+      if (page?.messages?.length > 0) {
+        skipNextAutoScrollRef.current = true;
+        mergeArchivedMessages(page.messages);
+        window.requestAnimationFrame(() => {
+          const target = streamRef.current;
+          if (target) {
+            const delta = target.scrollHeight - prevScrollHeight;
+            if (delta > 0) target.scrollTop = prevScrollTop + delta;
+          }
+        });
+      }
+      setArchivedHasMore(Boolean(page?.hasMore));
+    } catch (err) {
+      toast.showToast(err instanceof Error ? err.message : t('Could not load earlier messages.'), 'error');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const handleCompactContext = async (focus?: string) => {
+    if (compacting) return;
+    setCompacting(true);
+    try {
+      const res = await gatewayRequest<PersonalAgentCompactResult>('personal-agent/compact', 'POST', {
+        ...(focus?.trim() ? { focus: focus.trim() } : {}),
+      });
+      if (res?.state) {
+        applySnapshot(res.state);
+      }
+      if (res?.compacted) {
+        toast.showToast(
+          t('Compacted {count} earlier messages', { count: res.coveredCount }),
+          'info',
+        );
+      } else {
+        toast.showToast(t('Context is already compact'), 'info');
+      }
+    } catch (err) {
+      toast.showToast(err instanceof Error ? err.message : t('Could not compact context.'), 'error');
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  const handleSearchArchive = async (query: string): Promise<PersonalAgentHistoryHit[]> => {
+    const q = query.trim();
+    if (!q) return [];
+    const res = await gatewayRequest<{ query: string; hits: PersonalAgentHistoryHit[] }>(
+      `personal-agent/messages/search?q=${encodeURIComponent(q)}&limit=10`,
+      'GET',
+    );
+    return Array.isArray(res?.hits) ? res.hits : [];
   };
 
   const handleToggleReaction = async (msgId: string, emoji: string) => {
@@ -1000,6 +1260,18 @@ export function PersonalAgentPanel({
         onSelect: () => clearTriggerAndRun(() => openDrawerTo('activity')),
       },
       {
+        id: 'slash-files',
+        trigger: '/',
+        category: 'views',
+        token: '/files',
+        title: t('Files'),
+        description: t('Files created in your sessions'),
+        badge: 'UI surface',
+        icon: 'folder-line',
+        aliases: ['files', 'outputs', 'artifacts', '文件', '作品', '附件'],
+        onSelect: () => clearTriggerAndRun(() => openDrawerTo('files')),
+      },
+      {
         id: 'slash-sessions',
         trigger: '/',
         category: 'views',
@@ -1182,6 +1454,31 @@ export function PersonalAgentPanel({
         icon: 'brain-line',
         aliases: ['note', 'save', '记住', '保存记忆'],
         onSelect: () => insertComposerSnippet('/remember '),
+      },
+      {
+        id: 'slash-recall',
+        trigger: '/',
+        category: 'routines',
+        token: '/recall',
+        title: t('Recall archive'),
+        description: t('Search archived conversation history across all channels'),
+        usageHint: '/recall keyword',
+        badge: 'Prompt kit',
+        icon: 'history-line',
+        aliases: ['history', 'archive', 'search', '回忆', '历史', '归档', '搜索'],
+        onSelect: () => insertComposerSnippet('/recall '),
+      },
+      {
+        id: 'slash-compact',
+        trigger: '/',
+        category: 'routines',
+        token: '/compact',
+        title: t('Compact context'),
+        description: t('Summarize earlier messages into the rolling summary'),
+        badge: 'Instant run',
+        icon: 'stack-line',
+        aliases: ['summarize', 'compress', 'digest', '压缩', '总结', '整理上下文'],
+        onSelect: () => clearTriggerAndRun(() => void handleSend('/compact')),
       },
       {
         id: 'slash-persona',
@@ -1421,7 +1718,19 @@ export function PersonalAgentPanel({
   const running = activeSession?.state === 'running' ? activeSession : sessions.find(s => s.state === 'running');
   const hasDrawerAttention = pendingActivities.length > 0 || Boolean(approval || waiting || running);
   const uniqueActivePlatforms = [...connectedPlatforms.keys()].slice(0, 3);
-  const messages = state?.messages ?? [];
+  const messages = useMemo(() => {
+    const live = state?.messages ?? [];
+    if (archivedPrefix.length === 0) return live;
+    const liveIds = new Set(live.map((m) => m.id));
+    const older = archivedPrefix.filter((m) => !liveIds.has(m.id));
+    if (older.length === 0) return live;
+    return [...older, ...live];
+  }, [archivedPrefix, state?.messages]);
+  const hasMoreOlder = archivedHasMore ?? Boolean(state?.contextStatus?.hasMoreOlderMessages);
+  const olderRemainingCount = Math.max(
+    0,
+    (state?.contextStatus?.totalMessages ?? messages.length) - messages.length,
+  );
   const displayName = state?.profile.name || DEFAULT_PERSONAL_AGENT_NAME;
   const pendingApprovalTotal = state?.workspaceSummary.pendingApprovals ?? 0;
 
@@ -1465,7 +1774,11 @@ export function PersonalAgentPanel({
   };
 
   return (
-    <div className="om-pa-canvas">
+    <div
+      className="om-pa-canvas"
+      ref={canvasRef}
+      style={{ '--om-pa-drawer-width': `${drawerWidth}px` } as React.CSSProperties}
+    >
       <div className="om-pa-stage">
         {/* Centered mascot (focuses composer) + clickable Personal Agent › button (toggles right drawer) */}
         <header className="om-pa-topbar">
@@ -1724,7 +2037,28 @@ export function PersonalAgentPanel({
                   </div>
                 </div>
               ) : (
-                messages.map((msg, idx) => {
+                <>
+                  {hasMoreOlder && (
+                    <div className="om-pa-load-older-wrap">
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-pa-load-older-btn"
+                        disabled={loadingOlder}
+                        onClick={() => void handleLoadOlderMessages()}
+                      >
+                        <RemixIcon name="history-line" size={13} />
+                        <span>
+                          {loadingOlder
+                            ? t('Loading earlier messages…')
+                            : olderRemainingCount > 0
+                              ? t('Load earlier messages ({count})', { count: olderRemainingCount })
+                              : t('Load earlier messages')}
+                        </span>
+                      </Button>
+                    </div>
+                  )}
+                  {messages.map((msg, idx) => {
                   const prevMsg = messages[idx - 1];
                   const nextMsg = messages[idx + 1];
                   const showTime = shouldShowTimestamp(prevMsg, msg);
@@ -1750,7 +2084,7 @@ export function PersonalAgentPanel({
                         onCopyCode={handleCopyCode}
                         onToggleReaction={(id, emoji) => void handleToggleReaction(id, emoji)}
                         onReply={handleReplyMessage}
-                        onJumpToMessage={handleJumpToMessage}
+                        onJumpToMessage={(id) => void handleJumpToMessage(id)}
                         onReuse={handleReuseMessage}
                         onResend={(text) => void handleSend(text)}
                         onSaveToMemory={(item) => void handleSaveMessageToMemory(item)}
@@ -1762,7 +2096,8 @@ export function PersonalAgentPanel({
                       />
                     </Fragment>
                   );
-                })
+                })}
+                </>
               )}
               {sending && pendingUserText && (() => {
                 const pendingAlreadyPersisted = messages
@@ -2248,10 +2583,24 @@ export function PersonalAgentPanel({
         )}
       </div>
 
-      {/* Dot × Muse right Inspector drawer: Activity | Sessions | Memory | Customize */}
+      {/* Dot × Muse right Inspector drawer: Activity | Files | Sessions | Memory | Customize */}
       {drawerOpen && (
-        <PersonalAgentDrawer
-          displayName={displayName}
+        <>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('Resize side panel')}
+            aria-valuemin={320}
+            aria-valuemax={640}
+            aria-valuenow={drawerWidth}
+            tabIndex={0}
+            className="om-pa-drawer-resizer"
+            onPointerDown={handleDrawerResizeStart}
+            onDoubleClick={handleDrawerResizeReset}
+            onKeyDown={handleDrawerResizeKeyDown}
+          />
+          <PersonalAgentDrawer
+            displayName={displayName}
           isPaused={isPaused}
           expression={avatarExpression}
           drawerTab={drawerTab}
@@ -2274,7 +2623,12 @@ export function PersonalAgentPanel({
           onManageChannels={handleManageChannels}
           onCopyLink={handleCopyLink}
           onOpenInternal={navigateInternal}
+          compacting={compacting}
+          onCompactContext={(focus) => handleCompactContext(focus)}
+          onSearchArchive={handleSearchArchive}
+          onJumpToMessage={(id) => void handleJumpToMessage(id)}
         />
+        </>
       )}
     </div>
   );

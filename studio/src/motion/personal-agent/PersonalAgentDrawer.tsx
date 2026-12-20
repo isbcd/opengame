@@ -9,10 +9,20 @@ import {
   DEFAULT_PERSONAL_AGENT_PERSONA,
   type ManagedSessionSummary,
   type PersonalAgentActivityItem,
+  type PersonalAgentHistoryHit,
   type PersonalAgentMemoryScope,
   type PersonalAgentSessionAction,
   type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
+import {
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  SharedMenuRoot,
+  SharedMenuTrigger,
+  createMenuHandle,
+} from '../../components/ui/Menu';
 import { Select } from '../../components/ui/Select';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
@@ -21,7 +31,48 @@ import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
 import { Toggle } from '../settingsPrimitives';
 
-export type DrawerTab = 'activity' | 'sessions' | 'memory' | 'customize';
+export type DrawerTab = 'activity' | 'files' | 'sessions' | 'memory' | 'customize';
+
+type DrawerFileIcon =
+  | 'image-line'
+  | 'file-video-line'
+  | 'music-2-line'
+  | 'slideshow-line'
+  | 'file-text-line'
+  | 'file-code-line'
+  | 'external-link-line';
+
+type DrawerFileItem = {
+  key: string;
+  title: string;
+  url: string;
+  downloadUrl?: string;
+  internalPath?: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  icon: DrawerFileIcon;
+};
+
+function normalizeFileDedupKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  const withoutOrigin = trimmed.replace(/^https?:\/\/[^/]+/i, '');
+  const gameMatch = /^\/studios\/game\?(?:.*&)?game=([^&#]+)/i.exec(withoutOrigin);
+  if (gameMatch) return `game-project:${decodeURIComponent(gameMatch[1]!)}`;
+  const pathOnly = withoutOrigin.split(/[?#]/, 1)[0]!.replace(/\/+$/, '');
+  const designRawMatch = /^\/motion-api\/design\/raw\/([^/]+)/i.exec(pathOnly);
+  if (designRawMatch) return `design-project:${decodeURIComponent(designRawMatch[1]!)}`;
+  const designProjMatch = /^\/design\/projects\/([^/]+)/i.exec(pathOnly);
+  if (designProjMatch) return `design-project:${decodeURIComponent(designProjMatch[1]!)}`;
+  const motionProjMatch = /^\/editor\/([^/]+)/i.exec(pathOnly);
+  if (motionProjMatch) return `motion-project:${decodeURIComponent(motionProjMatch[1]!)}`;
+  return pathOnly || trimmed;
+}
+
+function appendDownloadParam(url: string): string {
+  if (/[?&]download=1(?:&|$)/i.test(url)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}download=1`;
+}
 
 function sessionStateLabel(state: ManagedSessionSummary['state']): string {
   if (state === 'running') return 'Running';
@@ -32,10 +83,26 @@ function sessionStateLabel(state: ManagedSessionSummary['state']): string {
 }
 
 function activityStatusLabel(status: PersonalAgentActivityItem['status']): string {
-  if (status === 'in_progress') return 'Working now';
+  if (status === 'in_progress') return 'In progress';
   if (status === 'waiting') return 'Awaiting your input';
   if (status === 'failed') return 'Failed';
-  return 'Task done';
+  return 'Completed';
+}
+
+function cleanActivitySummary(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/!\[[^\]]*\]\([^)]*\)?/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)?/g, '$1')
+    .replace(/^\s*[-*]\s*(?:User|Assistant):\s*/gim, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\/(?:motion-api|cloud-api|api)\/\S*/g, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 320);
 }
 
 function formatDividerTimestamp(iso: string): string {
@@ -85,6 +152,10 @@ export type PersonalAgentDrawerProps = {
   onManageChannels: () => void;
   onCopyLink: (url: string) => void;
   onOpenInternal: (path: string) => void;
+  compacting?: boolean;
+  onCompactContext?: (focus?: string) => Promise<void>;
+  onSearchArchive?: (query: string) => Promise<PersonalAgentHistoryHit[]>;
+  onJumpToMessage?: (messageId: string) => void;
 };
 
 export function PersonalAgentDrawer({
@@ -111,33 +182,52 @@ export function PersonalAgentDrawer({
   onManageChannels,
   onCopyLink,
   onOpenInternal,
+  compacting = false,
+  onCompactContext,
+  onSearchArchive,
+  onJumpToMessage,
 }: PersonalAgentDrawerProps) {
   const { t } = useI18n();
   const [sessionSearch, setSessionSearch] = useState('');
+  const [fileSearch, setFileSearch] = useState('');
   const [manualMemOpen, setManualMemOpen] = useState(false);
   const [memScope, setMemScope] = useState<PersonalAgentMemoryScope>('user_profile');
   const [memKey, setMemKey] = useState('');
   const [memContent, setMemContent] = useState('');
   const [memBusy, setMemBusy] = useState(false);
 
+  const [archiveQuery, setArchiveQuery] = useState('');
+  const [archiveHits, setArchiveHits] = useState<PersonalAgentHistoryHit[] | null>(null);
+  const [archiveSearching, setArchiveSearching] = useState(false);
+
   const [editingPersona, setEditingPersona] = useState(false);
   const personaText = state?.profile.persona || DEFAULT_PERSONAL_AGENT_PERSONA;
   const [personaDraft, setPersonaDraft] = useState(personaText);
   const [personaBusy, setPersonaBusy] = useState(false);
 
+  const fileMenuHandle = useMemo(() => createMenuHandle<DrawerFileItem>(), []);
   const activities = state?.activities ?? [];
-  const savedOutputs = useMemo(() => {
-    const out: Array<{
-      key: string;
-      title: string;
-      url: string;
-      internalPath?: string;
-      icon: 'image-line' | 'file-video-line' | 'music-2-line' | 'slideshow-line' | 'file-text-line' | 'file-code-line' | 'external-link-line';
-    }> = [];
+  const filesList = useMemo(() => {
+    const out: DrawerFileItem[] = [];
     const seen = new Set<string>();
+    const sessionTitleById = new Map((state?.sessions ?? []).map((s) => [s.chatId, s.title]));
     const messages = state?.messages ?? [];
+
+    const hasSeenAny = (keys: string[]) => keys.some((k) => Boolean(k) && seen.has(k));
+    const markSeen = (keys: string[]) => {
+      for (const k of keys) {
+        if (k) seen.add(k);
+      }
+    };
+
     for (let i = messages.length - 1; i >= 0 && out.length < 12; i -= 1) {
       const msg = messages[i]!;
+      const sessionId = msg.source.workerChatId ?? msg.activeWorkerChatId ?? undefined;
+      const fallbackTitle = msg.title
+        ? msg.title.replace(/^(?:Finished|Failed|Running|Waiting):\s*/i, '').trim()
+        : undefined;
+      const sessionTitle = (sessionId ? sessionTitleById.get(sessionId) : undefined) || fallbackTitle || undefined;
+
       for (const art of msg.artifacts ?? []) {
         const internalPath = art.projectId
           ? art.kind === 'game-project'
@@ -149,10 +239,18 @@ export function PersonalAgentDrawer({
                 : undefined
           : undefined;
         const url = art.previewUrl || art.url || art.downloadUrl || internalPath;
-        if (!url || seen.has(url)) continue;
-        seen.add(url);
+        if (!url) continue;
+        const candidateKeys = [url, art.url, art.previewUrl, art.downloadUrl, internalPath]
+          .filter((v): v is string => Boolean(v))
+          .map(normalizeFileDedupKey);
+        if (art.projectId && (art.kind === 'game-project' || art.kind === 'design-project' || art.kind === 'motion-project')) {
+          candidateKeys.push(`${art.kind}:${art.projectId}`);
+        }
+        if (hasSeenAny(candidateKeys)) continue;
+        markSeen(candidateKeys);
+        const downloadUrl = art.downloadUrl || (!internalPath && (art.previewUrl || art.url) ? appendDownloadParam(art.previewUrl || art.url!) : undefined);
         const haystack = `${art.kind} ${art.title ?? ''} ${art.mimeType ?? ''}`;
-        const icon = art.kind === 'asset-image' || art.mimeType?.startsWith('image/')
+        const icon: DrawerFileIcon = art.kind === 'asset-image' || art.mimeType?.startsWith('image/')
           ? 'image-line'
           : art.kind === 'asset-video' || art.kind === 'motion-export' || art.mimeType?.startsWith('video/')
             ? 'file-video-line'
@@ -167,28 +265,87 @@ export function PersonalAgentDrawer({
           key: `art:${url}`,
           title: art.title || t('Saved file'),
           url,
+          downloadUrl,
           internalPath,
+          sessionId,
+          sessionTitle,
           icon,
         });
-        if (out.length >= 12) break;
+        if (out.length >= 40) break;
       }
-      if (out.length >= 12) break;
+      if (out.length >= 40) break;
       for (const link of msg.links ?? []) {
-        if (link.internalPath?.startsWith('/agent/')) continue;
-        if (!link.url || seen.has(link.url)) continue;
-        seen.add(link.url);
+        if (link.internalPath?.startsWith('/agent/') || /\/agent\//i.test(link.url)) continue;
+        if (!link.url) continue;
+        const candidateKeys = [link.internalPath, link.url]
+          .filter((v): v is string => Boolean(v))
+          .map(normalizeFileDedupKey);
+        if (hasSeenAny(candidateKeys)) continue;
+        markSeen(candidateKeys);
         out.push({
           key: `link:${link.url}`,
           title: link.label,
           url: link.url,
           internalPath: link.internalPath,
+          sessionId,
+          sessionTitle,
           icon: 'external-link-line',
         });
-        if (out.length >= 12) break;
+        if (out.length >= 40) break;
       }
     }
     return out;
-  }, [state?.messages, t]);
+  }, [state?.messages, state?.sessions, t]);
+
+  const filteredFiles = useMemo(() => {
+    const q = fileSearch.trim().toLowerCase();
+    if (!q) return filesList;
+    return filesList.filter((f) =>
+      f.title.toLowerCase().includes(q)
+      || (f.sessionTitle?.toLowerCase().includes(q) ?? false),
+    );
+  }, [filesList, fileSearch]);
+
+  const filesBySessionId = useMemo(() => {
+    const map = new Map<string, DrawerFileItem[]>();
+    for (const file of filesList) {
+      if (!file.sessionId) continue;
+      const list = map.get(file.sessionId);
+      if (list) list.push(file);
+      else map.set(file.sessionId, [file]);
+    }
+    return map;
+  }, [filesList]);
+
+  const sessionById = useMemo(
+    () => new Map((state?.sessions ?? []).map((s) => [s.chatId, s])),
+    [state?.sessions],
+  );
+
+  const channelNameByPlatform = useMemo(
+    () => new Map(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, spec.name])),
+    [],
+  );
+
+  const openFile = (file: DrawerFileItem) => {
+    if (file.internalPath) {
+      onOpenInternal(file.internalPath);
+    } else {
+      window.open(file.url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const downloadFile = (file: DrawerFileItem) => {
+    if (!file.downloadUrl) return;
+    const anchor = document.createElement('a');
+    anchor.href = file.downloadUrl;
+    anchor.download = file.title || '';
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  };
 
   const groupedActivities = useMemo(() => {
     const groups: Array<{ label: string; items: PersonalAgentActivityItem[] }> = [];
@@ -248,6 +405,23 @@ export function PersonalAgentDrawer({
     }
   };
 
+  const handleArchiveSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSearchArchive || archiveSearching) return;
+    const q = archiveQuery.trim();
+    if (!q) {
+      setArchiveHits(null);
+      return;
+    }
+    setArchiveSearching(true);
+    try {
+      const hits = await onSearchArchive(q);
+      setArchiveHits(hits);
+    } finally {
+      setArchiveSearching(false);
+    }
+  };
+
   return (
     <aside className="om-pa-drawer" aria-label={displayName}>
       <div className="om-pa-drawer-header">
@@ -272,6 +446,7 @@ export function PersonalAgentDrawer({
         <div className="om-pa-drawer-tabs" role="tablist">
           {([
             { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
+            { id: 'files', label: t('Files'), desc: t('Files created in your sessions') },
             { id: 'sessions', label: t('Sessions'), desc: t('Browse, inspect, continue, or stop Work Agent tasks') },
             { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
             { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
@@ -295,59 +470,6 @@ export function PersonalAgentDrawer({
 
       {drawerTab === 'activity' && (
         <div className="om-pa-drawer-body">
-          {savedOutputs.length > 0 && (
-            <div className="om-pa-outputs-section">
-              <div className="om-pa-day-heading">
-                <Tooltip
-                  label={t('Saved outputs')}
-                  description={t('Open & copy links for generated images, videos, audio, decks, and projects')}
-                  side="left"
-                >
-                  <span>{t('Saved outputs')}</span>
-                </Tooltip>
-              </div>
-              <div className="om-pa-outputs-list">
-                {savedOutputs.map((out) => (
-                  <div key={out.key} className="om-pa-output-row">
-                    <span className="om-pa-output-icon" aria-hidden="true">
-                      <RemixIcon name={out.icon} size={14} />
-                    </span>
-                    <span className="om-pa-output-title">{out.title}</span>
-                    <span className="om-pa-output-actions">
-                      <Tooltip label={t('Copy link')} side="top">
-                        <IconButton
-                          className="om-pa-output-btn"
-                          icon={<RemixIcon name="link" size={13} />}
-                          aria-label={t('Copy link')}
-                          onClick={() => onCopyLink(out.url)}
-                        />
-                      </Tooltip>
-                      <Tooltip label={t('Open')} side="top">
-                        {out.internalPath ? (
-                          <IconButton
-                            className="om-pa-output-btn"
-                            icon={<RemixIcon name="arrow-right-up-line" size={13} />}
-                            aria-label={t('Open')}
-                            onClick={() => onOpenInternal(out.internalPath!)}
-                          />
-                        ) : (
-                          <a
-                            className="om-pa-output-link-btn"
-                            href={out.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={t('Open')}
-                          >
-                            <RemixIcon name="external-link-line" size={13} />
-                          </a>
-                        )}
-                      </Tooltip>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
           {groupedActivities.length === 0 ? (
             <div className="om-pa-drawer-empty">
               <span className="om-pa-drawer-empty-icon" aria-hidden="true">
@@ -359,49 +481,241 @@ export function PersonalAgentDrawer({
             groupedActivities.map((group) => (
               <div key={group.label} className="om-pa-day-group">
                 <div className="om-pa-day-heading">{group.label}</div>
-                {group.items.map((item) => (
-                  <Button
-                    key={item.id}
-                    variant="plain"
-                    type="button"
-                    className="om-pa-activity-row"
-                    onClick={() => {
-                      if (item.chatId) onOpenChat(item.chatId);
-                    }}
-                  >
-                    <span className="om-pa-activity-icon" data-kind={item.kind}>
-                      {item.platform ? (
-                        <ChannelPlatformIcon platform={item.platform} size={16} />
-                      ) : (
-                        <RemixIcon
-                          name={
-                            item.kind === 'memory'
-                              ? 'brain-line'
-                              : item.kind === 'schedule'
-                                ? 'time-line'
-                                : item.kind === 'publish'
-                                  ? 'global-line'
-                                  : item.kind === 'session'
-                                    ? 'chat-1-line'
-                                    : 'sparkling-line'
-                          }
-                          size={15}
-                        />
+                {group.items.map((item) => {
+                  const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+                  const summaryText = cleanActivitySummary(item.summary || session?.previewText || '');
+                  const sessionFiles = item.chatId ? (filesBySessionId.get(item.chatId) ?? []) : [];
+                  const originLabel = item.platform
+                    ? (channelNameByPlatform.get(item.platform) ?? item.platform)
+                    : undefined;
+                  return (
+                    <div
+                      key={item.id}
+                      className="om-pa-activity-row"
+                      data-clickable={item.chatId ? 'true' : undefined}
+                    >
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-pa-activity-main"
+                        disabled={!item.chatId}
+                        onClick={() => {
+                          if (item.chatId) onOpenChat(item.chatId);
+                        }}
+                      >
+                        <span className="om-pa-activity-icon" data-kind={item.kind}>
+                          {item.platform ? (
+                            <ChannelPlatformIcon platform={item.platform} size={18} />
+                          ) : (
+                            <RemixIcon
+                              name={
+                                item.kind === 'memory'
+                                  ? 'brain-line'
+                                  : item.kind === 'schedule'
+                                    ? 'time-line'
+                                    : item.kind === 'publish'
+                                      ? 'global-line'
+                                      : item.kind === 'session'
+                                        ? 'chat-1-line'
+                                        : 'sparkling-line'
+                              }
+                              size={16}
+                            />
+                          )}
+                        </span>
+                        <span className="om-pa-activity-copy">
+                          <span className="om-pa-activity-head">
+                            <span className="om-pa-activity-title">{item.title}</span>
+                            {item.kind === 'schedule' && (
+                              <span className="om-pa-activity-kind-hint" aria-hidden="true">
+                                <RemixIcon name="time-line" size={12} />
+                              </span>
+                            )}
+                          </span>
+                          <span className="om-pa-activity-meta">
+                            <span className="om-pa-state-dot" data-state={item.status} aria-hidden="true" />
+                            <span className="om-pa-activity-status-label" data-state={item.status}>
+                              {t(activityStatusLabel(item.status))}
+                            </span>
+                            <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                            <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
+                            {originLabel && (
+                              <>
+                                <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                                <span className="om-pa-activity-origin">{originLabel}</span>
+                              </>
+                            )}
+                          </span>
+                          {summaryText && (
+                            <span className="om-pa-activity-summary">{summaryText}</span>
+                          )}
+                        </span>
+                      </Button>
+                      {sessionFiles.length > 0 && (
+                        <div className="om-pa-activity-files">
+                          {sessionFiles.slice(0, 2).map((f) => (
+                            <Button
+                              key={f.key}
+                              variant="plain"
+                              type="button"
+                              className="om-pa-activity-file-chip"
+                              title={f.title}
+                              onClick={() => openFile(f)}
+                            >
+                              <RemixIcon name={f.icon} size={12} />
+                              <span className="om-pa-activity-file-label">{f.title}</span>
+                            </Button>
+                          ))}
+                          {sessionFiles.length > 2 && (
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-pa-activity-file-chip"
+                              title={t('View all files')}
+                              onClick={() => onChangeTab('files')}
+                            >
+                              <span>+{sessionFiles.length - 2}</span>
+                            </Button>
+                          )}
+                        </div>
                       )}
-                    </span>
-                    <span className="om-pa-activity-copy">
-                      <span className="om-pa-activity-title">{item.title}</span>
-                      <span className="om-pa-activity-status">
-                        <span className="om-pa-state-dot" data-state={item.status} aria-hidden="true" />
-                        <span>{t(activityStatusLabel(item.status))} · {formatDividerTimestamp(item.updatedAt)}</span>
-                      </span>
-                      {item.summary && <span className="om-pa-activity-summary">{item.summary}</span>}
-                    </span>
-                  </Button>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {drawerTab === 'files' && (
+        <div className="om-pa-drawer-body">
+          <div className="om-pa-search-wrap">
+            <RemixIcon name="search-line" size={13} />
+            <input
+              type="text"
+              data-panel-search-input
+              value={fileSearch}
+              placeholder={t('Search files…')}
+              onChange={(e) => setFileSearch(e.target.value)}
+            />
+          </div>
+          {filteredFiles.length === 0 ? (
+            <div className="om-pa-drawer-empty">
+              <span className="om-pa-drawer-empty-icon" aria-hidden="true">
+                <RemixIcon name="folder-line" size={16} />
+              </span>
+              <p className="om-pa-muted-empty">{t('No files yet')}</p>
+            </div>
+          ) : (
+            <div className="om-pa-outputs-list">
+              {filteredFiles.map((file) => (
+                <div key={file.key} className="om-pa-output-row">
+                  <span className="om-pa-output-icon" aria-hidden="true">
+                    <RemixIcon name={file.icon} size={14} />
+                  </span>
+                  <div className="om-pa-output-copy">
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-pa-output-title-btn"
+                      title={file.title}
+                      onClick={() => openFile(file)}
+                    >
+                      <span className="om-pa-output-title">{file.title}</span>
+                    </Button>
+                    {file.sessionId && file.sessionTitle && (
+                      <Tooltip label={t('Open source session')} description={file.sessionTitle} side="top">
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-pa-output-source"
+                          onClick={() => onOpenChat(file.sessionId!)}
+                        >
+                          <RemixIcon name="chat-1-line" size={11} />
+                          <span className="om-pa-output-source-label">{file.sessionTitle}</span>
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </div>
+                  <span className="om-pa-output-actions">
+                    <Tooltip label={t('Open')} side="top">
+                      {file.internalPath ? (
+                        <IconButton
+                          className="om-pa-output-btn"
+                          icon={<RemixIcon name="arrow-right-up-line" size={13} />}
+                          aria-label={t('Open')}
+                          onClick={() => onOpenInternal(file.internalPath!)}
+                        />
+                      ) : (
+                        <a
+                          className="om-pa-output-link-btn"
+                          href={file.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={t('Open')}
+                        >
+                          <RemixIcon name="external-link-line" size={13} />
+                        </a>
+                      )}
+                    </Tooltip>
+                    <SharedMenuTrigger
+                      handle={fileMenuHandle}
+                      payload={file}
+                      tooltip={t('More')}
+                      trigger={
+                        <IconButton
+                          className="om-pa-output-btn"
+                          icon={<RemixIcon name="more-line" size={14} />}
+                          aria-label={t('More')}
+                        />
+                      }
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <SharedMenuRoot handle={fileMenuHandle} side="bottom" align="end" aria-label={t('More')}>
+            {(payload) => payload ? (
+              <>
+                {payload.sessionId && (
+                  <>
+                    <MenuGroup>
+                      <MenuGroupLabel>{t('Source session')}</MenuGroupLabel>
+                      <MenuItem
+                        icon={<RemixIcon name="chat-1-line" size={14} />}
+                        onClick={() => onOpenChat(payload.sessionId!)}
+                      >
+                        {payload.sessionTitle || t('Open session')}
+                      </MenuItem>
+                    </MenuGroup>
+                    <MenuSeparator />
+                  </>
+                )}
+                <MenuItem
+                  icon={<RemixIcon name={payload.internalPath ? 'arrow-right-up-line' : 'external-link-line'} size={14} />}
+                  onClick={() => openFile(payload)}
+                >
+                  {t('Open')}
+                </MenuItem>
+                {payload.downloadUrl && (
+                  <MenuItem
+                    icon={<RemixIcon name="download-2-line" size={14} />}
+                    onClick={() => downloadFile(payload)}
+                  >
+                    {t('Download')}
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={<RemixIcon name="link" size={14} />}
+                  onClick={() => onCopyLink(payload.url)}
+                >
+                  {t('Copy link')}
+                </MenuItem>
+              </>
+            ) : null}
+          </SharedMenuRoot>
         </div>
       )}
 
@@ -429,7 +743,24 @@ export function PersonalAgentDrawer({
               filteredSessions.map((s) => {
                 const isFocused = state?.profile.activeWorkerChatId === s.chatId;
                 const busy = busySessionId === s.chatId;
-                return (
+                const handleArchiveSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSearchArchive || archiveSearching) return;
+    const q = archiveQuery.trim();
+    if (!q) {
+      setArchiveHits(null);
+      return;
+    }
+    setArchiveSearching(true);
+    try {
+      const hits = await onSearchArchive(q);
+      setArchiveHits(hits);
+    } finally {
+      setArchiveSearching(false);
+    }
+  };
+
+  return (
                   <div key={s.chatId} className="om-pa-session-row" data-focused={isFocused ? 'true' : undefined}>
                     <div className="om-pa-session-top">
                       <span className="om-pa-state-dot" data-state={s.state} aria-hidden="true" />
@@ -529,6 +860,86 @@ export function PersonalAgentDrawer({
                 </div>
               </div>
             </div>
+          </div>
+
+          <div className="om-pa-drawer-card om-pa-archive-card">
+            <div className="om-pa-drawer-subhead">
+              <span className="om-pa-drawer-hint">
+                <RemixIcon name="history-line" size={13} />
+                <span>{t('Conversation archive')}</span>
+              </span>
+              {onCompactContext && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-action-btn"
+                  disabled={compacting}
+                  onClick={() => void onCompactContext()}
+                >
+                  {compacting ? t('Compacting…') : t('Compact now')}
+                </Button>
+              )}
+            </div>
+            <div className="om-pa-archive-meta">
+              <span>
+                {t('{count} saved messages', {
+                  count: state?.contextStatus?.totalMessages ?? state?.messages.length ?? 0,
+                })}
+              </span>
+              {(state?.contextStatus?.compactionCount ?? 0) > 0 && (
+                <span>
+                  · {t('{count} summaries', { count: state!.contextStatus!.compactionCount })}
+                </span>
+              )}
+            </div>
+            {state?.profile.compactedDigest && (
+              <details className="om-pa-digest-disclosure">
+                <summary>{t('Rolling summary')}</summary>
+                <p className="om-pa-digest-body">{state.profile.compactedDigest}</p>
+              </details>
+            )}
+            {onSearchArchive && (
+              <form className="om-pa-archive-search-form" onSubmit={(e) => void handleArchiveSearchSubmit(e)}>
+                <div className="om-pa-search-wrap">
+                  <RemixIcon name="search-line" size={13} />
+                  <input
+                    type="text"
+                    data-panel-search-input
+                    value={archiveQuery}
+                    placeholder={t('Search past messages…')}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setArchiveQuery(nextVal);
+                      if (!nextVal.trim()) setArchiveHits(null);
+                    }}
+                  />
+                </div>
+              </form>
+            )}
+            {archiveHits !== null && (
+              <div className="om-pa-archive-hits">
+                {archiveSearching ? (
+                  <span className="om-pa-muted-empty">{t('Searching archive…')}</span>
+                ) : archiveHits.length === 0 ? (
+                  <span className="om-pa-muted-empty">{t('No matching messages')}</span>
+                ) : (
+                  archiveHits.map((hit) => (
+                    <Button
+                      key={hit.messageId}
+                      variant="plain"
+                      type="button"
+                      className="om-pa-archive-hit-row"
+                      onClick={() => onJumpToMessage?.(hit.messageId)}
+                    >
+                      <span className="om-pa-archive-hit-meta">
+                        {hit.origin} · {formatDividerTimestamp(hit.createdAt)}
+                      </span>
+                      <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
+                    </Button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {manualMemOpen && (
@@ -688,7 +1099,24 @@ export function PersonalAgentDrawer({
             <div className="om-pa-list">
               {CHANNEL_PLATFORM_CATALOG.map((spec) => {
                 const count = connectedPlatforms.get(spec.id) ?? 0;
-                return (
+                const handleArchiveSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSearchArchive || archiveSearching) return;
+    const q = archiveQuery.trim();
+    if (!q) {
+      setArchiveHits(null);
+      return;
+    }
+    setArchiveSearching(true);
+    try {
+      const hits = await onSearchArchive(q);
+      setArchiveHits(hits);
+    } finally {
+      setArchiveSearching(false);
+    }
+  };
+
+  return (
                   <Button
                     key={spec.id}
                     variant="plain"

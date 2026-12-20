@@ -39,7 +39,10 @@ export type PaletteIconName =
   | 'settings-3-line'
   | 'file-code-line'
   | 'file-video-line'
-  | 'file-image-line';
+  | 'file-image-line'
+  | 'history-line'
+  | 'stack-line'
+  | 'folder-line';
 
 export type PaletteItem = {
   id: string;
