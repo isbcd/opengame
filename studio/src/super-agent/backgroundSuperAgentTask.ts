@@ -16,17 +16,34 @@ export type BackgroundSuperAgentTask =
  * Settings → Local Agents when it is installed, otherwise the most recently
  * verified installed Agent. Resolves no-agent when none can run.
  */
-export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPayload): Promise<BackgroundSuperAgentTask> {
+export async function startBackgroundSuperAgentTask(
+  payload: SuperAgentHandoffPayload,
+  options?: { cloudMode?: boolean },
+): Promise<BackgroundSuperAgentTask> {
   const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const repair = payload.attachments?.find(item => item.kind === 'game-project' && isHostedPackageTarget(item.publishTarget) && item.publishAction === 'fix');
-  if (repair && getCachedCloudDisklessMode()) {
-    const { conversation } = await createSuperAgentChat({
-      title: payload.title,
-      intent: 'game',
-      turn: { requestId, text: payload.prompt, mode: 'game', attachments: [repair] },
-    });
+  if (options?.cloudMode || getCachedCloudDisklessMode()) {
+    const { conversation } = await createSuperAgentChat(
+      repair
+        ? {
+            title: payload.title,
+            intent: 'game',
+            turn: { requestId, text: payload.prompt, mode: 'game', attachments: [repair] },
+          }
+        : {
+            ...(payload.title ? { title: payload.title } : {}),
+            turn: {
+              requestId,
+              text: payload.prompt,
+              ...(payload.hiddenInstructions?.trim() ? { hiddenInstructions: payload.hiddenInstructions.trim() } : {}),
+              ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+              ...(payload.mode ? { mode: payload.mode } : {}),
+              attachments: payload.attachments ?? [],
+            },
+          },
+    );
     return { ok: true, chat: conversation };
   }
   const directory = await gatewayRequest<AgentDirectory>('settings/agents');

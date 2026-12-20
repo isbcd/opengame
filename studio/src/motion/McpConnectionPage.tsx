@@ -292,7 +292,7 @@ export function McpConnectionPage({
       instruction = `${examplePrompt}\n\n${scenarioAgentPrompt(findScenario('black-friday')!, { locale, integration: info })}`;
     } else if (item.id === 'scenario-workflows' || item.id === 'scenario-agent-writeback') {
       instruction = `${examplePrompt}\n\n${t(item.prompt)}`;
-    } else if (item.id === 'anime-opening') {
+    } else if (item.id === 'anime-opening' || item.id === 'signup-credit') {
       instruction = [examplePrompt, t(item.prompt)].join('\n\n');
     } else if (item.id === 'search-recovery') {
       instruction = `${examplePrompt}\n\n${searchRecoveryExample(t)}`;

@@ -1,3 +1,4 @@
+import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import { readProjectZip } from '../../shared/project-zip.ts';
@@ -807,7 +808,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-function createApiFixture(overrides: {
+export function createApiFixture(overrides: {
   config?: Record<string, string | undefined>;
   deps?: Partial<CreateApiAppDeps>;
 } = {}) {
@@ -902,37 +903,9 @@ it('returns an uncacheable 413 for oversized user feedback without an unhandled 
   assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
-describe('Cloud read ownership', () => {
-  async function connectMcp(app: ReturnType<typeof createApiFixture>['app'], headers: Record<string, string>) {
-    let id = 0;
-    let sessionId: string | null = null;
-    const request = (method: string, params: Record<string, unknown>) => app.request('/mcp', {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
-    });
-    const initialized = await request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'read-ownership-test', version: '1.0.0' },
-    });
-    assert.equal(initialized.status, 200);
-    sessionId = initialized.headers.get('mcp-session-id');
-    assert.ok(sessionId);
-    return async (name: string, args: Record<string, unknown>) => {
-      const response = await request('tools/call', { name, arguments: args });
-      assert.equal(response.status, 200, name);
-      const payload = await response.json();
-      assert.ok(payload.result, name);
-      return payload.result;
-    };
-  }
+registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
 
+describe('Cloud read ownership', () => {
   it('isolates project reads across OpenGame workspaces', async (t) => {
     const { app, authStore, config, eventBus, gateway, library, pgClient, services, storage } = createApiFixture({
       config: { AUTH_MODE: 'oidc', APP_PRODUCT: 'opengame' },

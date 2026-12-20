@@ -35,8 +35,17 @@ it.each([
   expect(readCachedCoveredTemplates('en')).toBeNull();
 });
 
+it.each([
+  { warning: {} }, { warning: 123 }, { catalogVersion: {} }, { total: '1' }, { total: -1 }, { catalogReady: 'yes' },
+])('rejects invalid Explore page metadata in persisted snapshots for %j', meta => {
+  setSwrCacheEnabledForTests(true);
+  writeSwrCache('public', 'template-catalog:en:1', { items: [card], ...meta });
+  expect(readCachedCoveredTemplates('en')).toBeNull();
+});
+
 it.each([null, {}, { items: null }, { items: [null] }, { items: [{ ...card, tags: null }] },
-  { items: [{ ...card, duration: '5' }] }, { items: [{ ...card, author: {} }] }])(
+  { items: [{ ...card, duration: '5' }] }, { items: [{ ...card, author: {} }] },
+  { items: [card], warning: {} }, { items: [card], catalogVersion: {} }, { items: [card], total: '1' }])(
   'recovers both Explore feeds from %j without caching bad cards', async response => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     setSwrCacheEnabledForTests(true);

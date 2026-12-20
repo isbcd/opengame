@@ -66,6 +66,7 @@ import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
+import './appSidebarMotion.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
 
@@ -150,8 +151,7 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
 const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
-  motion: 'film-ai-line',
-  design: 'pencil-ruler-2-line',
+  ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
 };
 
 /** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
@@ -1567,7 +1567,6 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Asset generation')}</h2>
               {(['image', 'video'] as const).map(kind => {
                 const active = isModalityActive(kind);
-                const product = EXTERNAL_PRODUCT_LINKS.find(link => link.id === (kind === 'image' ? 'nano3' : 'happywan'));
                 return (
                   <Button
                     key={kind}
@@ -1586,14 +1585,6 @@ export function AppSidebar({
                   >
                     <SidebarHoverIcon name={modalityIcons[kind]} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(mediaLabels[kind])}</span>
-                    {product && (
-                      <span className="om-app-sidebar-model-slot" aria-hidden="true">
-                        <span className="om-badge om-app-sidebar-model">
-                          {product.id === 'nano3' ? <NanoBananaMark monochrome /> : <HappyWanMark monochrome />}
-                          {product.label}
-                        </span>
-                      </span>
-                    )}
                   </Button>
                 );
               })}
