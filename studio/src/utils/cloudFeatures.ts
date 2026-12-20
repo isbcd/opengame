@@ -7,7 +7,11 @@ export { CLOUD_P1_FEATURES, type CloudFeatureKey };
 let testOverrides: Partial<Record<CloudFeatureKey, boolean>> | null = null;
 
 export function externalAgentSetupAvailable(cloudDiskless = getCachedCloudDisklessMode()): boolean {
-  return !cloudDiskless || currentProductId() !== 'opengame';
+  return !usesHostedStudioAccount(cloudDiskless);
+}
+
+export function usesHostedStudioAccount(cloudWeb: boolean): boolean {
+  return cloudWeb && currentProductId() === 'opengame';
 }
 
 export function useExternalAgentSetupAvailable(): boolean {

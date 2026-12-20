@@ -9,6 +9,7 @@ import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
+import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import { gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
@@ -18,6 +19,7 @@ export interface AccountRoutesDeps {
   authStore: AuthStore;
   gateway: PlatformModelGateway;
   cache?: AuthKeyValueCache;
+  logger?: Logger;
   upgradeHandoffEnabled?: boolean;
 }
 
@@ -31,9 +33,17 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   const consoleUrl = deps.config.OPENDESIGN_CONSOLE_URL;
   const oauthCfg = buildOAuth21Config(deps.config);
 
+  app.get('/signup-grant-usage', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const offer = await deps.gateway.getSignupGrantOffer?.(c.req.raw.signal);
+    return c.json(offer ?? { enabled: false, defaultImageModelId: null, models: [] });
+  });
+
   app.get('/summary', async (c) => {
     try {
       const auth = getAuthContext(c);
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Vary', 'Cookie, Authorization');
       const refresh = c.req.query('refresh') === 'true';
       const gatewayCtx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
@@ -101,7 +111,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     const auth = getAuthContext(c);
     const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
     // fail-open: return null cap when billing summary lookup fails
-    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => null);
+    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => {
+      deps.logger?.warn('Billing unavailable for account resolution cap');
+      return null;
+    });
     const cap = billing && !billing.unavailable
       ? imageResolutionCapForPlan(billing.plan, c.req.query('modelId'))
       : undefined;

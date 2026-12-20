@@ -31,9 +31,10 @@ test("the npm build references the staged media objects and no inline Studio sam
   checkArtwork(dist);
   const fetcher = async url => new Response(readFileSync(join(output, new URL(url).pathname)));
   for (const file of staged.files) {
-    const ext = file.contentType === "image/webp" ? "webp" : "svg";
+    const ext = { "image/webp": "webp", "video/webm": "webm", "video/mp4": "mp4" }[file.contentType] ?? "svg";
     assert.equal(file.url, mediaOrigin + "/" + mediaPrefix + file.sha256 + "." + ext);
-    assert.ok(file.width > 0 && file.height > 0 && file.license);
+    // Sharp cannot measure video. Promo clips take their size from the poster.
+    assert.ok((ext === "webm" || ext === "mp4" || (file.width > 0 && file.height > 0)) && file.license);
     await downloadVerifiedBytes(file.url, { ...file, fetcher });
   }
 });

@@ -44,6 +44,7 @@ import {
   parsePastedStoreData,
 } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
+import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
 import { useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
 export { readAgentTask } from './useScenarioAgentTask';
 
@@ -320,7 +321,7 @@ export function ScenarioStudioView({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [making, setMaking] = useState(false);
   const [handedOffAt, setHandedOffAt] = useState<number | null>(null);
-  const agent = useScenarioAgentTask(run?.id ?? null, api.refresh);
+  const agent = useScenarioAgentTask(run?.id ?? null, api.refresh, { tailRefresh: hasPendingVideoDeliverable(deliverables, run, poolItems) });
   const agentTask = agent.task;
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -991,30 +992,24 @@ export function ScenarioStudioView({
     }
   };
 
-  const missing = [{ id: 'idea', label: 'Core idea' }, ...inputFields].filter(field => !(values[field.id] ?? '').trim());
-
   const makeKit = async () => {
     if (making || agentWorking || agent.pending || changingSource || pendingSource || agentUnavailableReason) return;
-    if (urlEdited.current && quickUrl.trim() !== values.pageUrl) {
-      toast.showToast(t('Save or discard the URL edit first'), 'error', 'feedback');
-      return;
-    }
+    const freshValues: Record<string, string> = { ...latest.current };
+    const pendingUrl = resolvePendingUrlBeforeLaunch({ urlEdited: urlEdited.current, quickUrl, savedUrl: values.pageUrl, run, freshValues, hasVisual: Boolean(visualSeed), scenarioId: scenario.id, isZh, update });
+    if (pendingUrl === 'blocked') { toast.showToast(t('Save or discard the URL edit first'), 'error', 'feedback'); return; }
+    if (pendingUrl === 'applied') urlEdited.current = false;
     if (!selectedStyleOption) {
       toast.showToast(t('Custom style detected. Confirm a style in step 2.'), 'error', 'feedback');
       return;
     }
-    if (values.commerceGoal === 'review-shorts' && !values.buyerReviews?.trim()) {
+    if (values.commerceGoal === 'review-shorts' && !values.buyerReviews?.trim() && !(freshValues.pageUrl ?? '').trim()) {
       toast.showToast(t('Supply real buyer reviews in step 1 before making review Shorts.'), 'error', 'feedback');
       selectRailStep(1);
       return;
     }
     update(selectedStyleOption.patch);
-    if (usesProduct && !(values.productName ?? '').trim()) {
-      toast.showToast(t('Choose or add a product first'), 'error', 'feedback');
-      return;
-    }
-    if (missing.length) {
-      toast.showToast(t('Fill in {field} first', { field: t(missing[0].label) }), 'error', 'feedback');
+    if (!hasScenarioLaunchInput({ values: freshValues, inputFields, productImageCount: product?.images?.length ?? 0, referenceCount: references.length, poolItems })) {
+      toast.showToast(t('Fill in {field} first', { field: t('Product or source URL') }), 'error', 'feedback');
       return;
     }
     setMaking(true);

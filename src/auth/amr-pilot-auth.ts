@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CloudError } from '../contracts/errors.ts';
+import { AmrPilotAuthError, type AmrPilotAuthOperation as Operation } from './amr-pilot-auth-error.ts';
 import type { AppConfig } from '../infra/config.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -25,33 +26,7 @@ const issuedGrant = renewedGrant.extend({
   token: z.string().regex(/^amr-grant-[A-Za-z0-9_-]{43}$/),
 });
 export type AmrPilotGrant = z.infer<typeof issuedGrant>;
-
-type Operation = 'resolve-identity' | 'issue-grant' | 'renew-grant' | 'revoke-grant';
-type Failure = 'request_failed' | 'unexpected_status' | 'invalid_response';
-
-export class AmrPilotAuthError extends Error {
-  readonly operation: Operation;
-  readonly code: Failure;
-  readonly status?: number;
-
-  constructor(operation: Operation, code: Failure, status?: number) {
-    super(`AMR Pilot authorization: ${operation} failed (${code}${status === undefined ? '' : `, HTTP ${status}`})`);
-    this.name = 'AmrPilotAuthError';
-    this.operation = operation;
-    this.code = code;
-    this.status = status;
-  }
-
-  /** True when AMR explicitly rejected the request with a 4xx status. */
-  get rejected(): boolean {
-    return this.code === 'unexpected_status' && this.status !== undefined && this.status >= 400 && this.status < 500;
-  }
-
-  /** True when the failure is transient (network/timeout, 5xx, or invalid response) and may succeed on retry. */
-  get retryable(): boolean {
-    return !this.rejected;
-  }
-}
+export { AmrPilotAuthError };
 
 export interface AmrPilotAuthOptions {
   baseUrl: string;

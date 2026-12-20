@@ -187,3 +187,24 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
   }
   return result;
 }
+
+export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
+  const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
+  const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
+    item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
+  const latestByProject = new Map<string, SuperAgentArtifact>();
+  for (const item of motionExports) {
+    const latest = latestByProject.get(item.projectId);
+    if (!latest || (item.exportRequestedAt ?? item.createdAt) >= (latest.exportRequestedAt ?? latest.createdAt)) {
+      latestByProject.set(item.projectId, item);
+    }
+  }
+  for (const item of motionExports) {
+    const latest = latestByProject.get(item.projectId);
+    if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
+  }
+  return {
+    artifacts: replaced.size ? artifacts.filter(item => !replaced.has(item.id)) : artifacts,
+    replaced,
+  };
+}

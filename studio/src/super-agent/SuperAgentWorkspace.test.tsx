@@ -3293,11 +3293,9 @@ it.each(['composer', 'existing-chat handoff'])('refreshes the draft model and se
 
 it('keeps the standalone TapTap preview and manual downloads with the new cloud conversation', async () => {
   (globalThis as { __OM_IP_COUNTRY__?: string }).__OM_IP_COUNTRY__ = 'CN';
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
-  document.head.append(shell);
-  onTestFinished(() => shell.remove());
+  const shell = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' }));
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { shell.remove(); setCloudAuthHint(null); });
   resetGamePublishStore();
   clearSuperAgentCache();
   const game = {
@@ -5714,7 +5712,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(communityCover.closest('.om-sa-game-tile')?.querySelector(`a[href="${sampleCommunity.external!.postUrl}"]`)).toBeNull();
   const origin = new URL(sampleCommunity.external!.url).origin;
   await act(async () => communityCover.focus());
-  expect(document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)).toBeTruthy();
+  await vi.waitFor(() => expect(document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)).toBeTruthy());
 
   await act(async () => communityCover.click());
   const gameFrame = () => container.querySelector<HTMLIFrameElement>(`iframe[title="${sampleCommunity.title}"]`);

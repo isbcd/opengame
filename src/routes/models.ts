@@ -217,6 +217,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
+            ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
           }
         : null;
