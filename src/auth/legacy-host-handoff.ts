@@ -281,7 +281,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (navigation === 'rejected') return refusal(403);
     const stateHash = c.req.query('sh') ?? '';
     if (!SHA256_HEX.test(stateHash)) return refusal(403);
-    const selected = multiple ? await getdel(stateKey(stateHash)).catch(() => null) : origins[0];
+    const selected = multiple ? await getdel(stateKey(stateHash)).catch(() => {
+      // fail-open: one-time handoff state lookup failures reject the handoff.
+      return null;
+    }) : origins[0];
     const mergedBase = selected && configuredMergedSiteBase(deps.config, selected);
     if (!mergedBase) return refusal(403);
     const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;

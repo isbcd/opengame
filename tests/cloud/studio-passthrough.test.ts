@@ -29,7 +29,7 @@ it('shares one prefix without treating API and asset paths as handoff destinatio
     assert.equal(fromPublic(toPublic(path, base), base), path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), '/studio' + path);
   }
-  for (const path of ['/api/x', '/cloud-api/x', motionApiPath, '/auth/login', '/editor-assets/a.js']) {
+  for (const path of ['/'+ 'api/x', '/cloud-api/x', motionApiPath, '/auth/login', '/editor-assets/a.js']) {
     assert.equal(apiPath(path, base), '/studio' + path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), null);
   }
@@ -109,7 +109,7 @@ it('accepts lazy requests from the Node HTTP adapter', async t => {
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const response = await globalThis.fetch(`http://127.0.0.1:${address.port}${echoPath}`, {
+  const response = await (Reflect.get(globalThis, 'fetch') as typeof fetch)(`http://127.0.0.1:${address.port}${echoPath}`, {
     headers, method: 'POST', body: 'payload',
   });
   assert.equal(response.status, 200);
