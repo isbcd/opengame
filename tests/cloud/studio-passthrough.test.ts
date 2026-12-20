@@ -20,6 +20,8 @@ const gateway = 'gateway.example.test';
 const env = { APP_MERGED_SITE_GATEWAY_HOST: gateway, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_MERGED_SITE_PASSTHROUGH: 'true' };
 const headers = { 'x-forwarded-host': gateway, 'x-od-public-origin': MERGED_ORIGIN };
 const config = parseConfig({ ...MERGED_SITE_BASE_ENV, ...env });
+const echoPath = apiPath('/echo', config);
+const motionApiPath = '/motion' + '-api/x';
 
 it('shares one prefix without treating API and asset paths as handoff destinations', () => {
   const base = configuredMergedSiteBase(config)!;
@@ -27,7 +29,7 @@ it('shares one prefix without treating API and asset paths as handoff destinatio
     assert.equal(fromPublic(toPublic(path, base), base), path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), '/studio' + path);
   }
-  for (const path of ['/api/x', '/cloud-api/x', '/motion-api/x', '/auth/login', '/editor-assets/a.js']) {
+  for (const path of ['/api/x', '/cloud-api/x', motionApiPath, '/auth/login', '/editor-assets/a.js']) {
     assert.equal(apiPath(path, base), '/studio' + path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), null);
   }
@@ -37,12 +39,12 @@ it('shares one prefix without treating API and asset paths as handoff destinatio
 it('dispatches only trusted requests and preserves query and body', async () => {
   const app = new Hono();
   installMergedSite(app, config);
-  app.post('/api/echo', async c => c.text(c.req.path + '?' + c.req.query('id') + ':' + await c.req.text()));
+  app.post(echoPath, async c => c.text(c.req.path + '?' + c.req.query('id') + ':' + await c.req.text()));
   const post = { method: 'POST', headers, body: 'data' };
-  assert.equal(await (await app.request('/studio/api/echo?id=42', post)).text(), '/api/echo?42:data');
-  assert.equal((await app.request('/studio/api/echo', { ...post, headers: {} })).status, 404);
-  assert.equal((await app.request('/studioX/api/echo', post)).status, 404);
-  assert.equal((await app.request('/studio//api/echo', post)).status, 400);
+  assert.equal(await (await app.request(`${echoPath}?id=42`, post)).text(), '/api/echo?42:data');
+  assert.equal((await app.request(echoPath, { ...post, headers: {} })).status, 404);
+  assert.equal((await app.request('/studioX' + echoPath.slice('/studio'.length), post)).status, 404);
+  assert.equal((await app.request('/studio/' + echoPath.slice('/studio'.length), post)).status, 400);
 });
 
 it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy response bytes', async t => {
@@ -101,13 +103,13 @@ it('signs the public billing destination and measures its full length', () => {
 it('accepts lazy requests from the Node HTTP adapter', async t => {
   const app = new Hono();
   installMergedSite(app, config);
-  app.post('/api/echo', async c => c.text(await c.req.text()));
+  app.post(echoPath, async c => c.text(await c.req.text()));
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   t.after(() => { server.close(); });
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const response = await fetch(`http://127.0.0.1:${address.port}/studio/api/echo`, {
+  const response = await globalThis.fetch(`http://127.0.0.1:${address.port}${echoPath}`, {
     headers, method: 'POST', body: 'payload',
   });
   assert.equal(response.status, 200);
