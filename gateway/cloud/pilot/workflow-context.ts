@@ -177,33 +177,25 @@ function extractWorkflowOptionHints(tags: readonly SuperAgentContextTag[] | unde
   return hints;
 }
 
-/**
- * Builds a strictly bounded (<= WORKFLOW_CONTEXT_MAX_BYTES UTF-8) L4 `<opendesign_workflow_context>` block
- * for a bound cloud workflow run, carrying the user's locale directive, verified brief/deliverables,
- * mounted pool photo paths, and flexible product-URL inspection guidance.
- */
-export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): string {
-  const { scenario, run, designStudioEnabled, poolAssetPaths, contextTags } = input;
-  const effectiveLocale = (input.locale || run.locale || 'en').trim();
+type WorkflowDeliverableDescriptor = { id: string; title: string; type: string; format?: string };
+
+function mapScenarioDeliverables(
+  scenario: ScenarioDefinition,
+  designStudioEnabled: boolean,
+  run?: ScenarioRun,
+): {
+  selectedDeliverables: WorkflowDeliverableDescriptor[];
+  skippedSteps: string[];
+  unavailableSteps: string[];
+} {
   const isEcommerceMediaKit = scenario.id === 'black-friday';
-
-  const brief: Record<string, string | string[]> = {};
-  for (const [key, value] of Object.entries(run.brief ?? {})) {
-    if (Array.isArray(value)) {
-      const cleaned = value.map(item => clipText(String(item), 160)).filter(Boolean).slice(0, 8);
-      if (cleaned.length) brief[key] = cleaned;
-    } else if (typeof value === 'string' && value.trim()) {
-      brief[key] = clipText(value, key === 'pageUrl' ? 400 : 320);
-    }
-  }
-
   const deliverableSteps = scenario.steps.filter(step => step.type !== 'brief');
   const skippedSteps: string[] = [];
   const unavailableSteps: string[] = [];
-  const selectedDeliverables: Array<{ id: string; title: string; type: string; format?: string }> = [];
+  const selectedDeliverables: WorkflowDeliverableDescriptor[] = [];
 
   for (const step of deliverableSteps) {
-    const state = run.steps[step.id];
+    const state = run?.steps[step.id];
     if (state?.status === 'skipped') {
       skippedSteps.push(step.id);
       continue;
@@ -252,6 +244,131 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     }
     selectedDeliverables.push({ id: step.id, title: step.title, type: step.type });
   }
+  return { selectedDeliverables, skippedSteps, unavailableSteps };
+}
+
+function buildEcommerceKitGuidance(options: {
+  hasActiveImageStep: boolean;
+  hasActiveDetailPoster: boolean;
+  hasActiveVideoStep: boolean;
+  hasActiveSocialStep: boolean;
+  aspect?: string;
+  boundRun: boolean;
+}): string {
+  const parts: string[] = [
+    options.boundRun
+      ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
+      : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
+  ];
+  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
+  if (options.hasActiveImageStep) {
+    if (options.hasActiveDetailPoster) {
+      parts.push(
+        `Posters/visuals: cohesive raster PNG/JPG set (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
+      );
+    } else if (options.hasActiveVideoStep && !options.hasActiveSocialStep) {
+      parts.push(
+        `Cover/anchor frame: 1 high-impact raster PNG/JPG key cover${aspectHint} anchored on the real product to pair with the promo video.`,
+      );
+    } else if (options.hasActiveSocialStep && !options.hasActiveVideoStep) {
+      parts.push(
+        `Social visual set: cohesive raster PNG/JPG carousel/poster set${aspectHint} with legible fact-grounded copy tailored for social feeds.`,
+      );
+    } else {
+      parts.push(
+        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual) with legible fact-grounded copy.`,
+      );
+    }
+  }
+  if (options.hasActiveVideoStep) {
+    parts.push(
+      `Promo video: standalone AIGC MP4 clip(s)${aspectHint} via multimodal video generation (image-to-video / text-to-video / native-audio) anchored on the real product photo or hero frame.`,
+    );
+  }
+  parts.push(
+    'Build an interactive HTML page (studio="design") or editable Motion project (studio="motion") only if the user explicitly asks for an interactive webpage or editable Motion timeline.',
+  );
+  return `E-commerce AIGC kit: ${parts.join(' ')}`;
+}
+
+/**
+ * Builds a compact L4 `<opendesign_workflow_context>` block for an unbound (template-only) workflow
+ * attachment when no saved ScenarioRun `runId` exists (e.g. cloud guest or fail-open quick launch).
+ */
+export function buildPilotWorkflowTemplateContext(input: {
+  scenario: ScenarioDefinition;
+  designStudioEnabled: boolean;
+  contextTags?: readonly SuperAgentContextTag[];
+}): string {
+  const { scenario, designStudioEnabled, contextTags } = input;
+  const isEcommerceMediaKit = scenario.id === 'black-friday';
+  const { selectedDeliverables, unavailableSteps } = mapScenarioDeliverables(scenario, designStudioEnabled);
+  const selectedOptions = extractWorkflowOptionHints(contextTags);
+  const hasActiveImageStep = selectedDeliverables.some(item => item.type === 'image');
+  const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
+  const hasActiveVideoStep = selectedDeliverables.some(item => item.type === 'video');
+  const hasActiveSocialStep = selectedDeliverables.some(item => item.type === 'social-pack');
+
+  const guidance: string[] = [
+    "Match the user's language across all replies, ad copy, poster text, scripts, and captions.",
+    'Fact & URL redline: If the user supplies a product URL, inspect it with available web/browser tools; if it hits a login wall, CAPTCHA, or anti-bot block, stop concisely and ask for product photos or key info without fabricating prices, specs, sales, or reviews.',
+    ...(isEcommerceMediaKit
+      ? [
+          'Product refs: Save useful product photos from any product URL under hidden /workspace/projects/_outputs/.refs/ (excluded from deliverables) and pass their exact paths as reference_images.',
+          buildEcommerceKitGuidance({
+            hasActiveImageStep,
+            hasActiveDetailPoster,
+            hasActiveVideoStep,
+            hasActiveSocialStep,
+            boundRun: false,
+          }),
+        ]
+      : []),
+    ...(unavailableSteps.length > 0
+      ? ['Deliverable scope: Note honestly that steps in unavailableDeliverables are unavailable in this environment.']
+      : []),
+  ];
+
+  const payload: Record<string, unknown> = {
+    workflow: scenario.id,
+    title: scenario.title,
+    designStudioAvailable: designStudioEnabled,
+    ...(selectedOptions.length ? { selectedOptions } : {}),
+    deliverables: selectedDeliverables,
+    ...(unavailableSteps.length ? { unavailableDeliverables: unavailableSteps } : {}),
+    guidance,
+  };
+  let wrapped = wrapContext(payload, true);
+  if (fitsBudget(wrapped)) return wrapped;
+  wrapped = wrapContext(payload, false);
+  return wrapped;
+}
+
+/**
+ * Builds a strictly bounded (<= WORKFLOW_CONTEXT_MAX_BYTES UTF-8) L4 `<opendesign_workflow_context>` block
+ * for a bound cloud workflow run, carrying the user's locale directive, verified brief/deliverables,
+ * mounted pool photo paths, and flexible product-URL inspection guidance.
+ */
+export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): string {
+  const { scenario, run, designStudioEnabled, poolAssetPaths, contextTags } = input;
+  const effectiveLocale = (input.locale || run.locale || 'en').trim();
+  const isEcommerceMediaKit = scenario.id === 'black-friday';
+
+  const brief: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(run.brief ?? {})) {
+    if (Array.isArray(value)) {
+      const cleaned = value.map(item => clipText(String(item), 160)).filter(Boolean).slice(0, 8);
+      if (cleaned.length) brief[key] = cleaned;
+    } else if (typeof value === 'string' && value.trim()) {
+      brief[key] = clipText(value, key === 'pageUrl' ? 400 : 320);
+    }
+  }
+
+  const { selectedDeliverables, skippedSteps, unavailableSteps } = mapScenarioDeliverables(
+    scenario,
+    designStudioEnabled,
+    run,
+  );
 
   let selectedOptions = extractWorkflowOptionHints(contextTags);
 
@@ -286,28 +403,18 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     ? 'Product refs: Save useful product photos from brief.pageUrl under hidden /workspace/projects/_outputs/.refs/ (excluded from deliverables) and pass their exact paths as reference_images so generated posters and videos match the real product; skip any host-blocked image honestly.'
     : 'Product photo reference: Import useful product photos into the workspace asset library via public-URL asset import so downstream stills and video preserve the real product appearance; skip any host-blocked image and note it honestly.';
 
-  const ecommerceDeliverableRules: string[] = [];
-  if (isEcommerceMediaKit) {
-    const parts: string[] = [
-      'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).',
-    ];
-    if (hasActiveImageStep) {
-      parts.push(
-        hasActiveDetailPoster
-          ? 'Posters/visuals: cohesive raster PNG/JPG set (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.'
-          : 'Posters/visuals: cohesive raster PNG/JPG set (hero poster/main shot, selling-point callout poster, lifestyle visual) with legible fact-grounded copy.',
-      );
-    }
-    if (hasActiveVideoStep) {
-      parts.push(
-        'Promo video: standalone AIGC MP4 clip(s) via multimodal video generation (image-to-video / text-to-video / native-audio) anchored on the real product photo or hero frame.',
-      );
-    }
-    parts.push(
-      'Build an interactive HTML page (studio="design") or editable Motion project (studio="motion") only if the user explicitly asks for an interactive webpage or editable Motion timeline.',
-    );
-    ecommerceDeliverableRules.push(`E-commerce AIGC kit: ${parts.join(' ')}`);
-  }
+  const ecommerceDeliverableRules: string[] = isEcommerceMediaKit
+    ? [
+        buildEcommerceKitGuidance({
+          hasActiveImageStep,
+          hasActiveDetailPoster,
+          hasActiveVideoStep,
+          hasActiveSocialStep,
+          aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
+          boundRun: true,
+        }),
+      ]
+    : [];
 
   const summaryRule = `Silent board sync (auto-hidden from chat): Append one fenced \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON block at the very end with no heading or intro line: {"brief":{"productName":...,"brandName":...,"productDescription":...,"idea":...,"salePrice":...,"originalPrice":...}${hasActiveSocialStep ? ',"socialPosts":[{"platform":"x"|"instagram"|"tiktok"|"douyin"|"xiaohongshu"|"linkedin","title":...,"text":...,"hashtags":[...]}]' : ''}}.`;
 
@@ -468,11 +575,16 @@ export function parseWorkflowSummaryBlock(
   scenario: ScenarioDefinition,
 ): ParsedWorkflowSummary | null {
   if (!assistantText || !assistantText.includes(WORKFLOW_SUMMARY_FENCE)) return null;
-  const fenceRe = /```opendesign-workflow-summary\s*([\s\S]*?)```/gi;
+  const fenceRe = /(`{3,})[ \t]*opendesign-workflow-summary[ \t]*(?:\r?\n|\s)([\s\S]*?)\1/gi;
   let match: RegExpExecArray | null;
   let lastBody: string | null = null;
   while ((match = fenceRe.exec(assistantText)) !== null) {
-    if (match[1]?.trim()) lastBody = match[1].trim();
+    if (match[2]?.trim()) lastBody = match[2].trim();
+  }
+  if (!lastBody) {
+    // Also recover valid JSON from an unclosed trailing sync fence (e.g. if the closing ticks were omitted).
+    const openMatch = /`{3,}[ \t]*opendesign-workflow-summary[ \t]*(?:\r?\n|\s)([\s\S]+)$/i.exec(assistantText);
+    if (openMatch?.[1]?.trim()) lastBody = openMatch[1].trim();
   }
   if (!lastBody) return null;
 

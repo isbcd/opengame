@@ -70,7 +70,15 @@ export function isReferenceOnlyAssetToolEvent(toolEvent: NonNullable<SuperAgentM
     try {
       const parsed = JSON.parse(rawInput) as Record<string, unknown>;
       const params = parsed.params && typeof parsed.params === 'object' ? (parsed.params as Record<string, unknown>) : undefined;
-      if (parsed.action === 'import' && (typeof params?.url === 'string' || typeof params?.sourceUrl === 'string')) {
+      if (
+        parsed.action === 'import'
+        && (
+          typeof params?.url === 'string'
+          || typeof params?.sourceUrl === 'string'
+          || typeof parsed.url === 'string'
+          || typeof parsed.sourceUrl === 'string'
+        )
+      ) {
         return true;
       }
     } catch {
@@ -84,14 +92,17 @@ export function isReferenceOnlyAssetToolEvent(toolEvent: NonNullable<SuperAgentM
 
 /**
  * On e-commerce AIGC kits (`black-friday`), when `detail-page` is active without an HTML Design
- * project, routes one generated PDP/banner/feature poster image to `detail-page` while keeping at
- * least one generated image on `product-images`.
+ * project, routes a generated PDP/banner/feature poster image to `detail-page`:
+ * - When `product-images` is also active, always keeps at least one generated image on `product-images`
+ *   (whether already in the run pool from an earlier pass/turn or in the current batch).
+ * - When `product-images` is skipped, routes unassigned generated images directly to `detail-page`.
  */
 export function assignBlackFridayDetailPosterStep(
   scenario: ScenarioDefinition,
   currentRun: ScenarioRun,
   poolEntries: readonly WorkflowWritebackPoolEntry[],
   hasTurnDesignProject: boolean,
+  imageEntries?: ReadonlySet<WorkflowWritebackPoolEntry>,
 ): void {
   if (
     scenario.id !== 'black-friday'
@@ -99,8 +110,21 @@ export function assignBlackFridayDetailPosterStep(
     || !currentRun.steps['detail-page']
     || currentRun.steps['detail-page'].status === 'skipped'
     || Boolean(currentRun.steps['detail-page'].links.designProjectId)
-    || currentRun.pool.some(item => item.stepId === 'detail-page' && item.source !== 'upload')
   ) {
+    return;
+  }
+
+  const productImagesSkipped = currentRun.steps['product-images']?.status === 'skipped';
+  if (productImagesSkipped) {
+    for (const entry of poolEntries) {
+      if (entry.stepId === null && (imageEntries ? imageEntries.has(entry) : inferModalityFromPath(entry.label) === 'image')) {
+        entry.stepId = 'detail-page';
+      }
+    }
+    return;
+  }
+
+  if (currentRun.pool.some(item => item.stepId === 'detail-page' && item.source !== 'upload')) {
     return;
   }
   const productImageEntries = poolEntries.filter(entry => entry.stepId === 'product-images');
@@ -111,8 +135,7 @@ export function assignBlackFridayDetailPosterStep(
     return;
   }
   const matchedBanner = productImageEntries.find(entry => entry.label && PDP_BANNER_LABEL_RE.test(entry.label));
-  const targetForDetailPoster = matchedBanner
-    ?? (productImageEntries.length >= 2 ? productImageEntries[productImageEntries.length - 1] : undefined);
+  const targetForDetailPoster = matchedBanner ?? productImageEntries[productImageEntries.length - 1];
   if (targetForDetailPoster) {
     targetForDetailPoster.stepId = 'detail-page';
   }

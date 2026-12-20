@@ -116,4 +116,25 @@ describe('ExecutionTimeline workflow summary fence stripping', () => {
     expect(renderedText).not.toContain(WORKFLOW_SUMMARY_FENCE);
     expect(renderedText).not.toContain('HiddenStreamingBrand');
   });
+
+  it('omits empty ghost assistant bubbles when a message contains only an opendesign-workflow-summary fence', () => {
+    const chat = buildChat(
+      `\`\`\` ${WORKFLOW_SUMMARY_FENCE}\n{"brandName":"GhostBubbleBrand"}\n\`\`\``,
+      'completed',
+    );
+
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    expect(container?.querySelectorAll('article.om-sa-message[data-role="assistant"]').length).toBe(0);
+    expect(container?.textContent ?? '').not.toContain('GhostBubbleBrand');
+  });
 });

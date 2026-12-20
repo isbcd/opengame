@@ -393,6 +393,7 @@ async function syncAssetsToScenarioRun(
   if (!uniqueCandidates.length) return { run: currentRun, addedCount: 0 };
 
   const poolEntries: WorkflowWritebackPoolEntry[] = [];
+  const imageEntries = new Set<WorkflowWritebackPoolEntry>();
   for (const candidate of uniqueCandidates.slice(0, 30)) {
     let modality = candidate.modalityHint;
     let label = candidate.label;
@@ -419,17 +420,19 @@ async function syncAssetsToScenarioRun(
     }
     if (!modality) continue;
     const targetStep = findActiveStepForType(scenario, currentRun, modality);
-    poolEntries.push({
+    const entry: WorkflowWritebackPoolEntry = {
       ref: { type: 'asset', assetId: candidate.assetId, versionId: candidate.versionId },
       ...(label ? { label } : {}),
       stepId: targetStep?.id ?? null,
       source: 'agent',
-    });
+    };
+    if (modality === 'image') imageEntries.add(entry);
+    poolEntries.push(entry);
   }
 
   if (!poolEntries.length) return { run: currentRun, addedCount: 0 };
 
-  assignBlackFridayDetailPosterStep(scenario, currentRun, poolEntries, ctx.hasTurnDesignProject);
+  assignBlackFridayDetailPosterStep(scenario, currentRun, poolEntries, ctx.hasTurnDesignProject, imageEntries);
 
   try {
     const added = await withRevisionRetry(readRun, async latestRun => {

@@ -1,5 +1,13 @@
 import type { ScenarioBriefField } from './scenarios.ts';
 
+export const aspectOptions = [
+  { id: '16:9', label: '16:9 Landscape' },
+  { id: '9:16', label: '9:16 Vertical' },
+  { id: '1:1', label: '1:1 Square' },
+  { id: '3:4', label: '3:4 Portrait' },
+  { id: '4:5', label: '4:5 Portrait' },
+] as const;
+
 export const durationOptions = [
   { id: '15', label: '15s' },
   { id: '30', label: '30s' },

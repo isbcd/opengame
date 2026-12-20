@@ -6010,7 +6010,7 @@ export class SuperAgentConversations {
       let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
-        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id), { contextTags: input.contextTags });
+        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id), { contextTags: sanitizedContextTags });
         // The cloud runs every turn on Pilot with a model from the cloud model list (OPEND-5964).
         startingPilot?.abort.signal.throwIfAborted();
         pilotGrant = await pilotAccess?.open();

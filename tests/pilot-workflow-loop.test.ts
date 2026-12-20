@@ -1213,7 +1213,23 @@ test('parseWorkflowSummaryBlock accepts flat top-level brief keys and stripWorkf
   assert.match(strippedFinal, /已为你生成全套电商宣传视频与海报套图/);
   assert.match(strippedFinal, /```json\n\{"keep":"visible example"\}\n```/);
 
-  // Streaming partial opening fences and truncated unclosed fences are stripped cleanly without breaking normal code blocks.
+  // Streaming partial opening fences, spaced/4-tick fences, unclosed valid JSON, and bare backticks work safely without touching normal code blocks.
+  const spacedFence = 'Done!\n\n``` opendesign-workflow-summary\n{"brandName":"SpacedBrand"}\n```';
+  assert.equal(parseWorkflowSummaryBlock(spacedFence, scenario)?.brief?.brandName, 'SpacedBrand');
+  assert.equal(stripWorkflowSummaryFence(spacedFence), 'Done!');
+
+  const fourTickFence = 'Done!\n\n````opendesign-workflow-summary\n{"brandName":"FourTickBrand"}\n````';
+  assert.equal(parseWorkflowSummaryBlock(fourTickFence, scenario)?.brief?.brandName, 'FourTickBrand');
+  assert.equal(stripWorkflowSummaryFence(fourTickFence), 'Done!');
+
+  const unclosedValidJson = 'Done!\n\n```opendesign-workflow-summary\n{"brandName":"RecoveredBrand","productName":"Down Duvet"}';
+  assert.equal(parseWorkflowSummaryBlock(unclosedValidJson, scenario)?.brief?.brandName, 'RecoveredBrand');
+  assert.equal(stripWorkflowSummaryFence(unclosedValidJson), 'Done!');
+
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```'),
+    '已完成全部素材。',
+  );
   assert.equal(
     stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```opendesign-work'),
     '已完成全部素材。',
@@ -1225,6 +1241,10 @@ test('parseWorkflowSummaryBlock accepts flat top-level brief keys and stripWorkf
   assert.equal(
     stripStreamingWorkflowSummaryFence('```ts\nconst x = 1;\n```'),
     '```ts\nconst x = 1;\n```',
+  );
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('Inline ```code``` stays intact'),
+    'Inline ```code``` stays intact',
   );
 });
 
