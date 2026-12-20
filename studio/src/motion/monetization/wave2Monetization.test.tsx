@@ -21,7 +21,8 @@ import {
   handleLockedResolutionGateClick,
 } from './composerModelGates';
 import { deliverableUpsellStudioId, FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstExportUpsellBar';
-import { resetGenerationWaitUpsellDismissal } from './GenerationWaitUpsellBar';
+import { GenerationWaitUpsellBar, resetGenerationWaitUpsellDismissal } from './GenerationWaitUpsellBar';
+import { resolveTieredUpsellAudience, resolveUpsellAudience } from './InlineUpgradeStrip';
 import { MonetizationGateModal } from './MonetizationGateModal';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetizationGateBus';
 import {
@@ -421,27 +422,75 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       updatedAt: 0,
     };
 
-    it('ladders Free->Plus, Plus->Pro, Pro->Max during working state, hides for Max/Ultra/Team, and dismisses without cancelling job', async () => {
+    it('ladders Free->Plus, Plus->Pro, Pro->Max once at container level, hides inside AssetGenerationCard and Max/Ultra/Team, and suppresses alongside concurrency banner states', async () => {
       const onCancel = vi.fn();
+      const secondRunningJob: GenerationJob = { ...runningJob, id: 'job-wait-2' };
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="zh-CN">
-            <AssetGenerationCard job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+            <div>
+              <AssetGenerationCard job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+              <AssetGenerationCard job={secondRunningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+              <GenerationWaitUpsellBar jobs={[runningJob, secondRunningJob]} studioId="motion" pageName="creative_studio" />
+            </div>
           </I18nProvider>,
         );
       });
 
-      const bar = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
-      expect(bar).not.toBeNull();
-      expect(bar!.getAttribute('data-target-plan')).toBe('plus');
-      expect(bar!.getAttribute('data-placement-id')).toBe('cloud_web__studio__motion__video__wait_upsell');
+      // Mounted once at list/container level (not duplicated per AssetGenerationCard).
+      const bars = host.querySelectorAll('[data-testid="e21-wait-upsell-bar"]');
+      expect(bars).toHaveLength(1);
+      const bar = bars[0]!;
+      expect(bar.getAttribute('data-target-plan')).toBe('plus');
+      expect(bar.getAttribute('data-placement-id')).toBe('cloud_web__studio__motion__video__wait_upsell');
 
-      const dismiss = bar!.querySelector<HTMLButtonElement>('button[aria-label]');
+      const dismiss = bar.querySelector<HTMLButtonElement>('button[aria-label]');
       expect(dismiss).not.toBeNull();
       await act(async () => { dismiss!.click(); });
 
       expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
       expect(onCancel).not.toHaveBeenCalled();
+
+      // Suppressed whenever resolveConcurrencyQueueBannerState would show the concurrency notice:
+      // 1) queueReason === 'concurrency_limit', 2) stage/phase === 'queued_concurrency', 3) saturated running slots.
+      const concurrencyCases = [
+        [runningJob, { ...secondRunningJob, state: 'queued' as const, queueReason: 'concurrency_limit' as const }],
+        [runningJob, { ...secondRunningJob, state: 'queued' as const, phase: 'queued_concurrency' as const }],
+        [runningJob, { ...secondRunningJob, state: 'queued' as const, stage: 'queued_concurrency' }],
+        [
+          runningJob,
+          { ...runningJob, id: 'job-run-2' },
+          { ...runningJob, id: 'job-run-3' },
+          { ...runningJob, id: 'job-queued-saturated', state: 'queued' as const },
+        ],
+      ];
+      for (const [idx, jobs] of concurrencyCases.entries()) {
+        resetGenerationWaitUpsellDismissal();
+        await act(async () => {
+          root.render(
+            <I18nProvider initialLocale="en">
+              <GenerationWaitUpsellBar key={`concurrency-${idx}`} jobs={jobs} studioId="motion" pageName="creative_studio" />
+            </I18nProvider>,
+          );
+        });
+        expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      }
+
+      // Server-busy queueing does NOT show the concurrency banner, so E21 stays visible.
+      resetGenerationWaitUpsellDismissal();
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <GenerationWaitUpsellBar
+              key="server-busy"
+              jobs={[{ ...runningJob, state: 'queued', queueReason: 'server_busy' }]}
+              studioId="motion"
+              pageName="creative_studio"
+            />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).not.toBeNull();
 
       // Plus -> Pro
       resetGenerationWaitUpsellDismissal();
@@ -449,7 +498,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="en">
-            <AssetGenerationCard key="plus" job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+            <GenerationWaitUpsellBar key="plus" jobs={[runningJob]} studioId="motion" pageName="creative_studio" />
           </I18nProvider>,
         );
       });
@@ -465,7 +514,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       await act(async () => {
         root.render(
           <I18nProvider initialLocale="en">
-            <AssetGenerationCard key="pro" job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+            <GenerationWaitUpsellBar key="pro" jobs={[runningJob]} studioId="motion" pageName="creative_studio" />
           </I18nProvider>,
         );
       });
@@ -480,11 +529,30 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
         await act(async () => {
           root.render(
             <I18nProvider initialLocale="en">
-              <AssetGenerationCard key={topPlan} job={runningJob} studioId="motion" pageName="creative_studio" onCancel={onCancel} onView={vi.fn()} />
+              <GenerationWaitUpsellBar key={topPlan} jobs={[runningJob]} studioId="motion" pageName="creative_studio" />
             </I18nProvider>,
           );
         });
         expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      }
+    });
+
+    it('normalizes suffixed and aliased plan strings across resolveUpsellAudience and resolveTieredUpsellAudience', () => {
+      for (const plan of ['free', 'free_monthly', 'go', 'go_monthly', 'go-annual']) {
+        expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBe('free');
+        expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toEqual({ audience: 'free', targetTier: 'plus' });
+      }
+      for (const plan of ['plus', 'plus_monthly', 'plus-annual', 'go-plus', 'go_plus', 'go plus']) {
+        expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBeNull();
+        expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toEqual({ audience: 'free', targetTier: 'pro' });
+      }
+      for (const plan of ['pro', 'pro_monthly', 'pro-yearly', 'go-pro', 'go_pro', 'go pro']) {
+        expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBeNull();
+        expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toEqual({ audience: 'free', targetTier: 'max' });
+      }
+      for (const plan of ['max', 'max_monthly', 'ultra', 'ultra_yearly', 'team', 'enterprise']) {
+        expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBeNull();
+        expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toBeNull();
       }
     });
   });

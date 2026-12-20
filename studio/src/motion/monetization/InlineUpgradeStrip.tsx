@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { MonetizationModality } from '../../../../shared/product-identity';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { EntitlementHookId } from '../../../../shared/entitlement-hooks';
@@ -18,6 +17,7 @@ import type { CreativePage } from '../exploreTracking';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { saveUpgradeIntent } from '../upgradeIntent';
+import { normalizePlanTier } from '../yearEndFlagships';
 import { openPlanGate } from './monetizationGateBus';
 import './wave2Upsell.css';
 
@@ -36,7 +36,8 @@ export function resolveUpsellAudience(
   const allowGuest = options?.allowGuest ?? true;
   if (account?.state === 'signed-in') {
     if (account.billingUnavailable) return null;
-    return planMediaEntitlement(account.plan) === 'not-included' ? 'free' : null;
+    const tier = normalizePlanTier(account.plan);
+    return tier === 'free' || tier === 'go' ? 'free' : null;
   }
   if (!allowGuest) return null;
   if (account?.state === 'signed-out' || isKnownCloudGuest()) return 'guest';
@@ -54,14 +55,14 @@ export function resolveTieredUpsellAudience(
   const allowGuest = options?.allowGuest ?? true;
   if (account?.state === 'signed-in') {
     if (account.billingUnavailable) return null;
-    const normalized = account.plan?.trim().toLowerCase();
-    if (!normalized || planMediaEntitlement(normalized) === 'not-included') {
+    const tier = normalizePlanTier(account.plan);
+    if (!tier || tier === 'free' || tier === 'go') {
       return { audience: 'free', targetTier: 'plus' };
     }
-    if (normalized === 'plus' || normalized === 'go plus' || normalized === 'go_plus') {
+    if (tier === 'plus') {
       return { audience: 'free', targetTier: 'pro' };
     }
-    if (normalized === 'pro' || normalized === 'go pro' || normalized === 'go_pro') {
+    if (tier === 'pro') {
       return { audience: 'free', targetTier: 'max' };
     }
     return null;

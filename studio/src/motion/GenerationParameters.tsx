@@ -458,6 +458,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
           resolutionHintEntryId={resolutionHintEntryId}
           setResolutionHintEntryId={setResolutionHintEntryId}
           isLockedResolution={isLockedResolution}
+          lockedResolutionTier={lockedResolutionTier}
           onLockedResolutionClick={onLockedResolutionClick}
           onClosePopover={() => setOpenPopover(null)}
         />

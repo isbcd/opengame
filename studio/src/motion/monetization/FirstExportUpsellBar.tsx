@@ -25,10 +25,13 @@ export const FIRST_EXPORT_UPSELL_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const dismissedAccountsInMemory = new Set<string>();
 const lastShownAtInMemory = new Map<string, number>();
+const activeUpsellSlotByAccount = new Map<string, { slotId: string; claimedAt: number }>();
 const dismissalListeners = new Set<() => void>();
+let nextUpsellSlotSeq = 0;
 subscribePrivateStorageInvalidation(() => {
   dismissedAccountsInMemory.clear();
   lastShownAtInMemory.clear();
+  activeUpsellSlotByAccount.clear();
   for (const listener of dismissalListeners) listener();
 });
 
@@ -50,6 +53,7 @@ function readDismissed(accountKey: string): boolean {
 
 function writeDismissed(accountKey: string): void {
   dismissedAccountsInMemory.add(accountKey);
+  activeUpsellSlotByAccount.delete(accountKey);
   try {
     safeLocalStorage()?.setItem(`${DISMISSED_KEY_PREFIX}${accountKey}`, '1');
   } catch {
@@ -86,10 +90,41 @@ export function isFirstExportUpsellInCooldown(accountKey: string, now = Date.now
   return lastShownAt !== null && now - lastShownAt < FIRST_EXPORT_UPSELL_COOLDOWN_MS;
 }
 
+function isFirstExportUpsellBlockedForSlot(accountKey: string, slotId: string, now = Date.now()): boolean {
+  if (readDismissed(accountKey)) return true;
+  const active = activeUpsellSlotByAccount.get(accountKey);
+  if (active) {
+    if (active.slotId === slotId) return false;
+    if (now - active.claimedAt < FIRST_EXPORT_UPSELL_COOLDOWN_MS) return true;
+  }
+  return isFirstExportUpsellInCooldown(accountKey, now);
+}
+
+function claimFirstExportUpsellSlot(accountKey: string, slotId: string, persist: boolean, now = Date.now()): boolean {
+  if (readDismissed(accountKey)) {
+    if (activeUpsellSlotByAccount.get(accountKey)?.slotId === slotId) {
+      activeUpsellSlotByAccount.delete(accountKey);
+    }
+    return false;
+  }
+  const active = activeUpsellSlotByAccount.get(accountKey);
+  if (active) {
+    if (active.slotId === slotId) return true;
+    if (now - active.claimedAt < FIRST_EXPORT_UPSELL_COOLDOWN_MS) return false;
+    activeUpsellSlotByAccount.delete(accountKey);
+  }
+  if (isFirstExportUpsellInCooldown(accountKey, now)) return false;
+  activeUpsellSlotByAccount.set(accountKey, { slotId, claimedAt: now });
+  if (persist) writeLastShownAt(accountKey, now);
+  for (const listener of dismissalListeners) listener();
+  return true;
+}
+
 /** Test hook: reset all per-account dismissal and 7-day exposure cooldown state. */
 export function resetFirstExportUpsellDismissal(): void {
   dismissedAccountsInMemory.clear();
   lastShownAtInMemory.clear();
+  activeUpsellSlotByAccount.clear();
   try {
     const storage = safeLocalStorage();
     if (storage) {
@@ -154,46 +189,47 @@ export function FirstExportUpsellBar({
   const { account } = useAccountSummary({ eager: false });
   const accountKey = accountDismissalKey(account);
   const storageEpoch = getPrivateStorageEpoch();
-  const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
-  const [cooldownState, setCooldownState] = useState(() => ({
-    accountKey,
-    blocked: isFirstExportUpsellInCooldown(accountKey),
-  }));
+  const [slotId] = useState(() => `e15-slot-${++nextUpsellSlotSeq}`);
+  const [slotAllowed, setSlotAllowed] = useState(false);
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
   const viewedAccountRef = useRef<string | null>(null);
 
-  const cooldownBlocked = cooldownState.accountKey === accountKey
-    ? cooldownState.blocked
-    : isFirstExportUpsellInCooldown(accountKey);
+  const tierOffer = resolveMonthlyToAnnualPlan(account) === null
+    ? resolveTieredUpsellAudience(account, { allowGuest: false })
+    : null;
+  const hasTierOffer = Boolean(tierOffer);
 
   useEffect(() => {
-    const sync = () => setDismissed(readDismissed(accountKey));
-    sync();
-    if (cooldownState.accountKey !== accountKey) {
-      setCooldownState({ accountKey, blocked: isFirstExportUpsellInCooldown(accountKey) });
+    if (!hasTierOffer || routeCtx.suppressed) {
+      setSlotAllowed(false);
+      return;
     }
-    dismissalListeners.add(sync);
-    return () => {
-      dismissalListeners.delete(sync);
+    const syncAllowed = () => {
+      if (isFirstExportUpsellBlockedForSlot(accountKey, slotId)) {
+        setSlotAllowed(false);
+        return;
+      }
+      setSlotAllowed(claimFirstExportUpsellSlot(accountKey, slotId, isCurrentPrivateStorageEpoch(storageEpoch)));
     };
-  }, [accountKey, cooldownState.accountKey]);
+    syncAllowed();
+    const onStateChange = () => {
+      setSlotAllowed(!readDismissed(accountKey) && activeUpsellSlotByAccount.get(accountKey)?.slotId === slotId);
+    };
+    dismissalListeners.add(onStateChange);
+    return () => {
+      dismissalListeners.delete(onStateChange);
+    };
+  }, [hasTierOffer, routeCtx.suppressed, accountKey, slotId, storageEpoch]);
 
-  const tierOffer =
-    !dismissed && !cooldownBlocked && resolveMonthlyToAnnualPlan(account) === null
-      ? resolveTieredUpsellAudience(account, { allowGuest: false })
-      : null;
-  const eligible = Boolean(tierOffer);
+  const eligible = hasTierOffer && slotAllowed;
   const targetTier: UpgradeTargetTier = tierOffer?.targetTier ?? 'plus';
 
   useEffect(() => {
     if (!eligible || routeCtx.suppressed || viewedAccountRef.current === accountKey) return;
     viewedAccountRef.current = accountKey;
-    if (isCurrentPrivateStorageEpoch(storageEpoch)) {
-      writeLastShownAt(accountKey);
-    }
     const v2Result = trackV2ElementViewedWithEntryId(
       {
         page: routeCtx.page,
@@ -216,7 +252,7 @@ export function FirstExportUpsellBar({
       studio_id: studioId,
       entry_id: effectiveEntryId,
     });
-  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, storageEpoch]);
+  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId]);
 
   if (!eligible) return null;
 

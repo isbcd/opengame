@@ -196,38 +196,45 @@ describe('FirstExportUpsellBar', () => {
     expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
   });
 
-  it('syncs dismissal across multiple mounted bars and isolates dismissal per account', async () => {
+  it('enforces the per-account slot cap across concurrently mounted bars, hides on dismiss, and isolates per account', async () => {
     await act(async () => {
       root.render(
         <I18nProvider>
           <div>
             <FirstExportUpsellBar studioId="motion" pageName="studio" />
-            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+            <FirstExportUpsellBar studioId="design" pageName="studio" />
+            <FirstExportUpsellBar studioId="game" pageName="studio" />
           </div>
         </I18nProvider>,
       );
     });
 
-    expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(2);
+    // Across multiple concurrently mounted deliverable cards, only one E15 bar claims the 7-day slot.
+    expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(1);
+    expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
+    expect(mocks.reportEntitlementGateView).toHaveBeenCalledTimes(1);
 
     const firstDismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
     expect(firstDismiss).not.toBeNull();
     await act(async () => { firstDismiss!.click(); });
 
-    // Both mounted instances hide immediately for user-a
+    // Dismissing hides the claimed bar and keeps all sibling instances hidden for user-a.
     expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(0);
 
-    // Switching to another Free account in the same browser shows the upsell bar again
+    // Switching to another Free account in the same browser shows a single upsell bar for user-b.
     mocks.account = { state: 'signed-in', appUserId: 'user-b', plan: 'free', billingUnavailable: false };
     await act(async () => {
       root.render(
         <I18nProvider>
-          <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          <div>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+            <FirstExportUpsellBar studioId="game" pageName="studio" />
+          </div>
         </I18nProvider>,
       );
     });
 
-    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-testid="first-export-upsell-bar"]').length).toBe(1);
   });
 
   it('enforces a 7-day exposure cooldown across remounts even without dismissal', async () => {

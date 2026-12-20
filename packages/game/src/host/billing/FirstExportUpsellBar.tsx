@@ -12,7 +12,19 @@ import { openBalanceGate } from './gates.ts';
 // Dismissal survives panel remounts without retaining a user identifier or writing browser storage.
 const dismissed = new WeakSet<AbortSignal>();
 
-export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'; className?: string }) {
+export function deliverableUpsellStudioId(kind: string): 'game' | null {
+  return kind === 'game-project' ? 'game' : null;
+}
+
+export function FirstExportUpsellBar({
+  studioId,
+  className,
+}: {
+  studioId: 'game' | 'motion' | 'design';
+  pageName?: string;
+  placementId?: string;
+  className?: string;
+}) {
   const { t } = getGameHost().i18n.useI18n();
   const { account } = useAccountSummary();
   const store = gameAccount();
@@ -23,7 +35,7 @@ export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'
     dismissed.add(lifetime);
     setHidden(lifetime);
   }
-  if (hidden === lifetime || dismissed.has(lifetime) || account?.state !== 'signed-in' || account.billingUnavailable ||
+  if (studioId !== 'game' || hidden === lifetime || dismissed.has(lifetime) || account?.state !== 'signed-in' || account.billingUnavailable ||
       planMediaEntitlement(account.plan) !== 'not-included') return null;
 
   return (

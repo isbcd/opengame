@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { newCampaignEntryId } from '../campaignAttribution';
+import { parseResolutionScore } from '../AccountSettings';
 import { peekCachedGateway } from '../gatewayCache';
 import { trackV2ElementViewedWithEntryId } from '../trackingV2';
 import {
@@ -81,6 +82,7 @@ export function LockedResolutionYearEndHint({
   resolutionHintEntryId,
   setResolutionHintEntryId,
   isLockedResolution,
+  lockedResolutionTier,
   onLockedResolutionClick,
   onClosePopover,
 }: {
@@ -93,6 +95,7 @@ export function LockedResolutionYearEndHint({
   resolutionHintEntryId: string;
   setResolutionHintEntryId: (id: string) => void;
   isLockedResolution?: (value: string) => boolean;
+  lockedResolutionTier?: (value: string) => 'Pro' | 'Max' | undefined;
   onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
   onClosePopover: () => void;
 }) {
@@ -102,9 +105,17 @@ export function LockedResolutionYearEndHint({
   const highestLocked = lockedResolutions[lockedResolutions.length - 1];
   if (!highestLocked || typeof highestLocked.value !== 'string') return null;
   const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
+  const highestTierLabel = lockedResolutionTier?.(highestLocked.value);
+  const targetTier: 'pro' | 'max' = highestTierLabel === 'Max'
+    ? 'max'
+    : highestTierLabel === 'Pro'
+      ? 'pro'
+      : (parseResolutionScore(highestLocked.value) ?? 0) > 2
+        ? 'max'
+        : 'pro';
   const yearEnd = yearEndFields('ye_08', {
     campaign,
-    targetTier: 'pro',
+    targetTier,
     fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan,
   });
   const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio'

@@ -16,6 +16,7 @@ const PRIVATE_PREFIXES = [
   'opengame.build-wait.v1:',
   'opengame.first-export-upsell.dismissed.v1:',
   'opendesign.first-export-upsell.last-shown-at.v1:',
+  'opendesign.e22-returning-upsell.dismissed-at.v1:',
   'opendesign.e25-annual-nudge.v1:',
   'opendesign.e26-account-tier-upgrade.dismissed.v1:',
   'om.game-feed.reactions.v2:',

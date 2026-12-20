@@ -7,6 +7,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { AssetGenerationCard, CreationEmblem, WorkingIndicator, creationKinds } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import type { AssetReference } from '../../../shared/asset-library';
 import { gatewayRequest } from './gatewayClient';
 import { useLocalAgents, openAgentSettings } from './useLocalAgents';
@@ -72,6 +73,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
         : <div className="om-asset-chat-message om-creation-message" data-role={message.role} key={message.id}>{message.role === 'assistant' && <span className="om-creation-message-avatar om-creation-icon" data-tone="agent"><RemixIcon name="sparkling-fill" size={17} /></span>}<div><span className="om-eyebrow">{t(message.role === 'user' ? 'You' : 'Creative Agent')}</span><p>{message.text}</p></div></div>)}
       {conversationJobs.length > 0 && <ConcurrencyQueueUpgradeBar jobs={conversationJobs} pageName="assets" />}
       {conversationJobs.map(job => <AssetGenerationCard key={job.id} job={job} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />)}
+      {conversationJobs.length > 0 && <GenerationWaitUpsellBar jobs={conversationJobs} pageName="assets" />}
       {busy && !chat?.approvals.length && <div className="om-creation-thinking" role="status"><WorkingIndicator /><span>{t('Agent is working…')}</span><span className="om-eyebrow">{t('Exploring the possibilities')}</span></div>}
       {chat?.error && <div className="om-card om-asset-chat-message" role="status"><RemixIcon name="error-warning-line" size={20} /><p>{chat.error}</p><span className="om-muted">{t('Send a new message to continue. Generation jobs keep their own status.')}</span></div>}
       {chat?.approvals.map(approval => <section className="om-creation-approval" key={approval.id}><div className="om-creation-row"><span className="om-creation-icon" data-tone="audio"><RemixIcon name="shield-check-line" size={20} /></span><div><h3 className="om-subtitle">{t(approval.title)}</h3><p className="om-muted">{t('Review the plan before it runs.')}</p></div></div><ApprovalDetail detail={approval.detail} generation={approval.kind === 'generation'} /><div className="om-asset-actions"><Button variant="ghost" className="om-button h-auto" disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: false })}>{t('Decline')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: true })}><RemixIcon name="check-line" size={16} />{t('Approve')}</Button></div></section>)}

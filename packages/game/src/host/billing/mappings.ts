@@ -14,5 +14,7 @@ export default [
   { from: "studio/src/motion/monetization/monetizationGateBus.ts", to: "./gates.ts",
     exports: ["openBalanceGate", "openConcurrencyGate", "handleMonetizationGateError", "detectMonetizationGateFromError"] },
   { from: "studio/src/motion/monetization/FirstExportUpsellBar.tsx", to: "./FirstExportUpsellBar.tsx",
-    exports: ["FirstExportUpsellBar"] },
+    exports: ["FirstExportUpsellBar", "deliverableUpsellStudioId"] },
+  { from: "studio/src/motion/monetization/MonthlyToAnnualNudgeBar.tsx", to: "./MonthlyToAnnualNudgeBar.tsx",
+    exports: ["MonthlyToAnnualNudgeBar"] },
 ] as const satisfies readonly HostMapping[];

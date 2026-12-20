@@ -10,7 +10,6 @@ import { isCloudWebMode } from './entitlementModalBus';
 import { InsufficientBalanceFailureGate } from './EntitlementTouchpointCards';
 import { formatGenerationJobError, jobErrorCode } from './jobErrors';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
-import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import type { Fields } from './reporting';
 
 export const creationKinds = [
@@ -76,6 +75,5 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
     {error && (job.state === 'failed' && errorCode
       ? <p className="om-muted">{error}</p>
       : <details className="om-creation-job-error" open={job.state === 'failed' || undefined}><summary>{t('Failure details')}</summary><p>{error}</p></details>)}
-    {working && <GenerationWaitUpsellBar job={job} pageName={pageName} studioId={studioId} />}
   </section>;
 }

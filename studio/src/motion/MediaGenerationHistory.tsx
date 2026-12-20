@@ -1198,10 +1198,7 @@ export function MediaGenerationHistory({
         ) : (
           <div className="om-gen-stream">
             {visibleJobs.length > 0 && <ConcurrencyQueueUpgradeBar jobs={visibleJobs} pageName="creative_studio" studioId={modality === 'video' ? 'motion' : 'design'} />}
-            {(() => {
-              const waitJob = !visibleJobs.some(j => j.state === 'queued' && j.queueReason === 'concurrency_limit') ? visibleJobs.find(j => j.state === 'running' || j.state === 'queued') : undefined;
-              return waitJob ? <GenerationWaitUpsellBar job={waitJob} pageName="creative_studio" studioId={modality === 'video' ? 'motion' : 'design'} /> : null;
-            })()}
+            {visibleJobs.length > 0 && <GenerationWaitUpsellBar jobs={visibleJobs} pageName="creative_studio" studioId={modality === 'video' ? 'motion' : 'design'} />}
             {virtualRows.virtualized ? (
               <div
                 ref={virtualMetrics.containerRef}
