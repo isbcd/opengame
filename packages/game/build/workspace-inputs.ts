@@ -1,8 +1,9 @@
 import manifest from "../open-design.json" with { type: "json" };
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { normalizePath } from "vite";
 import { isDisplayableCommunityItem, type CommunityFeedItem } from "../../../shared/game-community-feed.ts";
+import { isListedGameTemplate } from "../../../shared/game-contract.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const motion = resolve(root, "studio/src/motion");
@@ -17,10 +18,16 @@ const hostedGamePreviewUrls = Object.fromEntries(
     .map(file => [file.path.slice("library/game-previews/".length).replace(/\.mp4$/i, ""), file.url]),
 );
 
+const bundledGameIds = readdirSync(resolve(root, "templates/games"), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && isListedGameTemplate(entry.name) && existsSync(resolve(root, "templates/games", entry.name, "game.json")))
+  .map(entry => entry.name)
+  .sort();
+
 export const gameDefines = {
   // The mounted Game package does not serve the standalone Create preview videos.
   __STUDIO_PREVIEW_URLS__: "{}",
   __HOSTED_GAME_PREVIEW_URLS__: JSON.stringify(hostedGamePreviewUrls),
+  __BUNDLED_GAME_IDS__: JSON.stringify(bundledGameIds),
   __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(communityFeed.filter(isDisplayableCommunityItem).map(item => item.id)),
   __OD_MOUNTED_PRODUCT__: JSON.stringify(manifest.od.tracking.product),
 };

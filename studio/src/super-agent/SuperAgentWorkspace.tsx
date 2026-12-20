@@ -55,7 +55,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
-import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
+import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -3334,12 +3334,12 @@ export function SuperAgentWorkspace({
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
-    let game: GameCard | null =
-      previewGame
-      ?? (gameId ? playedGamesRef.current.get(gameId) ?? null : null)
-      ?? (gameId ? getExternalPlayableGameById(gameId) : null)
-      ?? communityGames.find(item => item.id === gameId)
-      ?? (!publicationId && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === gameId) : null) ?? null;
+    let game: GameCard | null = previewGame
+      ?? (gameId ? playedGamesRef.current.get(gameId) ?? getExternalPlayableGameById(gameId) ?? null : null)
+      ?? communityGames.find(item => item.id === gameId) ?? null;
+    if (!publicationId && !game && gameId && !getCachedCloudDisklessMode()) {
+      game = (await loadBundledGames().catch(() => { /* fail-open: fall through to API lookup */ return [] as GameCard[]; })).find(item => item.id === gameId) ?? null;
+    }
 
     if (!publicationId && !game && gameId) {
       try {

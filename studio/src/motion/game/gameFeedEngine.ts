@@ -11,14 +11,15 @@ import {
   warmExternalGameOrigins,
 } from './externalPlayableGames';
 import {
-  bundledGames,
   communityGames,
   coverUrl,
   formatPlays,
   gameApi,
   isTopEarningGame,
+  loadBundledGames,
   prefetchPublicTrialFrame,
-} from './gameCatalog';
+} from './gameCatalogRuntime';
+import { starterBundledGames } from './starterBundledGames';
 import { readAllStoredGameReactions } from './gameReactions';
 import { isDeferredP2Error } from '../p2Deferred';
 
@@ -36,7 +37,7 @@ export function buildRoundFeedSeed(
 /** Merge live service catalog with bundled templates, community games, and verified external H5 embeds. */
 export function mergeCatalogIntoPool(
   liveGames: readonly GameCard[] | null | undefined,
-  fallbackBundled: readonly GameCard[] = bundledGames,
+  fallbackBundled: readonly GameCard[] = [],
   community: readonly GameCard[] = [...communityGames, ...getExternalPlayableGamesSnapshot()],
 ): GameCard[] {
   const byId = new Map<string, GameCard>();
@@ -135,7 +136,7 @@ export function useGameFeedController({
 }): GameFeedController {
   const cloud = useCloudDisklessMode();
   const [poolGames, setPoolGames] = useState<GameCard[]>(() =>
-    cloud ? [] : mergeCatalogIntoPool(null, bundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]),
+    cloud ? [] : mergeCatalogIntoPool(null, starterBundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]),
   );
   const poolIndex = useMemo(() => indexGameFeedPool(poolGames), [poolGames]);
   const poolIndexRef = useRef(poolIndex);
@@ -280,10 +281,15 @@ export function useGameFeedController({
     }
     if (hydration.current) return hydration.current;
     const request = generation.current;
-    hydration.current = Promise.allSettled([gameApi.catalog(), fetchExternalPlayableCatalog()]).then(([catalog]) => {
+    hydration.current = Promise.allSettled([
+      gameApi.catalog(),
+      fetchExternalPlayableCatalog(),
+      loadBundledGames(),
+    ]).then(([catalog, , bundledResult]) => {
       if (request !== generation.current) return;
       const games = catalog.status === 'fulfilled' && Array.isArray(catalog.value?.games) ? catalog.value.games : null;
-      const merged = mergeCatalogIntoPool(games, bundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]);
+      const bundled = bundledResult.status === 'fulfilled' ? bundledResult.value : [];
+      const merged = mergeCatalogIntoPool(games, bundled, [...communityGames, ...getExternalPlayableGamesSnapshot()]);
       poolIndexRef.current = indexGameFeedPool(merged);
       setPoolGames(merged);
       const byId = new Map(merged.map(g => [g.id, g]));

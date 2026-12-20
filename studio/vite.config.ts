@@ -3,11 +3,12 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
+import { isListedGameTemplate } from '../shared/game-contract.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -30,6 +31,10 @@ const bundledCommunityItemIds = (
 )
   .filter(isDisplayableCommunityItem)
   .map(item => item.id);
+const bundledGameIds = readdirSync(local('../templates/games'), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && isListedGameTemplate(entry.name) && existsSync(local(`../templates/games/${entry.name}/game.json`)))
+  .map(entry => entry.name)
+  .sort();
 const hostedGamePreviewUrls = Object.fromEntries(
   (
     JSON.parse(readFileSync(local('../repository-media.json'), 'utf8')) as {
@@ -340,6 +345,7 @@ export default defineConfig({
     __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
     __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
     __HOSTED_GAME_PREVIEW_URLS__: JSON.stringify(hostedGamePreviewUrls),
+    __BUNDLED_GAME_IDS__: JSON.stringify(bundledGameIds),
     __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(bundledCommunityItemIds),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),

@@ -140,6 +140,18 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     }
   });
 
+  it('keeps /agent (SuperAgentWorkspace) eager graph free of bundled game templates and full repository-media.json', () => {
+    const graph = eagerImportGraph('studio/src/super-agent/SuperAgentWorkspace.tsx', readRepoFile, resolveLocalModule);
+    const forbidden = [...graph].filter(([file]) =>
+      /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file) || file === 'repository-media.json',
+    );
+    expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
+    for (const [file] of graph) {
+      if (file.endsWith('.json')) continue;
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+    }
+  });
+
   it('keeps main boot shell eager graph free of heavy Agent tool schemas and repository-media.json', () => {
     const graph = eagerImportGraph('studio/src/main.tsx', readRepoFile, resolveLocalModule);
     const forbidden = [...graph].filter(([file]) =>
