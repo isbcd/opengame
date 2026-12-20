@@ -177,7 +177,7 @@ import {
   parseCookies,
   PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
-import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
+import { finishAuthJourneyProbeWithTracking } from '../auth/journey.ts';
 import { intersectScopesWithRole } from '../auth/store.ts';
 import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { timingSafeStringEqual } from '../auth/store.ts';
@@ -6444,7 +6444,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
-      const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
+      const clearProbe = headOnly ? undefined : finishAuthJourneyProbeWithTracking(config, browserCookies, hasValidBrowserSession, cloudTracking);
       const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
       const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {

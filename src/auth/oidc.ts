@@ -13,6 +13,7 @@ import type { OidcAttempt } from './oidc-diagnostics.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { AmrPilotAuthClient, AmrPilotIdentity } from './amr-pilot-auth.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
+import type { V2AuthJourneyTransport } from '../../tracking/v2/auth-journey-enums.ts';
 import {
   assertSafeReturnTo,
   intersectScopesWithRole,
@@ -117,7 +118,20 @@ export interface VerifiedOidcTransaction {
   returnTo: string;
   hookId?: string;
   entryId?: string;
+  journeyId?: string;
+  attemptId?: string;
+  transport: V2AuthJourneyTransport;
 }
+
+export type OidcJourneyStage = 'entry_start' | 'oidc_begin' | 'callback_received' | 'code_exchanged' | 'session_established' | 'first_probe_succeeded';
+export type OidcJourneyStageEvent = {
+  journeyId: string;
+  stage: OidcJourneyStage;
+  transport: V2AuthJourneyTransport;
+  hookId?: string;
+  entryId?: string;
+  attemptId?: string;
+};
 
 interface CallbackContext {
   state: string;
@@ -132,6 +146,8 @@ interface OidcTransactionRecord {
   attemptId?: string;
   hookId?: string;
   entryId?: string;
+  journeyId?: string;
+  transport?: V2AuthJourneyTransport;
   nonce: string;
   codeVerifier: string;
   returnTo: string;
@@ -293,6 +309,9 @@ export class OidcService {
       previousUserId?: string;
       v2Handoff?: Record<string, string>;
       trackingSuppressed?: boolean;
+      journeyId?: string;
+      transport?: V2AuthJourneyTransport;
+      onJourneyStage?: (event: OidcJourneyStageEvent) => void;
     } = {},
   ): Promise<{
     authorizationUrl: string;
@@ -318,10 +337,22 @@ export class OidcService {
       attemptId: options.v2Handoff?.attempt_id,
       hookId: options.v2Handoff?.hook_id,
       entryId: options.v2Handoff?.entry_id,
+      journeyId: options.journeyId,
+      transport: options.transport ?? 'oidc_redirect',
       trackingSuppressed: options.trackingSuppressed,
       createdAt: Date.now(),
     };
     await this.cache.set(oidcTxCacheKey(state), JSON.stringify(txRecord), OIDC_TX_TTL_SEC);
+    if (!options.trackingSuppressed && options.journeyId) {
+      options.onJourneyStage?.({
+        journeyId: options.journeyId,
+        stage: 'oidc_begin',
+        transport: options.transport ?? 'oidc_redirect',
+        ...(options.v2Handoff?.hook_id ? { hookId: options.v2Handoff.hook_id } : {}),
+        ...(options.v2Handoff?.entry_id ? { entryId: options.v2Handoff.entry_id } : {}),
+        ...(options.v2Handoff?.attempt_id ? { attemptId: options.v2Handoff.attempt_id } : {}),
+      });
+    }
 
     // A separate, browser-bound bookmark cannot be used for code exchange.
     // Losing this optional cache write only drops the destination on expiry.
@@ -421,6 +452,8 @@ export class OidcService {
     input.onTransactionVerified?.({
       popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId, returnTo: tx.returnTo,
       hookId: tx.hookId, entryId: tx.entryId,
+      journeyId: tx.journeyId, attemptId: tx.attemptId,
+      transport: tx.transport ?? (tx.popup ? 'oidc_popup' : 'oidc_redirect'),
       trackingSuppressed: tx.trackingSuppressed !== false,
     });
     return tx;
