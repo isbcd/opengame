@@ -120,6 +120,7 @@ describe('MCP argument recovery and failure attribution', () => {
     const cases = [
       ['trailer', { subAction: 'start', extra: 'x' }, 'params.extra', 'unknown_field'],
       ['trailer', { subAction: 'start', '额外': 'x' }, 'params.额外', 'unknown_field'],
+      ['capture_cover', { action: 'x' }, 'params.action', 'unknown_field'],
       ['capture_cover', { actions: [{ type: 'wait', ms: 1, extra: true }] }, 'params.actions[0].extra', 'unknown_field'],
       ['tune', { subAction: 'mechanic_verify', params: { 'jump speed': 'bad' } }, 'params.params.jump speed', 'invalid_type'],
     ] as const;
@@ -130,6 +131,15 @@ describe('MCP argument recovery and failure attribution', () => {
       assert.partialDeepStrictEqual(error, { invalid_field: path, validation_rule: rule });
       assert.ok(error.message.includes('arguments.' + path), error.message);
     }
+    const writeBadAction = await callTool(app, token, 'opendesign_project_write', {
+      ...project, action: 'update_meta', params: { action: 'x' },
+    });
+    const writeErr = writeBadAction.result.structuredContent.error;
+    assert.ok(writeErr);
+    assert.partialDeepStrictEqual(writeErr, {
+      invalid_field: 'params.action', validation_rule: 'unknown_field',
+    });
+    assert.ok(writeErr.message.includes('arguments.params.action'));
     assert.equal(bridgeCalls.length, 0);
   });
 

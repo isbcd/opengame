@@ -459,6 +459,7 @@ export function pilotGameOperation(name: string, raw: Args) {
     default:
       throw new Error('No Pilot game operation for ' + name);
   }
+  const usesSubAction = name === 'opendesign_studio_action' && (action === 'tune' || action === 'trailer');
   const bridge = gameOperations.get('openmotion_game_' + operation)!;
   // Bridge fields are flattened from params. Report failures at the caller's original path.
   const recoverable = recoverableTools.has(name);
@@ -475,7 +476,7 @@ export function pilotGameOperation(name: string, raw: Args) {
     const rawMessage = error.message.replace(/^INVALID_ARGUMENT: /, '');
     const key = error.invalid_field.split(/[.[]/)[0];
     if (Object.hasOwn(fields, key)) throw error;
-    const path = key === 'id' ? 'projectId' : key === 'action' ? 'params.subAction' : 'params.' + key;
+    const path = key === 'id' ? 'projectId' : key === 'action' && usesSubAction ? 'params.subAction' : 'params.' + key;
     const message = rawMessage.replace('arguments.' + key, () => 'arguments.' + path);
     throw new ToolInputError(message, path + error.invalid_field.slice(key.length), error.validation_rule);
   }
