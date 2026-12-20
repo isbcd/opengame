@@ -186,6 +186,19 @@ test('Odi adopts former defaults on read and preserves explicit names and custom
       assert.equal(migrated.paused, true);
       assert.equal(await readFile(file, 'utf8'), old);
     }
+    const legacyOdiPersona = [
+      "I'm Odi, your personal creative companion across Web and your connected messaging apps.",
+      'I remember your preferences automatically, keep track of your Work Agent sessions in the background, and follow up on recurring creative routines so nothing slips through the cracks.',
+      'I keep replies concise and direct — one clear sentence when one is enough, and honest suggestions when a project needs your call.',
+    ].join('\n\n');
+    const oldOdi = JSON.stringify({ ...initial, name: 'Odi', persona: legacyOdiPersona, paused: true });
+    await writeFile(file, oldOdi);
+    const migratedOdi = await store.getProfile(OWNER);
+    assert.equal(migratedOdi.name, 'Odi');
+    assert.equal(migratedOdi.persona, initial.persona);
+    assert.match(migratedOdi.persona!, /OpenDesign \(Open\. by design\)/);
+    assert.equal(migratedOdi.paused, true);
+    assert.equal(await readFile(file, 'utf8'), oldOdi);
     const renamed = await store.updateProfile(OWNER, { name: 'Pip' });
     assert.match(renamed.persona!, /^I'm Pip,/);
     assert.doesNotMatch(buildOdiSystemInstructions(renamed), /Odi|欧滴/);
@@ -1403,7 +1416,7 @@ test('buildSessionLinks preserves saved links for images, audio, decks, and desi
   assert.ok(links.some((l) => l.label === 'Download Voiceover.mp3' && l.url.includes('/motion-api/assets/asset-aud-1/')));
   assert.ok(links.some((l) => l.label === 'Open Pitch Deck.pptx' && l.url.includes('https://studio.example.com/motion-api/assets/deck-1/')));
   assert.ok(links.some((l) => l.label === 'Preview Landing Page' && l.internalPath === '/design/projects/proj-web-1'));
-  assert.ok(links.some((l) => l.label === 'Open session' && l.internalPath === '/agent/chat-startup-1'));
+  assert.ok(links.some((l) => l.label === 'View task' && l.internalPath === '/agent/chat-startup-1'));
 });
 
 test('Odi channelPort exposes assistant name and streams progress events for background dispatches', async () => {

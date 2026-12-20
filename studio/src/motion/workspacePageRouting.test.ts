@@ -3,7 +3,7 @@ import { isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
 import { creativeStudios, studioScenes, sceneDestination, modelDestination, mediaEditorDestination } from './creativeStudios';
 import { expect, it } from 'vitest';
-import { isLegacyWorkspaceHref, readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
+import { isLegacyWorkspaceHref, isUnsettledChannelsOrOdiHref, readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
 
 it.each(settingsSections)('round-trips the %s destination without changing editor or host context', settings => {
   const source = 'http://localhost/editor/project?session=project&embed=1&tracking_context=11111111-1111-1111-1111-111111111111#project/project?v=1&t=12&tab=design&rc=0';
@@ -27,6 +27,32 @@ it('retains the library return page and selected detail, and clears page-specifi
   const channels = new URL(workspacePageHref(providers.href, { settings: 'channels' }), source);
   expect(channels.pathname).toBe('/channels');
   expect(readWorkspacePage(channels.search, channels.hash, channels.pathname).settings).toBe('channels');
+  const odi = new URL(workspacePageHref(channels.href, { settings: 'odi' }), source);
+  expect(odi.pathname).toBe('/odi');
+  expect(readWorkspacePage(odi.search, odi.hash, odi.pathname).settings).toBe('odi');
+});
+
+it('strips leaked ?tab=channels when navigating and flags unsettled legacy channel/Odi URLs', () => {
+  expect(workspacePageHref('http://localhost/channels?tab=channels', { superAgent: true, superAgentChat: null, superAgentMode: null, settings: null })).toBe('/agent');
+  expect(workspacePageHref('http://localhost/agent?tab=channels', {})).toBe('/agent');
+  expect(workspacePageHref('http://localhost/channels?tab=channels', {})).toBe('/channels');
+  expect(workspacePageHref('http://localhost/settings/channels', {})).toBe('/channels');
+  expect(workspacePageHref('http://localhost/settings/odi', {})).toBe('/odi');
+  expect(workspacePageHref('http://localhost/channels?tab=channels', { settings: 'odi' })).toBe('/odi');
+  expect(workspacePageHref('http://localhost/channels?tab=channels', { assets: true })).toBe('/assets');
+  // Unrelated tab query parameters are preserved.
+  expect(workspacePageHref('http://localhost/create/text-to-image?tab=draft', {})).toBe('/create/text-to-image?tab=draft');
+  // entry_from clears on both top-level /odi and /channels.
+  expect(new URL(workspacePageHref('http://localhost/settings/account?entry_from=agent_media_upgrade_go', { settings: 'odi' }), 'http://localhost').searchParams.has('entry_from')).toBe(false);
+  expect(new URL(workspacePageHref('http://localhost/settings/account?entry_from=agent_media_upgrade_go', { settings: 'channels' }), 'http://localhost').searchParams.has('entry_from')).toBe(false);
+
+  expect(isUnsettledChannelsOrOdiHref('?tab=channels', '/agent')).toBe(true);
+  expect(isUnsettledChannelsOrOdiHref('?tab=channels', '/channels')).toBe(true);
+  expect(isUnsettledChannelsOrOdiHref('', '/settings/channels')).toBe(true);
+  expect(isUnsettledChannelsOrOdiHref('', '/settings/odi/')).toBe(true);
+  expect(isUnsettledChannelsOrOdiHref('', '/channels')).toBe(false);
+  expect(isUnsettledChannelsOrOdiHref('', '/odi')).toBe(false);
+  expect(isUnsettledChannelsOrOdiHref('?tab=draft', '/create/image')).toBe(false);
 });
 
 it('keeps MCP setup inside settings until a standalone destination is explicitly selected', () => {

@@ -231,7 +231,10 @@ it.each(settingsSections)('restores a copied %s page on a fresh mount', async se
     } else if (section === 'brand-kit') expect(document.querySelector('.om-gallery-collection-tabs [aria-current=page]')?.textContent).toContain('Official collection');
     else if (section === 'channels') {
       expect(container.querySelector('.om-settings-navigation')).toBeNull();
-      expect(container.querySelector('.om-channels-standalone-main .om-channels-page')).toBeTruthy();
+      expect(container.querySelector('.om-channels-standalone-main .om-channels-page[data-view="channels"]')).toBeTruthy();
+    } else if (section === 'odi') {
+      expect(container.querySelector('.om-settings-navigation')).toBeNull();
+      expect(container.querySelector('.om-channels-standalone-main .om-channels-page[data-view="personal-agent"]')).toBeTruthy();
     } else expect(container.querySelector('.om-settings-sections [aria-current=page]')?.textContent).toBeTruthy();
     expect(location.hash).toContain('t=12');
   }
@@ -1582,7 +1585,7 @@ it('lists primary destinations in the persistent top bar and keeps personal work
   expect(railPrimary.querySelector('.om-app-sidebar-odi .om-app-sidebar-odi-status')).not.toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Library']);
+  expect(railDestinations).toEqual(['Channels', 'Library']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('New task');
 
   // Opening Image keeps the persistent top bar full-width without the studio workspace rail.
@@ -1634,7 +1637,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(container.querySelector('.om-app-sidebar-scroll .om-app-sidebar-odi')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库']);
+  expect(railDestinations).toEqual(['渠道', '库']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
@@ -1704,6 +1707,52 @@ it('updates the pinned Odi sidebar indicator from live presence state', async ()
   expect(odiButton().getAttribute('data-odi-status')).toBe('paused');
   expect(odiButton().querySelector('.om-app-sidebar-odi-pause')).not.toBeNull();
   expect(odiButton().querySelector('.om-pa-mini-icon')?.getAttribute('data-paused')).toBe('true');
+});
+
+it('routes Odi, Channels, and New task through clean top-level paths and strips legacy ?tab=channels', async () => {
+  await mount();
+  const odiBtn = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-primary .om-app-sidebar-odi')!;
+  const channelsBtn = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-nav .om-app-sidebar-channels')!;
+  const newTaskBtn = () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-primary .om-app-sidebar-new-task')!;
+
+  await act(async () => odiBtn().click());
+  expect(location.pathname).toBe('/odi');
+  expect(new URLSearchParams(location.search).has('tab')).toBe(false);
+  expect(odiBtn().getAttribute('aria-current')).toBe('page');
+  expect(channelsBtn().getAttribute('aria-current')).toBeNull();
+  expect(container.querySelector('.om-channels-page[data-view="personal-agent"]')).toBeTruthy();
+
+  await act(async () => channelsBtn().click());
+  expect(location.pathname).toBe('/channels');
+  expect(new URLSearchParams(location.search).has('tab')).toBe(false);
+  expect(channelsBtn().getAttribute('aria-current')).toBe('page');
+  expect(odiBtn().getAttribute('aria-current')).toBeNull();
+  expect(container.querySelector('.om-channels-page[data-view="channels"]')).toBeTruthy();
+
+  await act(async () => newTaskBtn().click());
+  expect(location.pathname).toBe('/agent');
+  expect(new URLSearchParams(location.search).has('tab')).toBe(false);
+  expect(newTaskBtn().getAttribute('aria-current')).toBe('page');
+  expect(odiBtn().getAttribute('aria-current')).toBeNull();
+  expect(channelsBtn().getAttribute('aria-current')).toBeNull();
+
+  // Direct loads on leaked/legacy URLs canonicalize in place.
+  history.replaceState(null, '', '/agent?tab=channels');
+  await mount(1);
+  expect(location.pathname).toBe('/agent');
+  expect(location.search).toBe('');
+
+  history.replaceState(null, '', '/channels?tab=channels');
+  await mount(2);
+  expect(location.pathname).toBe('/channels');
+  expect(location.search).toBe('');
+  expect(container.querySelector('.om-channels-page[data-view="channels"]')).toBeTruthy();
+
+  history.replaceState(null, '', '/settings/channels');
+  await mount(3);
+  expect(location.pathname).toBe('/channels');
+  expect(location.search).toBe('');
+  expect(container.querySelector('.om-channels-page[data-view="channels"]')).toBeTruthy();
 });
 
 it('shows the pinned sidebar divider only when the sidebar list is scrolled', async () => {

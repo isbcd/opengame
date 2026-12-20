@@ -26,12 +26,15 @@ function render(node: React.ReactElement) {
 }
 
 describe('Standalone Channels route and colorful platform picker', () => {
-  it('keeps channels out of the Settings sidebar because it is a top-level page', () => {
+  it('keeps channels and odi out of the Settings sidebar because they are top-level pages', () => {
     const defaultSections = visibleSettingsCenterSections(true, true, false);
     expect(defaultSections.some(s => s.id === 'channels')).toBe(false);
+    expect(defaultSections.some(s => s.id === 'odi')).toBe(false);
 
-    const activeSections = visibleSettingsCenterSections(true, true, false, { activeSection: 'channels' });
-    expect(activeSections.some(s => s.id === 'channels')).toBe(false);
+    const activeChannels = visibleSettingsCenterSections(true, true, false, { activeSection: 'channels' });
+    expect(activeChannels.some(s => s.id === 'channels')).toBe(false);
+    const activeOdi = visibleSettingsCenterSections(true, true, false, { activeSection: 'odi' });
+    expect(activeOdi.some(s => s.id === 'odi')).toBe(false);
   });
 
   it('renders platform picker, creates a channel, and runs the simulator', async () => {
@@ -99,17 +102,19 @@ describe('Standalone Channels route and colorful platform picker', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    window.history.replaceState(null, '', '/odi');
     const container = render(<ChannelSettings />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    // Default landing opens directly into Personal Agent with clickable identity anchor & Connect channel action
+    // /odi opens directly into Personal Agent with clickable identity anchor & Connect channel action
     expect(container.querySelector('.om-pa-dot-orb')).toBeTruthy();
     expect(container.querySelector('.om-pa-identity-btn')?.textContent).toContain('Odi');
     const connectEntry = container.querySelector('.om-pa-top-ch-btn') as HTMLButtonElement | null;
     expect(connectEntry).toBeTruthy();
 
-    // Jump into Channels hub
+    // Jump into Channels hub without injecting ?tab=channels into the URL
     await act(async () => { connectEntry!.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(window.location.search).toBe('');
 
     expect(container.textContent).toContain('Feishu / Lark');
     expect(container.textContent).toContain('Discord');
@@ -138,7 +143,7 @@ describe('Standalone Channels route and colorful platform picker', () => {
   });
 
   it('shows Feishu 30s quick setup with Smart Paste & Verify & Connect, and auto-generates WeChat QR', async () => {
-    window.history.replaceState(null, '', '/channels?tab=channels');
+    window.history.replaceState(null, '', '/channels');
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -242,7 +247,7 @@ describe('Standalone Channels route and colorful platform picker', () => {
   });
 
   it('shows timestamps, honest WeChat iLink delivery status, and opens Odi for personal-agent sessions', async () => {
-    window.history.replaceState(null, '', '/channels?tab=channels');
+    window.history.replaceState(null, '', '/channels');
     const wechatChannel = {
       id: '22222222-2222-4222-8222-222222222222',
       workspaceId: '00000000-0000-4000-8000-000000000001',
@@ -343,7 +348,8 @@ describe('Standalone Channels route and colorful platform picker', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const container = render(<ChannelSettings />);
+    const onNavigateView = vi.fn();
+    const container = render(<ChannelSettings view="channels" onNavigateView={onNavigateView} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
     const activityBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Sessions & activity'));
@@ -362,11 +368,12 @@ describe('Standalone Channels route and colorful platform picker', () => {
     expect(acceptedCount).toBe(2);
     expect(container.textContent).toContain('ret=-2: bad payload');
 
-    // Clicking Open conversation on personal-agent session switches back to Odi instead of /agent/personal-agent
+    // Clicking Open conversation on personal-agent session navigates to /odi instead of /channels or /agent/personal-agent
     const openLink = [...container.querySelectorAll('a')].find(a => a.textContent?.includes('Open conversation')) as HTMLAnchorElement | undefined;
     expect(openLink).toBeTruthy();
-    expect(openLink?.getAttribute('href')).toBe('/channels');
+    expect(openLink?.getAttribute('href')).toBe('/odi');
     await act(async () => { openLink!.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(container.querySelector('.om-pa-identity-btn')?.textContent).toContain('Odi');
+    expect(onNavigateView).toHaveBeenCalledWith('personal-agent');
+    expect(window.location.search).toBe('');
   });
 });

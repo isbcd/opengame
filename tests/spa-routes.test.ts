@@ -63,6 +63,8 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/assets/asset-1',
     '/brand-kit',
     '/brand-kit/mine',
+    '/channels',
+    '/odi',
     '/settings',
     '/settings/providers',
     '/mcp-setup',
@@ -106,6 +108,10 @@ test('standalone SPA paths skip native Studio pre-launch while editor paths extr
   assert.equal(isStandaloneSpaPath('/explore'), true);
   assert.equal(isStandaloneSpaPath('/cinema/text-to-video'), true);
   assert.equal(isStandaloneSpaPath('/design/prototype'), true);
+  assert.equal(isStandaloneSpaPath('/channels', '?session=conversation'), true);
+  assert.equal(isStandaloneSpaPath('/odi', '?session=conversation'), true);
+  assert.equal(isStandaloneSpaPath('/channels/unknown'), false);
+  assert.equal(isStandaloneSpaPath('/odi/unknown'), false);
   assert.equal(isStandaloneSpaPath('/settings/providers', '?project=project'), true);
   assert.equal(isStandaloneSpaPath('/mcp-setup', '?project=project'), true);
   assert.equal(isStandaloneSpaPath('/model-hub/gemini-4', '?session=conversation'), true);
@@ -161,6 +167,8 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
     ['/studios', '', ''],
     ['/studios/unknown', '', ''],
     ['/templates/unknown', '', ''],
+    ['/channels/unknown', '', ''],
+    ['/odi/unknown', '', ''],
     ['/editor/proj-1/extra', '', ''],
     ['/', '?page=unknown', ''],
     ['/', '?page=create&scene=missing', ''],
@@ -198,6 +206,8 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/game', '?game=explicit&id=legacy'), '?game=explicit&page=game');
   assert.equal(spaPathnameToSearch('/studios'), '?page=studios');
   assert.equal(spaPathnameToSearch('/templates'), '?templates=1');
+  assert.equal(spaPathnameToSearch('/channels'), '?page=channels');
+  assert.equal(spaPathnameToSearch('/odi'), '?page=odi');
   assert.equal(spaPathnameToSearch('/editor/proj-1'), '?page=editor&project=proj-1');
   assert.equal(spaPathnameToSearch('/', '?page=assets'), '?page=assets');
 });

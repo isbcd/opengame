@@ -6,13 +6,14 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { chunkChannelText, normalizeChannelConfig, PERSONAL_AGENT_SESSION_ID } from '../shared/channels.ts';
 import { buildDiscordMessagePayload, discordAdapter, stripDiscordMentions } from '../src/channels/adapters/discord.ts';
-import { clearFeishuTokenCache, feishuAdapter, sanitizeFeishuCardMarkdown, stripFeishuMentions } from '../src/channels/adapters/feishu.ts';
+import { buildFeishuCardPayload, clearFeishuTokenCache, feishuAdapter, sanitizeFeishuCardMarkdown, stripFeishuMentions } from '../src/channels/adapters/feishu.ts';
 import { clearQqTokenCache, formatQqOutboundText, qqAdapter } from '../src/channels/adapters/qq.ts';
 import { buildSlackBlocks, slackAdapter } from '../src/channels/adapters/slack.ts';
 import { buildInlineKeyboard, formatTelegramOutboundText, telegramAdapter } from '../src/channels/adapters/telegram.ts';
 import {
   buildWechatIlinkSendPayload,
   clearWechatIlinkContextCache,
+  formatWechatOutboundText,
   ILINK_CHANNEL_VERSION,
   ILINK_CONTEXT_TOKEN_TTL_MS,
   pollWechatIlinkQr,
@@ -1762,7 +1763,7 @@ describe('All-channel OpenDesign branding & portal rendering', () => {
     const richMsg: OutboundChannelMessage = {
       chatId: 'c_brand',
       title: 'OpenDesign',
-      subtitle: 'Open-Source AI Creative Studio',
+      subtitle: 'Open. by design · The Full-Stack AI-Native Creative Suite',
       statusLabel: 'Open Source',
       cardTone: 'info',
       text: 'Hello! What would you like to create today?',
@@ -1937,6 +1938,19 @@ describe('All-channel OpenDesign branding & portal rendering', () => {
         ];
         assert.ok(allUrls.includes('https://apps.open-design.ai'), `missing Cloud URL for ${platform}`);
         assert.ok(allUrls.includes('https://github.com/nexu-io/open-design'), `missing GitHub URL for ${platform}`);
+        const rendered = platform === 'feishu'
+          ? JSON.stringify(buildFeishuCardPayload(out))
+          : platform === 'wechat'
+            ? formatWechatOutboundText(out)
+            : platform === 'discord'
+              ? JSON.stringify(buildDiscordMessagePayload(out))
+              : platform === 'slack'
+                ? JSON.stringify(buildSlackBlocks(out))
+                : platform === 'telegram'
+                  ? formatTelegramOutboundText(out)
+                  : formatQqOutboundText(out);
+        assert.ok(rendered.includes('OpenDesign'), `rendered ${platform} output missing OpenDesign`);
+        assert.ok(rendered.includes('Open. by design'), `rendered ${platform} output missing Open. by design`);
       }
 
       // Confirmation (waiting) card stays focused without promotional portal clutter

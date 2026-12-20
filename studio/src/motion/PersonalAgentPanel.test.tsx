@@ -1249,7 +1249,7 @@ describe('PersonalAgentPanel', () => {
     expect(outputsList?.textContent).toContain('Seed Round Pitch.pptx');
     expect(outputsList?.textContent).toContain('Retro Space Shooter');
 
-    // Open row More menu -> confirms Source session + Open + Download + Copy link
+    // Open row More menu -> confirms Source task + Open + Download + Copy link
     const moreBtn = outputsList!.querySelector<HTMLButtonElement>('button[aria-label="More"]')!;
     expect(moreBtn).toBeTruthy();
     await act(async () => {
@@ -1258,11 +1258,15 @@ describe('PersonalAgentPanel', () => {
     });
     const menuPopup = document.body.querySelector('[role="menu"]');
     expect(menuPopup).not.toBeNull();
-    expect(menuPopup?.textContent).toContain('Source session');
+    expect(menuPopup?.textContent).toContain('Source task');
     expect(menuPopup?.textContent).toContain('Retro Space Shooter');
     expect(menuPopup?.textContent).toContain('Open');
     expect(menuPopup?.textContent).toContain('Download');
     expect(menuPopup?.textContent).toContain('Copy link');
+    expect(outputsList?.querySelector('.om-pa-output-icon')?.getAttribute('data-tone')).toBe('slides');
+    const linkChip = [...container.querySelectorAll<HTMLAnchorElement>('.om-pa-link-chip')]
+      .find((a) => a.getAttribute('href') === '/agent/chat-game-1');
+    expect(linkChip?.textContent).toContain('View task');
 
     // Close menu and verify 1-click source session button navigates directly to /agent/chat-game-1
     await act(async () => { moreBtn.click(); await Promise.resolve(); });

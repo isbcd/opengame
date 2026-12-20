@@ -353,11 +353,14 @@ it('localizes singular, plural and parameterized undo/redo operations without ch
 it.each(languages)('uses the cloud product metadata in $locale', ({ locale }) => {
   setCachedCloudDisklessMode(true);
   act(() => root.render(<I18nProvider initialLocale={locale}><EditorState /></I18nProvider>));
-  expect(document.title).toBe('OpenDesign — AI Game & Video Studio');
+  expect(document.title).toBe('OpenDesign — The Full-Stack AI-Native Creative Suite');
   const description = document.head.querySelector('meta[name="description"]')?.getAttribute('content');
   expect(description).toBe(pageMetadata(locale, true).name.description);
   expect(description).not.toMatch(/open[ -]source|开源|オープンソース|오픈소스|Открытая|Açık kaynaklı/i);
   expect(description).not.toBe(pageMetadata(locale).name.description);
+  const keywords = document.head.querySelector('meta[name="keywords"]')?.getAttribute('content');
+  expect(keywords).toBe(pageMetadata(locale, true).name.keywords);
+  expect(keywords).not.toMatch(/open[ -]source|开源|オープンソース|오픈소스|Открытая|Açık kaynaklı/i);
   for (const selector of ['meta[property="og:description"]', 'meta[name="twitter:description"]']) {
     expect(document.head.querySelector(selector)?.getAttribute('content')).toBe(description);
   }

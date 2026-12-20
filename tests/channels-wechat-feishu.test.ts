@@ -1300,7 +1300,8 @@ describe('WeChat (iLink QR + WeCom) semantic formatting, typing indicator & end-
       };
       assert.equal(greetingCard.schema, '2.0');
       assert.equal(greetingCard.header.title.content, 'OpenDesign');
-      assert.ok(greetingCard.header.subtitle.content.includes('Open-Source AI Creative Studio'));
+      assert.ok(greetingCard.header.subtitle.content.includes('Open. by design'));
+      assert.ok(greetingCard.header.subtitle.content.includes('The Full-Stack AI-Native Creative Suite'));
       assert.equal(greetingCard.header.text_tag_list[0]?.text.content, 'Open Source');
       const cardStr = JSON.stringify(greetingCard);
       assert.ok(cardStr.includes('View OpenDesign Tasks'));
@@ -1312,7 +1313,7 @@ describe('WeChat (iLink QR + WeCom) semantic formatting, typing indicator & end-
       assert.ok(cardStr.includes('https://github.com/nexu-io/open-design'));
       const footerEl = greetingCard.body.elements.at(-1) as { tag: string; content: string };
       assert.equal(footerEl.tag, 'markdown');
-      assert.ok(footerEl.content.includes("<font color='grey'>OpenDesign</font>"));
+      assert.ok(footerEl.content.includes("<font color='grey'>OpenDesign · Open. by design</font>"));
       assert.ok(!footerEl.content.includes('Powered by'));
       assert.ok(footerEl.content.includes('[Studio](https://studio.example.com/explore)'));
       assert.ok(footerEl.content.includes('[Game](https://studio.example.com/game)'));

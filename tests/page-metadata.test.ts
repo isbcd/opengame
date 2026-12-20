@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { pageMetadata, renderPageMetadata, socialImage } from '../packages/design-system/metadata.js';
+import { injectCloudPageMetadata, pageMetadata, renderPageMetadata, socialImage } from '../packages/design-system/metadata.js';
 import { designTokens } from '../scripts/design-tokens.ts';
 
 test('generated entry heads contain one complete metadata set before JavaScript runs', async () => {
@@ -10,7 +10,7 @@ test('generated entry heads contain one complete metadata set before JavaScript 
     const html = await readFile(new URL('../' + file, import.meta.url), 'utf8');
     assert.ok(html.includes(renderPageMetadata('zh-CN', surface)));
     const head = html.split('</head>')[0];
-    for (const key of ['description', 'og:title', 'og:description', 'og:image', 'og:locale', 'twitter:card', 'twitter:title', 'twitter:image']) {
+    for (const key of ['description', 'keywords', 'og:title', 'og:description', 'og:image', 'og:locale', 'twitter:card', 'twitter:title', 'twitter:image']) {
       assert.equal([...head.matchAll(new RegExp(`(?:name|property)="${key}"`, 'g'))].length, 1, `${file}: ${key}`);
     }
     assert.equal([...head.matchAll(/<title>/g)].length, 1);
@@ -22,16 +22,30 @@ test('generated entry heads contain one complete metadata set before JavaScript 
 test('sharing copy stays public, localized and HTML-safe', () => {
   for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']) {
     const meta = pageMetadata(locale);
-    assert.equal(meta.title, 'OpenDesign — Open-Source AI Game & Video Studio');
+    assert.equal(meta.title, 'OpenDesign — Open-Source Full-Stack AI-Native Creative Suite');
     assert.equal(meta.property['og:site_name'], 'OpenDesign');
     assert.equal(meta.name['application-name'], 'OpenDesign');
     assert.equal(meta.property['og:title'], meta.name['twitter:title']);
-    assert.equal(meta.property['og:title'], 'OpenDesign — Create with your AI agent');
+    assert.equal(meta.property['og:title'], 'OpenDesign — Open. by design | Full-Stack AI-Native Creative Suite');
     assert.equal(meta.property['og:description'], meta.name.description);
+    assert.match(meta.name.description, /Open\. by design/);
+    assert.match(meta.name.description, /Higgsfield.*Figma.*Claude Design.*LibTV/);
+    assert.match(meta.name.keywords, /OpenDesign/);
+    assert.match(meta.name.keywords, /Higgsfield/);
+    assert.match(meta.name.keywords, /Figma/);
+    assert.match(meta.name.keywords, /Claude Design/);
+    assert.match(meta.name.keywords, /LibTV/);
+    const cloudMeta = pageMetadata(locale, true);
+    assert.equal(cloudMeta.title, 'OpenDesign — The Full-Stack AI-Native Creative Suite');
+    assert.doesNotMatch(cloudMeta.name.description, /open[ -]source|开源|オープンソース|오픈소스|Открытая|Açık kaynaklı/i);
+    assert.doesNotMatch(cloudMeta.name.keywords, /open[ -]source|开源|オープンソース|오픈소스|Открытая|Açık kaynaklı/i);
     assert.match(meta.property['og:locale'], /^[a-z]{2}_[A-Z]{2}$/);
     assert.doesNotMatch(JSON.stringify(meta), /localhost|127\.0\.0\.1|session=|project=/);
   }
-  assert.match(renderPageMetadata('en'), /Open-Source AI Game &amp; Video Studio/);
+  assert.match(renderPageMetadata('en'), /Open-Source Full-Stack AI-Native Creative Suite/);
+  const injectedCloud = injectCloudPageMetadata(renderPageMetadata('zh-CN'), 'zh-CN');
+  assert.match(injectedCloud, /<title>OpenDesign — The Full-Stack AI-Native Creative Suite<\/title>/);
+  assert.doesNotMatch(injectedCloud, /open[ -]source|开源/i);
   assert.equal(pageMetadata('unsupported').title, pageMetadata('en').title);
   assert.match(socialImage.url, /^https:\/\/releases\.open-design\.ai\//);
   assert.equal(pageMetadata().property['og:image:secure_url'], socialImage.url);
