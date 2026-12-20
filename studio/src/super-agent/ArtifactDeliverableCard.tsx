@@ -668,8 +668,8 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-thumb"
           src={thumbUrl}
           alt=""
-          loading="lazy"
-          decoding="async"
+          loading="eager"
+          decoding="sync"
           onError={() => setCoverIdx(idx => idx + 1)}
         />
       ) : inlineAudio ? (
