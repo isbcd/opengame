@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { useExploreTemplates } from './ExploreTemplates';
+import { useTemplateLibraryCatalog } from './useTemplateLibraryCatalog';
 import { clearSwrScope, setSwrCacheEnabledForTests, writeSwrCache } from './swrCache';
 import { readCachedCoveredTemplates, useCoveredTemplates } from './useCoveredTemplates';
 
@@ -75,3 +76,32 @@ it.each([null, {}, { items: null }, { items: [null] }, { items: [{ ...card, tags
     }
   },
 );
+
+it('keeps existing warning when the template-catalog refresh probe returns malformed metadata', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  let probes = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('limit=1')) {
+      probes++;
+      return Response.json({ items: [card], next: null, catalogVersion: 'v1', warning: {} });
+    }
+    return Response.json({ items: [card], next: null, total: 1, catalogVersion: 'v1', warning: 'Catalog delayed.' });
+  }));
+  let latest: ReturnType<typeof useTemplateLibraryCatalog>;
+  function Probe() {
+    latest = useTemplateLibraryCatalog('en', true, false);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(<Probe />));
+    expect(latest!.warning).toBe('Catalog delayed.');
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(probes).toBeGreaterThanOrEqual(1);
+    expect(latest!.warning).toBe('Catalog delayed.');
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
+});
