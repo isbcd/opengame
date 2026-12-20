@@ -53,21 +53,43 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
     expect(before).toBeGreaterThan(0);
     expect(states.at(-1)).toBe('signed-in');
 
-    hooks.request.mockRejectedValue(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    hooks.request.mockRejectedValue(new Error('Network failure'));
     await act(async () => {
       site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
       await settle();
     });
     expect(summaryReads()).toBeGreaterThan(before);
-    expect(states.at(-1)).toBe('signed-out');
+    expect(states.at(-1)).toBeUndefined();
 
     const afterRejectedReread = summaryReads();
-    hooks.request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    hooks.request.mockResolvedValue(signedIn);
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+      await settle();
+    });
+    expect(summaryReads()).toBeGreaterThan(afterRejectedReread);
+
+    const beforeSecondLogout = summaryReads();
     await act(async () => {
       site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
       await settle();
     });
-    expect(summaryReads()).toBeGreaterThan(afterRejectedReread);
+    expect(summaryReads()).toBeGreaterThan(beforeSecondLogout);
+
+    hooks.request.mockResolvedValue(signedIn);
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+      await settle();
+    });
+    const beforePairedLogout = summaryReads();
+    const auth = new BroadcastChannel('od-auth-session');
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+      auth.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+      await settle();
+    });
+    expect(summaryReads()).toBe(beforePairedLogout + 1);
+    auth.close();
   } finally {
     site.close();
     act(() => root.unmount());
