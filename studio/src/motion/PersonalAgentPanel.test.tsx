@@ -1818,4 +1818,51 @@ describe('PersonalAgentPanel', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain('Unlisted Audio Mix');
   });
+
+  it('renders non-clickable activity items as static divs rather than disabled buttons', async () => {
+    const stateWithStaticAndClickable: PersonalAgentStateSnapshot = {
+      ...baseState,
+      activities: [
+        {
+          id: 'act-compact',
+          kind: 'memory',
+          title: 'Compacted context',
+          summary: '12 messages folded (extractive)',
+          status: 'completed',
+          createdAt: '2026-12-19T12:10:00.000Z',
+          updatedAt: '2026-12-19T12:10:00.000Z',
+        },
+        {
+          id: 'act-session',
+          kind: 'session',
+          title: 'Orange Cat Sketch',
+          summary: 'Running in background…',
+          status: 'in_progress',
+          chatId: 'chat-cat',
+          createdAt: '2026-12-19T12:09:00.000Z',
+          updatedAt: '2026-12-19T12:09:00.000Z',
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(stateWithStaticAndClickable)));
+    const container = render(<PersonalAgentPanel />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')!;
+    act(() => { toggleBtn.click(); });
+
+    const allRows = [...container.querySelectorAll('.om-pa-activity-row')];
+    const compactRow = allRows.find((el) => el.textContent?.includes('Compacted context'));
+    const sessionRow = allRows.find((el) => el.textContent?.includes('Orange Cat Sketch'));
+
+    expect(compactRow?.getAttribute('data-clickable')).toBeNull();
+    const compactMain = compactRow?.querySelector('.om-pa-activity-main');
+    expect(compactMain?.tagName).toBe('DIV');
+    expect(compactMain?.getAttribute('data-static')).toBe('true');
+
+    expect(sessionRow?.getAttribute('data-clickable')).toBe('true');
+    const sessionMain = sessionRow?.querySelector('.om-pa-activity-main');
+    expect(sessionMain?.tagName).toBe('BUTTON');
+    expect((sessionMain as HTMLButtonElement | null)?.disabled).toBe(false);
+  });
 });

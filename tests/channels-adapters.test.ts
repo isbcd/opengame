@@ -4,13 +4,23 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { chunkChannelText, normalizeChannelConfig } from '../shared/channels.ts';
-import { discordAdapter, stripDiscordMentions } from '../src/channels/adapters/discord.ts';
+import { chunkChannelText, normalizeChannelConfig, PERSONAL_AGENT_SESSION_ID } from '../shared/channels.ts';
+import { buildDiscordMessagePayload, discordAdapter, stripDiscordMentions } from '../src/channels/adapters/discord.ts';
 import { clearFeishuTokenCache, feishuAdapter, sanitizeFeishuCardMarkdown, stripFeishuMentions } from '../src/channels/adapters/feishu.ts';
-import { clearQqTokenCache, qqAdapter } from '../src/channels/adapters/qq.ts';
-import { slackAdapter } from '../src/channels/adapters/slack.ts';
-import { telegramAdapter } from '../src/channels/adapters/telegram.ts';
-import { pollWechatIlinkQr, randomWechatUinHeader, startWechatIlinkQr, wechatAdapter } from '../src/channels/adapters/wechat.ts';
+import { clearQqTokenCache, formatQqOutboundText, qqAdapter } from '../src/channels/adapters/qq.ts';
+import { buildSlackBlocks, slackAdapter } from '../src/channels/adapters/slack.ts';
+import { buildInlineKeyboard, formatTelegramOutboundText, telegramAdapter } from '../src/channels/adapters/telegram.ts';
+import {
+  buildWechatIlinkSendPayload,
+  clearWechatIlinkContextCache,
+  ILINK_CHANNEL_VERSION,
+  ILINK_CONTEXT_TOKEN_TTL_MS,
+  pollWechatIlinkQr,
+  randomWechatUinHeader,
+  setWechatIlinkNowForTests,
+  startWechatIlinkQr,
+  wechatAdapter,
+} from '../src/channels/adapters/wechat.ts';
 import {
   decodePbbp2Frame,
   encodePbbp2Frame,
@@ -280,9 +290,26 @@ describe('WeChat adapter (iLink QR + WeCom)', () => {
         return jsonResponse({ status: 'confirmed', bot_token: 'bt_1', ilink_bot_id: 'ib_1', ilink_user_id: 'iu_1' });
       }
       if (s.includes('sendmessage')) {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        assert.equal(body.context_token, 'ctx_tok');
-        assert.equal(body.to_user_id, 'iu_1');
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          msg?: {
+            from_user_id?: string;
+            to_user_id?: string;
+            client_id?: string;
+            message_type?: number;
+            message_state?: number;
+            context_token?: string;
+            item_list?: Array<{ type?: number; text_item?: { text?: string } }>;
+          };
+          base_info?: { channel_version?: string };
+        };
+        assert.equal(body.msg?.from_user_id, '');
+        assert.equal(body.msg?.to_user_id, 'iu_1');
+        assert.equal(body.msg?.message_type, 2);
+        assert.equal(body.msg?.message_state, 2);
+        assert.equal(body.msg?.context_token, 'ctx_tok');
+        assert.ok(body.msg?.client_id);
+        assert.deepEqual(body.msg?.item_list, [{ type: 1, text_item: { text: 'Hello!' } }]);
+        assert.deepEqual(body.base_info, { channel_version: ILINK_CHANNEL_VERSION });
         return jsonResponse({ ret: 0 });
       }
       return jsonResponse({ ret: 0 });
@@ -294,7 +321,29 @@ describe('WeChat adapter (iLink QR + WeCom)', () => {
     assert.equal(polled.botToken, 'bt_1');
 
     const ch = makeChannel('wechat', { credentials: { ilinkBotToken: 'bt_1', ilinkBotId: 'ib_1' } });
-    await wechatAdapter.sendMessage(ch, { chatId: 'iu_1', text: 'Hello!', contextMeta: { contextToken: 'ctx_tok' } }, mockFetch);
+    const sendRes = await wechatAdapter.sendMessage(ch, { chatId: 'iu_1', text: 'Hello!', contextMeta: { contextToken: 'ctx_tok' } }, mockFetch);
+    assert.equal(sendRes.deliveryStage, 'provider_accepted');
+    assert.ok(sendRes.messageId);
+
+    // buildWechatIlinkSendPayload matches Tencent iLink Bot API envelope verbatim
+    const built = buildWechatIlinkSendPayload({
+      toUserId: 'iu_1',
+      clientId: 'om_test_id',
+      contextToken: 'ctx_tok',
+      text: 'Hi Odi',
+    });
+    assert.deepEqual(built, {
+      msg: {
+        from_user_id: '',
+        to_user_id: 'iu_1',
+        client_id: 'om_test_id',
+        message_type: 2,
+        message_state: 2,
+        context_token: 'ctx_tok',
+        item_list: [{ type: 1, text_item: { text: 'Hi Odi' } }],
+      },
+      base_info: { channel_version: ILINK_CHANNEL_VERSION },
+    });
 
     // WeCom crypto & echostr check
     const aesKey = randomBytes(32).toString('base64').replace(/=+$/, '');
@@ -302,6 +351,404 @@ describe('WeChat adapter (iLink QR + WeCom)', () => {
     assert.equal(decryptWecomPayload(aesKey, encrypted).message, 'hello-wecom');
     const wecomSig = createHash('sha1').update(['tok', '1700', 'n1', encrypted].sort().join('')).digest('hex');
     assert.equal(verifyWecomSignature('tok', '1700', 'n1', encrypted, wecomSig), true);
+  });
+
+  it('validates iLink HTTP 200 rejections, testConnection base_info, lossless IDs, echo filtering, and cursor hygiene', async () => {
+    const ch = makeChannel('wechat', {
+      id: '66666666-6666-4666-8666-666666666666',
+      credentials: { ilinkBotToken: 'bt_fake_test', ilinkBotId: 'bot_self@im.bot' },
+    });
+
+    // 1. sendMessage rejects HTTP 200 non-zero ret / errcode / errmsg / invalid JSON
+    for (const [label, response] of [
+      ['ret=-2', jsonResponse({ ret: -2, errmsg: 'invalid msg' })],
+      ['errcode=-14', jsonResponse({ errcode: -14 })],
+      ['errmsg only', jsonResponse({ errmsg: 'bad payload' })],
+      ['non-json 200', new Response('<html>oops</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
+    ] as Array<[string, Response]>) {
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(
+          ch,
+          { chatId: 'user_1', text: 'hi', contextMeta: { contextToken: 'ctx_1' } },
+          async () => response.clone(),
+        ),
+        (err: Error) => {
+          assert.ok(err.message.length > 0, `expected error for ${label}`);
+          return true;
+        },
+      );
+    }
+
+    // 2. sendMessage accepts empty 200 {} and lossless uint64 message_id
+    const emptyRes = await wechatAdapter.sendMessage(
+      ch,
+      { chatId: 'user_1', text: 'hi', contextMeta: { contextToken: 'ctx_1' } },
+      async () => new Response('', { status: 200 }),
+    );
+    assert.equal(emptyRes.deliveryStage, 'provider_accepted');
+    assert.ok(emptyRes.messageId);
+
+    const serverIdRes = await wechatAdapter.sendMessage(
+      ch,
+      { chatId: 'user_1', text: 'hi', contextMeta: { contextToken: 'ctx_1' } },
+      async () => new Response('{"ret":0,"message_id":7540358660493852199}', { status: 200 }),
+    );
+    assert.equal(serverIdRes.deliveryStage, 'provider_accepted');
+    assert.equal(serverIdRes.messageId, '7540358660493852199');
+
+    // 3. testConnection sends base_info, rejects HTTP 200 non-zero ret / -14, and clarifies receive-only check
+    const seenTestBodies: Array<Record<string, unknown>> = [];
+    const testOk = await wechatAdapter.testConnection(ch, async (_u, init) => {
+      seenTestBodies.push(JSON.parse(String(init?.body ?? '{}')));
+      return jsonResponse({ ret: 0 });
+    });
+    assert.equal(testOk.ok, true);
+    assert.deepEqual(seenTestBodies[0]?.base_info, { channel_version: ILINK_CHANNEL_VERSION });
+    assert.match(testOk.message ?? '', /receive endpoint/i);
+
+    const testRetErr = await wechatAdapter.testConnection(ch, async () => jsonResponse({ ret: -2, errmsg: 'blocked' }));
+    assert.equal(testRetErr.ok, false);
+    assert.match(testRetErr.error ?? '', /ret=-2/);
+
+    const testExpired = await wechatAdapter.testConnection(ch, async () => jsonResponse({ ret: -14 }));
+    assert.equal(testExpired.ok, false);
+    assert.match(testExpired.error ?? '', /expired/i);
+
+    // 4. startTransport polling hygiene: lossless IDs without rewriting user chat text,
+    //    echo filtering, cursor preservation on empty buf, reconnect recovery, fallback contextToken cache, and ret=-14 stop.
+    const inboundEvents: InboundChannelEvent[] = [];
+    const statuses: Array<{ status: string; error?: string | null }> = [];
+    const cursorsSent: string[] = [];
+    let pollIdx = 0;
+
+    const transport = await wechatAdapter.startTransport!(ch, {
+      onInbound: async (evt) => { inboundEvents.push(evt); },
+      onStatus: async (status, error) => { statuses.push({ status, error }); },
+    }, {
+      fetchImpl: async (_u, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { get_updates_buf?: string; base_info?: { channel_version?: string } };
+        assert.deepEqual(body.base_info, { channel_version: ILINK_CHANNEL_VERSION });
+        cursorsSent.push(body.get_updates_buf ?? '');
+        pollIdx += 1;
+        if (pollIdx === 1) {
+          // Real uint64 message_id + user text containing literal "message_id": 123456789012345678
+          const raw = '{"ret":0,"get_updates_buf":"cursor_v1","msgs":['
+            + '{"message_id":7540358660493852199,"from_user_id":"user_a@im.wechat","message_type":1,"context_token":"cached_ctx_tok","item_list":[{"type":1,"text_item":{"text":"echo \\"message_id\\": 123456789012345678"}}]},'
+            + '{"message_id":7540358660493852200,"from_user_id":"user_a@im.wechat","message_type":2,"item_list":[{"type":1,"text_item":{"text":"bot echo"}}]},'
+            + '{"message_id":7540358660493852201,"from_user_id":"bot_self@im.bot","message_type":1,"item_list":[{"type":1,"text_item":{"text":"self echo"}}]}'
+            + ']}';
+          return new Response(raw, { status: 200 });
+        }
+        if (pollIdx === 2) {
+          // Empty get_updates_buf must NOT wipe cursor_v1; transient error triggers error status
+          return jsonResponse({ ret: -5, errmsg: 'temp error' });
+        }
+        if (pollIdx === 3) {
+          // Success after transient error restores connected status and preserves cursor_v1 when buf is empty
+          return jsonResponse({ ret: 0, get_updates_buf: '', msgs: [] });
+        }
+        return jsonResponse({ ret: -14, errmsg: 'session expired' });
+      },
+    });
+
+    // Wait for polling sequence to reach ret=-14 and exit
+    const deadline = Date.now() + 8_000;
+    while (pollIdx < 4 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(inboundEvents.length, 1);
+    assert.equal(inboundEvents[0]?.messageId, '7540358660493852199');
+    assert.equal(inboundEvents[0]?.eventId, '7540358660493852199');
+    assert.equal(inboundEvents[0]?.text, 'echo "message_id": 123456789012345678');
+    assert.equal(cursorsSent[1], 'cursor_v1');
+    assert.equal(cursorsSent[2], 'cursor_v1');
+    assert.equal(cursorsSent[3], 'cursor_v1');
+
+    // Confirm status recovered connected -> error -> connected -> error (ret=-14)
+    const seq = statuses.map((s) => s.status);
+    assert.ok(seq[0] === 'connected' && seq.includes('error') && seq.lastIndexOf('connected') > seq.indexOf('error') && seq.at(-1) === 'error', `unexpected status sequence: ${seq.join(' -> ')}`);
+    await transport.stop();
+
+    // After stop / session expiry, fallback contextToken cache must be cleared.
+    await assert.rejects(
+      () => wechatAdapter.sendMessage(ch, { chatId: 'user_a@im.wechat', text: 'no ctx' }, async () => jsonResponse({ ret: 0 })),
+      /context_token/,
+    );
+
+    // Verify in-memory fallback cache works while active (no contextMeta supplied)
+    let fallbackPollDone = false;
+    const activeTransport = await wechatAdapter.startTransport!(ch, {
+      onInbound: async () => {},
+    }, {
+      fetchImpl: async () => {
+        if (!fallbackPollDone) {
+          fallbackPollDone = true;
+          return jsonResponse({
+            ret: 0,
+            get_updates_buf: 'c2',
+            msgs: [{ message_id: 'm_cache_1', from_user_id: 'user_cache@im.wechat', message_type: 1, context_token: 'mem_ctx', item_list: [{ type: 1, text_item: { text: 'hi' } }] }],
+          });
+        }
+        await new Promise((r) => setTimeout(r, 200));
+        return jsonResponse({ ret: 0, msgs: [] });
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    let sentFallbackToken = '';
+    const fallbackRes = await wechatAdapter.sendMessage(
+      ch,
+      { chatId: 'user_cache@im.wechat', text: 'reply via cache' },
+      async (_u, init) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { msg?: { context_token?: string } };
+        sentFallbackToken = parsed.msg?.context_token ?? '';
+        return jsonResponse({ ret: 0 });
+      },
+    );
+    assert.equal(sentFallbackToken, 'mem_ctx');
+    assert.equal(fallbackRes.deliveryStage, 'provider_accepted');
+    await activeTransport.stop();
+  });
+
+  it('isolates WeChat iLink context_token cache strictly by account and peer across interleaved sessions and expiry boundaries', async () => {
+    let now = 1_700_000_000_000;
+    setWechatIlinkNowForTests(() => now);
+    clearWechatIlinkContextCache();
+
+    const acctA = makeChannel('wechat', {
+      id: 'aaaa1111-1111-4111-8111-111111111111',
+      credentials: { ilinkBotToken: 'tok_acct_a_synth', ilinkBotId: 'bot_a@im.bot' },
+    });
+    const acctB = makeChannel('wechat', {
+      id: 'bbbb2222-2222-4222-8222-222222222222',
+      credentials: { ilinkBotToken: 'tok_acct_b_synth', ilinkBotId: 'bot_b@im.bot' },
+    });
+    const acctARotated = makeChannel('wechat', {
+      id: acctA.id,
+      credentials: { ilinkBotToken: 'tok_acct_a_rotated', ilinkBotId: 'bot_a@im.bot' },
+    });
+
+    const capturedInboundA: InboundChannelEvent[] = [];
+    const capturedInboundB: InboundChannelEvent[] = [];
+    let pollA = 0;
+    let pollB = 0;
+    let transportA: { stop: () => Promise<void> } | null = null;
+    let transportB: { stop: () => Promise<void> } | null = null;
+
+    try {
+      // Interleaved inbound messages on Account A (P1 -> P2 -> P1) and Account B (P1)
+      transportA = await wechatAdapter.startTransport!(acctA, {
+        onInbound: async (evt) => { capturedInboundA.push(evt); },
+      }, {
+        fetchImpl: async () => {
+          pollA += 1;
+          if (pollA === 1) {
+            return jsonResponse({
+              ret: 0,
+              get_updates_buf: 'a1',
+              msgs: [
+                { message_id: 'a_m1', from_user_id: 'peer_1@im.wechat', message_type: 1, context_token: 'ctx_a_p1_old', item_list: [{ type: 1, text_item: { text: 'p1 first' } }] },
+                { message_id: 'a_m2', from_user_id: 'peer_2@im.wechat', message_type: 1, context_token: 'ctx_a_p2_tok', item_list: [{ type: 1, text_item: { text: 'p2 msg' } }] },
+                { message_id: 'a_m3', from_user_id: 'peer_1@im.wechat', message_type: 1, context_token: 'ctx_a_p1_new', item_list: [{ type: 1, text_item: { text: 'p1 latest' } }] },
+              ],
+            });
+          }
+          await new Promise((r) => setTimeout(r, 300));
+          return jsonResponse({ ret: 0, msgs: [] });
+        },
+      });
+      transportB = await wechatAdapter.startTransport!(acctB, {
+        onInbound: async (evt) => { capturedInboundB.push(evt); },
+      }, {
+        fetchImpl: async () => {
+          pollB += 1;
+          if (pollB === 1) {
+            return jsonResponse({
+              ret: 0,
+              get_updates_buf: 'b1',
+              msgs: [
+                { message_id: 'b_m1', from_user_id: 'peer_1@im.wechat', message_type: 1, context_token: 'ctx_b_p1_tok', item_list: [{ type: 1, text_item: { text: 'p1 on b' } }] },
+              ],
+            });
+          }
+          await new Promise((r) => setTimeout(r, 300));
+          return jsonResponse({ ret: 0, msgs: [] });
+        },
+      });
+
+      const waitDeadline = Date.now() + 2_000;
+      while ((capturedInboundA.length < 3 || capturedInboundB.length < 1) && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(capturedInboundA.length, 3);
+      assert.equal(capturedInboundB.length, 1);
+
+      const sendCapturing = async (ch: DecryptedChannel, msg: OutboundChannelMessage) => {
+        let tokenSent = '';
+        let toSent = '';
+        await wechatAdapter.sendMessage(ch, msg, async (_u, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { msg?: { context_token?: string; to_user_id?: string } };
+          tokenSent = body.msg?.context_token ?? '';
+          toSent = body.msg?.to_user_id ?? '';
+          return jsonResponse({ ret: 0 });
+        });
+        return { tokenSent, toSent };
+      };
+
+      // 1. Multi-peer interleaving uses each peer's own latest token
+      assert.deepEqual(await sendCapturing(acctA, { chatId: 'peer_1@im.wechat', text: 'r1' }), { tokenSent: 'ctx_a_p1_new', toSent: 'peer_1@im.wechat' });
+      assert.deepEqual(await sendCapturing(acctA, { chatId: 'peer_2@im.wechat', text: 'r2' }), { tokenSent: 'ctx_a_p2_tok', toSent: 'peer_2@im.wechat' });
+
+      // 2. Missing peer fails explicitly with zero fetch calls (no global/latest fallback)
+      let unexpectedCalls = 0;
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_3_unknown@im.wechat', text: 'r3' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+
+      // 3. Multi-account isolation with same peer ID
+      assert.deepEqual(await sendCapturing(acctB, { chatId: 'peer_1@im.wechat', text: 'rb1' }), { tokenSent: 'ctx_b_p1_tok', toSent: 'peer_1@im.wechat' });
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctB, { chatId: 'peer_2@im.wechat', text: 'rb2' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+
+      // 4. Token rotation / QR re-scan on same channel.id does NOT inherit old account's cached tokens
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctARotated, { chatId: 'peer_1@im.wechat', text: 'rot' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+
+      // 5. Explicit contextMeta mismatch guard (cross-peer and cross-account)
+      const p1MetaFromA = capturedInboundA[2]!.contextMeta;
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_2@im.wechat', text: 'wrong peer', contextMeta: p1MetaFromA }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /peer mismatch/i,
+      );
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctB, { chatId: 'peer_1@im.wechat', text: 'wrong acct', contextMeta: p1MetaFromA }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /account mismatch/i,
+      );
+      assert.equal(unexpectedCalls, 0);
+
+      // 6. TTL expiry boundary: valid at ttl - 1, expired & evicted at exact ttl
+      const t0 = now;
+      now = t0 + ILINK_CONTEXT_TOKEN_TTL_MS - 1;
+      assert.equal((await sendCapturing(acctA, { chatId: 'peer_1@im.wechat', text: 'before expiry' })).tokenSent, 'ctx_a_p1_new');
+      now = t0 + ILINK_CONTEXT_TOKEN_TTL_MS;
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_1@im.wechat', text: 'at expiry' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+
+      // Re-populate Account A (P1 & P2) and Account B (P1) for invalidation tests
+      now = t0 + ILINK_CONTEXT_TOKEN_TTL_MS + 10_000;
+      await transportA.stop();
+      await transportB.stop();
+      let repollA = false;
+      let repollB = false;
+      let repopCount = 0;
+      transportA = await wechatAdapter.startTransport!(acctA, {
+        onInbound: async () => { repopCount += 1; },
+      }, {
+        fetchImpl: async () => {
+          if (!repollA) {
+            repollA = true;
+            return jsonResponse({
+              ret: 0,
+              get_updates_buf: 'a2',
+              msgs: [
+                { message_id: 'a_m4', from_user_id: 'peer_1@im.wechat', message_type: 1, context_token: 'ctx_a_p1_fresh', item_list: [{ type: 1, text_item: { text: 'p1 fresh' } }] },
+                { message_id: 'a_m5', from_user_id: 'peer_2@im.wechat', message_type: 1, context_token: 'ctx_a_p2_fresh', item_list: [{ type: 1, text_item: { text: 'p2 fresh' } }] },
+              ],
+            });
+          }
+          await new Promise((r) => setTimeout(r, 300));
+          return jsonResponse({ ret: 0, msgs: [] });
+        },
+      });
+      transportB = await wechatAdapter.startTransport!(acctB, {
+        onInbound: async () => { repopCount += 1; },
+      }, {
+        fetchImpl: async () => {
+          if (!repollB) {
+            repollB = true;
+            return jsonResponse({
+              ret: 0,
+              get_updates_buf: 'b2',
+              msgs: [
+                { message_id: 'b_m2', from_user_id: 'peer_1@im.wechat', message_type: 1, context_token: 'ctx_b_p1_fresh', item_list: [{ type: 1, text_item: { text: 'b1 fresh' } }] },
+              ],
+            });
+          }
+          await new Promise((r) => setTimeout(r, 300));
+          return jsonResponse({ ret: 0, msgs: [] });
+        },
+      });
+      const repopDeadline = Date.now() + 2_000;
+      while (repopCount < 3 && Date.now() < repopDeadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(repopCount, 3);
+
+      // 7. ret=-2 evicts ONLY the rejected peer's token; other peers stay intact
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_1@im.wechat', text: 'stale ctx' }, async () => jsonResponse({ ret: -2, errmsg: 'expired context' })),
+        /ret=-2/,
+      );
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_1@im.wechat', text: 'after evict' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+      assert.equal((await sendCapturing(acctA, { chatId: 'peer_2@im.wechat', text: 'p2 intact' })).tokenSent, 'ctx_a_p2_fresh');
+
+      // 8. ret=-14 on Account A clears Account A only; Account B remains intact
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_2@im.wechat', text: 'acct expired' }, async () => jsonResponse({ ret: -14 })),
+        /expired/i,
+      );
+      await assert.rejects(
+        () => wechatAdapter.sendMessage(acctA, { chatId: 'peer_2@im.wechat', text: 'after acct evict' }, async () => {
+          unexpectedCalls += 1;
+          return jsonResponse({ ret: 0 });
+        }),
+        /context_token/,
+      );
+      assert.equal(unexpectedCalls, 0);
+      assert.equal((await sendCapturing(acctB, { chatId: 'peer_1@im.wechat', text: 'b intact' })).tokenSent, 'ctx_b_p1_fresh');
+    } finally {
+      await transportA?.stop();
+      await transportB?.stop();
+      setWechatIlinkNowForTests(null);
+      clearWechatIlinkContextCache();
+    }
   });
 });
 
@@ -624,10 +1071,15 @@ describe('ChannelRouter end-to-end flows', () => {
     const cardCall = calls.find((c) => c.bodyText?.includes('"msg_type":"interactive"'));
     assert.ok(cardCall?.bodyText);
     const outer = JSON.parse(cardCall!.bodyText!) as { content: string };
-    const cardJson = JSON.parse(outer.content) as { header?: { template?: string }; elements: Array<Record<string, unknown>> };
+    const cardJson = JSON.parse(outer.content) as {
+      schema?: string;
+      header?: { template?: string };
+      body: { elements: Array<Record<string, unknown>> };
+    };
+    assert.equal(cardJson.schema, '2.0');
     assert.equal(cardJson.header?.template, 'green');
-    assert.ok(cardJson.elements.some((el) => el.tag === 'img' && el.img_key === 'img_uploaded_1'));
-    assert.ok(!JSON.stringify(cardJson.elements[0]).includes('![cat]'));
+    assert.ok(cardJson.body.elements.some((el) => el.tag === 'img' && el.img_key === 'img_uploaded_1'));
+    assert.ok(!JSON.stringify(cardJson.body.elements[0]).includes('![cat]'));
     assert.ok(calls.some((c) => c.bodyText?.includes('"msg_type":"file"') && c.bodyText?.includes('file_uploaded_1')));
 
     // Card PATCH also embeds img_key
@@ -1152,6 +1604,372 @@ describe('ChannelRouter end-to-end flows', () => {
       }, { adapter: mockAdapter });
       assert.equal(sentMsgs.at(-1)?.cardTone, 'done');
       assert.equal(sentMsgs.at(-1)?.links?.[0]?.url, 'https://spring-coffee.example.com');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('routes WeChat Personal Agent (Odi) turns with honest accepted/failed status, sanitized session mapping, and /channels invite link', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'om-ch-wx-odi-'));
+    try {
+      const cipher = new ChannelCredentialCipher({
+        PILOT_GRANT_ENCRYPTION_KEY: 'wx-odi-test-key',
+        AUTH_MODE: 'dev',
+        ALLOW_INSECURE_DEV_AUTH: true,
+        NODE_ENV: 'development',
+      });
+      const store = createLocalChannelStore(dir, cipher);
+      const coord = createLocalChannelCoordinator();
+      const owner = { workspaceId: '00000000-0000-4000-8000-000000000001', ownerId: '00000000-0000-4000-8000-000000000002' };
+      const ch = await store.create({
+        id: '77777777-7777-4777-8777-777777777777',
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: 'wechat',
+        name: 'WeChat',
+        enabled: true,
+        transport: 'polling',
+        config: normalizeChannelConfig('wechat', {
+          wechatMode: 'ilink',
+          accessPolicy: 'pairing',
+          autoClaimOwner: true,
+          routingMode: 'personal_agent',
+          allowedSenders: ['owner_wx@im.wechat'],
+        }),
+        credentials: { ilinkBotToken: 'bt_fake_router_tok', ilinkBotId: 'bot@im.bot' },
+        webhookSecretHash: null,
+        botIdentity: { botId: 'bot@im.bot', botName: 'WeChat' },
+      });
+
+      let sendMode: 'accept' | 'reject' = 'accept';
+      const mockFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.includes('/ilink/bot/sendmessage')) {
+          if (sendMode === 'reject') {
+            return jsonResponse({ ret: -2, errmsg: 'bad payload' });
+          }
+          return jsonResponse({ ret: 0 });
+        }
+        return jsonResponse({ ret: 0 });
+      };
+
+      const router = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          async runTurn() { return { chatId: 'unused', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async stopTurn() {},
+          async answerApproval() { return { chatId: 'unused', state: 'idle', assistantText: '', artifacts: [], approvals: [] }; },
+          async getChat() { return null; },
+        },
+        personalAgent: {
+          async getAssistantName() { return 'Odi'; },
+          async handleChannelTurn() {
+            return {
+              text: '你好呀，我是 Odi！',
+              links: [],
+              actions: [],
+              activeWorkerChatId: 'worker_123',
+            };
+          },
+        },
+        publicOrigin: 'https://studio.example.com',
+        fetchImpl: mockFetch,
+      });
+
+      // Turn 1: HTTP 200 { ret: 0 } -> recorded as accepted (not sent) + session mapped without raw contextToken
+      await router.handleInbound(ch, {
+        channelId: ch.id,
+        platform: 'wechat',
+        eventId: 'wx_ev_1',
+        chatId: 'owner_wx@im.wechat',
+        threadKey: 'owner_wx@im.wechat',
+        messageId: 'wx_ev_1',
+        senderId: 'owner_wx@im.wechat',
+        chatType: 'dm',
+        isMentioned: true,
+        text: '你好',
+        contextMeta: { contextToken: 'secret_ctx_must_not_persist' },
+      }, { adapter: wechatAdapter });
+
+      const sessions = await store.listSessions(ch.id, 10);
+      assert.equal(sessions.length, 1);
+      assert.equal(sessions[0]?.superAgentChatId, PERSONAL_AGENT_SESSION_ID);
+      assert.equal(sessions[0]?.contextMeta?.hasContextToken, true);
+      assert.equal(sessions[0]?.contextMeta?.routingMode, 'personal_agent');
+      assert.equal(sessions[0]?.contextMeta?.activeWorkerChatId, 'worker_123');
+      assert.equal('contextToken' in (sessions[0]?.contextMeta ?? {}), false);
+      assert.equal(JSON.stringify(sessions[0]).includes('secret_ctx_must_not_persist'), false);
+
+      // Turn 2: HTTP 200 { ret: -2, errmsg: 'bad payload' } -> recorded as failed with error
+      sendMode = 'reject';
+      await router.handleInbound(ch, {
+        channelId: ch.id,
+        platform: 'wechat',
+        eventId: 'wx_ev_2',
+        chatId: 'owner_wx@im.wechat',
+        threadKey: 'owner_wx@im.wechat',
+        messageId: 'wx_ev_2',
+        senderId: 'owner_wx@im.wechat',
+        chatType: 'dm',
+        isMentioned: true,
+        text: '再发一次',
+        contextMeta: { contextToken: 'secret_ctx_2' },
+      }, { adapter: wechatAdapter });
+
+      const msgs = await store.listMessages(ch.id, 20);
+      assert.ok(msgs.some((m) => m.direction === 'inbound' && m.status === 'received' && m.summary === '你好'));
+      assert.ok(msgs.some((m) => m.direction === 'outbound' && m.status === 'accepted' && m.summary.includes('Odi')));
+      const failedOut = msgs.find((m) => m.direction === 'outbound' && m.status === 'failed');
+      assert.ok(failedOut);
+      assert.match(failedOut!.error ?? '', /ret=-2/);
+
+      // /invite links Personal Agent session to /channels rather than /agent/personal-agent
+      sendMode = 'accept';
+      const inviteRes = await router.handleInbound(ch, {
+        channelId: ch.id,
+        platform: 'wechat',
+        eventId: 'wx_ev_3',
+        chatId: 'owner_wx@im.wechat',
+        threadKey: 'owner_wx@im.wechat',
+        messageId: 'wx_ev_3',
+        senderId: 'owner_wx@im.wechat',
+        chatType: 'dm',
+        isMentioned: true,
+        text: '/invite',
+        contextMeta: { contextToken: 'secret_ctx_3' },
+      }, { adapter: wechatAdapter });
+      assert.equal(inviteRes.command, 'invite');
+      assert.ok(inviteRes.replies[0]?.links?.some((l) => l.url === 'https://studio.example.com/channels'));
+      assert.ok(!inviteRes.replies[0]?.links?.some((l) => l.url.includes('/agent/personal-agent')));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('All-channel OpenDesign branding & portal rendering', () => {
+  const samplePortals = [
+    { label: 'Studio', url: 'https://studio.example.com/explore' },
+    { label: 'Game', url: 'https://studio.example.com/game' },
+    { label: 'Design', url: 'https://studio.example.com/design' },
+    { label: 'Motion', url: 'https://studio.example.com/motion' },
+    { label: 'Cloud', url: 'https://apps.open-design.ai' },
+    { label: 'GitHub', url: 'https://github.com/nexu-io/open-design' },
+  ];
+
+  it('renders native OpenDesign branding, studio portals, and GitHub links on Discord, Slack, Telegram, and QQ', () => {
+    const richMsg: OutboundChannelMessage = {
+      chatId: 'c_brand',
+      title: 'OpenDesign',
+      subtitle: 'Open-Source AI Creative Studio',
+      statusLabel: 'Open Source',
+      cardTone: 'info',
+      text: 'Hello! What would you like to create today?',
+      links: [
+        { label: 'View OpenDesign Tasks', url: 'https://studio.example.com/agent/1' },
+        { label: 'OpenDesign Cloud', url: 'https://apps.open-design.ai' },
+        { label: 'GitHub', url: 'https://github.com/nexu-io/open-design' },
+      ],
+      brandPortals: samplePortals,
+      footer: 'Try: Design a spring poster',
+    };
+
+    // Discord: rich Embed + URL link buttons (style: 5)
+    const discordPayload = buildDiscordMessagePayload(richMsg);
+    const embed = discordPayload.embeds?.[0] as {
+      author?: { name?: string; url?: string };
+      color?: number;
+      title?: string;
+      description?: string;
+      footer?: { text?: string };
+    };
+    assert.equal(embed.author?.name, 'OpenDesign');
+    assert.equal(embed.author?.url, 'https://open-design.ai');
+    assert.equal(embed.color, 0x6366f1);
+    assert.equal(embed.title, 'OpenDesign');
+    assert.ok(embed.description?.includes('[Game](https://studio.example.com/game)'));
+    assert.ok(embed.description?.includes('[GitHub](https://github.com/nexu-io/open-design)'));
+    assert.ok(embed.footer?.text?.includes('OpenDesign'));
+    assert.ok(!embed.footer?.text?.includes('Powered by'));
+    const discordButtons = (discordPayload.components?.[0] as { components: Array<{ style: number; url: string; label: string }> }).components;
+    assert.equal(discordButtons.length, 3);
+    assert.ok(discordButtons.every((b) => b.style === 5));
+    assert.equal(discordButtons[0]?.label, 'View OpenDesign Tasks');
+    assert.ok(discordButtons.some((b) => b.url === 'https://github.com/nexu-io/open-design'));
+
+    // Slack: Block Kit header + context + section + divider + actions + footer context
+    const slackBlocks = buildSlackBlocks({
+      ...richMsg,
+      actions: [
+        { id: 'ap1', label: 'Confirm', kind: 'approve' },
+        { id: 'ap1', label: 'Cancel', kind: 'reject' },
+      ],
+    });
+    assert.deepEqual(
+      slackBlocks.map((b) => b.type),
+      ['header', 'context', 'section', 'divider', 'actions', 'context'],
+    );
+    const slackFooter = slackBlocks.at(-1) as { elements: Array<{ text: string }> };
+    assert.ok(slackFooter.elements[0]?.text.includes('<https://open-design.ai|OpenDesign>'));
+    assert.ok(!slackFooter.elements[0]?.text.includes('Powered by'));
+    assert.ok(slackFooter.elements[0]?.text.includes('<https://github.com/nexu-io/open-design|GitHub>'));
+
+    // Telegram: 2-per-row inline keyboard (loopback filtered safely) + deduplicated portal text
+    const tgMsg: OutboundChannelMessage = {
+      ...richMsg,
+      links: [
+        { label: 'View OpenDesign Tasks', url: 'http://127.0.0.1:4173/agent/1' },
+        { label: 'OpenDesign Cloud', url: 'https://apps.open-design.ai' },
+        { label: 'GitHub', url: 'https://github.com/nexu-io/open-design' },
+      ],
+    };
+    const tgKb = buildInlineKeyboard(tgMsg) as { inline_keyboard: Array<Array<{ text: string; url?: string }>> };
+    assert.equal(tgKb.inline_keyboard.length, 1);
+    assert.equal(tgKb.inline_keyboard[0]?.length, 2);
+    assert.ok(tgKb.inline_keyboard[0]?.every((b) => !b.url?.includes('127.0.0.1')));
+    const tgText = formatTelegramOutboundText(tgMsg);
+    assert.ok(tgText.includes('OpenDesign'));
+    assert.ok(tgText.includes('http://127.0.0.1:4173/agent/1'));
+    assert.ok(tgText.includes('🌐 OpenDesign'));
+    assert.equal((tgText.match(/https:\/\/github\.com\/nexu-io\/open-design/g) ?? []).length, 0);
+    assert.equal(formatTelegramOutboundText({ chatId: '1', text: 'Ping' }), 'Ping');
+
+    // QQ: plain casual untouched + structured branding with reply hints & deduplicated Cloud/GitHub
+    assert.equal(formatQqOutboundText({ chatId: 'u1', text: 'Hi group' }), 'Hi group');
+    const qqText = formatQqOutboundText({
+      chatId: 'u1',
+      title: 'OpenDesign',
+      subtitle: '开源 AI 创作工作台',
+      cardTone: 'info',
+      text: '你好！想一起做点什么？',
+      actions: [{ id: 'w1', label: '发布上线', kind: 'deploy' }],
+      brandPortals: samplePortals,
+      footer: '试试发：帮我做一张春季海报',
+    });
+    assert.ok(qqText.includes('OpenDesign'));
+    assert.ok(qqText.includes('🚀 回复 /deploy 一键发布公开链接'));
+    assert.ok(qqText.includes('https://apps.open-design.ai'));
+    assert.ok(qqText.includes('https://github.com/nexu-io/open-design'));
+  });
+
+  it('routes greeting turns across all 6 platforms with OpenDesign branding and humanizes internal "Open session" labels', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'om-ch-all6-'));
+    try {
+      const cipher = new ChannelCredentialCipher({ AUTH_MODE: 'dev', ALLOW_INSECURE_DEV_AUTH: true, NODE_ENV: 'test' });
+      const store = createLocalChannelStore(dir, cipher);
+      const coord = createLocalChannelCoordinator();
+      const platforms: DecryptedChannel['platform'][] = ['feishu', 'discord', 'wechat', 'qq', 'telegram', 'slack'];
+      const owner = { workspaceId: '00000000-0000-4000-8000-000000000001', ownerId: '00000000-0000-4000-8000-000000000002' };
+
+      const router = createChannelRouter({
+        store,
+        coordinator: coord,
+        runner: {
+          runTurn: async () => ({
+            chatId: 'wait_1',
+            state: 'waiting',
+            assistantText: '',
+            artifacts: [],
+            approvals: [{ id: 'ap_1', title: 'Generate 4K video', estimatedCredits: 12 }],
+          }),
+          stopTurn: async () => {},
+          answerApproval: async (_o, chatId) => ({ chatId, state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+          getChat: async () => null,
+        },
+        personalAgent: {
+          getAssistantName: async () => 'Odi',
+          handleChannelTurn: async () => ({
+            text: '你好！我是 Odi，来自 OpenDesign。',
+            links: [{ label: 'Open session', url: '/agent/w1' }],
+            actions: [],
+          }),
+        },
+        publicOrigin: 'https://studio.example.com',
+      });
+
+      for (const platform of platforms) {
+        const captured: OutboundChannelMessage[] = [];
+        const mockAdapter: ChannelAdapter = {
+          platform,
+          testConnection: async () => ({ ok: true }),
+          sendMessage: async (_ch, msg) => {
+            captured.push(msg);
+            return { messageId: `m_${platform}` };
+          },
+        };
+        const ch = makeChannel(platform, {
+          id: `00000000-0000-4000-8000-0000000000${String(platforms.indexOf(platform) + 1).padStart(2, '0')}`,
+          workspaceId: owner.workspaceId,
+          ownerId: owner.ownerId,
+          config: normalizeChannelConfig(platform, {
+            accessPolicy: 'pairing',
+            allowedSenders: ['owner_u'],
+            routingMode: 'personal_agent',
+          }),
+        });
+        await router.handleInbound(ch, {
+          channelId: ch.id,
+          platform,
+          eventId: `ev_${platform}`,
+          chatId: `chat_${platform}`,
+          threadKey: `chat_${platform}`,
+          senderId: 'owner_u',
+          chatType: 'dm',
+          isMentioned: true,
+          text: '你好',
+        }, { adapter: mockAdapter });
+
+        const out = captured.at(-1);
+        assert.ok(out, `expected outbound reply for ${platform}`);
+        assert.ok(out.title?.includes('OpenDesign'), `expected OpenDesign title for ${platform}, got: ${out.title}`);
+        assert.ok(
+          (out.links ?? []).every((l) => !/open session|open in super agent|open conversation/i.test(l.label)),
+          `expected humanized task link for ${platform}, got: ${JSON.stringify(out.links)}`,
+        );
+        assert.ok(
+          (out.links ?? []).some((l) => l.label === '查看 OpenDesign 任务'),
+          `expected 查看 OpenDesign 任务 link for ${platform}, got: ${JSON.stringify(out.links)}`,
+        );
+        const allUrls = [
+          ...(out.links ?? []).map((l) => l.url),
+          ...(out.brandPortals ?? []).map((p) => p.url),
+        ];
+        assert.ok(allUrls.includes('https://apps.open-design.ai'), `missing Cloud URL for ${platform}`);
+        assert.ok(allUrls.includes('https://github.com/nexu-io/open-design'), `missing GitHub URL for ${platform}`);
+      }
+
+      // Confirmation (waiting) card stays focused without promotional portal clutter
+      const directCaptured: OutboundChannelMessage[] = [];
+      const directCh = makeChannel('feishu', {
+        id: '00000000-0000-4000-8000-000000000099',
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        config: normalizeChannelConfig('feishu', { accessPolicy: 'open', routingMode: 'direct_session' }),
+      });
+      await router.handleInbound(directCh, {
+        channelId: directCh.id,
+        platform: 'feishu',
+        eventId: 'ev_wait_focus',
+        chatId: 'oc_wait',
+        threadKey: 'oc_wait',
+        senderId: 'ou_1',
+        chatType: 'dm',
+        isMentioned: true,
+        text: 'render 4k video',
+      }, {
+        adapter: {
+          platform: 'feishu',
+          testConnection: async () => ({ ok: true }),
+          sendMessage: async (_ch, msg) => { directCaptured.push(msg); return { messageId: 'm_w' }; },
+        },
+      });
+      const waitMsg = directCaptured.at(-1)!;
+      assert.equal(waitMsg.title, 'OpenDesign · Confirm');
+      assert.equal(waitMsg.brandPortals, undefined);
+      assert.equal(waitMsg.links?.[0]?.label, 'View Task');
+      assert.equal(waitMsg.actions?.[0]?.label, 'Confirm');
+      assert.equal(waitMsg.actions?.[1]?.label, 'Cancel');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

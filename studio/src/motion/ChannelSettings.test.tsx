@@ -240,4 +240,133 @@ describe('Standalone Channels route and colorful platform picker', () => {
     expect(calls.some(c => c.url.endsWith('/cloud-api/channels/wechat/qr') && c.method === 'POST')).toBe(true);
     expect(container.querySelector('[data-testid="mock-qr"]')).toBeTruthy();
   });
+
+  it('shows timestamps, honest WeChat iLink delivery status, and opens Odi for personal-agent sessions', async () => {
+    window.history.replaceState(null, '', '/channels?tab=channels');
+    const wechatChannel = {
+      id: '22222222-2222-4222-8222-222222222222',
+      workspaceId: '00000000-0000-4000-8000-000000000001',
+      ownerId: '00000000-0000-4000-8000-000000000002',
+      platform: 'wechat',
+      name: 'WeChat',
+      enabled: true,
+      transport: 'polling',
+      config: {
+        wechatMode: 'ilink',
+        accessPolicy: 'pairing',
+        autoClaimOwner: true,
+        routingMode: 'personal_agent',
+        allowedSenders: ['owner_wx'],
+        groupRequireMention: true,
+        paidGenerationPolicy: 'auto',
+        allowWebDeploy: true,
+        requireDeployApproval: false,
+      },
+      credentials: { configuredFields: [], hints: {} },
+      hasWebhookSecret: false,
+      webhookUrl: 'https://app.example.com/cloud-api/channels/webhook/22222222-2222-4222-8222-222222222222',
+      botIdentity: { botId: 'bot_1', botName: 'WeChat' },
+      status: 'connected',
+      lastError: null,
+      lastConnectedAt: '2026-12-20T10:12:59.691Z',
+      lastEventAt: '2026-12-20T10:13:18.041Z',
+      createdAt: '2026-12-20T10:12:59.688Z',
+      updatedAt: '2026-12-20T10:12:59.688Z',
+    };
+    const sessionTime = '2026-12-20T10:13:24.516Z';
+    const msgTimes = {
+      inbound: '2026-12-20T10:13:18.042Z',
+      accepted: '2026-12-20T10:13:24.516Z',
+      legacySent: '2026-12-20T10:13:26.856Z',
+      failed: '2026-12-20T10:13:28.000Z',
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/sessions')) {
+        return new Response(JSON.stringify({
+          sessions: [{
+            channelId: wechatChannel.id,
+            externalThreadKey: 'owner_wx@im.wechat',
+            externalChatId: 'owner_wx@im.wechat',
+            externalSenderId: 'owner_wx@im.wechat',
+            externalSenderName: null,
+            superAgentChatId: 'personal-agent',
+            contextMeta: { hasContextToken: true, routingMode: 'personal_agent' },
+            lastMessageAt: sessionTime,
+            createdAt: sessionTime,
+            updatedAt: sessionTime,
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/messages')) {
+        return new Response(JSON.stringify({
+          messages: [
+            {
+              id: 'm1', channelId: wechatChannel.id, externalEventId: 'e1', direction: 'inbound',
+              externalChatId: 'owner_wx@im.wechat', externalSenderId: 'owner_wx@im.wechat', superAgentChatId: null,
+              summary: '你好', status: 'received', error: null, createdAt: msgTimes.inbound,
+            },
+            {
+              id: 'm2', channelId: wechatChannel.id, externalEventId: null, direction: 'outbound',
+              externalChatId: 'owner_wx@im.wechat', externalSenderId: 'owner_wx@im.wechat', superAgentChatId: 'worker_1',
+              summary: '你好呀，我是 Odi', status: 'accepted', error: null, createdAt: msgTimes.accepted,
+            },
+            {
+              id: 'm3', channelId: wechatChannel.id, externalEventId: null, direction: 'outbound',
+              externalChatId: 'owner_wx@im.wechat', externalSenderId: 'owner_wx@im.wechat', superAgentChatId: 'worker_1',
+              summary: '历史记录问候', status: 'sent', error: null, createdAt: msgTimes.legacySent,
+            },
+            {
+              id: 'm4', channelId: wechatChannel.id, externalEventId: null, direction: 'outbound',
+              externalChatId: 'owner_wx@im.wechat', externalSenderId: 'owner_wx@im.wechat', superAgentChatId: 'worker_1',
+              summary: '失败回复', status: 'failed', error: 'WeChat sendmessage rejected (ret=-2: bad payload)', createdAt: msgTimes.failed,
+            },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('personal-agent')) {
+        return new Response(JSON.stringify({
+          profile: { name: 'Odi', activeWorkerChatId: null, compactedDigest: null, updatedAt: sessionTime },
+          messages: [],
+          memories: [],
+          sessions: [],
+          activities: [],
+          limits: { userProfileMaxChars: 1500, workingMemoryMaxChars: 2500, userProfileUsedChars: 0, workingMemoryUsedChars: 0 },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        channels: [wechatChannel],
+        platforms: [],
+        webhookBaseUrl: 'https://app.example.com/cloud-api/channels/webhook',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const container = render(<ChannelSettings />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const activityBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Sessions & activity'));
+    expect(activityBtn).toBeTruthy();
+    await act(async () => { activityBtn!.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+
+    // Timestamps rendered via title attribute and visible text
+    expect(container.querySelector(`[title="${sessionTime}"]`)).toBeTruthy();
+    expect(container.querySelector(`[title="${msgTimes.inbound}"]`)).toBeTruthy();
+    expect(container.querySelector(`[title="${msgTimes.accepted}"]`)).toBeTruthy();
+    expect(container.querySelector(`[title="${msgTimes.legacySent}"]`)).toBeTruthy();
+    expect(container.querySelector(`[title="${msgTimes.failed}"]`)).toBeTruthy();
+
+    // Both accepted and legacy WeChat iLink sent rows clearly show API acceptance (delivery unconfirmed)
+    const acceptedCount = (container.textContent?.match(/API accepted \(delivery unconfirmed\)/g) ?? []).length;
+    expect(acceptedCount).toBe(2);
+    expect(container.textContent).toContain('ret=-2: bad payload');
+
+    // Clicking Open conversation on personal-agent session switches back to Odi instead of /agent/personal-agent
+    const openLink = [...container.querySelectorAll('a')].find(a => a.textContent?.includes('Open conversation')) as HTMLAnchorElement | undefined;
+    expect(openLink).toBeTruthy();
+    expect(openLink?.getAttribute('href')).toBe('/channels');
+    await act(async () => { openLink!.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(container.querySelector('.om-pa-identity-btn')?.textContent).toContain('Odi');
+  });
 });
