@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
 import {
@@ -8,6 +8,7 @@ import {
   isOdSessionChangedMessage,
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
+  signOutMergedSiteAmrSession,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -22,6 +23,27 @@ function useMergedSite(): void {
   meta.dataset.assets = '/studio-assets/game/abc1234';
   document.head.appendChild(meta);
   resetPublicBaseCache();
+}
+
+
+function useAmrMergedSite(enabled = true): void {
+  useMergedSite();
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  meta.content = 'session';
+  if (enabled) {
+    meta.dataset.amrSignoutEnabled = '1';
+    meta.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
+  }
+  document.head.appendChild(meta);
+  resetPublicBaseCache();
+}
+
+function amrChannel() {
+  const received: unknown[] = [];
+  const page = new BroadcastChannel('od-auth-session');
+  page.onmessage = event => { received.push(event.data); };
+  return { received, page };
 }
 
 /** Another same-origin page (the OpenDesign site or another Studio tab). */
@@ -41,7 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetOdSessionChannelForTest();
-  document.head.querySelectorAll('meta[name="od-public-base"]').forEach(meta => meta.remove());
+  document.head.querySelectorAll('meta[name="od-public-base"], meta[name="openmotion-auth"]').forEach(meta => meta.remove());
   resetPublicBaseCache();
 });
 
@@ -129,4 +151,109 @@ it('treats the next account after a sign-out on the OpenDesign site as a sign-in
   expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'login']);
   unsubscribe();
   page.close();
+});
+
+
+it('keeps AMR calls disabled without the merged-site flag or public base', async () => {
+  const fetcher = vi.fn();
+  await signOutMergedSiteAmrSession(fetcher);
+  expect(fetcher).not.toHaveBeenCalled();
+  useAmrMergedSite(false);
+  await signOutMergedSiteAmrSession(fetcher);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('resolves and signs out the AMR session, then broadcasts signed_out', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await signOutMergedSiteAmrSession(fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[0]?.[0]).toBe('https://vela-api.example.test/api/auth/account/resolve');
+  expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', credentials: 'include' });
+  expect(fetcher.mock.calls[1]?.[0]).toBe('https://vela-api.example.test/api/auth/sign-out');
+  expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }) });
+  await settle();
+  expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
+  page.close();
+});
+
+it.each([401, 404])('treats AMR %i sign-out as already signed out', async status => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  await signOutMergedSiteAmrSession(fetcher);
+  await settle();
+  expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
+  page.close();
+});
+
+it('re-resolves after AMR account mismatch and broadcasts changed', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-2', sessionId: 'sess-2' } }));
+  await signOutMergedSiteAmrSession(fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await settle();
+  expect(received).toEqual(['changed']);
+  page.close();
+});
+
+it('retries AMR failures, starts revoke in the background and broadcasts changed', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await signOutMergedSiteAmrSession(fetcher);
+  await Promise.resolve();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual([
+    'https://vela-api.example.test/api/auth/account/resolve',
+    'https://vela-api.example.test/api/auth/sign-out',
+    'https://vela-api.example.test/api/auth/sign-out',
+    'https://vela-api.example.test/api/auth/account/revoke',
+  ]);
+  await settle();
+  expect(received).toEqual(['changed']);
+  page.close();
+});
+
+it('retries network errors and falls back to revoke without blocking logout', async () => {
+  useAmrMergedSite();
+  const { received, page } = amrChannel();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockRejectedValueOnce(new Error('network down'))
+    .mockRejectedValueOnce(new Error('network still down'))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await signOutMergedSiteAmrSession(fetcher);
+  await Promise.resolve();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual([
+    'https://vela-api.example.test/api/auth/account/resolve',
+    'https://vela-api.example.test/api/auth/sign-out',
+    'https://vela-api.example.test/api/auth/sign-out',
+    'https://vela-api.example.test/api/auth/account/revoke',
+  ]);
+  await settle();
+  expect(received).toEqual(['changed']);
+  expect(warn).toHaveBeenCalled();
+  warn.mockRestore();
+  page.close();
+});
+
+it('skips AMR sign-out when account resolve has no current session', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ current: null }));
+  await signOutMergedSiteAmrSession(fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

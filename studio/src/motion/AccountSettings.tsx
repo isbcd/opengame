@@ -16,7 +16,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, subscribeOdSessionChanges } from './odSessionChannel';
+import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSession, subscribeOdSessionChanges } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -51,7 +51,6 @@ import { formatBalance } from './balanceFormat';
 
 type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
-
 export interface PersonalAccessTokenRecord {
   id: string;
   name: string;
@@ -669,6 +668,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
+  void signOutMergedSiteAmrSession().catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   announceOdSessionChange('logout');
   // The hosted web root is the existing guest landing. Replace the private
   // page only after the session and client-side account state are retired.
