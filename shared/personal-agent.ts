@@ -1,0 +1,445 @@
+/**
+ * Shared contracts for the Personal Agent control plane.
+ *
+ * The Personal Agent sits above existing Super Agent conversations and Bot
+ * Channels as a single-threaded personal coordinator: one continuous timeline
+ * across Web + IM channels, bounded white-box memory, and meta-tools that read,
+ * search, spawn, continue, approve, stop, rename, and publish isolated worker
+ * `SuperAgentChat` sessions.
+ *
+ * Strictly erasable TypeScript with zero Node-only or browser-only imports so
+ * `src/`, `server.ts`, `gateway/`, and `studio/` share one canonical contract.
+ */
+import type { ChannelPlatform } from './channels.ts';
+
+export const PERSONAL_AGENT_API = '/cloud-api/personal-agent';
+
+export const MAX_USER_PROFILE_CHARS = 1500;
+export const MAX_WORKING_MEMORY_CHARS = 2500;
+export const MAX_PERSONAL_AGENT_MESSAGES = 200;
+export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
+export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
+
+export const DEFAULT_PERSONAL_AGENT_NAME = 'Iris';
+
+export const DEFAULT_PERSONAL_AGENT_PERSONA = [
+  `I'm ${DEFAULT_PERSONAL_AGENT_NAME}, your personal creative companion across Web and your connected messaging apps.`,
+  'I remember your preferences automatically, keep track of your Work Agent sessions in the background, and follow up on recurring creative routines so nothing slips through the cracks.',
+  'I keep replies concise and direct — one clear sentence when one is enough, and honest suggestions when a project needs your call.',
+].join('\n\n');
+
+export const PERSONAL_AGENT_MEMORY_SCOPES = [
+  'user_profile',
+  'working_memory',
+] as const;
+
+export type PersonalAgentMemoryScope = typeof PERSONAL_AGENT_MEMORY_SCOPES[number];
+
+export type PersonalAgentMemoryItem = {
+  id: string;
+  scope: PersonalAgentMemoryScope;
+  key: string;
+  content: string;
+  origin?: 'auto' | 'manual';
+  sourceLabel?: string;
+  updatedAt: string;
+};
+
+export type PersonalAgentActivityKind =
+  | 'task'
+  | 'session'
+  | 'memory'
+  | 'channel'
+  | 'publish'
+  | 'schedule';
+
+export type PersonalAgentActivityStatus =
+  | 'in_progress'
+  | 'waiting'
+  | 'completed'
+  | 'failed';
+
+export type PersonalAgentActivityItem = {
+  id: string;
+  kind: PersonalAgentActivityKind;
+  title: string;
+  summary: string;
+  status: PersonalAgentActivityStatus;
+  chatId?: string;
+  platform?: ChannelPlatform;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PersonalAgentProfile = {
+  name: string;
+  activeWorkerChatId: string | null;
+  compactedDigest: string | null;
+  paused?: boolean;
+  persona?: string;
+  proactivePushEnabled?: boolean;
+  updatedAt: string;
+};
+
+export type PersonalAgentMessageSource = {
+  kind: 'web' | 'channel' | 'worker' | 'schedule';
+  platform?: ChannelPlatform;
+  channelId?: string;
+  channelName?: string;
+  senderName?: string;
+  workerChatId?: string;
+};
+
+export type PersonalAgentToolCallSummary = {
+  name: string;
+  summary: string;
+  ok: boolean;
+};
+
+export type PersonalAgentLinkItem = {
+  label: string;
+  url: string;
+  internalPath?: string;
+};
+
+export type PersonalAgentActionKind =
+  | 'approve'
+  | 'reject'
+  | 'stop'
+  | 'deploy'
+  | 'focus'
+  | 'open';
+
+export type PersonalAgentActionButton = {
+  id: string;
+  label: string;
+  kind: PersonalAgentActionKind;
+  chatId: string;
+  targetId?: string;
+};
+
+export type PersonalAgentArtifactItem = {
+  id: string;
+  kind: string;
+  title?: string;
+  url?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  mimeType?: string;
+  assetId?: string;
+  versionId?: string;
+  projectId?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+};
+
+export const PERSONAL_AGENT_QUICK_REACTIONS = ['❤️', '👍', '👎', '‼️', '😂', '✅'] as const;
+
+export const PERSONAL_AGENT_MORE_REACTIONS = ['🔥', '💡', '🎉', '🙌', '👀', '🙏'] as const;
+
+export type PersonalAgentMessageReaction = {
+  emoji: string;
+  by: 'user' | 'assistant';
+  createdAt: string;
+};
+
+export type PersonalAgentMessageReplyRef = {
+  messageId: string;
+  role: 'user' | 'assistant' | 'event';
+  preview: string;
+};
+
+export type PersonalAgentMessage = {
+  id: string;
+  role: 'user' | 'assistant' | 'event';
+  text: string;
+  title?: string;
+  source: PersonalAgentMessageSource;
+  toolCalls?: PersonalAgentToolCallSummary[];
+  links?: PersonalAgentLinkItem[];
+  artifacts?: PersonalAgentArtifactItem[];
+  actions?: PersonalAgentActionButton[];
+  reactions?: PersonalAgentMessageReaction[];
+  replyTo?: PersonalAgentMessageReplyRef;
+  activeWorkerChatId?: string | null;
+  proactive?: boolean;
+  scheduleId?: string;
+  createdAt: string;
+};
+
+export type ManagedSessionState =
+  | 'idle'
+  | 'running'
+  | 'waiting'
+  | 'failed'
+  | 'cancelled';
+
+export type ManagedSessionProjectKind = 'game' | 'design' | 'motion';
+
+export type ManagedSessionSummary = {
+  chatId: string;
+  title: string;
+  state: ManagedSessionState;
+  updatedAt: string;
+  messageCount: number;
+  artifactCount: number;
+  pendingApprovalCount: number;
+  latestArtifactTitle?: string;
+  latestProjectKind?: ManagedSessionProjectKind;
+  latestProjectId?: string;
+  previewText?: string;
+};
+
+export type ManagedSessionArtifact = {
+  id: string;
+  kind: string;
+  title?: string;
+  projectId?: string;
+  assetId?: string;
+  versionId?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  url?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+};
+
+export type ManagedSessionApproval = {
+  id: string;
+  title: string;
+  target?: string;
+  estimatedCredits?: number;
+};
+
+export type ManagedSessionDetail = ManagedSessionSummary & {
+  digest: string;
+  artifacts: ManagedSessionArtifact[];
+  approvals: ManagedSessionApproval[];
+};
+
+export type PersonalAgentMemoryLimits = {
+  userProfileMaxChars: number;
+  workingMemoryMaxChars: number;
+  userProfileUsedChars: number;
+  workingMemoryUsedChars: number;
+};
+
+export type PersonalAgentScheduleCadence = 'once' | 'hourly' | 'daily' | 'weekly';
+
+export type PersonalAgentScheduleKind = 'briefing' | 'creative_task' | 'check_in' | 'reminder';
+
+export type PersonalAgentScheduleStatus = 'active' | 'paused' | 'completed';
+
+export type PersonalAgentScheduledTask = {
+  id: string;
+  title: string;
+  description: string;
+  prompt: string;
+  kind: PersonalAgentScheduleKind;
+  cadence: PersonalAgentScheduleCadence;
+  scheduleLabel: string;
+  status: PersonalAgentScheduleStatus;
+  presetId?: string;
+  targetPlatform?: ChannelPlatform;
+  lastRunAt?: string;
+  nextRunAt?: string | null;
+  runCount: number;
+  lastWorkerChatId?: string;
+  lastResultSummary?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PersonalAgentScheduleCreateInput = {
+  presetId?: string;
+  title?: string;
+  description?: string;
+  prompt?: string;
+  kind?: PersonalAgentScheduleKind;
+  cadence?: PersonalAgentScheduleCadence;
+  scheduleLabel?: string;
+  targetPlatform?: ChannelPlatform;
+};
+
+export type PersonalAgentSchedulePatchInput = {
+  title?: string;
+  description?: string;
+  prompt?: string;
+  cadence?: PersonalAgentScheduleCadence;
+  scheduleLabel?: string;
+  status?: PersonalAgentScheduleStatus;
+  targetPlatform?: ChannelPlatform | null;
+};
+
+export type PersonalAgentRecommendedSchedulePreset = {
+  id: string;
+  title: string;
+  description: string;
+  prompt: string;
+  kind: PersonalAgentScheduleKind;
+  cadence: PersonalAgentScheduleCadence;
+  scheduleLabel: string;
+  icon: 'sparkling-line' | 'time-line' | 'chat-1-line' | 'global-line';
+};
+
+export const RECOMMENDED_SCHEDULE_PRESETS: readonly PersonalAgentRecommendedSchedulePreset[] = [
+  {
+    id: 'daily_creative_brief',
+    title: 'Daily creative digest',
+    description: 'Summarize active Work Agent progress, outputs, and pending approvals each morning.',
+    prompt: 'Summarize my active Work Agent sessions, new outputs, and anything waiting for approval.',
+    kind: 'briefing',
+    cadence: 'daily',
+    scheduleLabel: 'Every day · 09:00',
+    icon: 'sparkling-line',
+  },
+  {
+    id: 'weekly_inspiration',
+    title: 'Weekly creative sparks',
+    description: 'Share fresh game, video, and design ideas tailored to your remembered focus.',
+    prompt: 'Suggest three creative directions based on my current projects and saved preferences.',
+    kind: 'briefing',
+    cadence: 'weekly',
+    scheduleLabel: 'Every Monday · 10:00',
+    icon: 'global-line',
+  },
+  {
+    id: 'stale_draft_checkin',
+    title: 'Unfinished draft follow-up',
+    description: 'Check in on idle Work Agent drafts so promising games and videos keep moving.',
+    prompt: 'Check which Work Agent drafts are idle and suggest a quick next step for each.',
+    kind: 'check_in',
+    cadence: 'daily',
+    scheduleLabel: 'Every day · 18:00',
+    icon: 'chat-1-line',
+  },
+  {
+    id: 'approval_watch',
+    title: 'Approval & publish watch',
+    description: 'Spot Work Agent runs awaiting approval or ready to share as live links.',
+    prompt: 'Check for pending approvals or finished projects ready to publish.',
+    kind: 'check_in',
+    cadence: 'hourly',
+    scheduleLabel: 'Every hour',
+    icon: 'time-line',
+  },
+];
+
+export type PersonalAgentBriefKind =
+  | 'approval'
+  | 'publish_ready'
+  | 'draft_followup'
+  | 'channel_connect'
+  | 'creative_spark';
+
+export type PersonalAgentBriefActionKind =
+  | PersonalAgentActionKind
+  | 'chat_prompt'
+  | 'open_channels'
+  | 'create_schedule';
+
+export type PersonalAgentBriefItem = {
+  id: string;
+  kind: PersonalAgentBriefKind;
+  title: string;
+  body: string;
+  badge?: string;
+  timestampLabel?: string;
+  chatId?: string;
+  actionLabel?: string;
+  actionKind?: PersonalAgentBriefActionKind;
+  actionPrompt?: string;
+  feedback?: 'up' | 'down' | null;
+};
+
+export type PersonalAgentBriefFeedback = 'up' | 'down' | 'dismiss';
+
+export type PersonalAgentWorkspaceSummary = {
+  activeSessions: number;
+  runningSessions: number;
+  totalArtifacts: number;
+  pendingApprovals: number;
+  activeSchedules: number;
+  unreadProactiveCount: number;
+};
+
+export type PersonalAgentStateSnapshot = {
+  profile: PersonalAgentProfile;
+  messages: PersonalAgentMessage[];
+  memories: PersonalAgentMemoryItem[];
+  sessions: ManagedSessionSummary[];
+  activities: PersonalAgentActivityItem[];
+  schedules: PersonalAgentScheduledTask[];
+  briefs: PersonalAgentBriefItem[];
+  memoryDigest: string;
+  workspaceSummary: PersonalAgentWorkspaceSummary;
+  limits: PersonalAgentMemoryLimits;
+};
+
+export type PersonalAgentTurnInput = {
+  text: string;
+  activeWorkerChatId?: string | null;
+  replyToMessageId?: string;
+  model?: string;
+  paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+};
+
+export type PersonalAgentTurnResponse = {
+  userMessage: PersonalAgentMessage;
+  assistantMessage: PersonalAgentMessage;
+  state: PersonalAgentStateSnapshot;
+};
+
+export type PersonalAgentSessionAction =
+  | 'focus'
+  | 'inspect'
+  | 'send'
+  | 'stop'
+  | 'approve'
+  | 'reject'
+  | 'deploy';
+
+export type PersonalAgentSessionActionInput = {
+  action: PersonalAgentSessionAction;
+  text?: string;
+  approvalId?: string;
+};
+
+export type PersonalAgentMemoryUpsertInput = {
+  scope: PersonalAgentMemoryScope;
+  key: string;
+  content: string;
+};
+
+export type PersonalAgentProfilePatchInput = {
+  name?: string;
+  activeWorkerChatId?: string | null;
+  paused?: boolean;
+  persona?: string;
+  proactivePushEnabled?: boolean;
+};
+
+export function isPersonalAgentMemoryScope(value: unknown): value is PersonalAgentMemoryScope {
+  return typeof value === 'string' && (PERSONAL_AGENT_MEMORY_SCOPES as readonly string[]).includes(value);
+}
+
+export function computePersonalAgentMemoryLimits(
+  memories: readonly PersonalAgentMemoryItem[],
+): PersonalAgentMemoryLimits {
+  let userProfileUsedChars = 0;
+  let workingMemoryUsedChars = 0;
+  for (const item of memories) {
+    const used = item.key.length + item.content.length;
+    if (item.scope === 'user_profile') userProfileUsedChars += used;
+    else workingMemoryUsedChars += used;
+  }
+  return {
+    userProfileMaxChars: MAX_USER_PROFILE_CHARS,
+    workingMemoryMaxChars: MAX_WORKING_MEMORY_CHARS,
+    userProfileUsedChars,
+    workingMemoryUsedChars,
+  };
+}

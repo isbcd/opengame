@@ -9,6 +9,8 @@
     "scripts/init-s3.ts",
     "shared/version.ts",
     "shared/github-stars.ts",
+    "shared/channels.ts",
+    "shared/personal-agent.ts",
     "shared/cloud-features.ts",
     "shared/runtime-env.ts",
     "shared/browser-executable.ts",
