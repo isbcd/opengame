@@ -248,7 +248,7 @@ function mapScenarioDeliverables(
 }
 
 function buildEcommerceKitGuidance(options: {
-  hasActiveImageStep: boolean;
+  hasActiveProductImages: boolean;
   hasActiveDetailPoster: boolean;
   hasActiveVideoStep: boolean;
   hasActiveSocialStep: boolean;
@@ -261,10 +261,10 @@ function buildEcommerceKitGuidance(options: {
       : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and outputRole="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
   ];
   const aspectHint = options.aspect ? ` (${options.aspect})` : '';
-  if (options.hasActiveImageStep) {
+  if (options.hasActiveProductImages) {
     if (options.hasActiveDetailPoster) {
       parts.push(
-        `Posters/visuals: cohesive raster PNG/JPG set (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
+        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
       );
     } else if (options.hasActiveVideoStep && !options.hasActiveSocialStep) {
       parts.push(
@@ -279,6 +279,10 @@ function buildEcommerceKitGuidance(options: {
         `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual) with legible fact-grounded copy.`,
       );
     }
+  } else if (options.hasActiveDetailPoster) {
+    parts.push(
+      `Storefront PDP banner: raster PNG/JPG hero banner & selling-point poster${aspectHint} (e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
+    );
   }
   if (options.hasActiveVideoStep) {
     parts.push(
@@ -304,7 +308,7 @@ export function buildPilotWorkflowTemplateContext(input: {
   const isEcommerceMediaKit = scenario.id === 'black-friday';
   const { selectedDeliverables, unavailableSteps } = mapScenarioDeliverables(scenario, designStudioEnabled);
   const selectedOptions = extractWorkflowOptionHints(contextTags);
-  const hasActiveImageStep = selectedDeliverables.some(item => item.type === 'image');
+  const hasActiveProductImages = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'product-images');
   const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
   const hasActiveVideoStep = selectedDeliverables.some(item => item.type === 'video');
   const hasActiveSocialStep = selectedDeliverables.some(item => item.type === 'social-pack');
@@ -316,7 +320,7 @@ export function buildPilotWorkflowTemplateContext(input: {
       ? [
           'Product refs: Save useful product photos from any product URL under hidden /workspace/projects/_outputs/.refs/ (excluded from deliverables) and pass their exact paths as reference_images.',
           buildEcommerceKitGuidance({
-            hasActiveImageStep,
+            hasActiveProductImages,
             hasActiveDetailPoster,
             hasActiveVideoStep,
             hasActiveSocialStep,
@@ -387,7 +391,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     });
 
   const hasUrl = typeof brief.pageUrl === 'string' && brief.pageUrl.trim().length > 0;
-  const hasActiveImageStep = selectedDeliverables.some(item => item.type === 'image');
+  const hasActiveProductImages = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'product-images');
   const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
   const hasActiveVideoStep = selectedDeliverables.some(item => item.type === 'video');
   const hasActiveSocialStep = selectedDeliverables.some(item => item.type === 'social-pack');
@@ -406,7 +410,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
   const ecommerceDeliverableRules: string[] = isEcommerceMediaKit
     ? [
         buildEcommerceKitGuidance({
-          hasActiveImageStep,
+          hasActiveProductImages,
           hasActiveDetailPoster,
           hasActiveVideoStep,
           hasActiveSocialStep,

@@ -5,7 +5,6 @@ export const aspectOptions = [
   { id: '9:16', label: '9:16 Vertical' },
   { id: '1:1', label: '1:1 Square' },
   { id: '3:4', label: '3:4 Portrait' },
-  { id: '4:5', label: '4:5 Portrait' },
 ] as const;
 
 export const durationOptions = [
@@ -23,7 +22,7 @@ export const commonSourceBriefFields: readonly ScenarioBriefField[] = [
 export function commerceExtraBriefFields(aspectOptions: readonly { id: string; label: string }[]): readonly ScenarioBriefField[] {
   return [
     { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
-    { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Clean studio, quiet luxury, bold conversion, or warm lifestyle', maxLength: 300 },
+    { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Warm daylight photography, crisp editorial grid', maxLength: 300 },
     { id: 'buyerReviews', label: 'Buyer review evidence', kind: 'textarea', maxLength: 4000 },
     { id: 'reviewSourceUrl', label: 'Review source URL', kind: 'url', maxLength: 2000 },
     { id: 'commerceGoal', label: 'Commerce deliverable', kind: 'select', options: [{ id: 'usage-shorts', label: 'Usage demonstration Shorts' }, { id: 'review-shorts', label: 'Buyer review Shorts' }, { id: 'carousel', label: 'Product explainer carousel' }] },

@@ -1160,8 +1160,40 @@ test('buildPilotWorkflowContext shapes Marketing Studio (black-friday) for AIGC 
   assert.match(guidanceText, /\/workspace\/projects\/_outputs\/assets\//);
   assert.match(guidanceText, /outputRole="deliverable"/);
   assert.match(guidanceText, /\/workspace\/projects\/_outputs\/\.refs\//);
+  assert.match(guidanceText, /cohesive raster PNG\/JPG set \(9:16\).*pdp-banner\.png/);
   assert.match(guidanceText, /only if the user explicitly asks for an interactive webpage or editable Motion timeline/i);
   assert.match(guidanceText, /auto-hidden from chat/i);
+
+  // Storefront pack (`product-images` + `detail-page` active, `sales-film` & `social` skipped) preserves `aspect` hint.
+  run.brief.aspect = '1:1';
+  run.steps['sales-film'].status = 'skipped';
+  run.steps.social.status = 'skipped';
+  const storefrontCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(storefrontCtx, /cohesive raster PNG\/JPG set \(1:1\).*pdp-banner\.png/);
+  assert.doesNotMatch(storefrontCtx, /Promo video: standalone AIGC MP4/);
+
+  // When `product-images` is skipped and only `detail-page` is active, request only the storefront PDP banner/poster with aspect hint.
+  run.steps['product-images'].status = 'skipped';
+  const detailOnlyCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(detailOnlyCtx, /Storefront PDP banner: raster PNG\/JPG hero banner & selling-point poster \(1:1\)/);
+  assert.doesNotMatch(detailOnlyCtx, /hero poster\/main shot, selling-point callout poster, lifestyle visual/);
+
+  // Short-video pack (`detail-page` & `social` skipped) requests a single cover/anchor frame + promo video with aspect hint.
+  run.brief.aspect = '9:16';
+  run.steps['product-images'].status = 'todo';
+  run.steps['detail-page'].status = 'skipped';
+  run.steps['sales-film'].status = 'todo';
+  const shortVideoCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(shortVideoCtx, /Cover\/anchor frame: 1 high-impact raster PNG\/JPG key cover \(9:16\)/);
+  assert.match(shortVideoCtx, /Promo video: standalone AIGC MP4 clip\(s\) \(9:16\)/);
+
+  // Social-seeding pack (`detail-page` & `sales-film` skipped) requests social carousel/poster set with `3:4` aspect hint.
+  run.brief.aspect = '3:4';
+  run.steps['sales-film'].status = 'skipped';
+  run.steps.social.status = 'todo';
+  const socialSeedCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(socialSeedCtx, /Social visual set: cohesive raster PNG\/JPG carousel\/poster set \(3:4\)/);
+  assert.doesNotMatch(socialSeedCtx, /Promo video: standalone AIGC MP4/);
 
   // When social is skipped and core brief fields are already supplied, omit the silent sync summary directive.
   run.steps.social.status = 'skipped';
