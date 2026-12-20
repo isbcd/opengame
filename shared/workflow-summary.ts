@@ -1,0 +1,64 @@
+/**
+ * Shared helpers for the internal `opendesign-workflow-summary` sync fence used by Cloud Pilot
+ * workflow writeback.
+ *
+ * Mirrors `shared/super-agent-choice-card.ts`: the harness parses the summary block before turn
+ * finalization and strips it from both live streaming snapshots and persisted/rendered chat prose
+ * so users never see raw protocol JSON while normal code fences (`json`, `ts`, etc.) stay intact.
+ */
+
+export const WORKFLOW_SUMMARY_FENCE = 'opendesign-workflow-summary';
+
+const WORKFLOW_SUMMARY_COMPLETE_FENCE_RE = /```opendesign-workflow-summary[ \t]*(?:\r?\n|\s)([\s\S]*?)```/gi;
+const WORKFLOW_SUMMARY_OPEN_TAIL_RE = /```opendesign-workflow-summary(?:[ \t]*(?:\r?\n|\s)[\s\S]*|[ \t]*)$/i;
+
+function normalizeStrippedProse(text: string): string {
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function isWorkflowSummaryTagPrefix(rawTag: string): boolean {
+  const lower = rawTag.toLowerCase();
+  return lower.length > 0 && WORKFLOW_SUMMARY_FENCE.startsWith(lower);
+}
+
+function stripTrailingPartialOpeningFence(text: string): string {
+  const tripleMatch = /```([a-zA-Z0-9_-]+)[ \t]*$/.exec(text);
+  if (tripleMatch && isWorkflowSummaryTagPrefix(tripleMatch[1])) {
+    const prefix = text.slice(0, tripleMatch.index);
+    const priorFences = prefix.match(/```/g)?.length ?? 0;
+    if (priorFences % 2 === 0) {
+      return prefix;
+    }
+  }
+  return text;
+}
+
+/**
+ * Strips complete and unclosed `opendesign-workflow-summary` fenced blocks from finalized or
+ * historical assistant messages without touching ordinary markdown code fences.
+ */
+export function stripWorkflowSummaryFence(text: string): string {
+  if (!text || !text.includes('```')) return text;
+  const withoutComplete = text.replace(WORKFLOW_SUMMARY_COMPLETE_FENCE_RE, '');
+  const withoutTail = withoutComplete.replace(WORKFLOW_SUMMARY_OPEN_TAIL_RE, '');
+  if (withoutTail === text) return text;
+  return normalizeStrippedProse(withoutTail);
+}
+
+/**
+ * Strips complete, unclosed, and actively streaming partial `opendesign-workflow-summary` fences
+ * (such as trailing ```` ```opendesign-work ````) so internal sync JSON never flashes in live chat.
+ */
+export function stripStreamingWorkflowSummaryFence(text: string): string {
+  if (!text || !text.includes('```')) return text;
+  const withoutComplete = text.replace(WORKFLOW_SUMMARY_COMPLETE_FENCE_RE, '');
+  const withoutTail = withoutComplete.replace(WORKFLOW_SUMMARY_OPEN_TAIL_RE, '');
+  const withoutPartial = stripTrailingPartialOpeningFence(withoutTail);
+  if (withoutPartial === text) return text;
+  return normalizeStrippedProse(withoutPartial);
+}
+
+/** Convenience selector for live streaming vs. finalized display sanitization. */
+export function stripWorkflowSummaryForDisplay(text: string, streaming: boolean): string {
+  return streaming ? stripStreamingWorkflowSummaryFence(text) : stripWorkflowSummaryFence(text);
+}

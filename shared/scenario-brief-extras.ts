@@ -15,6 +15,7 @@ export const commonSourceBriefFields: readonly ScenarioBriefField[] = [
 export function commerceExtraBriefFields(aspectOptions: readonly { id: string; label: string }[]): readonly ScenarioBriefField[] {
   return [
     { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
+    { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Clean studio, quiet luxury, bold conversion, or warm lifestyle', maxLength: 300 },
     { id: 'buyerReviews', label: 'Buyer review evidence', kind: 'textarea', maxLength: 4000 },
     { id: 'reviewSourceUrl', label: 'Review source URL', kind: 'url', maxLength: 2000 },
     { id: 'commerceGoal', label: 'Commerce deliverable', kind: 'select', options: [{ id: 'usage-shorts', label: 'Usage demonstration Shorts' }, { id: 'review-shorts', label: 'Buyer review Shorts' }, { id: 'carousel', label: 'Product explainer carousel' }] },

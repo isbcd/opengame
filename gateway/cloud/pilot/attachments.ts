@@ -24,7 +24,7 @@ import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../../shared/scenario-runs.ts';
 import type { ScenarioDefinition } from '../../../shared/scenarios.ts';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -553,6 +553,7 @@ function shownImages(files: readonly Stored[]): Set<Stored> {
 export async function preparePilotAttachments(
   attachments: readonly SuperAgentResourceAttachment[] | undefined,
   sources: PilotAttachmentSources,
+  options?: { contextTags?: readonly SuperAgentContextTag[] },
 ): Promise<PilotTurnAttachments | undefined> {
   const resolved = await resolve(attachments ?? [], sources);
   if (!resolved.length) return undefined;
@@ -605,6 +606,7 @@ export async function preparePilotAttachments(
           designStudioEnabled: workflowItem.designStudioEnabled,
           locale: workflowItem.locale,
           poolAssetPaths,
+          ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
       }
       const text = blocks.join('\n\n');

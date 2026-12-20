@@ -3,6 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
+import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   describeSuperAgentApproval,
@@ -1261,7 +1262,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
+  const cleaned = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(message.text), true).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1653,7 +1654,7 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
-              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              const commentaryContent = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(msg.text), true).trim(), t);
               if (!commentaryContent) return null;
               return (
                 <article
@@ -2900,13 +2901,9 @@ export function ExecutionTimeline({
                     const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
                       ? t(msg.text)
                       : msg.text;
-                    const withoutChoiceFence = stripStreamingChoiceCardFence(translatedNotice);
-                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
-                    );
-                    const cleanedContent = normalizeInternalJargon(
-                      stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
-                    );
+                    const withoutChoiceFence = stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(translatedNotice), msg.status === 'streaming');
+                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(withoutChoiceFence, [...deliverableArtifacts, ...presentations]);
+                    const cleanedContent = normalizeInternalJargon(stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t);
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">

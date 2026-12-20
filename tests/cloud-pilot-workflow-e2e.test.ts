@@ -1,0 +1,531 @@
+/**
+ * End-to-end Cloud Pilot tests for Marketing Studio (`black-friday`) workflow orchestration and
+ * non-regression guarantees for ordinary SuperAgent turns.
+ *
+ * Exercises the real `SuperAgentConversations` + `ScenarioRuns` + Pilot HTTP SDK pipeline without
+ * modifying L1/L2 system instructions or exposing internal `opendesign-workflow-summary` JSON.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { EventEmitter } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
+import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess } from '../gateway/cloud/shelf/library-index.ts';
+import { setScenarioAccess } from '../gateway/cloud/scenario-runs.ts';
+import { ScenarioRuns } from '../gateway/scenario-runs.ts';
+import { SuperAgentConversations } from '../gateway/super-agent.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
+import { buildScenarioRunProgress } from '../shared/scenario-delivery.ts';
+import { findScenario } from '../shared/scenarios.ts';
+import type { SuperAgentChat } from '../shared/super-agent.ts';
+import { applyChatPatch } from '../shared/super-agent-stream.ts';
+import { WORKFLOW_SUMMARY_FENCE } from '../shared/workflow-summary.ts';
+import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
+import { fixture } from './fixtures.ts';
+
+type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string, unknown>;
+type CreatedSession = {
+  requestId: string;
+  sessionId: string;
+  projects?: Array<{ shelfProjectId: string; name: string; access: 'rw' | 'ro' }>;
+};
+
+function testPilotAccess(client: unknown) {
+  const grant = {
+    id: 'grant-workflow-e2e',
+    token: `amr-grant-${'w'.repeat(43)}`,
+    actor: 'actor-e2e',
+    workspace: 'workspace-e2e',
+    expires: '9999-01-01T00:00:00Z',
+  };
+  const lease = () => ({ client: client as any, grant, revoke: async () => {}, release: () => {} });
+  return { sessionKey: 'session-workflow-e2e', open: async () => lease(), adopt: async () => lease(), discard: async () => {} };
+}
+
+function createInMemoryScenarioStore(): ScenarioRecordStore {
+  const runsMap = new Map<string, Record<string, unknown>>();
+  const receiptsMap = new Map<string, { inputHash: string; result: unknown }>();
+  return {
+    async list() { return [...runsMap.values()].map(item => structuredClone(item)); },
+    async read(runId) { const found = runsMap.get(runId); return found ? structuredClone(found) : null; },
+    async save(run) { runsMap.set(run.id, structuredClone(run)); },
+    async readReceipt(scope, requestId) {
+      const hit = receiptsMap.get(`${scope}:${requestId}`);
+      return hit ? structuredClone(hit) : null;
+    },
+    async writeReceipt(scope, requestId, receipt) {
+      receiptsMap.set(`${scope}:${requestId}`, structuredClone(receipt));
+    },
+    async withLock(work) { return work(); },
+    bundles: {
+      async saveBundle() { return { storageKey: 'unused' }; },
+      async hasBundle() { return false; },
+      async readBundleMetadata() { return null; },
+      async openBundleStream() { return null; },
+    },
+  };
+}
+
+function startWorkflowPilotServer(options: {
+  turnItems: (requestId: string) => TurnItem[];
+  revisionsFor?: (requestId: string, session: CreatedSession) => Record<string, string> | undefined;
+}) {
+  const sessions = new Map<string, Map<string, string>>();
+  const created = new Map<string, CreatedSession>();
+  const received: Array<{ sessionId: string; requestId: string; text: string }> = [];
+
+  const reply = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const readBody = async (req: IncomingMessage) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  };
+  const timeline = (inputs: Map<string, string>) => {
+    const frames: Array<{ at: number; event?: Record<string, unknown> & { cursor: string }; progress?: { text: string; tools: unknown[] } }> = [];
+    const finals = new Map<string, string>();
+    let cursor = 0;
+    const settle = (event: Record<string, unknown>) => {
+      frames.push({ at: cursor, event: { v: 1, cursor: String(cursor + 1), entryId: cursor + 1, ...event } });
+      cursor += 1;
+    };
+    for (const requestId of inputs.keys()) {
+      let hasFinalAssistant = false;
+      for (const item of options.turnItems(requestId)) {
+        if ('progress' in item) frames.push({ at: cursor, progress: item.progress as { text: string; tools: unknown[] } });
+        else {
+          if (item.type === 'assistant') hasFinalAssistant = true;
+          settle(item);
+        }
+      }
+      if (!hasFinalAssistant) {
+        settle({ type: 'assistant', text: `Done ${requestId}`, calls: [], usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop' });
+      }
+      finals.set(requestId, String(cursor));
+    }
+    return { frames, finals };
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://pilot.local');
+    if (req.method === 'GET' && url.pathname === '/v1/models') {
+      return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true }] });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/sessions') {
+      const body = await readBody(req) as Omit<CreatedSession, 'sessionId'>;
+      let session = created.get(body.requestId);
+      if (!session) {
+        session = { ...body, sessionId: `s-${created.size + 1}` };
+        created.set(body.requestId, session);
+        sessions.set(session.sessionId, new Map());
+      }
+      return reply(res, 200, { sessionId: session.sessionId });
+    }
+    const lookup = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
+    if (req.method === 'GET' && lookup) {
+      const sessionId = decodeURIComponent(lookup[1]);
+      const session = [...created.values()].find(entry => entry.sessionId === sessionId);
+      if (!session || !sessions.has(sessionId)) return reply(res, 404, { error: { code: 'not_found' } });
+      const mounts = (session.projects ?? []).map(project => ({
+        name: project.name,
+        shelfProjectId: project.shelfProjectId,
+        path: `${project.access === 'rw' ? '/workspace/projects' : '/workspace/refs'}/${project.name}/`,
+        writable: project.access === 'rw',
+      }));
+      return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, mounts });
+    }
+    const approvalsMatch = /^\/v1\/sessions\/([^/]+)\/inputs\/([^/]+)\/approvals$/.exec(url.pathname);
+    if (req.method === 'GET' && approvalsMatch) {
+      return reply(res, 200, {
+        sessionId: decodeURIComponent(approvalsMatch[1]),
+        requestId: decodeURIComponent(approvalsMatch[2]),
+        runId: `run-${decodeURIComponent(approvalsMatch[2])}`,
+        inputState: 'completed',
+        effectiveMediaPolicy: { version: 1, mode: 'ask', failFastOnApproval: false, approvalTimeoutMs: 300_000 },
+        scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+        approvalsRevision: 0,
+        consentRevision: 0,
+        approvals: [],
+      });
+    }
+    const match = /^\/v1\/sessions\/([^/]+)\/(inputs|controlled-inputs|events|history)$/.exec(url.pathname);
+    const inputs = match ? sessions.get(decodeURIComponent(match[1])) : undefined;
+    if (!match || !inputs) return reply(res, 404, { error: { code: 'not_found' } });
+    const sessionId = decodeURIComponent(match[1]);
+
+    if (req.method === 'GET' && (match[2] === 'events' || match[2] === 'history')) {
+      const after = Number(url.searchParams.get('after'));
+      const { frames } = timeline(inputs);
+      const shown = frames.filter(frame => frame.at >= after);
+      if (match[2] === 'history') return reply(res, 200, { items: shown.flatMap(frame => frame.event ? [frame.event] : []), next: null });
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.flushHeaders();
+      for (const frame of shown) {
+        if (frame.event) res.write(`id: ${frame.event.cursor}\nevent: settled\ndata: ${JSON.stringify(frame.event)}\n\n`);
+        else res.write(`event: progress\ndata: ${JSON.stringify({ v: 1, offset: 0, ...frame.progress })}\n\n`);
+      }
+      return;
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req) as { requestId: string; text: string; mediaPolicy?: Record<string, unknown> };
+      received.push({ sessionId, requestId: body.requestId, text: body.text });
+      if (!inputs.has(body.requestId)) inputs.set(body.requestId, body.text);
+      if (match[2] === 'controlled-inputs') {
+        return reply(res, 200, {
+          commandId: `cmd-${body.requestId}`,
+          requestId: body.requestId,
+          runId: `run-${body.requestId}`,
+          effectiveMediaPolicy: {
+            version: 1,
+            mode: body.mediaPolicy?.mode ?? 'ask',
+            failFastOnApproval: Boolean(body.mediaPolicy?.failFastOnApproval),
+            approvalTimeoutMs: Number(body.mediaPolicy?.approvalTimeoutMs ?? 300_000),
+          },
+          scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+          approvalsRevision: 0,
+          consentRevision: 0,
+        });
+      }
+      return reply(res, 200, { commandId: `cmd-${body.requestId}` });
+    }
+    const requestId = url.searchParams.get('requestId') ?? '';
+    if (!inputs.has(requestId)) return reply(res, 404, { error: { code: 'not_found' } });
+    const session = [...created.values()].find(entry => entry.sessionId === sessionId);
+    const revisions = session ? options.revisionsFor?.(requestId, session) : undefined;
+    return reply(res, 200, {
+      requestId,
+      state: 'completed',
+      finalCursor: timeline(inputs).finals.get(requestId) ?? null,
+      reason: null,
+      ...(revisions ? { revisions } : {}),
+    });
+  });
+
+  return { server, received };
+}
+
+async function observeChatStream(
+  service: SuperAgentConversations,
+  chatId: string,
+  onChat: (chat: SuperAgentChat) => void,
+): Promise<() => void> {
+  let current: SuperAgentChat | undefined;
+  const fakeRes = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writableLength: 0,
+    writeHead() {},
+    end() {
+      this.writableEnded = true;
+      this.destroyed = true;
+    },
+    write(chunk: string) {
+      for (const frame of String(chunk).split('\n\n')) {
+        const event = /^event: (.+)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (!data) continue;
+        let parsed: unknown;
+        try { parsed = JSON.parse(data); } catch { continue; }
+        if (event === 'chat-patch') {
+          const next = current && applyChatPatch(current, parsed as Parameters<typeof applyChatPatch>[1]);
+          if (!next) continue;
+          current = next;
+        } else {
+          current = parsed as SuperAgentChat;
+        }
+        onChat(current);
+      }
+      return true;
+    },
+  });
+  await service.subscribe(chatId, fakeRes as unknown as ServerResponse);
+  return () => {
+    fakeRes.writableEnded = true;
+    fakeRes.destroyed = true;
+    fakeRes.emit('close');
+  };
+}
+
+async function withCloudDeploymentMode<T>(work: () => Promise<T>): Promise<T> {
+  const prev = runtimeEnv.raw('deploymentMode');
+  runtimeEnv.set('deploymentMode', 'cloud');
+  try {
+    return await work();
+  } finally {
+    runtimeEnv.set('deploymentMode', prev);
+  }
+}
+
+test('cloud e2e: Marketing Studio injects AIGC L4 context + contextTags, syncs posters/video/brief/social BEFORE stripping opendesign-workflow-summary from stream and persisted chat', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const records = createInMemoryScenarioStore();
+  const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+  const { run } = await runs.create({
+    scenarioId: 'black-friday',
+    requestId: 'e2e-mkt-create',
+    locale: 'zh-CN',
+    brief: {
+      pageUrl: 'https://brand.example.com/p/duvet',
+      visualStyle: 'Quiet Luxury',
+      aspect: '9:16',
+    },
+  });
+
+  const HERO_ID = '11111111-aaaa-4aaa-8aaa-111111111101';
+  const HERO_VER = '22222222-aaaa-4aaa-8aaa-111111111101';
+  const BANNER_ID = '11111111-aaaa-4aaa-8aaa-111111111102';
+  const BANNER_VER = '22222222-aaaa-4aaa-8aaa-111111111102';
+  const VIDEO_ID = '11111111-aaaa-4aaa-8aaa-111111111103';
+  const VIDEO_VER = '22222222-aaaa-4aaa-8aaa-111111111103';
+  const outputsShelfId = 'shelf-outputs-e2e-mkt';
+
+  setGameShelfForTesting({
+    async createProject() { return { projectId: outputsShelfId }; },
+    async list(input: { projectId: string; revision?: string }) {
+      if (input.projectId !== outputsShelfId) return { revision: 'rev-0', entries: [] };
+      if (input.revision && input.revision !== 'rev-mkt-1') return { revision: input.revision, entries: [] };
+      // Before turn commit (`revision === undefined`), `_outputs` starts empty so pre-turn snapshot is `[]`.
+      if (!input.revision) return { revision: 'rev-mkt-0', entries: [] };
+      return {
+        revision: 'rev-mkt-1',
+        entries: [
+          { path: '.refs/scraped-product.jpg', size: 1500, etag: 'etag-ref', kind: 'file' },
+          { path: 'assets/hero-poster.png', size: 2048, etag: 'etag-hero', kind: 'file' },
+          { path: 'assets/pdp-banner.png', size: 3072, etag: 'etag-banner', kind: 'file' },
+          { path: 'assets/promo-video.mp4', size: 8192, etag: 'etag-video', kind: 'file' },
+        ],
+      };
+    },
+  } as unknown as ShelfClient);
+
+  const indexedPaths: string[] = [];
+  setLibraryAccess(store.directory, {
+    async index(req) {
+      indexedPaths.push(...req.files.map(file => file.path));
+      return {
+        queued: 0,
+        receipts: [
+          { path: 'assets/hero-poster.png', status: 'confirmed', assetId: HERO_ID, versionId: HERO_VER },
+          { path: 'assets/pdp-banner.png', status: 'confirmed', assetId: BANNER_ID, versionId: BANNER_VER },
+          { path: 'assets/promo-video.mp4', status: 'confirmed', assetId: VIDEO_ID, versionId: VIDEO_VER },
+        ],
+      };
+    },
+    async queueCancelledOutputs() {},
+    async versionFile() { return null; },
+  });
+
+  const assetMeta = new Map([
+    [HERO_ID, { versionId: HERO_VER, name: 'hero-poster.png', modality: 'image' as const }],
+    [BANNER_ID, { versionId: BANNER_VER, name: 'pdp-banner.png', modality: 'image' as const }],
+    [VIDEO_ID, { versionId: VIDEO_VER, name: 'promo-video.mp4', modality: 'video' as const }],
+  ]);
+
+  setScenarioAccess(store.directory, {
+    records,
+    designStudioEnabled: true,
+    publicOrigin: 'https://apps.open-design.powerformer.net',
+    async resolveAsset({ assetId }) {
+      const item = assetMeta.get(assetId);
+      if (!item) return null;
+      return {
+        asset: {
+          id: assetId,
+          name: item.name,
+          modality: item.modality,
+          currentVersionId: item.versionId,
+          versions: [],
+          tags: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          trashed: false,
+        } as any,
+        version: {
+          id: item.versionId,
+          number: 1,
+          filename: item.name,
+          mimeType: item.modality === 'video' ? 'video/mp4' : 'image/png',
+          sizeBytes: 4096,
+          createdAt: Date.now(),
+        } as any,
+      };
+    },
+  });
+
+  const summaryPayload = JSON.stringify({
+    brandName: 'SNOWMAN',
+    productName: '白鹅绒冬被',
+    salePrice: '¥1288',
+    socialPosts: [
+      { platform: 'xiaohongshu', title: '一条过冬的白鹅绒被', body: '轻盈保暖不压身', hashtags: ['冬日好物'] },
+    ],
+  });
+  const pilot = startWorkflowPilotServer({
+    turnItems: () => [
+      {
+        progress: {
+          text: `已为你生成全套电商海报与 AIGC 宣传短视频。\n\n\`\`\`${WORKFLOW_SUMMARY_FENCE}\n{"brandName":"SNOWMAN"`,
+          tools: [],
+        },
+      },
+      {
+        type: 'assistant',
+        text: `已为你生成全套电商海报与 AIGC 宣传短视频。\n\n\`\`\`${WORKFLOW_SUMMARY_FENCE}\n${summaryPayload}\n\`\`\``,
+        calls: [],
+        usage: { input: 10, output: 20, total: 30, cost: 0 },
+        outcome: 'stop',
+      },
+    ],
+    revisionsFor: () => ({ [outputsShelfId]: 'rev-mkt-1' }),
+  });
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  const streamObservedTexts: string[] = [];
+  try {
+    await withCloudDeploymentMode(async () => {
+      const port = (pilot.server.address() as AddressInfo).port;
+      const client = createPilotClient({
+        PILOT_URLS: `http://127.0.0.1:${port}`,
+        PILOT_TICKET: 'ticket-workflow-e2e',
+      })!;
+      const runtime = {
+        origin: 'http://127.0.0.1:4173',
+        phase1: () => { throw new Error('not used'); },
+        pilotAccess: testPilotAccess(client),
+      };
+      const chat = await service.create({});
+      const unsub = await observeChatStream(service, chat.id, snapshot => {
+        for (const msg of snapshot.messages) {
+          if (msg.role === 'assistant' && msg.text) streamObservedTexts.push(msg.text);
+        }
+      });
+      try {
+        await service.start(chat.id, {
+          requestId: 'req-e2e-mkt-1',
+          text: 'https://brand.example.com/p/duvet',
+          attachments: [{ id: 'black-friday', kind: 'workflow', title: 'E-commerce Promo Kit', runId: run.id }],
+          contextTags: [
+            { kind: 'mode', label: 'Marketing Studio · All-channel kit', source: 'explicit' },
+            { kind: 'param', label: 'Style · Quiet Luxury', source: 'explicit' },
+          ],
+        }, runtime);
+        const finished = await service.waitForChat(chat.id);
+        assert.equal(finished.state, 'idle', finished.error);
+
+        // 1. Pilot received AIGC e-commerce L4 context + forwarded PR 1347 contextTags.
+        assert.equal(pilot.received.length, 1);
+        const sentText = pilot.received[0].text;
+        assert.match(sentText, /<opendesign_workflow_context>/);
+        assert.match(sentText, /Marketing Studio · All-channel kit/);
+        assert.match(sentText, /Style · Quiet Luxury/);
+        assert.match(sentText, /aigc-image-set/);
+        assert.match(sentText, /aigc-poster-banner/);
+        assert.match(sentText, /aigc-video/);
+
+        // 2. Live SSE stream never leaked `opendesign-workflow-summary` or raw sync JSON.
+        assert.ok(streamObservedTexts.length > 0);
+        for (const txt of streamObservedTexts) {
+          assert.doesNotMatch(txt, /opendesign-workflow-summary/);
+          assert.doesNotMatch(txt, /"brandName"/);
+        }
+
+        // 3. Finalized chat preserved merchant-facing summary prose and stripped the sync fence.
+        const loaded = await service.get(chat.id);
+        const assistantTexts = loaded.messages.filter(m => m.role === 'assistant').map(m => m.text);
+        assert.ok(assistantTexts.some(t => t.includes('已为你生成全套电商海报与 AIGC 宣传短视频')));
+        for (const txt of assistantTexts) {
+          assert.doesNotMatch(txt, /opendesign-workflow-summary/);
+          assert.doesNotMatch(txt, /"brandName"/);
+        }
+
+        // 4. Writeback ran BEFORE stripping and completed the entire ScenarioRun cleanly.
+        const savedRun = (await runs.get(run.id)).run;
+        assert.equal(savedRun.brief.brandName, 'SNOWMAN');
+        assert.equal(savedRun.brief.productName, '白鹅绒冬被');
+        assert.equal(savedRun.brief.salePrice, '¥1288');
+        assert.equal(savedRun.steps.social.iterations.length, 1);
+        assert.equal(savedRun.pool.filter(item => item.stepId === 'product-images').length, 1);
+        assert.equal(savedRun.pool.filter(item => item.stepId === 'detail-page').length, 1);
+        assert.equal(savedRun.pool.filter(item => item.stepId === 'sales-film').length, 1);
+        assert.equal(savedRun.pool.length, 3);
+        assert.ok(!indexedPaths.includes('.refs/scraped-product.jpg'), 'hidden .refs/ product photos must stay excluded from library indexing and deliverable pool');
+        assert.equal(savedRun.pool.find(item => item.stepId === 'detail-page')?.label, 'pdp-banner.png');
+        const progress = buildScenarioRunProgress(savedRun, findScenario('black-friday')!, {
+          agentState: 'idle',
+          agentSync: 'verified',
+        });
+        assert.equal(progress.lifecycle, 'completed');
+        assert.equal(progress.counts.missingSteps, 0);
+      } finally {
+        unsub();
+      }
+    });
+  } finally {
+    setScenarioAccess(store.directory, undefined);
+    setLibraryAccess(store.directory, undefined);
+    setGameShelfForTesting(null);
+    await service.close();
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud e2e non-regression: ordinary SuperAgent turn receives zero workflow context and preserves normal ```json code blocks', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const outputsShelfId = 'shelf-outputs-e2e-plain';
+  setGameShelfForTesting({
+    async createProject() { return { projectId: outputsShelfId }; },
+    async list() { return { revision: 'rev-plain-0', entries: [] }; },
+  } as unknown as ShelfClient);
+
+  const pilot = startWorkflowPilotServer({
+    turnItems: () => [
+      {
+        type: 'assistant',
+        text: 'Here is the requested JSON config:\n\n```json\n{"example": 123}\n```',
+        calls: [],
+        usage: { input: 5, output: 12, total: 17, cost: 0 },
+        outcome: 'stop',
+      },
+    ],
+  });
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    await withCloudDeploymentMode(async () => {
+      const port = (pilot.server.address() as AddressInfo).port;
+      const client = createPilotClient({
+        PILOT_URLS: `http://127.0.0.1:${port}`,
+        PILOT_TICKET: 'ticket-plain-e2e',
+      })!;
+      const runtime = {
+        origin: 'http://127.0.0.1:4173',
+        phase1: () => { throw new Error('not used'); },
+        pilotAccess: testPilotAccess(client),
+      };
+      const chat = await service.create({});
+      await service.start(chat.id, {
+        requestId: 'req-e2e-plain-1',
+        text: 'Return an example JSON config for my game level.',
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      assert.equal(pilot.received.length, 1);
+      assert.doesNotMatch(pilot.received[0].text, /<opendesign_workflow_context>/);
+      assert.doesNotMatch(pilot.received[0].text, /aigc-poster-banner/);
+      assert.ok(pilot.received[0].text.startsWith('Return an example JSON config for my game level.'));
+
+      const loaded = await service.get(chat.id);
+      const assistantText = loaded.messages.find(m => m.role === 'assistant')?.text ?? '';
+      assert.match(assistantText, /```json\n\{"example": 123\}\n```/);
+    });
+  } finally {
+    setGameShelfForTesting(null);
+    await service.close();
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
