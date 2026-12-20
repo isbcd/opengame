@@ -18,12 +18,13 @@ end
 `;
 
 export type ChannelRedisLike = {
-  set: (key: string, value: string, ...args: (string | number)[]) => Promise<string | null>;
-  eval: (script: string, numKeys: number, ...args: (string | number)[]) => Promise<unknown>;
+  set(key: string, value: string, expiryMode: 'PX', time: number, setMode: 'NX'): Promise<string | null>;
+  set(key: string, value: string, expiryMode: 'EX', time: number, setMode: 'NX'): Promise<string | null>;
+  eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
 };
 
 export type ChannelEventBusLike = {
-  publish: (channel: string, event: unknown) => Promise<void>;
+  publish: (channel: string, event: unknown) => Promise<unknown>;
   subscribe: (channel: string, listener: (payload: string) => void) => Promise<() => Promise<void>>;
 };
 

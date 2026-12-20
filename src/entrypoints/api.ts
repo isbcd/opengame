@@ -5971,7 +5971,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         }
       }
       const res = await svc.change(actor, input.projectId, 'publish');
-      const rec = res.active ?? res.publications[0];
+      const rec = res.publication;
       return {
         status: rec?.status === 'published' ? 'published' : 'not_published',
         url: rec?.url ?? null,
@@ -6125,7 +6125,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const channelRoutes = createChannelRoutes({
     service: channelService,
     auth: authWithWelcome,
-    rateLimiter,
+    rateLimiter: deps.rateLimiter,
   });
   app.route('/motion-api/channels', channelRoutes);
   app.route('/cloud-api/channels', channelRoutes);
