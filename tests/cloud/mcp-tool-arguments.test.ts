@@ -139,7 +139,7 @@ describe('MCP argument recovery and failure attribution', () => {
     assert.partialDeepStrictEqual(writeErr, {
       invalid_field: 'params.action', validation_rule: 'unknown_field',
     });
-    assert.ok(writeErr.message.includes('arguments.params.action'));
+    assert.match(writeErr.message, /arguments\.params\.action/);
     assert.equal(bridgeCalls.length, 0);
   });
 
