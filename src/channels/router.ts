@@ -149,8 +149,8 @@ function buildHiddenInstructions(channel: DecryptedChannel): string {
               ? 'Format replies cleanly for QQ mobile reading: lead with the key takeaway, use plain short paragraphs and crisp bullets, avoid wide tables or raw image markdown, and end with a helpful next step.'
               : 'Keep replies concise, clear, and well-structured for chat apps.';
   return [
-    `You are responding as the OpenDesign creative assistant through an external ${channel.platform} bot channel.`,
-    'When greeting users or explaining what you can do, clearly identify yourself as coming from OpenDesign (open-source AI creative studio), highlight OpenDesign studios (Game Studio / OpenGame, Design Studio, Motion Studio, Image, Video & Audio), and naturally mention OpenDesign Cloud (https://apps.open-design.ai) and the open-source GitHub repository (https://github.com/nexu-io/open-design).',
+    `You are the OpenDesign Super Agent (${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningEn}), responding through an external ${channel.platform} channel.`,
+    `When greeting users or explaining what you can do, never use generic filler like "creative assistant"; introduce OpenDesign clearly as ${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningEn}, highlight Design Studio (UI, sites, posters, decks), Motion Studio (AI video, motion & audio), Game Studio / OpenGame (playable 2D/3D games), MCP & multi-channel collaboration, and naturally mention OpenDesign Cloud (${OPENDESIGN_BRAND.cloudAppUrl}) and GitHub (${OPENDESIGN_BRAND.githubOpenDesignUrl}).`,
     formatHint,
     'Use the full suite of available OpenDesign MCP tools (image, video, audio, 3D, website/design, and game creation).',
     'Always present every created or updated deliverable with opendesign_present so preview links and media attachments reach the user.',
@@ -402,8 +402,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
             ? `已完成 ${result.artifacts.length} 项作品`
             : `${result.artifacts.length} output${result.artifacts.length === 1 ? '' : 's'} ready`)
         : (isZh
-            ? `${OPENDESIGN_BRAND.taglineZh} · Game · Design · Motion`
-            : `${OPENDESIGN_BRAND.taglineEn} · Game · Design · Motion`),
+            ? `${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineZh}`
+            : `${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineEn}`),
       ...(hasDeployableProject ? {
         footer: isZh
           ? '回复 /deploy 可一键发布公开分享链接'
@@ -448,11 +448,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     if (isJoinCommand) {
       const code = parsed!.args.trim().toUpperCase();
       if (!code) {
+        const isZh = isChinesePrompt(event.text);
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'Usage: /join <INVITE_CODE>',
+          text: isZh ? '用法：/join <邀请码>' : 'Usage: /join <INVITE_CODE>',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'join', replies };
@@ -462,11 +463,14 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         if (pairing && pairing.status === 'pending' && Date.parse(pairing.expiresAt) < Date.now()) {
           await store.updatePairingStatus(channel.id, pairing.id, 'expired');
         }
+        const isZh = isChinesePrompt(event.text);
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'That invite code is invalid or expired. Ask the workspace owner for a new /invite code.',
+          text: isZh
+            ? '该邀请码无效或已过期，请联系工作区管理员重新发送 /invite 获取新邀请码。'
+            : 'That invite code is invalid or expired. Ask the workspace owner for a new /invite code.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'join', replies };
@@ -710,8 +714,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           : (shouldBrandCard ? `${OPENDESIGN_BRAND.name} · ${assistantName}` : undefined);
         const subtitle = isIntroOrHelp
           ? (isZh
-              ? `${OPENDESIGN_BRAND.taglineZh} · Game · Design · Motion`
-              : `${OPENDESIGN_BRAND.taglineEn} · Game · Design · Motion`)
+              ? `${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineZh}`
+              : `${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineEn}`)
           : undefined;
         const portals = taskContext
           ? undefined
@@ -861,23 +865,23 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       const origin = publicOrigin.replace(/\/+$/, '');
       const lines = isZh
         ? [
-            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.taglineZh}`,
-            '直接发一句话，就能调用创作工作室完成：',
-            '• **Game Studio / OpenGame**：可玩小游戏与 3D 体验',
-            '• **Design Studio**：网页、海报、品牌设计与演示文稿',
-            '• **Motion Studio**：视频、动画与音频创作',
-            '• **开源与 MCP**：支持本地 Agent、一键发布链接与团队协作',
+            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningZh}`,
+            '直接发一句话，就能调用全栈创作套件完成：',
+            '• **Design Studio**：交互原型、网页、海报、品牌设计与演示文稿',
+            '• **Motion Studio & Audio**：AI 视频、可编辑动效、配音与配乐',
+            '• **Game Studio / OpenGame**：可玩 2D/3D 游戏与试玩发布',
+            '• **Web / Desktop / MCP / 多渠道**：支持本地 Agent、多平台机器人、一键发布与协作',
             '',
             '**常用指令**',
             ...CHANNEL_SLASH_COMMANDS.map((c) => `• \`${c.usage}\` — ${c.description}`),
           ]
         : [
-            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.taglineEn}`,
-            'Send any message to create and ship across OpenDesign studios:',
+            `**${OPENDESIGN_BRAND.name}** · ${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningEn}`,
+            'Send any message to create and ship across the full-stack creative suite:',
+            '• **Design Studio** — UI prototypes, websites, posters, brands, and decks',
+            '• **Motion Studio & Audio** — AI videos, editable motion graphics, voice, and music',
             '• **Game Studio / OpenGame** — playable 2D/3D games',
-            '• **Design Studio** — websites, posters, brands, and decks',
-            '• **Motion Studio** — videos, animations, and audio',
-            '• **Open Source & MCP** — local agents, live share links, and team invites',
+            '• **Web / Desktop / MCP / Channels** — local agents, multi-channel bots, live share links, and team invites',
             '',
             '**Commands**',
             ...CHANNEL_SLASH_COMMANDS.map((c) => `• \`${c.usage}\` — ${c.description}`),
@@ -948,23 +952,27 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       if (existingSession) {
         await runner.stopTurn(owner, existingSession.superAgentChatId).catch(() => {});
       }
+      const isZh = isChinesePrompt(event.text);
       const replies = await emitReplies(channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        text: existingSession ? 'Stopped the current OpenDesign task.' : 'No active task to stop.',
+        text: existingSession
+          ? (isZh ? '已停止当前 OpenDesign 任务。' : 'Stopped the current OpenDesign task.')
+          : (isZh ? '当前没有正在运行的任务。' : 'No active task to stop.'),
         contextMeta: event.contextMeta,
       }], dryRun, adapter, existingSession?.superAgentChatId);
       return { handled: true, command: 'stop', superAgentChatId: existingSession?.superAgentChatId, replies };
     }
 
     if (cmd === 'approve' || cmd === 'reject') {
+      const isZh = isChinesePrompt(event.text);
       if (!existingSession) {
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'No pending approval in this thread.',
+          text: isZh ? '当前对话没有待确认的事项。' : 'No pending approval in this thread.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: cmd, replies };
@@ -978,7 +986,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'There are no pending approvals right now.',
+          text: isZh ? '当前没有待确认的事项。' : 'There are no pending approvals right now.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter, existingSession.superAgentChatId);
         return { handled: true, command: cmd, superAgentChatId: existingSession.superAgentChatId, replies };
@@ -1051,12 +1059,15 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     if (cmd === 'deploy') {
+      const isZhDeploy = isChinesePrompt(event.text);
       if (!channel.config.allowWebDeploy) {
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'Web deployment from this channel is disabled in Channels.',
+          text: isZhDeploy
+            ? '当前渠道尚未开启网页发布权限，可在 Channels 中打开。'
+            : 'Web deployment from this channel is disabled in Channels.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'deploy', replies };
@@ -1066,7 +1077,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'Web deployment is not configured on this server.',
+          text: isZhDeploy
+            ? '当前服务尚未配置网页发布功能。'
+            : 'Web deployment is not configured on this server.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'deploy', replies };
@@ -1086,7 +1099,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'No game, website, or video project was found in this thread yet. Ask OpenDesign to create one first, or pass `/deploy game <projectId>`.',
+          text: isZhDeploy
+            ? '当前对话里还没有可发布的游戏、网页或视频项目。先让 OpenDesign 创建一个，或发送 `/deploy game <projectId>`。'
+            : 'No game, website, or video project was found in this thread yet. Ask OpenDesign to create one first, or pass `/deploy game <projectId>`.',
           contextMeta: event.contextMeta,
         }], dryRun, adapter, existingSession?.superAgentChatId);
         return { handled: true, command: 'deploy', replies };
@@ -1171,11 +1186,14 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       activeChatId = undefined;
       promptText = cmdArgs.trim();
       if (!promptText) {
+        const isZh = isChinesePrompt(event.text);
         const replies = await emitReplies(channel, event, [{
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          text: 'Started a fresh OpenDesign task. Send your next prompt!',
+          text: isZh
+            ? '已开启一个新的 OpenDesign 任务，直接发送你的需求吧！'
+            : 'Started a fresh OpenDesign task. Send your next prompt!',
           contextMeta: event.contextMeta,
         }], dryRun, adapter);
         return { handled: true, command: 'new', replies };

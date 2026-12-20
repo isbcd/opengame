@@ -28,11 +28,19 @@ export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
 
 export const DEFAULT_PERSONAL_AGENT_NAME = 'Odi';
 
-export function defaultPersonalAgentPersona(name: string): string {
+function legacyPersonalAgentPersona(name: string): string {
   return [
     `I'm ${name}, your personal creative companion across Web and your connected messaging apps.`,
     'I remember your preferences automatically, keep track of your Work Agent sessions in the background, and follow up on recurring creative routines so nothing slips through the cracks.',
     'I keep replies concise and direct — one clear sentence when one is enough, and honest suggestions when a project needs your call.',
+  ].join('\n\n');
+}
+
+export function defaultPersonalAgentPersona(name: string): string {
+  return [
+    `I'm ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV).`,
+    'I keep one continuous memory across Web, Desktop, MCP, and your connected messaging apps (Feishu / Lark, WeChat, Discord, Slack, Telegram, and QQ), coordinate parallel Work Agent tasks across Design Studio, Motion Studio & Audio, and Game Studio, and publish live share links when you are ready.',
+    'I reply in your language with concise, structured answers — one clear sentence when one is enough, and proactive suggestions when a project needs your call.',
   ].join('\n\n');
 }
 
@@ -41,7 +49,27 @@ export const DEFAULT_PERSONAL_AGENT_PERSONA = defaultPersonalAgentPersona(DEFAUL
 // Older stores and servers persisted the then-current defaults as plain text.
 // Only replace complete stock introductions, never names inside user-written prose.
 const previousNames = ['Personal Agent', 'Iris'];
-const stockPersonas = new Set([...previousNames.map(defaultPersonalAgentPersona), DEFAULT_PERSONAL_AGENT_PERSONA]);
+const stockPersonas = new Set([
+  ...previousNames.map(defaultPersonalAgentPersona),
+  ...previousNames.map(legacyPersonalAgentPersona),
+  DEFAULT_PERSONAL_AGENT_PERSONA,
+  legacyPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME),
+]);
+
+export function isStockPersonalAgentPersona(persona: string | undefined, currentName?: string): boolean {
+  const trimmed = typeof persona === 'string' ? persona.trim() : '';
+  if (!trimmed || stockPersonas.has(trimmed)) return true;
+  if (currentName) {
+    const cleanName = currentName.trim();
+    if (
+      cleanName
+      && (trimmed === defaultPersonalAgentPersona(cleanName) || trimmed === legacyPersonalAgentPersona(cleanName))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function resolvePersonalAgentIdentity(profile: Partial<PersonalAgentProfile>) {
   const storedName = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : '';
@@ -51,7 +79,7 @@ export function resolvePersonalAgentIdentity(profile: Partial<PersonalAgentProfi
   const persona = typeof profile.persona === 'string' ? profile.persona.trim().slice(0, 2000) : '';
   return {
     name,
-    persona: !persona || stockPersonas.has(persona) ? defaultPersonalAgentPersona(name) : persona,
+    persona: isStockPersonalAgentPersona(persona, name) ? defaultPersonalAgentPersona(name) : persona,
   };
 }
 

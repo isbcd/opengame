@@ -462,7 +462,9 @@ export function buildFeishuCardPayload(
   const hasExplicitTitle = Boolean(message.title?.trim());
   const resolvedTitle = message.title?.trim() || feishuDefaultTitle(message.cardTone, isZh);
   const resolvedSubtitle = message.subtitle?.trim()
-    || (!hasExplicitTitle ? (isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn) : undefined);
+    || (!hasExplicitTitle
+      ? `${OPENDESIGN_BRAND.slogan} · ${isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn}`
+      : undefined);
   const tag = feishuStatusTag(message.cardTone, message.statusLabel, isZh)
     ?? (!hasExplicitTitle ? { text: OPENDESIGN_BRAND.name, color: 'blue' } : null);
 
@@ -559,7 +561,7 @@ export function buildFeishuCardPayload(
     const portalLinks = safePortals
       .map((portal) => `[${portal.label.replace(/[\[\]]/g, '').trim()}](${portal.url})`)
       .join(' · ');
-    footerLines.push(`<font color='grey'>${OPENDESIGN_BRAND.name}</font> · ${portalLinks}`);
+    footerLines.push(`<font color='grey'>${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan}</font> · ${portalLinks}`);
   }
   if (footerLines.length > 0) {
     elements.push({

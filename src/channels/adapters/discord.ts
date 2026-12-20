@@ -98,9 +98,10 @@ export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
           .join(' · '),
       );
     }
+    const isZh = /[\u4e00-\u9fff]/.test(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text} ${message.footer ?? ''}`);
     const footerText = message.footer?.trim()
       ? `${message.footer.trim().slice(0, 140)} · ${OPENDESIGN_BRAND.name}`
-      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineEn}`;
+      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn}`;
     embeds = [{
       author: { name: OPENDESIGN_BRAND.name, url: OPENDESIGN_BRAND.websiteUrl },
       color: discordEmbedColor(message.cardTone),

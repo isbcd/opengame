@@ -50,6 +50,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/assets',
   '/brand-kit',
   '/channels',
+  '/odi',
   '/settings',
   '/mcp-setup',
   '/templates',
@@ -117,6 +118,7 @@ export function isStandaloneSpaPath(
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
   if (normalized === '/templates') return true;
   if (normalized.startsWith('/templates/')) return false;
+  if (normalized.startsWith('/odi/') || normalized.startsWith('/channels/')) return false;
   if (normalized === '/404') return true;
   if (normalized.startsWith('/404/')) return false;
   return isWorkspaceSettingsPage(spaPathnameToSearch(normalized, search), hash, capabilities);
@@ -278,6 +280,9 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         break;
       case 'channels':
         query.set('page', 'channels');
+        break;
+      case 'odi':
+        query.set('page', 'odi');
         break;
       case 'settings':
         query.set('page', 'settings');

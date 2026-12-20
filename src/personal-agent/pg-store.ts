@@ -34,6 +34,7 @@ import {
   MAX_USER_PROFILE_CHARS,
   MAX_WORKING_MEMORY_CHARS,
   defaultPersonalAgentPersona,
+  isStockPersonalAgentPersona,
   resolvePersonalAgentIdentity,
   type PersonalAgentActivityItem,
   type PersonalAgentActivityKind,
@@ -284,7 +285,7 @@ export function createPgPersonalAgentStore(db: Database): PersonalAgentStorePort
     const current = toProfile(currentRow);
     const name = patch.name === undefined ? current.name : patch.name.trim().slice(0, 60) || DEFAULT_PERSONAL_AGENT_NAME;
     const persona = patch.persona === undefined ? current.persona ?? DEFAULT_PERSONAL_AGENT_PERSONA : patch.persona.trim().slice(0, 2000);
-    const nextPersona = !persona || persona === defaultPersonalAgentPersona(current.name)
+    const nextPersona = isStockPersonalAgentPersona(persona, current.name)
       ? defaultPersonalAgentPersona(name)
       : persona;
 

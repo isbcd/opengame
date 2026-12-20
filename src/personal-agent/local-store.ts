@@ -14,6 +14,7 @@ import {
   DEFAULT_PERSONAL_AGENT_NAME,
   DEFAULT_PERSONAL_AGENT_PERSONA,
   defaultPersonalAgentPersona,
+  isStockPersonalAgentPersona,
   resolvePersonalAgentIdentity,
   MAX_ARCHIVE_EXPORT_MESSAGES,
   MAX_PERSONAL_AGENT_ACTIVITIES,
@@ -223,7 +224,7 @@ export function createLocalPersonalAgentStore(dataDir: string): PersonalAgentSto
       ...current,
       name,
       nameCustomized: patch.name === undefined ? current.nameCustomized : Boolean(patch.name.trim()),
-      persona: !persona || persona === defaultPersonalAgentPersona(current.name) ? defaultPersonalAgentPersona(name) : persona,
+      persona: isStockPersonalAgentPersona(persona, current.name) ? defaultPersonalAgentPersona(name) : persona,
       ...(patch.activeWorkerChatId !== undefined
         ? { activeWorkerChatId: patch.activeWorkerChatId ? patch.activeWorkerChatId.trim() : null }
         : {}),

@@ -212,15 +212,15 @@ export type ChannelSlashCommandSpec = {
 };
 
 export const CHANNEL_SLASH_COMMANDS: readonly ChannelSlashCommandSpec[] = [
-  { command: '/help', usage: '/help', description: 'Show supported Super Agent capabilities and bot commands.' },
-  { command: '/new', usage: '/new [prompt]', description: 'Start a fresh Super Agent conversation thread.' },
-  { command: '/status', usage: '/status', description: 'Check the active Super Agent turn, artifacts, and Studio link.' },
-  { command: '/stop', usage: '/stop', description: 'Cancel the currently running Super Agent turn.' },
+  { command: '/help', usage: '/help', description: 'Show OpenDesign studios, capabilities, and bot commands.' },
+  { command: '/new', usage: '/new [prompt]', description: 'Start a fresh OpenDesign task.' },
+  { command: '/status', usage: '/status', description: 'Check the active OpenDesign task, outputs, and studio links.' },
+  { command: '/stop', usage: '/stop', description: 'Stop the currently running OpenDesign task.' },
   { command: '/deploy', usage: '/deploy [status|stop|game|design|motion] [projectId]', description: 'Publish or manage a live HTTPS share link for the latest project.' },
   { command: '/invite', usage: '/invite [note]', description: 'Generate a collaborator join code and share workspace invite links.' },
   { command: '/join', usage: '/join <code>', description: 'Redeem a collaborator invite code to gain bot access.' },
-  { command: '/approve', usage: '/approve [approvalId]', description: 'Approve a pending paid media generation request.' },
-  { command: '/reject', usage: '/reject [approvalId]', description: 'Decline a pending paid media generation request.' },
+  { command: '/approve', usage: '/approve [approvalId]', description: 'Approve a pending confirmation request.' },
+  { command: '/reject', usage: '/reject [approvalId]', description: 'Decline a pending confirmation request.' },
 ] as const;
 
 export const CHANNEL_ROUTING_MODES = [

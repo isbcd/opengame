@@ -219,11 +219,11 @@ export function formatTelegramOutboundText(message: OutboundChannelMessage): str
     ].slice(0, 3);
     if (preferred.length > 0) {
       const heading = isZh
-        ? `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineZh}`
-        : `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.taglineEn}`;
+        ? `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineZh}`
+        : `🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.taglineEn}`;
       sections.push([heading, ...preferred.map((p) => `• ${p.label}: ${p.url}`)].join('\n'));
     } else {
-      sections.push(`🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.websiteUrl}`);
+      sections.push(`🌐 ${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${OPENDESIGN_BRAND.websiteUrl}`);
     }
   }
 

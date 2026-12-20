@@ -1164,12 +1164,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     if (/what can you do|who are you|你能做什么|你会做什么|你是谁/i.test(text)) {
       const chineseName = agentName === DEFAULT_PERSONAL_AGENT_NAME ? `${agentName}（欧滴）` : agentName;
       return zh
-        ? `我是 ${chineseName}，来自 **OpenDesign**（开源 AI 全栈创作工作台）。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。\n\n我可以帮你：\n• 🎮 **Game Studio / OpenGame**：生成和调优可玩游戏\n• 🎨 **Design Studio**：海报、网站、品牌视觉与 PPT\n• 🎬 **Motion Studio**：视频、动画与音频\n• 🔗 **连接协作**：同步飞书、微信、Slack 等渠道\n\n入口：OpenDesign 云端 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
-        : `I'm ${agentName}, your **OpenDesign** personal creative companion (open-source AI creative studio), tracking ${sessionCount} session(s) and ${memoryCount} note(s).\n\nI can help you create with:\n• 🎮 **Game Studio / OpenGame** — playable 2D/3D games\n• 🎨 **Design Studio** — websites, posters, brands, and decks\n• 🎬 **Motion Studio** — videos, animations, and audio\n• 🔗 **Channels** — Feishu, WeChat, Slack, Discord, QQ, and Telegram\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
+        ? `我是 ${chineseName}，来自 **OpenDesign**（Open. by design）— 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV）。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。\n\n我可以帮你：\n• 🎨 **Design Studio**：交互原型、网页、海报、品牌设计与 PPT\n• 🎬 **Motion Studio & Audio**：AI 视频、可编辑动效、配音与配乐\n• 🎮 **Game Studio / OpenGame**：可玩 2D/3D 游戏生成与试玩\n• 🔗 **Web / Desktop / MCP / 多渠道**：同步飞书、微信、Discord、Slack 等机器人\n\n入口：OpenDesign 云端 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
+        : `I'm ${agentName}, the Personal AI Creative Agent of **OpenDesign** (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV), tracking ${sessionCount} session(s) and ${memoryCount} note(s).\n\nI can help you create with:\n• 🎨 **Design Studio** — UI prototypes, websites, posters, brands, and decks\n• 🎬 **Motion Studio & Audio** — AI videos, editable motion graphics, voice, and music\n• 🎮 **Game Studio / OpenGame** — playable 2D/3D games\n• 🔗 **Web / Desktop / MCP / Channels** — Feishu, WeChat, Slack, Discord, QQ, and Telegram\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
     }
     return zh
-      ? `嗨！我是 **OpenDesign** 的个人创作助手（当前有 ${sessionCount} 个 Agent 会话）。\n\n可以直接让我帮你：\n• 生成海报、网站、视频、音频或可玩小游戏\n• 查看进度、记住偏好，或一键发布分享链接\n\n入口：云端体验 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
-      : `Hello! I'm your **OpenDesign** creative companion (tracking ${sessionCount} Agent session(s)).\n\nAsk me to create posters, websites, videos, audio, or playable games — or check progress and publish live share links.\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
+      ? `嗨！我是 **OpenDesign**（Open. by design）的 ${agentName} — 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV），当前有 ${sessionCount} 个 Agent 会话。\n\n可以直接让我帮你：\n• 创作设计、网页、PPT、视频、音频或可玩游戏\n• 查看进度、记住偏好，或一键发布分享链接\n\n入口：云端体验 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
+      : `Hello! I'm ${agentName} from **OpenDesign** (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV), tracking ${sessionCount} Agent session(s).\n\nAsk me to create designs, websites, decks, videos, audio, or playable games — or check progress and publish live share links.\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
   }
 
   async function dispatchWorkerTask(
@@ -1369,37 +1369,65 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
 
     if (intent.kind === 'help') {
       command = 'help';
+      const zh = isZhText(text);
       const [sessionsRes, memoryRes] = await Promise.all([
         toolSessionsList(ctx),
         toolMemoryList(ctx),
       ]);
       toolCalls.push(sessionsRes.toolCall, memoryRes.toolCall);
       title = `OpenDesign · ${profile.name || DEFAULT_PERSONAL_AGENT_NAME}`;
-      text = [
-        `One unified OpenDesign thread across Web and connected messaging apps. Currently managing ${sessionsRes.data.length} session(s) and ${memoryRes.data.items.length} saved note(s).`,
-        '',
-        'Studios & open-source links:',
-        '• Cloud Studio: https://apps.open-design.ai',
-        '• GitHub Open Source: https://github.com/nexu-io/open-design',
-        '• OpenGame: https://github.com/nexu-io/opengame',
-        '• OpenMotion: https://github.com/nexu-io/openmotion',
-        '',
-        'Quick commands:',
-        '• /sessions — list all Agent sessions',
-        '• /inspect <#n|id> — inspect digest, outputs, and approvals',
-        '• /find <query> — search across sessions',
-        '• /use <#n|id> [prompt] — focus or continue a session',
-        '• /approve | /reject — resolve waiting approvals',
-        '• /stop [#n|id] — stop a running task',
-        '• /deploy [#n|id|game|design|motion] — publish a live link',
-        '• /remember <key>=<value> | /memory | /forget <key>',
-        '• /recall <query> — search full conversation archive',
-        '• /compact [focus] — summarize earlier messages into rolling memory',
-      ].join('\n');
-      links = [
-        { label: 'OpenDesign Cloud', url: 'https://apps.open-design.ai' },
-        { label: 'GitHub Open Source', url: 'https://github.com/nexu-io/open-design' },
-      ];
+      text = zh
+        ? [
+            `Open. by design — 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV）。一条持续记忆线程贯穿 Web、Desktop、MCP 与全部已连接消息渠道。当前跟踪 ${sessionsRes.data.length} 个任务，记下 ${memoryRes.data.items.length} 条偏好。`,
+            '',
+            '产品与开源入口：',
+            '• OpenDesign 云端：https://apps.open-design.ai',
+            '• GitHub 开源：https://github.com/nexu-io/open-design',
+            '• OpenGame：https://github.com/nexu-io/opengame',
+            '• OpenMotion：https://github.com/nexu-io/openmotion',
+            '',
+            '常用指令：',
+            '• /sessions — 查看全部任务',
+            '• /inspect <#n|id> — 查看摘要、产物与待确认项',
+            '• /find <关键词> — 跨任务搜索',
+            '• /use <#n|id> [指令] — 聚焦或继续任务',
+            '• /approve | /reject — 处理待确认事项',
+            '• /stop [#n|id] — 停止运行中的任务',
+            '• /deploy [#n|id|game|design|motion] — 发布公开分享链接',
+            '• /remember <key>=<value> | /memory | /forget <key>',
+            '• /recall <关键词> — 检索完整历史对话',
+            '• /compact [主题] — 将早期对话压缩为滚动摘要',
+          ].join('\n')
+        : [
+            `Open. by design — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV). One unified thread across Web, Desktop, MCP, and connected messaging apps. Currently managing ${sessionsRes.data.length} task(s) and ${memoryRes.data.items.length} saved note(s).`,
+            '',
+            'Studios & open-source links:',
+            '• OpenDesign Cloud: https://apps.open-design.ai',
+            '• GitHub Open Source: https://github.com/nexu-io/open-design',
+            '• OpenGame: https://github.com/nexu-io/opengame',
+            '• OpenMotion: https://github.com/nexu-io/openmotion',
+            '',
+            'Quick commands:',
+            '• /sessions — list all tasks',
+            '• /inspect <#n|id> — inspect digest, outputs, and approvals',
+            '• /find <query> — search across tasks',
+            '• /use <#n|id> [prompt] — focus or continue a task',
+            '• /approve | /reject — resolve waiting approvals',
+            '• /stop [#n|id] — stop a running task',
+            '• /deploy [#n|id|game|design|motion] — publish a live share link',
+            '• /remember <key>=<value> | /memory | /forget <key>',
+            '• /recall <query> — search full conversation archive',
+            '• /compact [focus] — summarize earlier messages into rolling memory',
+          ].join('\n');
+      links = zh
+        ? [
+            { label: 'OpenDesign 云端', url: 'https://apps.open-design.ai' },
+            { label: 'GitHub 开源', url: 'https://github.com/nexu-io/open-design' },
+          ]
+        : [
+            { label: 'OpenDesign Cloud', url: 'https://apps.open-design.ai' },
+            { label: 'GitHub Open Source', url: 'https://github.com/nexu-io/open-design' },
+          ];
     } else if (intent.kind === 'sessions_list') {
       command = 'sessions';
       const res = await toolSessionsList(ctx);
@@ -2126,7 +2154,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         title: event.title,
         text: event.text,
         source: { kind: 'worker', workerChatId: event.chatId },
-        links: [{ label: 'Open session', url: `${deps.publicOrigin.replace(/\/+$/, '')}${internalAgentPath(event.chatId)}`, internalPath: internalAgentPath(event.chatId) }],
+        links: [{ label: 'View task', url: `${deps.publicOrigin.replace(/\/+$/, '')}${internalAgentPath(event.chatId)}`, internalPath: internalAgentPath(event.chatId) }],
       });
       scheduleAutoCompaction(owner);
       return saved;

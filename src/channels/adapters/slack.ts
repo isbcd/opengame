@@ -115,9 +115,9 @@ export function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<
     const portalLine = safePortals
       .map((p) => `<${p.url}|${p.label.replace(/[<>|]/g, '').trim()}>`)
       .join(' · ');
-    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}> · ${portalLine}`);
+    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}> · ${OPENDESIGN_BRAND.slogan} · ${portalLine}`);
   } else if (message.footer?.trim()) {
-    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}>`);
+    footerParts.push(`<${OPENDESIGN_BRAND.websiteUrl}|${OPENDESIGN_BRAND.name}> · ${OPENDESIGN_BRAND.slogan}`);
   }
   if (footerParts.length > 0) {
     blocks.push({

@@ -295,7 +295,7 @@ export async function synthesizeCompaction(params: {
   }
 
   const instructions = [
-    'You are the memory compaction engine for Odi, a Personal AI Creative Companion.',
+    'You are the memory compaction engine for Odi, the Personal AI Creative Agent of OpenDesign (the full-stack AI-native creative suite).',
     'Fold the previous rolling summary and the newly archived conversation slice into a crisp, high-signal continuity summary.',
     'Rules:',
     '- Preserve the user\'s primary language (Chinese for Chinese conversations, English for English conversations).',

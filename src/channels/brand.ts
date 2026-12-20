@@ -2,10 +2,14 @@ import type { OutboundLinkItem } from './types.ts';
 
 export const OPENDESIGN_BRAND = {
   name: 'OpenDesign',
-  taglineZh: '开源 AI 创作工作台',
-  taglineEn: 'Open-Source AI Creative Studio',
+  slogan: 'Open. by design',
+  taglineZh: '一站式开源全栈 AI 原生创意套件',
+  taglineEn: 'The Full-Stack AI-Native Creative Suite',
+  ossPositioningZh: '一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV）',
+  ossPositioningEn: 'the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV)',
   websiteUrl: 'https://open-design.ai',
   cloudAppUrl: 'https://apps.open-design.ai',
+  goUrl: 'https://go.open-design.ai',
   githubOpenDesignUrl: 'https://github.com/nexu-io/open-design',
   githubOpenGameUrl: 'https://github.com/nexu-io/opengame',
   githubOpenMotionUrl: 'https://github.com/nexu-io/openmotion',
@@ -60,6 +64,8 @@ export function humanizeChannelLinkLabel(
 
   if (
     lower === 'open session'
+    || lower === 'view task'
+    || lower === 'view opendesign tasks'
     || lower === 'open in super agent'
     || lower === 'open conversation'
     || lower === 'open in opendesign'
@@ -101,6 +107,9 @@ export function humanizeChannelLinkLabel(
   }
   if (!trimmed && /\/channels(?:\/|$)/i.test(url)) {
     return isZh ? '管理渠道' : 'OpenDesign Channels';
+  }
+  if (!trimmed && /\/odi(?:\/|$)/i.test(url)) {
+    return isZh ? '打开 Odi' : 'Open Odi';
   }
   return trimmed;
 }

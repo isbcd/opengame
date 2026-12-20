@@ -248,7 +248,7 @@ export function buildSessionLinks(
   }
 
   const agentPath = internalAgentPath(chatId);
-  add('Open session', `${base}${agentPath}`, agentPath);
+  add('View task', `${base}${agentPath}`, agentPath);
   return links.slice(0, 6);
 }
 
