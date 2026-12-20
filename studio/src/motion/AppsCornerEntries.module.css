@@ -1,0 +1,337 @@
+/* Three-corner apps chrome entries using OpenDesign design-system tokens only (zero colour literals). */
+
+.routerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--motion-radius-full);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--motion-text);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.routerLink:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+.giftPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid) 36%, transparent);
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, var(--motion-bg));
+  color: light-dark(var(--motion-yearend-arcade-violet), var(--motion-yearend-arcade-orchid));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.giftPill:hover {
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 32%, var(--motion-bg));
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 55%, transparent);
+}
+
+.balanceUpgradePill {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border-radius: var(--motion-radius-full);
+  border: 1px solid color-mix(in srgb, var(--motion-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--motion-accent) 14%, var(--motion-bg));
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.balanceBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 9px 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--motion-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.balanceBtn:hover {
+  background: color-mix(in srgb, var(--motion-accent) 18%, transparent);
+}
+
+.balanceIcon {
+  color: var(--motion-accent);
+  display: inline-flex;
+}
+
+.pillDivider {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, var(--motion-accent) 30%, transparent);
+  flex: none;
+}
+
+.upgradeLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 11px 0 9px;
+  background: var(--motion-accent);
+  color: var(--motion-on-action);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: filter 140ms ease;
+}
+
+.upgradeLink:hover {
+  filter: brightness(1.06);
+}
+
+/* Year-End Promo Anchored Popover Card (drops directly below the gift pill) */
+.giftAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.promoPopover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 120;
+  width: 300px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid) 28%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 16%, var(--motion-bg)) 0%,
+    var(--motion-bg) 52%
+  );
+  color: var(--motion-strong);
+  box-shadow: var(--motion-shadow-lg, 0 14px 36px color-mix(in srgb, var(--motion-strong) 18%, transparent));
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.promoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.promoTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--motion-strong);
+}
+
+.promoZap {
+  color: var(--motion-accent);
+  display: inline-flex;
+}
+
+.promoBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 18%, transparent);
+  color: light-dark(var(--motion-yearend-arcade-violet), var(--motion-yearend-arcade-orchid));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.promoList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--motion-muted);
+}
+
+.promoList li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.promoDot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-yearend-arcade-orchid);
+  margin-top: 7px;
+  flex: none;
+}
+
+.promoList strong {
+  color: var(--motion-strong);
+  font-weight: 600;
+}
+
+.promoCta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--motion-strong);
+  color: var(--motion-bg);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: opacity 140ms ease;
+}
+
+.promoCta:hover {
+  opacity: 0.9;
+}
+
+/* Bottom-left sidebar download button */
+.sidebarDownloadLink {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  width: 100%;
+  min-height: var(--motion-space-40);
+  box-sizing: border-box;
+  padding-inline: var(--motion-space-8);
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-text) 8%, var(--design-shell));
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  text-align: start;
+  text-decoration: none;
+}
+
+.sidebarDownloadLink svg {
+  flex: none;
+}
+
+.sidebarDownloadLink:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--motion-text) 14%, var(--design-shell));
+  color: var(--motion-strong);
+}
+
+/* Bottom-right Intercom-style floating help button */
+.floatingHelpRoot {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.floatingHelpPanel {
+  min-width: 236px;
+  width: max-content;
+  max-width: calc(100vw - 36px);
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--motion-border);
+  background: var(--design-surface, var(--motion-bg));
+  box-shadow: var(--motion-shadow-lg, 0 12px 32px color-mix(in srgb, var(--motion-strong) 18%, transparent));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.floatingHelpItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--motion-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.floatingHelpItem:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+.floatingHelpExternal {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--motion-muted);
+  flex: none;
+}
+
+.floatingHelpFab {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--motion-radius-full);
+  border: 1px solid var(--motion-border);
+  background: var(--design-surface, var(--motion-bg));
+  color: var(--motion-text);
+  box-shadow: var(--motion-shadow-md, 0 4px 14px color-mix(in srgb, var(--motion-strong) 14%, transparent));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.floatingHelpFab:hover {
+  color: var(--motion-strong);
+  transform: translateY(-1px);
+}
+
+/* Persistent borderless top header row for expanded-sidebar workspace views (prevents scroll overlap) */
+.stageTopRightBar {
+  flex: 0 0 auto;
+  height: 48px;
+  min-height: 48px;
+  width: 100%;
+  padding: 0 16px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--design-bg, var(--motion-bg));
+  z-index: 20;
+}

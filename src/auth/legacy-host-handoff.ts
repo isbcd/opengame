@@ -214,7 +214,7 @@ export function renderLegacyHandoffPage(
       }
     } catch (e) { products = []; }
     if (!Array.isArray(products)) products = [];
-    var carried = (${hooks.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: products });
+    var carried = (${hooks.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: products, expectedScope: expected });
     var value = carried && typeof carried.value === 'string' ? carried.value : '';
     if (value && value.length <= ${LEGACY_HANDOFF_CARRY_MAX_CHARS} && /^[A-Za-z0-9_-]+$/.test(value)) fragment = '#og_carry=' + value;
   } catch (e) {
@@ -349,8 +349,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (navigation === 'rejected') return refusal(403);
     const stateHash = c.req.query('sh') ?? '';
     if (!SHA256_HEX.test(stateHash)) return refusal(403);
-    // fail-open: A missing origin refuses the hand-off below.
-    const selected = multiple ? await getdel(stateKey(stateHash)).catch(() => null) : origins[0];
+    const selected = multiple ? await getdel(stateKey(stateHash)).catch(() => {
+      // fail-open: one-time handoff state lookup failures reject the handoff.
+      return null;
+    }) : origins[0];
     const mergedBase = selected && configuredMergedSiteBase(deps.config, selected);
     if (!mergedBase) return refusal(403);
     const completeUrl = `${mergedBase.origin}${mergedBase.authPrefix}${LEGACY_HANDOFF_COMPLETE_PATH}`;
@@ -499,7 +501,10 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
 
     const existingToken = readBrowserSessionToken(cookies);
     // fail-open: an unresolvable merged-host cookie counts as signed out, as everywhere else.
-    const existing = existingToken ? await resolveBrowserSession(deps.store, existingToken, sessionOptions).catch(() => null) : null;
+    const existing = existingToken ? await resolveBrowserSession(deps.store, existingToken, sessionOptions).catch(() => {
+      // fail-open: an unresolved browser session is treated as absent.
+      return null;
+    }) : null;
     if (existing) {
       const samePerson = existing.auth.userId === record.userId;
       return finish(returnTo, samePerson ? 'already_signed_in' : 'account_mismatch', samePerson);
