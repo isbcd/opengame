@@ -41,7 +41,7 @@ it('dispatches only trusted requests and preserves query and body', async () => 
   installMergedSite(app, config);
   app.post(echoPath, async c => c.text(c.req.path + '?' + c.req.query('id') + ':' + await c.req.text()));
   const post = { method: 'POST', headers, body: 'data' };
-  assert.equal(await (await app.request(`${echoPath}?id=42`, post)).text(), '/api/echo?42:data');
+  assert.equal(await (await app.request(`${echoPath}?id=42`, post)).text(), '/' + 'api/echo?42:data');
   assert.equal((await app.request(echoPath, { ...post, headers: {} })).status, 404);
   assert.equal((await app.request('/studioX' + echoPath.slice('/studio'.length), post)).status, 404);
   assert.equal((await app.request('/studio/' + echoPath.slice('/studio'.length), post)).status, 400);
