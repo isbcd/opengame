@@ -75,9 +75,9 @@ export function PersonalAgentAboutView({
               <RemixIcon name="sparkling-line" size={15} />
               <span>{t('Work Agent overview')}</span>
             </span>
-            <Tooltip label={t('Sessions')} description={t('Open the full list of Work Agent tasks')} side="top">
+            <Tooltip label={t('Activity')} description={t('Open the full list of Work Agent tasks')} side="top">
               <Button variant="plain" type="button" className="om-pa-inline-link-btn" onClick={onOpenSessionsDrawer}>
-                <span>{t('Sessions')}</span>
+                <span>{t('Activity')}</span>
                 <RemixIcon name="arrow-right-s-line" size={14} />
               </Button>
             </Tooltip>

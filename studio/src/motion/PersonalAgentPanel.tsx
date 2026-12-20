@@ -13,6 +13,7 @@ import {
   type PersonalAgentBriefFeedback,
   type PersonalAgentBriefItem,
   type PersonalAgentCompactResult,
+  type PersonalAgentExportResult,
   type PersonalAgentHistoryHit,
   type PersonalAgentMemoryScope,
   type PersonalAgentMessage,
@@ -960,14 +961,58 @@ export function PersonalAgentPanel({
     }
   };
 
-  const handleSearchArchive = async (query: string): Promise<PersonalAgentHistoryHit[]> => {
+  const handleSearchArchive = async (query: string, platform?: string): Promise<PersonalAgentHistoryHit[]> => {
     const q = query.trim();
-    if (!q) return [];
+    const plat = platform?.trim();
+    if (!q && !plat) return [];
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (plat && plat !== 'all') params.set('platform', plat);
+    params.set('limit', '10');
     const res = await gatewayRequest<{ query: string; hits: PersonalAgentHistoryHit[] }>(
-      `personal-agent/messages/search?q=${encodeURIComponent(q)}&limit=10`,
+      `personal-agent/messages/search?${params.toString()}`,
       'GET',
     );
     return Array.isArray(res?.hits) ? res.hits : [];
+  };
+
+  const handleExportArchive = async () => {
+    try {
+      const res = await gatewayRequest<PersonalAgentExportResult>(
+        'personal-agent/messages/export?format=json&redactSecrets=true',
+        'GET',
+      );
+      if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `odi-archive-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast.showToast(t('Archive exported'), 'info');
+    } catch (err) {
+      toast.showToast(err instanceof Error ? err.message : t('Could not export archive.'), 'error');
+    }
+  };
+
+  const handleDeleteArchivedMessage = async (messageId: string): Promise<boolean> => {
+    try {
+      const next = await gatewayRequest<PersonalAgentStateSnapshot>(
+        `personal-agent/messages/${encodeURIComponent(messageId)}`,
+        'DELETE',
+      );
+      applySnapshot(next);
+      setArchivedPrefix((prev) => prev.filter((m) => m.id !== messageId));
+      toast.showToast(t('Message removed from archive'), 'info');
+      return true;
+    } catch (err) {
+      toast.showToast(err instanceof Error ? err.message : t('Could not remove message.'), 'error');
+      return false;
+    }
   };
 
   const handleToggleReaction = async (msgId: string, emoji: string) => {
@@ -1256,7 +1301,7 @@ export function PersonalAgentPanel({
         description: t('Inspect live background tasks and recent activity'),
         badge: 'UI surface',
         icon: 'sparkling-line',
-        aliases: ['activity', 'running', '动态', '任务', '后台'],
+        aliases: ['activity', 'sessions', 'agents', 'chats', 'workers', 'running', '动态', '任务', '会话', '后台'],
         onSelect: () => clearTriggerAndRun(() => openDrawerTo('activity')),
       },
       {
@@ -1270,18 +1315,6 @@ export function PersonalAgentPanel({
         icon: 'folder-line',
         aliases: ['files', 'outputs', 'artifacts', '文件', '作品', '附件'],
         onSelect: () => clearTriggerAndRun(() => openDrawerTo('files')),
-      },
-      {
-        id: 'slash-sessions',
-        trigger: '/',
-        category: 'views',
-        token: '/sessions',
-        title: t('Sessions'),
-        description: t('Browse, focus, approve, or stop Work Agent sessions'),
-        badge: 'UI surface',
-        icon: 'chat-1-line',
-        aliases: ['agents', 'chats', 'workers', '会话', '列表'],
-        onSelect: () => clearTriggerAndRun(() => openDrawerTo('sessions')),
       },
       {
         id: 'slash-memory',
@@ -2203,7 +2236,7 @@ export function PersonalAgentPanel({
             connectedPlatforms={connectedPlatforms}
             busySessionId={busySessionId}
             onOpenMemoryDrawer={() => openDrawerTo('memory')}
-            onOpenSessionsDrawer={() => openDrawerTo('sessions')}
+            onOpenSessionsDrawer={() => openDrawerTo('activity')}
             onSessionAction={(chatId, action) => void handleSessionAction(chatId, action)}
             onOpenChat={(chatId) => navigateInternal(`/agent/${encodeURIComponent(chatId)}`)}
             onConnectPlatform={handlePickPlatform}
@@ -2583,7 +2616,7 @@ export function PersonalAgentPanel({
         )}
       </div>
 
-      {/* Dot × Muse right Inspector drawer: Activity | Files | Sessions | Memory | Customize */}
+      {/* Dot × Muse right Inspector drawer: Activity | Files | Memory | Customize */}
       {drawerOpen && (
         <>
           <div
@@ -2626,6 +2659,8 @@ export function PersonalAgentPanel({
           compacting={compacting}
           onCompactContext={(focus) => handleCompactContext(focus)}
           onSearchArchive={handleSearchArchive}
+          onExportArchive={handleExportArchive}
+          onDeleteArchivedMessage={handleDeleteArchivedMessage}
           onJumpToMessage={(id) => void handleJumpToMessage(id)}
         />
         </>

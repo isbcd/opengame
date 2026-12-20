@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
@@ -31,7 +31,14 @@ import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
 import { Toggle } from '../settingsPrimitives';
 
-export type DrawerTab = 'activity' | 'files' | 'sessions' | 'memory' | 'customize';
+export type DrawerTab = 'activity' | 'files' | 'memory' | 'customize';
+
+type DrawerActivityMenuPayload = {
+  chatId: string;
+  title: string;
+  session?: ManagedSessionSummary;
+  isFocused: boolean;
+};
 
 type DrawerFileIcon =
   | 'image-line'
@@ -72,14 +79,6 @@ function normalizeFileDedupKey(rawUrl: string): string {
 function appendDownloadParam(url: string): string {
   if (/[?&]download=1(?:&|$)/i.test(url)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}download=1`;
-}
-
-function sessionStateLabel(state: ManagedSessionSummary['state']): string {
-  if (state === 'running') return 'Running';
-  if (state === 'waiting') return 'Waiting';
-  if (state === 'failed') return 'Failed';
-  if (state === 'cancelled') return 'Cancelled';
-  return 'Idle';
 }
 
 function activityStatusLabel(status: PersonalAgentActivityItem['status']): string {
@@ -154,7 +153,9 @@ export type PersonalAgentDrawerProps = {
   onOpenInternal: (path: string) => void;
   compacting?: boolean;
   onCompactContext?: (focus?: string) => Promise<void>;
-  onSearchArchive?: (query: string) => Promise<PersonalAgentHistoryHit[]>;
+  onSearchArchive?: (query: string, platform?: string) => Promise<PersonalAgentHistoryHit[]>;
+  onExportArchive?: () => Promise<void>;
+  onDeleteArchivedMessage?: (messageId: string) => Promise<boolean>;
   onJumpToMessage?: (messageId: string) => void;
 };
 
@@ -185,10 +186,12 @@ export function PersonalAgentDrawer({
   compacting = false,
   onCompactContext,
   onSearchArchive,
+  onExportArchive,
+  onDeleteArchivedMessage,
   onJumpToMessage,
 }: PersonalAgentDrawerProps) {
   const { t } = useI18n();
-  const [sessionSearch, setSessionSearch] = useState('');
+  const [activitySearch, setActivitySearch] = useState('');
   const [fileSearch, setFileSearch] = useState('');
   const [manualMemOpen, setManualMemOpen] = useState(false);
   const [memScope, setMemScope] = useState<PersonalAgentMemoryScope>('user_profile');
@@ -197,6 +200,7 @@ export function PersonalAgentDrawer({
   const [memBusy, setMemBusy] = useState(false);
 
   const [archiveQuery, setArchiveQuery] = useState('');
+  const [archivePlatform, setArchivePlatform] = useState<string>('all');
   const [archiveHits, setArchiveHits] = useState<PersonalAgentHistoryHit[] | null>(null);
   const [archiveSearching, setArchiveSearching] = useState(false);
 
@@ -206,7 +210,100 @@ export function PersonalAgentDrawer({
   const [personaBusy, setPersonaBusy] = useState(false);
 
   const fileMenuHandle = useMemo(() => createMenuHandle<DrawerFileItem>(), []);
-  const activities = state?.activities ?? [];
+  const activityMenuHandle = useMemo(() => createMenuHandle<DrawerActivityMenuPayload>(), []);
+  const tabsId = useId();
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const [tabEdges, setTabEdges] = useState({ left: false, right: false });
+
+  const measureTabEdges = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const left = el.clientWidth > 0 && el.scrollLeft > 1;
+    const right = el.clientWidth > 0 && el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+    const focused = typeof document !== 'undefined' ? document.activeElement : null;
+    if (
+      focused?.getAttribute('aria-controls') === tabsId
+      && ((focused.getAttribute('data-edge') === 'left' && !left)
+        || (focused.getAttribute('data-edge') === 'right' && !right))
+    ) {
+      el.focus({ preventScroll: true });
+    }
+    setTabEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, [tabsId]);
+
+  useLayoutEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    let frame = 0;
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measureTabEdges();
+      });
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      event.preventDefault();
+      el.scrollLeft += event.deltaY;
+      measureTabEdges();
+    };
+    el.addEventListener('scroll', scheduleMeasure, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
+    if (observer) {
+      observer.observe(el);
+      if (el.parentElement) observer.observe(el.parentElement);
+      for (const child of el.children) observer.observe(child);
+    }
+    measureTabEdges();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer?.disconnect();
+      el.removeEventListener('scroll', scheduleMeasure);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [measureTabEdges, displayName]);
+
+  useLayoutEffect(() => {
+    const el = tabsRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    const activeTab = el.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!activeTab) return;
+    const bounds = el.getBoundingClientRect();
+    const target = activeTab.getBoundingClientRect();
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let delta = 0;
+    if (target.left < bounds.left) delta = target.left - bounds.left;
+    else if (target.right > bounds.right) delta = target.right - bounds.right;
+    if (delta !== 0) {
+      if (typeof el.scrollBy === 'function') {
+        el.scrollBy({ left: delta, behavior: prefersReduced ? 'auto' : 'smooth' });
+      } else {
+        el.scrollLeft += delta;
+      }
+    }
+    measureTabEdges();
+  }, [drawerTab, measureTabEdges]);
+
+  const scrollTabs = useCallback((direction: -1 | 1) => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const step = Math.max(120, Math.round(el.clientWidth * 0.72));
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({ left: direction * step, behavior: prefersReduced ? 'auto' : 'smooth' });
+    } else {
+      el.scrollLeft += direction * step;
+    }
+    measureTabEdges();
+  }, [measureTabEdges]);
+
   const filesList = useMemo(() => {
     const out: DrawerFileItem[] = [];
     const seen = new Set<string>();
@@ -347,27 +444,68 @@ export function PersonalAgentDrawer({
     anchor.remove();
   };
 
+  const unifiedActivities = useMemo(() => {
+    const base = state?.activities ?? [];
+    const seenChatIds = new Set<string>();
+    for (const item of base) {
+      if (item.chatId) seenChatIds.add(item.chatId);
+    }
+    const merged: PersonalAgentActivityItem[] = [...base];
+    for (const s of state?.sessions ?? []) {
+      if (seenChatIds.has(s.chatId)) continue;
+      merged.push({
+        id: `session:${s.chatId}`,
+        kind: 'session',
+        title: s.title,
+        summary: s.previewText ?? '',
+        status:
+          s.state === 'running'
+            ? 'in_progress'
+            : s.state === 'waiting'
+              ? 'waiting'
+              : s.state === 'failed'
+                ? 'failed'
+                : 'completed',
+        chatId: s.chatId,
+        createdAt: s.updatedAt,
+        updatedAt: s.updatedAt,
+      });
+    }
+    return merged.sort((a, b) => {
+      const ta = Date.parse(a.updatedAt);
+      const tb = Date.parse(b.updatedAt);
+      return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+    });
+  }, [state?.activities, state?.sessions]);
+
+  const filteredActivities = useMemo(() => {
+    const q = activitySearch.trim().toLowerCase();
+    if (!q) return unifiedActivities;
+    return unifiedActivities.filter((item) => {
+      const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+      const originLabel = item.platform
+        ? (channelNameByPlatform.get(item.platform) ?? item.platform)
+        : '';
+      return (
+        item.title.toLowerCase().includes(q)
+        || (item.summary?.toLowerCase().includes(q) ?? false)
+        || (session?.previewText?.toLowerCase().includes(q) ?? false)
+        || (item.chatId?.toLowerCase().includes(q) ?? false)
+        || originLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [unifiedActivities, activitySearch, sessionById, channelNameByPlatform]);
+
   const groupedActivities = useMemo(() => {
     const groups: Array<{ label: string; items: PersonalAgentActivityItem[] }> = [];
-    for (const item of activities) {
+    for (const item of filteredActivities) {
       const label = formatDayHeading(item.updatedAt, t);
       const last = groups.at(-1);
       if (last && last.label === label) last.items.push(item);
       else groups.push({ label, items: [item] });
     }
     return groups;
-  }, [activities, t]);
-
-  const filteredSessions = useMemo(() => {
-    const all = state?.sessions ?? [];
-    const q = sessionSearch.trim().toLowerCase();
-    if (!q) return all;
-    return all.filter((s) =>
-      s.title.toLowerCase().includes(q)
-      || (s.previewText?.toLowerCase().includes(q) ?? false)
-      || s.chatId.toLowerCase().includes(q),
-    );
-  }, [state?.sessions, sessionSearch]);
+  }, [filteredActivities, t]);
 
   const limits = state?.limits ?? {
     userProfileMaxChars: 1500,
@@ -409,16 +547,25 @@ export function PersonalAgentDrawer({
     e.preventDefault();
     if (!onSearchArchive || archiveSearching) return;
     const q = archiveQuery.trim();
-    if (!q) {
+    const plat = archivePlatform !== 'all' ? archivePlatform : undefined;
+    if (!q && !plat) {
       setArchiveHits(null);
       return;
     }
     setArchiveSearching(true);
     try {
-      const hits = await onSearchArchive(q);
+      const hits = await onSearchArchive(q, plat);
       setArchiveHits(hits);
     } finally {
       setArchiveSearching(false);
+    }
+  };
+
+  const handleArchiveDeleteHit = async (messageId: string) => {
+    if (!onDeleteArchivedMessage) return;
+    const ok = await onDeleteArchivedMessage(messageId);
+    if (ok) {
+      setArchiveHits((prev) => (prev ? prev.filter((h) => h.messageId !== messageId) : prev));
     }
   };
 
@@ -443,33 +590,76 @@ export function PersonalAgentDrawer({
           </span>
         </div>
 
-        <div className="om-pa-drawer-tabs" role="tablist">
-          {([
-            { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
-            { id: 'files', label: t('Files'), desc: t('Files created in your sessions') },
-            { id: 'sessions', label: t('Sessions'), desc: t('Browse, inspect, continue, or stop Work Agent tasks') },
-            { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
-            { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
-          ] as const).map((tab) => (
-            <Tooltip key={tab.id} label={tab.label} description={tab.desc} side="bottom">
-              <Button
-                variant="plain"
-                type="button"
-                role="tab"
-                aria-selected={drawerTab === tab.id}
-                className="om-pa-drawer-tab"
-                data-active={drawerTab === tab.id ? 'true' : undefined}
-                onClick={() => onChangeTab(tab.id)}
-              >
-                {tab.label}
-              </Button>
-            </Tooltip>
-          ))}
+        <div className="om-pa-drawer-tabs-rail">
+          {tabEdges.left && (
+            <IconButton
+              size="sm"
+              className="om-pa-drawer-tabs-arrow"
+              data-edge="left"
+              aria-controls={tabsId}
+              icon={<RemixIcon name="arrow-right-s-line" mirrored size={14} />}
+              aria-label={t('Scroll tabs left')}
+              onClick={() => scrollTabs(-1)}
+            />
+          )}
+          <div className="om-pa-drawer-tabs-shell">
+            <div
+              id={tabsId}
+              ref={tabsRef}
+              className="om-pa-drawer-tabs"
+              role="tablist"
+              tabIndex={-1}
+              data-fade-left={tabEdges.left ? 'true' : undefined}
+              data-fade-right={tabEdges.right ? 'true' : undefined}
+            >
+              {([
+                { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
+                { id: 'files', label: t('Files'), desc: t('Files created in your sessions') },
+                { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
+                { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
+              ] as const).map((tab) => (
+                <Tooltip key={tab.id} label={tab.label} description={tab.desc} side="bottom">
+                  <Button
+                    variant="plain"
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === tab.id}
+                    className="om-pa-drawer-tab"
+                    data-active={drawerTab === tab.id ? 'true' : undefined}
+                    onClick={() => onChangeTab(tab.id)}
+                  >
+                    {tab.label}
+                  </Button>
+                </Tooltip>
+              ))}
+            </div>
+          </div>
+          {tabEdges.right && (
+            <IconButton
+              size="sm"
+              className="om-pa-drawer-tabs-arrow"
+              data-edge="right"
+              aria-controls={tabsId}
+              icon={<RemixIcon name="arrow-right-s-line" size={14} />}
+              aria-label={t('Scroll tabs right')}
+              onClick={() => scrollTabs(1)}
+            />
+          )}
         </div>
       </div>
 
       {drawerTab === 'activity' && (
         <div className="om-pa-drawer-body">
+          <div className="om-pa-search-wrap">
+            <RemixIcon name="search-line" size={13} />
+            <input
+              type="text"
+              data-panel-search-input
+              value={activitySearch}
+              placeholder={t('Search activity…')}
+              onChange={(e) => setActivitySearch(e.target.value)}
+            />
+          </div>
           {groupedActivities.length === 0 ? (
             <div className="om-pa-drawer-empty">
               <span className="om-pa-drawer-empty-icon" aria-hidden="true">
@@ -483,74 +673,149 @@ export function PersonalAgentDrawer({
                 <div className="om-pa-day-heading">{group.label}</div>
                 {group.items.map((item) => {
                   const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+                  const isFocused = Boolean(item.chatId && state?.profile.activeWorkerChatId === item.chatId);
+                  const busy = Boolean(item.chatId && busySessionId === item.chatId);
+                  const effectiveStatus: PersonalAgentActivityItem['status'] =
+                    (session?.pendingApprovalCount ?? 0) > 0
+                      ? 'waiting'
+                      : session?.state === 'running'
+                        ? 'in_progress'
+                        : item.status;
                   const summaryText = cleanActivitySummary(item.summary || session?.previewText || '');
                   const sessionFiles = item.chatId ? (filesBySessionId.get(item.chatId) ?? []) : [];
                   const originLabel = item.platform
                     ? (channelNameByPlatform.get(item.platform) ?? item.platform)
                     : undefined;
+                  const hasUrgent = Boolean(
+                    item.chatId && ((session?.pendingApprovalCount ?? 0) > 0 || session?.state === 'running'),
+                  );
                   return (
                     <div
                       key={item.id}
                       className="om-pa-activity-row"
                       data-clickable={item.chatId ? 'true' : undefined}
+                      data-focused={isFocused ? 'true' : undefined}
                     >
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-pa-activity-main"
-                        disabled={!item.chatId}
-                        onClick={() => {
-                          if (item.chatId) onOpenChat(item.chatId);
-                        }}
-                      >
-                        <span className="om-pa-activity-icon" data-kind={item.kind}>
-                          {item.platform ? (
-                            <ChannelPlatformIcon platform={item.platform} size={18} />
-                          ) : (
-                            <RemixIcon
-                              name={
-                                item.kind === 'memory'
-                                  ? 'brain-line'
-                                  : item.kind === 'schedule'
-                                    ? 'time-line'
-                                    : item.kind === 'publish'
-                                      ? 'global-line'
-                                      : item.kind === 'session'
-                                        ? 'chat-1-line'
-                                        : 'sparkling-line'
-                              }
-                              size={16}
-                            />
-                          )}
-                        </span>
-                        <span className="om-pa-activity-copy">
-                          <span className="om-pa-activity-head">
-                            <span className="om-pa-activity-title">{item.title}</span>
-                            {item.kind === 'schedule' && (
-                              <span className="om-pa-activity-kind-hint" aria-hidden="true">
-                                <RemixIcon name="time-line" size={12} />
-                              </span>
+                      <div className="om-pa-activity-top">
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-pa-activity-main"
+                          disabled={!item.chatId}
+                          onClick={() => {
+                            if (item.chatId) onOpenChat(item.chatId);
+                          }}
+                        >
+                          <span className="om-pa-activity-icon" data-kind={item.kind}>
+                            {item.platform ? (
+                              <ChannelPlatformIcon platform={item.platform} size={18} />
+                            ) : (
+                              <RemixIcon
+                                name={
+                                  item.kind === 'memory'
+                                    ? 'brain-line'
+                                    : item.kind === 'schedule'
+                                      ? 'time-line'
+                                      : item.kind === 'publish'
+                                        ? 'global-line'
+                                        : item.kind === 'session'
+                                          ? 'chat-1-line'
+                                          : 'sparkling-line'
+                                }
+                                size={16}
+                              />
                             )}
                           </span>
-                          <span className="om-pa-activity-meta">
-                            <span className="om-pa-state-dot" data-state={item.status} aria-hidden="true" />
-                            <span className="om-pa-activity-status-label" data-state={item.status}>
-                              {t(activityStatusLabel(item.status))}
+                          <span className="om-pa-activity-copy">
+                            <span className="om-pa-activity-head">
+                              <span className="om-pa-activity-title">{item.title}</span>
+                              {isFocused && (
+                                <span className="om-pa-activity-current-tag">{t('Current task')}</span>
+                              )}
+                              {item.kind === 'schedule' && (
+                                <span className="om-pa-activity-kind-hint" aria-hidden="true">
+                                  <RemixIcon name="time-line" size={12} />
+                                </span>
+                              )}
                             </span>
-                            <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                            <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
-                            {originLabel && (
-                              <>
-                                <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                                <span className="om-pa-activity-origin">{originLabel}</span>
-                              </>
+                            <span className="om-pa-activity-meta">
+                              <span className="om-pa-state-dot" data-state={effectiveStatus} aria-hidden="true" />
+                              <span className="om-pa-activity-status-label" data-state={effectiveStatus}>
+                                {t(activityStatusLabel(effectiveStatus))}
+                              </span>
+                              <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                              <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
+                              {originLabel && (
+                                <>
+                                  <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                                  <span className="om-pa-activity-origin">{originLabel}</span>
+                                </>
+                              )}
+                              {session && session.pendingApprovalCount > 0 && (
+                                <>
+                                  <span className="om-pa-activity-sep" aria-hidden="true">·</span>
+                                  <span className="om-pa-activity-approval-note">
+                                    {session.pendingApprovalCount} {t('approval')}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                            {summaryText && (
+                              <span className="om-pa-activity-summary">{summaryText}</span>
                             )}
                           </span>
-                          {summaryText && (
-                            <span className="om-pa-activity-summary">{summaryText}</span>
+                        </Button>
+                        {item.chatId && (
+                          <span className="om-pa-activity-more">
+                            <SharedMenuTrigger
+                              handle={activityMenuHandle}
+                              payload={{
+                                chatId: item.chatId,
+                                title: item.title,
+                                session,
+                                isFocused,
+                              }}
+                              tooltip={t('More')}
+                              trigger={
+                                <IconButton
+                                  size="sm"
+                                  className="om-pa-activity-more-btn"
+                                  icon={<RemixIcon name="more-line" size={14} />}
+                                  aria-label={t('More')}
+                                />
+                              }
+                            />
+                          </span>
+                        )}
+                      </div>
+                      {hasUrgent && item.chatId && (
+                        <div className="om-pa-activity-urgent">
+                          {(session?.pendingApprovalCount ?? 0) > 0 && (
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-pa-action-btn"
+                              data-tone="primary"
+                              disabled={busy}
+                              onClick={() => onSessionAction(item.chatId!, 'approve')}
+                            >
+                              {t('Approve')}
+                            </Button>
                           )}
-                        </span>
-                      </Button>
+                          {session?.state === 'running' && (
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-pa-action-btn"
+                              data-tone="danger"
+                              disabled={busy}
+                              onClick={() => onSessionAction(item.chatId!, 'stop')}
+                            >
+                              {t('Stop')}
+                            </Button>
+                          )}
+                        </div>
+                      )}
                       {sessionFiles.length > 0 && (
                         <div className="om-pa-activity-files">
                           {sessionFiles.slice(0, 2).map((f) => (
@@ -585,6 +850,55 @@ export function PersonalAgentDrawer({
               </div>
             ))
           )}
+          <SharedMenuRoot handle={activityMenuHandle} side="bottom" align="end" aria-label={t('More')}>
+            {(payload) => {
+              if (!payload) return null;
+              const busy = busySessionId === payload.chatId;
+              return (
+                <>
+                  <MenuItem
+                    icon={<RemixIcon name={payload.isFocused ? 'check-line' : 'chat-1-line'} size={14} />}
+                    disabled={busy || payload.isFocused}
+                    onClick={() => onSessionAction(payload.chatId, 'focus')}
+                  >
+                    {payload.isFocused ? t('Current task') : t('Continue here')}
+                  </MenuItem>
+                  <MenuItem
+                    icon={<RemixIcon name="eye-line" size={14} />}
+                    disabled={busy}
+                    onClick={() => onSessionAction(payload.chatId, 'inspect')}
+                  >
+                    {t('Inspect')}
+                  </MenuItem>
+                  {(payload.session?.pendingApprovalCount ?? 0) > 0 && (
+                    <MenuItem
+                      icon={<RemixIcon name="check-line" size={14} />}
+                      disabled={busy}
+                      onClick={() => onSessionAction(payload.chatId, 'approve')}
+                    >
+                      {t('Approve')}
+                    </MenuItem>
+                  )}
+                  {payload.session?.state === 'running' && (
+                    <MenuItem
+                      icon={<RemixIcon name="stop-fill" size={14} />}
+                      disabled={busy}
+                      onClick={() => onSessionAction(payload.chatId, 'stop')}
+                    >
+                      {t('Stop')}
+                    </MenuItem>
+                  )}
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={<RemixIcon name="arrow-right-up-line" size={14} />}
+                    onClick={() => onOpenChat(payload.chatId)}
+                  >
+                    {t('Open session')}
+                  </MenuItem>
+                </>
+              );
+            }}
+          </SharedMenuRoot>
         </div>
       )}
 
@@ -719,113 +1033,6 @@ export function PersonalAgentDrawer({
         </div>
       )}
 
-      {drawerTab === 'sessions' && (
-        <div className="om-pa-drawer-body">
-          <div className="om-pa-search-wrap">
-            <RemixIcon name="search-line" size={13} />
-            <input
-              type="text"
-              data-panel-search-input
-              value={sessionSearch}
-              placeholder={t('Search sessions…')}
-              onChange={(e) => setSessionSearch(e.target.value)}
-            />
-          </div>
-          <div className="om-pa-list">
-            {filteredSessions.length === 0 ? (
-              <div className="om-pa-drawer-empty">
-                <span className="om-pa-drawer-empty-icon" aria-hidden="true">
-                  <RemixIcon name="chat-1-line" size={16} />
-                </span>
-                <p className="om-pa-muted-empty">{t('No sessions yet')}</p>
-              </div>
-            ) : (
-              filteredSessions.map((s) => {
-                const isFocused = state?.profile.activeWorkerChatId === s.chatId;
-                const busy = busySessionId === s.chatId;
-                const handleArchiveSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSearchArchive || archiveSearching) return;
-    const q = archiveQuery.trim();
-    if (!q) {
-      setArchiveHits(null);
-      return;
-    }
-    setArchiveSearching(true);
-    try {
-      const hits = await onSearchArchive(q);
-      setArchiveHits(hits);
-    } finally {
-      setArchiveSearching(false);
-    }
-  };
-
-  return (
-                  <div key={s.chatId} className="om-pa-session-row" data-focused={isFocused ? 'true' : undefined}>
-                    <div className="om-pa-session-top">
-                      <span className="om-pa-state-dot" data-state={s.state} aria-hidden="true" />
-                      <span className="om-pa-session-title">{s.title}</span>
-                    </div>
-                    <div className="om-pa-session-meta">
-                      <span>{t(sessionStateLabel(s.state))}</span>
-                      {s.artifactCount > 0 && <span>· {s.artifactCount} {t('artifacts')}</span>}
-                      {s.pendingApprovalCount > 0 && <span>· {s.pendingApprovalCount} {t('approval')}</span>}
-                    </div>
-                    <div className="om-pa-session-actions">
-                      <Tooltip label={t('Inspect')} description={t('Show a summary of this task in the conversation')} side="top">
-                        <Button variant="plain" type="button" className="om-pa-action-btn" disabled={busy} onClick={() => onSessionAction(s.chatId, 'inspect')}>
-                          {t('Inspect')}
-                        </Button>
-                      </Tooltip>
-                      <Tooltip
-                        label={isFocused ? t('Current active task') : t('Set as current task')}
-                        description={
-                          isFocused
-                            ? t('Your next messages here will continue this task. Click × above the input box to clear.')
-                            : t('Pin this task above the input box so your next messages automatically continue it')
-                        }
-                        side="top"
-                      >
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-pa-action-btn"
-                          data-active={isFocused ? 'true' : undefined}
-                          disabled={busy || isFocused}
-                          onClick={() => onSessionAction(s.chatId, 'focus')}
-                        >
-                          {isFocused && <RemixIcon name="check-line" size={12} />}
-                          {isFocused ? t('Current task') : t('Continue here')}
-                        </Button>
-                      </Tooltip>
-                      {s.pendingApprovalCount > 0 && (
-                        <Tooltip label={t('Approve step')} description={t('Allow this background task to proceed with the requested action')} side="top">
-                          <Button variant="plain" type="button" className="om-pa-action-btn" data-tone="primary" disabled={busy} onClick={() => onSessionAction(s.chatId, 'approve')}>
-                            {t('Approve')}
-                          </Button>
-                        </Tooltip>
-                      )}
-                      {s.state === 'running' && (
-                        <Tooltip label={t('Stop task')} description={t('Cancel this running background task immediately')} side="top">
-                          <Button variant="plain" type="button" className="om-pa-action-btn" data-tone="danger" disabled={busy} onClick={() => onSessionAction(s.chatId, 'stop')}>
-                            {t('Stop')}
-                          </Button>
-                        </Tooltip>
-                      )}
-                      <Tooltip label={t('Open full task view')} description={t('Jump to the dedicated Work Agent workspace for this task')} side="top">
-                        <Button variant="plain" type="button" className="om-pa-action-btn" onClick={() => onOpenChat(s.chatId)}>
-                          {t('Open')}
-                        </Button>
-                      </Tooltip>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
       {drawerTab === 'memory' && (
         <div className="om-pa-drawer-body">
           <div className="om-pa-drawer-card">
@@ -868,17 +1075,28 @@ export function PersonalAgentDrawer({
                 <RemixIcon name="history-line" size={13} />
                 <span>{t('Conversation archive')}</span>
               </span>
-              {onCompactContext && (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-action-btn"
-                  disabled={compacting}
-                  onClick={() => void onCompactContext()}
-                >
-                  {compacting ? t('Compacting…') : t('Compact now')}
-                </Button>
-              )}
+              <div className="om-pa-archive-actions">
+                {onExportArchive && (
+                  <Tooltip label={t('Export archive')} description={t('Download archived history with secrets redacted')} side="top">
+                    <IconButton
+                      icon={<RemixIcon name="file-text-line" size={13} />}
+                      aria-label={t('Export archive')}
+                      onClick={() => void onExportArchive()}
+                    />
+                  </Tooltip>
+                )}
+                {onCompactContext && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-pa-action-btn"
+                    disabled={compacting}
+                    onClick={() => void onCompactContext()}
+                  >
+                    {compacting ? t('Compacting…') : t('Compact now')}
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="om-pa-archive-meta">
               <span>
@@ -900,18 +1118,35 @@ export function PersonalAgentDrawer({
             )}
             {onSearchArchive && (
               <form className="om-pa-archive-search-form" onSubmit={(e) => void handleArchiveSearchSubmit(e)}>
-                <div className="om-pa-search-wrap">
-                  <RemixIcon name="search-line" size={13} />
-                  <input
-                    type="text"
-                    data-panel-search-input
-                    value={archiveQuery}
-                    placeholder={t('Search past messages…')}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setArchiveQuery(nextVal);
-                      if (!nextVal.trim()) setArchiveHits(null);
-                    }}
+                <div className="om-pa-archive-search-controls">
+                  <div className="om-pa-search-wrap">
+                    <RemixIcon name="search-line" size={13} />
+                    <input
+                      type="text"
+                      data-panel-search-input
+                      value={archiveQuery}
+                      placeholder={t('Search past messages…')}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setArchiveQuery(nextVal);
+                        if (!nextVal.trim() && archivePlatform === 'all') setArchiveHits(null);
+                      }}
+                    />
+                  </div>
+                  <Select
+                    label={t('Source filter')}
+                    value={archivePlatform}
+                    onCommit={(val) => setArchivePlatform(val)}
+                    options={[
+                      { value: 'all', label: t('All sources') },
+                      { value: 'web', label: t('Web') },
+                      { value: 'feishu', label: 'Feishu / Lark' },
+                      { value: 'discord', label: 'Discord' },
+                      { value: 'wechat', label: 'WeChat' },
+                      { value: 'qq', label: 'QQ' },
+                      { value: 'telegram', label: 'Telegram' },
+                      { value: 'slack', label: 'Slack' },
+                    ]}
                   />
                 </div>
               </form>
@@ -924,18 +1159,29 @@ export function PersonalAgentDrawer({
                   <span className="om-pa-muted-empty">{t('No matching messages')}</span>
                 ) : (
                   archiveHits.map((hit) => (
-                    <Button
-                      key={hit.messageId}
-                      variant="plain"
-                      type="button"
-                      className="om-pa-archive-hit-row"
-                      onClick={() => onJumpToMessage?.(hit.messageId)}
-                    >
-                      <span className="om-pa-archive-hit-meta">
-                        {hit.origin} · {formatDividerTimestamp(hit.createdAt)}
-                      </span>
-                      <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
-                    </Button>
+                    <div key={hit.messageId} className="om-pa-archive-hit-wrap">
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-pa-archive-hit-row"
+                        onClick={() => onJumpToMessage?.(hit.messageId)}
+                      >
+                        <span className="om-pa-archive-hit-meta">
+                          {hit.origin} · {formatDividerTimestamp(hit.createdAt)}
+                        </span>
+                        <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
+                      </Button>
+                      {onDeleteArchivedMessage && (
+                        <Tooltip label={t('Delete message')} side="left">
+                          <IconButton
+                            className="om-pa-archive-hit-delete"
+                            icon={<RemixIcon name="delete-bin-line" size={12} />}
+                            aria-label={t('Delete message')}
+                            onClick={() => void handleArchiveDeleteHit(hit.messageId)}
+                          />
+                        </Tooltip>
+                      )}
+                    </div>
                   ))
                 )}
               </div>
@@ -1103,16 +1349,25 @@ export function PersonalAgentDrawer({
     e.preventDefault();
     if (!onSearchArchive || archiveSearching) return;
     const q = archiveQuery.trim();
-    if (!q) {
+    const plat = archivePlatform !== 'all' ? archivePlatform : undefined;
+    if (!q && !plat) {
       setArchiveHits(null);
       return;
     }
     setArchiveSearching(true);
     try {
-      const hits = await onSearchArchive(q);
+      const hits = await onSearchArchive(q, plat);
       setArchiveHits(hits);
     } finally {
       setArchiveSearching(false);
+    }
+  };
+
+  const handleArchiveDeleteHit = async (messageId: string) => {
+    if (!onDeleteArchivedMessage) return;
+    const ok = await onDeleteArchivedMessage(messageId);
+    if (ok) {
+      setArchiveHits((prev) => (prev ? prev.filter((h) => h.messageId !== messageId) : prev));
     }
   };
 
