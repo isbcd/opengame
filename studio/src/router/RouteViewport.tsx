@@ -32,15 +32,18 @@ import {
   LazyBrandKitPage,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
-  LazyDesignProjectEditor, LazyDesignScenePage,
+  LazyDesignProjectEditor,
+  LazyDesignScenePage,
   LazyExploreStudios,
   LazySuperAgentWorkspace,
   LazyMcpConnectionPage,
-  LazyModelHub, LazyModelOverview,
+  LazyModelHub,
+  LazyModelOverview,
   LazyMotionStudioPage,
   LazyNotFoundPage,
   LazyPluginsPage,
-  LazyScenarioHub, LazyScenarioWorkspace,
+  LazyScenarioHub,
+  LazyScenarioWorkspace,
   LazySettingsCenter,
   LazySkillsPage,
 } from './lazyPages';
@@ -139,7 +142,6 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
-  assetLibraryEpoch: number;
   communityHubArrival: number;
   agentHomeVisit: number;
   selectedAgentMode?: string | null;
@@ -188,7 +190,6 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
-  assetLibraryEpoch,
   communityHubArrival,
   agentHomeVisit,
   selectedAgentMode,
@@ -664,7 +665,6 @@ export function RouteViewport({
       )}
 
       <KeepAliveSlot
-        key={assetLibraryEpoch}
         routeId="assets"
         active={assetsOpen && !settings && !templatesPage}
         visited={keepAliveVisited}

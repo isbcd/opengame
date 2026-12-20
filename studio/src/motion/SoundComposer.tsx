@@ -343,11 +343,11 @@ export function SoundComposer({
 
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useEffect(() => {
-    if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
-    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey, Date.now(), selected.id)) return;
+    if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit) return;
+    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey)) return;
     clearGuestStudioAutoSubmit(soundDraftKey);
     void submitRef.current();
-  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected]);
+  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey]);
 
   const signInInFlightRef = useRef(false);
   const signInUnlockTimerRef = useRef<number | null>(null);
@@ -412,8 +412,8 @@ export function SoundComposer({
     }
     if (signInInFlightRef.current || busy) return;
     savePersistedStudioDraft(soundDraftKey, draft);
-    if ((modelId || preferred) && draft.prompt.trim() && !promptTooLong && referencesReady) {
-      armGuestStudioAutoSubmit(soundDraftKey, modelId ?? preferred?.id);
+    if (draft.prompt.trim() && !promptTooLong && referencesReady) {
+      armGuestStudioAutoSubmit(soundDraftKey);
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {
       clearGuestStudioAutoSubmit(soundDraftKey);

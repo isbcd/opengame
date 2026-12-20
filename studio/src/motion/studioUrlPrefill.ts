@@ -52,30 +52,17 @@ export function applyStudioUrlPrefill(
   };
 }
 
-const prefillKeys = ['prompt', 'ratio', 'aspect', 'duration'];
-
-/** Consuming or cancelling a template also discards the prefill it superseded. */
-export function clearStudioRemixParams(): void {
-  const url = new URL(window.location.href);
-  if (url.searchParams.has('remix')) clearParams(url, ['remix', ...prefillKeys]);
-}
-
 /** Remove consumed composer prefill params from the current URL without altering history state. */
 export function clearStudioUrlPrefillParams(): boolean {
   if (typeof window === 'undefined') return false;
-  return clearParams(new URL(window.location.href), prefillKeys);
-}
-
-function clearParams(url: URL, keys: string[]): boolean {
-  if (!keys.some(key => url.searchParams.has(key))) return false;
-  for (const key of keys) url.searchParams.delete(key);
-  window.history.replaceState(window.history.state, '', url);
-  return true;
-}
-
-/** The gallery must be visible to resolve a remix, even when a previous draft exists. */
-export function initialStudioMobileView(tab: string | null | undefined, draft?: AssetDraft) {
-  if (!tab) return 'create';
-  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
-  return !params.has('remix') && params.get('prompt')?.trim() && draft?.prompt?.trim() ? 'create' : 'library';
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of ['prompt', 'ratio', 'aspect', 'duration']) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) window.history.replaceState(window.history.state, '', url);
+  return changed;
 }
