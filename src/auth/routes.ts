@@ -1336,7 +1336,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           cache: deps.cache,
         })
       : false;
-    authJourney.appendAuthJourneyProbe(c.res.headers, deps.config, cookies, authenticated, emitJourneyStage);
+    authJourney.appendAuthJourneyProbe(c.res.headers, deps.config, cookies, authenticated, emitJourneyStage, undefined, authJourney.isAuthJourneyTrackingSuppressed(c.req.header('dnt'), c.req.header('sec-gpc'), c.req.query('tracking')));
     return c.json({ authenticated, authMode: deps.config.AUTH_MODE }, 200);
   });
 
@@ -1344,7 +1344,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   app.use('/motion-api/account/summary', async (c, next) => {
     await next();
     if (c.req.method !== 'GET' || c.req.header('authorization')) return;
-    const clearProbe = finishOidcProbe(deps.config, parseCookies(c.req.header('cookie')), c.res.ok, emitJourneyStage);
+    const clearProbe = finishOidcProbe(deps.config, parseCookies(c.req.header('cookie')), c.res.ok, emitJourneyStage, authJourney.isAuthJourneyTrackingSuppressed(c.req.header('dnt'), c.req.header('sec-gpc'), c.req.query('tracking')));
     if (clearProbe) c.header('Set-Cookie', clearProbe, { append: true });
   });
 
@@ -1352,7 +1352,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const auth = getAuthContext(c);
     authJourney.appendAuthJourneyProbe(c.res.headers, deps.config, parseCookies(c.req.header('cookie')), true, emitJourneyStage, {
       accountId: auth.userId, workspaceId: auth.workspaceId,
-    });
+    }, authJourney.isAuthJourneyTrackingSuppressed(c.req.header('dnt'), c.req.header('sec-gpc'), c.req.query('tracking')));
     const workspaces = await deps.store.listUserWorkspaces(auth.userId);
     return c.json({
       authenticated: true,

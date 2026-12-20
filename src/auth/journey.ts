@@ -7,6 +7,10 @@ import { finishOidcProbe, OidcAttempt, type OidcProbeJourneyEvent } from './oidc
 import { sanitizeV2EntityId, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
 import type { OidcJourneyStage, OidcJourneyStageEvent, VerifiedOidcTransaction } from './oidc.ts';
 
+export function isAuthJourneyTrackingSuppressed(dnt: string | undefined, gpc: string | undefined, tracking: string | undefined): boolean {
+  return dnt === '1' || gpc === '1' || tracking === 'off';
+}
+
 export type AuthJourneyEmitter = (
   event: OidcJourneyStageEvent,
   context?: { deviceId?: string; accountId?: string; workspaceId?: string },
@@ -152,8 +156,9 @@ export function appendAuthJourneyProbe(
   authenticated: boolean,
   emit: AuthJourneyEmitter,
   context?: { accountId?: string; workspaceId?: string },
+  trackingSuppressed = false,
 ): void {
-  const clearProbe = finishAuthJourneyProbe(config, cookies, authenticated, emit, context);
+  const clearProbe = finishAuthJourneyProbe(config, cookies, authenticated, emit, context, trackingSuppressed);
   if (clearProbe) headers.append('Set-Cookie', clearProbe);
 }
 
@@ -163,8 +168,9 @@ export function finishAuthJourneyProbe(
   authenticated: boolean,
   emit: AuthJourneyEmitter,
   context?: { accountId?: string; workspaceId?: string },
+  trackingSuppressed = false,
 ): string | undefined {
-  return finishOidcProbe(config, cookies, authenticated, (event: OidcProbeJourneyEvent) => emit(event, context));
+  return finishOidcProbe(config, cookies, authenticated, (event: OidcProbeJourneyEvent) => emit(event, context), trackingSuppressed);
 }
 
 export function finishAuthJourneyProbeWithTracking(
