@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync } from 'node:crypto';
+import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,7 @@ import {
 import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
-import { resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
+import { createBrowserSession, resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -160,6 +160,64 @@ describe('Auth journey instrumentation', () => {
     await cloudTracking.shutdown({ timeoutMs: 2000 });
     const probes = events.filter(event => event.event === 'auth_journey_stage_reached' && event.properties.stage === 'first_probe_succeeded');
     assert.equal(probes.length, 1);
+  });
+
+  it('clears probe cookies without emitting journey events when request tracking is suppressed', async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const tracking = {
+      trackAuthJourneyStage: (_actor: unknown, properties: Record<string, unknown>) => {
+        events.push(properties);
+        return true;
+      },
+    } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'>;
+    const harness = await createOidcHarness({ cloudTracking: tracking });
+    const membership = harness.store.seedWorkspace({});
+    const session = await createBrowserSession(harness.store, {
+      userId: membership.user.id,
+      workspaceId: membership.workspace.id,
+    });
+
+    const makeProbeCookie = () => {
+      const attempt = new OidcAttempt(false);
+      attempt.journeyId = randomUUID();
+      return attempt.probeCookie(harness.config)!.split(';')[0]!;
+    };
+    const suppressedRequests: Array<{ path: string; headers: Record<string, string> }> = [
+      { path: '/auth/session', headers: { DNT: '1' } },
+      { path: '/auth/session', headers: { 'Sec-GPC': '1' } },
+      { path: '/auth/session?tracking=off', headers: {} },
+    ];
+    for (const request of suppressedRequests) {
+      const response = await harness.app.request(request.path, {
+        headers: {
+          ...request.headers,
+          Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+        },
+      });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('set-cookie') ?? '', /om_oidc_probe=.*Max-Age=0/);
+      assert.equal(events.length, 0);
+    }
+
+    const control = await harness.app.request('/auth/session', {
+      headers: {
+        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+      },
+    });
+    assert.equal(control.status, 200);
+    assert.match(control.headers.get('set-cookie') ?? '', /om_oidc_probe=.*Max-Age=0/);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]!.stage, 'first_probe_succeeded');
+
+    const me = await harness.app.request('/auth/me', {
+      headers: {
+        DNT: '1',
+        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+      },
+    });
+    assert.equal(me.status, 200);
+    assert.match(me.headers.get('set-cookie') ?? '', /om_oidc_probe=.*Max-Age=0/);
+    assert.equal(events.length, 1);
   });
 
   it('propagates one journey id from OIDC begin into the transaction record', async () => {
