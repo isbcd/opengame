@@ -265,3 +265,50 @@ it.each(['unmount', 'pagehide', '/settings/general', '/motion', '/studios/game',
     expect(readPersistedStudioDrafts()[key]?.prompt).toBe('guest');
   },
 );
+
+it('prefills CreativeWorkspace initialDraft once from URL params and cleans the URL without losing route or history state', async () => {
+  const basePath = '/cinema/text-to-video?tab=community&hub=seedance-2-6&model=opendesign%3Adoubao-seedance-2-6-261215';
+  window.history.replaceState({ idx: 4 }, '', `${basePath}&ratio=9%3A16&duration=10s&prompt=A%20neon%20dragon#keep`);
+  const destination = mediaEditorDestination('text-to-video', 'opendesign:doubao-seedance-2-6-261215');
+  const key = studioDraftKey(destination, null);
+  const drafts = createRef<Map<string, AssetDraft>>();
+  drafts.current = new Map<string, AssetDraft>([
+    [key, {
+      modality: 'video',
+      prompt: 'Stale draft',
+      parameters: { ratio: '16:9', duration: 5 },
+      references: [],
+      source: { hubId: 'seedance-2-6', templateId: 'sd26-hfl-532' },
+    }],
+  ]);
+
+  await act(async () => root.render(
+    <CreativeWorkspace
+      active
+      visit={1}
+      destination={destination}
+      studioTab="community"
+      communityHub="seedance-2-6"
+      skill={null}
+      hasProject={false}
+      drafts={drafts}
+      onNavigate={vi.fn()}
+      onOpenStudio={vi.fn()}
+      onCollection={vi.fn()}
+      onExplore={vi.fn()}
+    />,
+  ));
+
+  expect(lastStudioProp?.initialDraft).toMatchObject({
+    modality: 'video',
+    prompt: 'A neon dragon',
+    model: 'opendesign:doubao-seedance-2-6-261215',
+    shotPreferences: { aspect: '9:16', duration: 10 },
+    parameters: undefined,
+    references: [],
+    source: undefined,
+  });
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(`${basePath}#keep`);
+  expect(window.history.state).toEqual({ idx: 4 });
+  expect(drafts.current.get(key)?.prompt).toBe('A neon dragon');
+});

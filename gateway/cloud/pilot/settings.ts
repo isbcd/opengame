@@ -9,7 +9,7 @@
  */
 import type { ModelSelection, PilotClient, SessionSettings } from '@powerformer-internal/pilot-sdk';
 import type { SuperAgentChat } from '../../../shared/super-agent.ts';
-import { observePilotRequest } from '../../../src/observability/metrics.ts';
+import { observePilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { CloudTurnError } from './models.ts';
 import { PILOT_MESSAGES } from './run.ts';
 

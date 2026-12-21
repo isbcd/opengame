@@ -1,7 +1,8 @@
 import type { HostMapping } from '../../../build/resolve-host.ts';
 
 export default [
-  { from: 'studio/src/gameHostBoundary/availability.ts', to: './runtime.ts', exports: ['useGameDraftGuard', 'useGameSessionRetry', 'useGameDraftReady', 'useGameBillingAvailable'] },
+  { from: 'studio/src/gameHostBoundary/availability.ts', to: './runtime.ts',
+    exports: ['modelCatalogAvailable', 'useGameDraftGuard', 'useGameSessionRetry', 'useGameDraftReady', 'useGameBillingAvailable'] },
   { from: 'studio/src/gameHostBoundary/account.ts', to: './boundary.ts',
     exports: ['subscribeAccountChanged', 'notifyAccountChanged', 'notifyUpgradePlansOpened', 'startPublishSignIn', 'usePublishSession', 'runUpgradeHandoff', 'useAccountLifetime', 'accountGatewayRequest', 'reportAuthFailure'] },
   { from: 'studio/src/motion/AccountSettings.tsx', to: './runtime.ts', exports: ['useAccountSummary', 'markHostedAccountSignedOut'] },

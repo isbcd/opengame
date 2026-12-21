@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -224,12 +225,12 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
 });
 
 /**
- * Rollback for `0030_studio_products` (manual, after the application code that uses the table is rolled back):
- * drop the table and forget the journal row so a later deploy re-creates it.
+ * Rollback for `0031_studio_products` (manual, after the application code that uses the table is rolled back):
+ * For this isolated test only, reset the product and subsequent reconciliation rows to replay both.
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at = 1798099200000`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -255,6 +256,80 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
       await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       await admin.end();
     }
+  }
+
+  for (const history of ['production', 'main', 'site', 'unknown'] as const) {
+    it(`preserves existing data while reconciling the ${history} migration history`, async () => {
+      await withTempDatabase(async connectionString => {
+        const folder = await mkdtemp(path.join(tmpdir(), 'migration-fork-'));
+        const handle = createDbHandle({ connectionString });
+        const query = (sql: string) => handle.pool.query(sql).then(result => result.rows);
+        const journalRows = () => query('SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
+        try {
+          const journal = JSON.parse(await readFile(JOURNAL_PATH, 'utf8'));
+          const site = history === 'site' || history === 'unknown';
+          journal.entries.length = history === 'production' ? 29 : site ? 31 : 30;
+          await mkdir(path.join(folder, 'meta'));
+          for (const entry of journal.entries) {
+            let source = path.join(MIGRATIONS_DIR, entry.tag + '.sql');
+            if (site && entry.idx === 29) {
+              entry.tag = '0029_auth_session_lineage';
+              source = path.join(MIGRATIONS_DIR, '0030_auth_session_lineage.sql');
+            }
+            if (site && entry.idx === 30) {
+              entry.tag = '0030_studio_products';
+              entry.when = 1798099200000;
+              source = fileURLToPath(new URL('./fixtures/legacy-site/0030_studio_products.sql', import.meta.url));
+            }
+            await copyFile(source, path.join(folder, entry.tag + '.sql'));
+          }
+          await writeFile(path.join(folder, 'meta', '_journal.json'), JSON.stringify(journal));
+          await runMigrations({ connectionString, migrationsFolder: folder });
+          await query("INSERT INTO users(oidc_sub,display_name) VALUES ('fixture','Owner')");
+          await query(`INSERT INTO workspaces(slug,name,owner_user_id,library_shelf_project_id)
+            SELECT 's'||i,'w'||i,(SELECT id FROM users),CASE WHEN i<=7 THEN 'p'||i WHEN i=8 THEN '' END
+            FROM generate_series(1,59) i`);
+          if (site) {
+            await query(`INSERT INTO studio_products(workspace_id,user_id,product_id,name,images,created_at_ms)
+              SELECT id,owner_user_id,'item','preserved','[]',42 FROM workspaces`);
+            await query(`INSERT INTO auth_sessions(user_id,workspace_id,token_hash,csrf_token_hash,expires_at,lineage_root)
+              SELECT owner_user_id,id,repeat('a',64),repeat('b',64),now(),id FROM workspaces LIMIT 1`);
+          }
+          if (history === 'main') {
+            await query(`UPDATE workspaces SET library_shelf_shard_project_ids='["p1","extra"]' WHERE slug='s1'`);
+          }
+          if (history === 'unknown') {
+            await query("UPDATE drizzle.__drizzle_migrations SET hash='unknown' WHERE created_at=1798099200000");
+          }
+          const original = await journalRows();
+          const products = () => query('SELECT * FROM studio_products ORDER BY workspace_id');
+          const existing = site ? await products() : [];
+          if (history === 'unknown') {
+            await assert.rejects(runMigrations({ connectionString }), /Unknown migration history/);
+            assert.deepEqual(await journalRows(), original);
+            assert.deepEqual(await products(), existing);
+            return;
+          }
+          await runMigrations({ connectionString });
+          const migrated = await journalRows();
+          assert.deepEqual(migrated.slice(0, original.length), original);
+          assert.equal(Number(migrated.at(-1)?.created_at), 1798358400000);
+          await runMigrations({ connectionString });
+          assert.deepEqual(await journalRows(), migrated);
+          assert.deepEqual(await products(), existing);
+          const workspaces = await query('SELECT slug, library_shelf_shard_project_ids AS shards FROM workspaces');
+          assert.equal(workspaces.length, 59);
+          for (const { slug, shards } of workspaces) {
+            const i = Number(slug.slice(1));
+            assert.deepEqual(shards, history === 'main' && i === 1 ? ['p1', 'extra'] : i <= 7 ? ['p' + i] : []);
+          }
+          assert.equal((await query('SELECT id FROM auth_sessions WHERE lineage_root=workspace_id')).length, site ? 1 : 0);
+        } finally {
+          await handle.pool.end();
+          await rm(folder, { recursive: true, force: true });
+        }
+      });
+    });
   }
 
   it('migrates, rolls back and migrates again', async () => {
