@@ -1293,11 +1293,9 @@ export function ConversationStream({
     mode: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId | null;
     options?: Partial<ModeComposerOptions>;
-    prompt?: string;
   };
   const pendingStarter = useRef<HomeStarter | null>(null);
-  const applyHomeStarter = ({ mode, designModule, options, prompt }: HomeStarter) => {
-    if (prompt) applyHomeExample(prompt);
+  const applyHomeStarter = ({ mode, designModule, options }: HomeStarter) => {
     enterMode(mode, designModule, options, [
       'mode',
       ...Object.keys(options ?? {}),
@@ -3537,6 +3535,7 @@ export function ConversationStream({
             <CreationHome
               active={active}
               templates={homeTemplates}
+              onHomePrompt={applyHomeExample}
               composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && promptStarters.length > 0 && (
                 <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')} data-composer-source>
@@ -3554,13 +3553,13 @@ export function ConversationStream({
                 </div>
               )}
               onOpenModelHub={onOpenModelHub}
-              onEnterMode={(mode, designModule, options, prompt) => {
+              onEnterMode={(mode, designModule, options) => {
                 if (mode === 'game' && onOpenGameStudio && onChangeRequestedMode) {
                   onOpenGameStudio();
                   return;
                 }
                 if (onChangeRequestedMode && (mode === 'design' || (mode === 'motion' && options?.motionEngine !== 'video-model'))) {
-                  if (prompt || options || designModule) pendingStarter.current = { mode, designModule, options, prompt };
+                  if (options || designModule) pendingStarter.current = { mode, designModule, options };
                   else focusComposerAfterModeChange();
                   if (mode === 'design') onChangeRequestedMode(mode, designModule ?? null);
                   else onChangeRequestedMode(mode);
@@ -3568,7 +3567,7 @@ export function ConversationStream({
                 }
                 // Standalone workspaces switch locally without a mode route.
                 resetModeOptions();
-                applyHomeStarter({ mode, designModule, options, prompt });
+                applyHomeStarter({ mode, designModule, options });
                 if (mode === 'game') onOpenGameStudio?.();
               }}
             />
@@ -3870,6 +3869,7 @@ export function ConversationStream({
         <div
           ref={composerShellRef}
           className="om-sa-composer"
+          data-has-draft={hasDraft || attachments.length > 0 || uploading || Boolean(templateChip) || undefined}
           data-design-integrated={designIntegratedComposer || undefined}
           data-motion-integrated={motionIntegratedComposer || undefined}
           data-approval-pending={hasPendingApproval || undefined}

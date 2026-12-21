@@ -17,9 +17,11 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
     sh /cloud-npm-ci.sh
 
 COPY . .
-# Keep card defaults available to the API without adding them to the Studio bundle.
-RUN mkdir -p /app/card-defaults && for card in templates/games/*/game.json; do \
-      mkdir -p "/app/card-defaults/$(dirname "$card")" && mv "$card" "/app/card-defaults/$card"; \
+# Package all API defaults, but leave only static starter imports in Studio's game.json glob.
+RUN set -eu; mkdir -p /app/card-defaults; \
+    cp --parents templates/games/*/game.json /app/card-defaults/; \
+    for card in templates/games/*/game.json; do \
+      grep -Fq "/$card" studio/src/motion/game/starterBundledGames.ts || rm "$card"; \
     done
 ARG APP_PRODUCT
 ARG STUDIO_SOURCEMAP=false
