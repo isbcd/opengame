@@ -51,7 +51,7 @@ export function parseSentryDsn(raw: unknown): string | null {
   const isHttps = parsed.protocol === 'https:';
   const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
   if (!isHttps && !isLoopbackHttp) return null;
-  if (!parsed.username || parsed.search || parsed.hash) return null;
+  if (!parsed.username || parsed.password || parsed.search || parsed.hash) return null;
 
   const segments = parsed.pathname.split('/').filter(Boolean);
   const projectId = segments.at(-1);
