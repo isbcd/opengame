@@ -1,8 +1,13 @@
-import { GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
+import { AUTH_PENDING_DRAFT_KEY, GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
+import { getPrivateSwrIdentity } from './swrCache';
 
-export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
+export { AUTH_PENDING_DRAFT_KEY };
+
+export function scopedDraftKey(key: string, owner = getPrivateSwrIdentity()): string {
+  return owner ? `${key}:${encodeURIComponent(owner)}` : key;
+}
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
@@ -187,7 +192,7 @@ export function hasPreservedUnsavedDraft(
   if (pendingDraft?.homeDraftSnapshot?.trim()) return true;
   if (typeof window !== 'undefined') {
     try {
-      if (window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)?.trim()) return true;
+      if (window.localStorage.getItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY))?.trim()) return true;
     } catch {
       // Ignore storage failures.
     }
@@ -222,7 +227,7 @@ export function cancelAuthPendingIntent(): void {
   if (existing.instruction?.trim() || existing.homeDraftSnapshot?.trim()) {
     const preserved: AuthPendingDraft = { ...existing, autoResume: false };
     try {
-      window.sessionStorage.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(preserved));
+      studioSessionStorage()?.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(preserved));
     } catch {
       // Ignore storage failures.
     }
@@ -267,7 +272,7 @@ export function saveAuthPendingDraft(
   let homeDraftSnapshot = input.homeDraftSnapshot;
   if (homeDraftSnapshot === undefined && typeof window !== 'undefined') {
     try {
-      homeDraftSnapshot = window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY);
+      homeDraftSnapshot = window.localStorage.getItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY));
     } catch {
       homeDraftSnapshot = null;
     }
@@ -301,7 +306,7 @@ export function saveAuthPendingDraft(
   };
   if (typeof window !== 'undefined') {
     try {
-      window.sessionStorage.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
+      studioSessionStorage()?.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
     } catch {
       // Ignore storage quota / private mode failures.
     }
@@ -313,7 +318,7 @@ export function saveAuthPendingDraft(
 export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(AUTH_PENDING_DRAFT_KEY);
+    const raw = studioSessionStorage()?.getItem(AUTH_PENDING_DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthPendingDraft>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.idempotencyKey !== 'string') return null;
@@ -352,8 +357,8 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
 export function restoreHomeDraftIfMissing(draft: AuthPendingDraft | null): void {
   if (!draft?.homeDraftSnapshot || typeof window === 'undefined') return;
   try {
-    if (!window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)) {
-      window.localStorage.setItem(HOME_DRAFT_STORAGE_KEY, draft.homeDraftSnapshot);
+    if (!window.localStorage.getItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY))) {
+      window.localStorage.setItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY), draft.homeDraftSnapshot);
     }
   } catch {
     // Ignore storage failures.

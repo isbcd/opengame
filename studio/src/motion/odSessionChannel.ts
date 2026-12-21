@@ -29,6 +29,7 @@ export interface OdSessionChangedMessage {
 const LAST_ACCOUNT_KEY = 'od.session.lastAccount.v1';
 const REASONS: ReadonlySet<string> = new Set(['logout', 'login', 'switch']);
 
+let authChannel: BroadcastChannel | null = null;
 let channel: BroadcastChannel | null = null;
 
 function openChannel(): BroadcastChannel | null {
@@ -83,17 +84,45 @@ export function noteOdSessionAccount(userId: string | undefined): void {
 }
 
 /** Calls `onChange` for every session notice from another same-origin page; returns the unsubscribe function. */
-export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMessage) => void): () => void {
+export function subscribeOdSessionChanges(
+  onChange: (message: OdSessionChangedMessage) => void,
+  revalidate?: () => void,
+): () => void {
+  if (!readPublicBase() || typeof window === 'undefined') return () => {};
   const target = openChannel();
-  if (!target) return () => {};
+  const onRestore = (event: PageTransitionEvent) => {
+    if (event.persisted) revalidate?.();
+  };
+  const onVisible = () => {
+    if (!authChannel && document.visibilityState === 'visible') revalidate?.();
+  };
+  window.addEventListener('pageshow', onRestore);
+  document.addEventListener('visibilitychange', onVisible);
   const listener = (event: MessageEvent) => {
     if (!isOdSessionChangedMessage(event.data)) return;
     // A sign-out elsewhere ends this browser's account record too, so the next account is announced as a sign-in.
     if (event.data.reason === 'logout') safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
     onChange(event.data);
   };
-  target.addEventListener('message', listener);
-  return () => target.removeEventListener('message', listener);
+  target?.addEventListener('message', listener);
+  const authListener = (event: MessageEvent) => {
+    const data = event.data;
+    const logout = data?.type === 'signed_out' && Number.isFinite(data.confirmedAtMs);
+    if (!logout && data !== 'changed') return;
+    onChange({ type: OD_SESSION_CHANGED_TYPE, source: 'cloud', reason: logout ? 'logout' : 'switch' });
+  };
+  try {
+    authChannel ??= new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+    authChannel.addEventListener('message', authListener);
+  } catch {
+    // Keep the original channel operational if the second channel is unavailable.
+  }
+  return () => {
+    window.removeEventListener('pageshow', onRestore);
+    document.removeEventListener('visibilitychange', onVisible);
+    target?.removeEventListener('message', listener);
+    authChannel?.removeEventListener('message', authListener);
+  };
 }
 
 function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
@@ -128,12 +157,12 @@ function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSign
   if (typeof BroadcastChannel !== 'function') return;
   let target: BroadcastChannel | null = null;
   try {
-    target = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+    target = authChannel ?? new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
     target.postMessage(message);
   } catch {
     // fail-open: local Studio logout must never depend on the notification channel.
   } finally {
-    target?.close();
+    if (target !== authChannel) target?.close();
   }
 }
 
@@ -213,6 +242,8 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
 
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
+  authChannel?.close();
+  authChannel = null;
   channel?.close();
   channel = null;
 }

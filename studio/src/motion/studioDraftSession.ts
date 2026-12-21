@@ -1,9 +1,10 @@
-import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
+import { CARRY_GUEST_SEND_DRAFT_KEY, CARRY_PENDING_DRAFT_KEY, CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 
 export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
+export const AUTH_PENDING_DRAFT_KEY = CARRY_PENDING_DRAFT_KEY;
 export const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
 const listeners = new Set<() => void>();
 
@@ -34,8 +35,9 @@ export function revokeStudioIntent(storage: Storage) {
   removeStoredValue(storage, GUEST_STUDIO_AUTOSUBMIT_KEY);
 }
 
-function discardSession(storage: Storage) {
+function discardSession(storage: Storage, keepLegacyGuest = false) {
   revokeStudioIntent(storage);
+  if (!keepLegacyGuest) removeStoredValue(storage, AUTH_PENDING_DRAFT_KEY);
   removeStoredValue(storage, STUDIO_DRAFTS_STORAGE_KEY);
   removeStoredValue(storage, ownerKey);
 }
@@ -59,14 +61,18 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
   if (owner === binding) return;
-  if (owner !== guest) discardSession(storage);
+  // Only an untouched guest profile can own a pre-binding pending login.
+  if (owner !== guest) discardSession(storage, !owner && !scope && !revision && !shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY));
   storage.setItem(ownerKey, binding);
 }
 
 function retireStudioDrafts() {
   try {
     const storage = safeSessionStorage();
-    if (storage) discardSession(storage);
+    if (storage) {
+      removeStoredValue(storage, CARRY_GUEST_SEND_DRAFT_KEY);
+      discardSession(storage);
+    }
   } finally {
     for (const listener of listeners) listener();
   }

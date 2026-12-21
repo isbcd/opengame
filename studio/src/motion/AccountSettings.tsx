@@ -11,7 +11,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -623,7 +623,21 @@ function rereadHostedAccount(): void {
   publishHostedAccount(null);
 }
 // Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-subscribeOdSessionChanges(() => { rereadHostedAccount(); dispatchPrivateAccountChanged(false, true); });
+subscribeOdSessionChanges(message => {
+  // Retire the mounted account before any network wait. Studio peers already
+  // publish their verified scope through storage, which may now belong to B.
+  if (message.source === 'cloud' && getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) {
+    markHostedAccountSignedOut();
+  } else {
+    rereadHostedAccount();
+  }
+  dispatchPrivateAccountChanged(false, true);
+}, () => {
+  if (getPrivateSwrIdentity()) {
+    rereadHostedAccount();
+    dispatchPrivateAccountChanged(false, true);
+  }
+});
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {

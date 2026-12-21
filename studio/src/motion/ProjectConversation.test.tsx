@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from './swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -71,4 +72,19 @@ it('submits a selected Motion template with the request instead of opening it du
   expect(container.querySelector('.motion-selected-template')!.textContent).toContain('Product Promo');
   type('A 12 second launch'); await submit();
   expect(state.create).toHaveBeenCalledWith('A 12 second launch', 'product-promo');
+});
+
+it('isolates a mounted home draft across private workspace owners', async () => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('Private request');
+    expect(localStorage.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Private request');
+    await act(async () => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    await submit();
+    expect(state.create).not.toHaveBeenCalled();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
 });

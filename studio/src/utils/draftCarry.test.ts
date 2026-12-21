@@ -21,6 +21,7 @@ const CONVERSATION_A = 'motion.conversation.draft.v1:11111111-1111-4111-8111-111
 const CONVERSATION_B = 'motion.conversation.draft.v1:22222222-2222-4222-8222-222222222222';
 const SCOPE = 'om:swr:v1:private-scope';
 const ACCOUNT = 'user-1:workspace-1';
+const owned = (key: string) => key + ':' + encodeURIComponent(ACCOUNT);
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
@@ -141,9 +142,17 @@ describe('draft carry collector', () => {
     if (reason === 'switched') host.localStorage.setItem(SCOPE, 'other:workspace');
     if (reason === 'logout') host.localStorage.setItem('om:studio-logout-revision', 'new');
     const expectedScope = reason === 'handoff mismatch' ? 'other:workspace' : host.localStorage.getItem(SCOPE)!;
-    const payload = decodeDraftCarry(collectDraftCarry(host, { expectedScope }).value)!;
-    expect(payload.drafts[STUDIO]).toBeUndefined();
-    expect(payload.drafts[HOME]).toBeTruthy();
+    expect(collectDraftCarry(host, { expectedScope }).value).toBe('');
+  });
+
+  it('carries only the matching scoped home and conversation drafts', () => {
+    const host = oldHost();
+    host.localStorage.setItem(SCOPE, ACCOUNT);
+    host.localStorage.setItem(owned(HOME), 'Own prompt');
+    host.localStorage.setItem(owned(CONVERSATION_A), 'Own reply');
+    host.localStorage.setItem(CONVERSATION_B + ':other', 'Other reply');
+    const payload = decodeDraftCarry(collectDraftCarry(host).value)!;
+    expect(payload.drafts).toEqual({ [SCOPE]: ACCOUNT, [HOME]: 'Own prompt', [CONVERSATION_A]: 'Own reply' });
   });
 
   it('carries reference images as asset references only and strips inline image data', () => {
@@ -233,9 +242,9 @@ describe('draft carry write-back on the merged host', () => {
     expect(result.written.sort()).toEqual([SCOPE, CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
     expect(local().getItem(SCOPE)).toBe(ACCOUNT);
 
-    expect(local().getItem(HOME)).toBe('A short film about tea');
-    expect(local().getItem(CONVERSATION_A)).toBe('Make the intro slower');
-    expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
+    expect(local().getItem(owned(HOME))).toBe('A short film about tea');
+    expect(local().getItem(owned(CONVERSATION_A))).toBe('Make the intro slower');
+    expect(local().getItem(owned(CONVERSATION_B))).toBe('Add captions');
     expect(local().getItem('unrelated.preference')).toBeNull();
     expect(readPersistedStudioDrafts()).toEqual(studioDrafts());
     expect(JSON.parse(session().getItem(GUEST)!)).toEqual(guestDraft());
@@ -287,12 +296,12 @@ describe('draft carry write-back on the merged host', () => {
 
   it('never replaces a newer value already on the merged host', () => {
     addMeta();
-    session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
     session().setItem(GUEST, JSON.stringify({ text: 'Typed on the new host', example: false, gameTemplate: null }));
     local().setItem(SCOPE, ACCOUNT);
     savePersistedStudioDraft('image:default', { modality: 'image', prompt: 'New host prompt', references: [] });
-    local().setItem(HOME, 'New host home draft');
-    local().setItem(CONVERSATION_A, 'New host reply');
+    session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
+    local().setItem(owned(HOME), 'New host home draft');
+    local().setItem(owned(CONVERSATION_A), 'New host reply');
 
     const host = fillOldHost();
     host.sessionStorage.setItem(STUDIO, JSON.stringify({ ...studioDrafts(), 'video:default': { modality: 'video', prompt: 'Old host video', references: [] } }));
@@ -302,9 +311,9 @@ describe('draft carry write-back on the merged host', () => {
     expect(result.skipped.sort()).toEqual([CONVERSATION_A, HOME, GUEST, PENDING].sort());
     expect(readAuthPendingDraft(NOW)!.idempotencyKey).toBe('idem-new-host');
     expect(JSON.parse(session().getItem(GUEST)!).text).toBe('Typed on the new host');
-    expect(local().getItem(HOME)).toBe('New host home draft');
-    expect(local().getItem(CONVERSATION_A)).toBe('New host reply');
-    expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
+    expect(local().getItem(owned(HOME))).toBe('New host home draft');
+    expect(local().getItem(owned(CONVERSATION_A))).toBe('New host reply');
+    expect(local().getItem(owned(CONVERSATION_B))).toBe('Add captions');
     const studio = readPersistedStudioDrafts<{ prompt: string }>();
     expect(studio['image:default']!.prompt).toBe('New host prompt');
     expect(studio['video:default']!.prompt).toBe('Old host video');
@@ -329,8 +338,8 @@ describe('draft carry write-back on the merged host', () => {
     expect(local().getItem(CONVERSATION_A)).toBeNull();
     expect(local().getItem(SCOPE)).toBe('user-2:workspace-9');
     expect(session().getItem(STUDIO)).toBeNull();
-    expect(result.skipped).toContain(STUDIO);
-    expect(local().getItem(HOME)).toBe('A short film about tea');
+    expect(result.skipped).toEqual(expect.arrayContaining([STUDIO, HOME, PENDING]));
+    expect(local().getItem(HOME)).toBeNull();
 
     local().clear();
     const unscoped = fillOldHost();

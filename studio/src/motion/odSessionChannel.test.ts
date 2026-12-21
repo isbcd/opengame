@@ -405,3 +405,42 @@ it('skips AMR sign-out when account resolve has no current session', async () =>
   await signOutMergedSiteAmrSession(fetcher);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('accepts console changes and confirmed sign-outs only while subscribed', async () => {
+  useMergedSite();
+  const { page } = amrChannel();
+  const reasons: string[] = [];
+  const unsubscribe = subscribeOdSessionChanges(message => reasons.push(message.reason));
+  try {
+    page.postMessage('changed');
+    page.postMessage({ type: 'signed_out' });
+    page.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+    page.postMessage('unrelated');
+    await settle();
+    unsubscribe();
+    page.postMessage('changed');
+    await settle();
+    expect(reasons).toEqual(['switch', 'logout']);
+  } finally {
+    unsubscribe();
+    page.close();
+  }
+});
+
+it('revalidates restored pages and visible tabs without a working channel', () => {
+  useMergedSite();
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const revalidate = vi.fn();
+  const unsubscribe = subscribeOdSessionChanges(vi.fn(), revalidate);
+  try {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(revalidate).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(revalidate).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    vi.unstubAllGlobals();
+  }
+});

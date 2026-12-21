@@ -12,6 +12,7 @@ import { initializeWorkspaceHistory, WORKSPACE_LOCATION_CHANGED, workspaceHistor
 import { readWorkspacePage } from './workspacePageRouting';
 import {
   classifyAuthHttpError,
+  scopedDraftKey, HOME_DRAFT_STORAGE_KEY,
   clearAuthPendingDraft,
   notifyAuthRecovery,
   readAuthPendingDraft,
@@ -501,7 +502,7 @@ export function useWorkspace(
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
-      if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
+      if (options?.instruction) { try { localStorage.removeItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY)); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));
       return true;
@@ -561,7 +562,7 @@ export function useWorkspace(
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;
-      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
+      try { localStorage.removeItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY)); } catch {}
       clearAuthPendingDraft();
       const existing = created.session?.artifacts.find(item => item.id === created.session.activeArtifactId) ?? created.session?.artifacts[0];
       if (existing) { navigate(sessionHref(createdId, existing.projectId, true)); return true; }

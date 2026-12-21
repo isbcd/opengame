@@ -24,7 +24,8 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { useAccountSummary } from './AccountSettings';
-import { setPrivateSwrIdentity } from './swrCache';
+import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
 afterAll(() => resetOdSessionChannelForTest());
@@ -64,5 +65,23 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
     site.close();
     act(() => root.unmount());
     container.remove();
+  }
+});
+
+it('retires private drafts before the console account reread completes', async () => {
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
+  saveAuthPendingDraft({ action: 'create_brief', instruction: 'private draft' });
+  expect(readAuthPendingDraft()?.instruction).toBe('private draft');
+  const consolePage = new BroadcastChannel('od-auth-session');
+  try {
+    await act(async () => {
+      consolePage.postMessage('changed');
+      await settle();
+    });
+    expect(getPrivateSwrIdentity()).toBeNull();
+    expect(readAuthPendingDraft()).toBeNull();
+  } finally {
+    consolePage.close();
   }
 });
