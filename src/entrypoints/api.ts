@@ -401,7 +401,7 @@ import {
 import { createAccountRoutes } from '../routes/account.ts';
 import { matchesIfNoneMatch, resolveSafeSubpath } from './api-static-helpers.ts';
 import { createLibraryUsageRoutes } from '../routes/library-usage.ts';
-import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation } from '../services/library-quota-ledger.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
@@ -1344,7 +1344,6 @@ function createCloudMediaJobsPort(deps: {
       matchedCatalogModel,
     });
     // Pre-billing library capacity gate (OPEND-8106). Replays returned above; retry_save/resume never reach here.
-    await deps.assets.libraryQuota.assertGeneration(gatewayCallContextFromAuth(auth), modality);
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     let signupGrantModelIds: string[] | undefined;
@@ -1413,6 +1412,10 @@ function createCloudMediaJobsPort(deps: {
 
     const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
     const jobId = randomUUID();
+    const generationReserved = await deps.assets.libraryQuota.reserveGeneration(gatewayCallContextFromAuth(auth), jobId, modality);
+    const releaseGeneration = () => generationReserved
+      ? settleLibraryQuotaReservation(deps.db, auth.workspaceId, `generation:${jobId}`, 'released')
+      : Promise.resolve();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
       modality,
@@ -1462,10 +1465,12 @@ function createCloudMediaJobsPort(deps: {
     });
 
     if (admission.replayedRow) {
+      await releaseGeneration();
       return { job: serializeJob(admission.replayedRow), replayed: true };
     }
 
     if (!admission.insertedRow) {
+      await releaseGeneration();
       try {
         const safeModelId = sanitizeTelemetryIdentifier(telemetryModelId || modelId, 'unknown', 128);
         const safeProvider = sanitizeTelemetryIdentifier(modelProvider, 'opendesign_gateway', 64);
@@ -1524,6 +1529,7 @@ function createCloudMediaJobsPort(deps: {
         { priority: enqueuePriority },
       );
     } catch (error) {
+      await releaseGeneration();
       await deps.db
         .update(jobs)
         .set(

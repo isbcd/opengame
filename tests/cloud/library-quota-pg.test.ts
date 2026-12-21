@@ -11,6 +11,7 @@ import {
   settleLibraryCopyReservation,
   refreshLibraryCopyReservation,
   refreshLibraryCopyReservationLocked,
+  createLibraryQuotaGuard,
 } from '../../src/services/library-quota-ledger.ts';
 
 const { env: testEnv } = await import('node:process');
@@ -245,6 +246,23 @@ test('with PostgreSQL, locked refresh serializes against a concurrent reservatio
     const reserveWon = reserve.status === 'fulfilled';
     assert.equal(Number(refreshWon) + Number(reserveWon), 1);
     if (refreshWon) assert.equal(reserve.status, 'rejected');
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, concurrent generation reservations admit only one oversized estimate', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    const guard = createLibraryQuotaGuard({ db: handle.db, gateway: { getBillingSummary: async () => ({ plan: 'free' }) }, config: { LIBRARY_QUOTA_HARD_BLOCK_ENABLED: true, LIBRARY_QUOTA_GENERATION_ESTIMATE_IMAGE_MIB: 600, LIBRARY_QUOTA_RESERVATION_TTL_SEC: 1_800 } as never });
+    const ctx = { workspaceId, externalWorkspaceId: undefined } as never;
+    const results = await Promise.allSettled([
+      guard.reserveGeneration(ctx, randomUUID(), 'image'),
+      guard.reserveGeneration(ctx, randomUUID(), 'image'),
+    ]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled' && result.value === true).length, 1);
+    assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();

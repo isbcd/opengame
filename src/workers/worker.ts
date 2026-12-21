@@ -111,16 +111,13 @@ export async function startWorkerMetricsServer(options: {
   if (!Number.isInteger(options.port) || options.port <= 0) {
     return null;
   }
-
   const unregisterQueues = options.queues?.length
     ? registerBullMqQueuesForMetrics(options.queues)
     : undefined;
-
   const server = http.createServer((req, res) => {
     void (async () => {
       const method = (req.method ?? 'GET').toUpperCase();
       const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-
       if (method === 'GET' && pathname === '/metrics') {
         if (
           !isMetricsScrapeAuthorized({
@@ -384,6 +381,9 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
             const result = await processMediaGenerateJob(
               {
                 db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
+                libraryQuota, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
+                libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC,
+                libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
                 balanceCircuitRedis: generateStateConn, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,

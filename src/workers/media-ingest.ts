@@ -361,7 +361,6 @@ const PROXY_ELIGIBLE_AUDIO_MIMES = new Set([
   'audio/wave',
   'audio/flac',
 ]);
-
 /**
  * Determine whether an ingested workspace media blob should have a lightweight preview proxy
  * generated in `workspaces/{wid}/derived/{sha256}/proxy.{mp4,webp,m4a}`.
@@ -390,7 +389,6 @@ export function classifyPreviewProxyTarget(input: {
   }
   return null;
 }
-
 export interface ProbedMediaInfo {
   modality: AssetModality;
   mimeType: string;
@@ -409,7 +407,6 @@ export interface ProbedMediaInfo {
   channels?: number;
   bitrate?: number;
 }
-
 export interface SafeFetchOptions {
   maxBytes?: number;
   maxRedirects?: number;
@@ -420,7 +417,6 @@ export interface SafeFetchOptions {
   onProgress?: (downloadedBytes: number, totalBytes?: number) => void;
   resolveDns?: (hostname: string, signal: AbortSignal) => Promise<Array<{ address: string; family: number }>>;
 }
-
 export interface SafeFetchResult {
   finalUrl: string;
   bytes: number;
@@ -2215,12 +2211,16 @@ export async function handleUrlFetchJob(
     }
 
     const isProjectAsset = Boolean(payload.targetProjectId && payload.targetPath);
+    const commitQuotaLimitBytes = !isProjectAsset && deps.libraryQuotaHardBlockEnabled
+      ? deps.libraryQuotaLimitBytes ?? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId)
+      : null;
     return await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       filePath: fetchedPath,
       name: payload.name,
       purpose: isProjectAsset ? 'project_asset' : 'library_asset',
+      ...(isProjectAsset ? {} : { enforceLibraryQuotaAtCommit: true, commitQuotaLimitBytes }),
       targetAssetId: payload.targetAssetId,
       targetProjectId: payload.targetProjectId,
       targetPath: isProjectAsset ? payload.targetPath : undefined,

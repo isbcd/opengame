@@ -461,6 +461,7 @@ export interface LibraryQuotaGuard {
   assertCapacity(ctx: GatewayCallContext, requiredBytes: number, executor?: DbExecutor): Promise<void>;
   /** `assertCapacity` with the configured size estimate of one generated file of `modality`. */
   assertGeneration(ctx: GatewayCallContext, modality: LibraryQuotaModality): Promise<void>;
+  reserveGeneration(ctx: GatewayCallContext, jobId: string, modality: LibraryQuotaModality): Promise<boolean>;
   /** Capacity check for a URL import of unknown size. */
   assertImport(auth: AuthContext, executor?: DbExecutor): Promise<void>;
   /** Capacity check plus an expiring hold keyed by `requestId`. Returns whether a hold was taken. */
@@ -492,11 +493,30 @@ export async function resolveWorkerLibraryQuotaLimit(
   return plan === null ? null : quotaForPlan(plan, guard.settings, workspaceId);
 }
 
-export async function hasLibraryCopyReservation(db: DbExecutor, workspaceId: string, sourceId: string): Promise<boolean> {
+export async function hasLibraryCopyReservation(db: DbExecutor, workspaceId: string, sourceId: string, reservationRequestId?: string): Promise<boolean> {
   if (typeof db.execute !== 'function') return false;
   const result = await db.execute(sql`SELECT 1 FROM library_quota_reservations
-    WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
+    WHERE workspace_id = ${workspaceId} AND request_id = ${reservationRequestId ?? `project-upload:${sourceId}`} LIMIT 1`);
   return Boolean((result as unknown as { rows?: unknown[] }).rows?.length);
+}
+
+export async function refreshWorkerQuotaReservation(
+  db: Database,
+  guard: LibraryQuotaGuard | undefined,
+  workspaceId: string,
+  requestId: string,
+  sizeBytes: number,
+  reservationTtlSec: number | undefined,
+  hardBlockEnabled: boolean | undefined,
+  explicitLimit: number | undefined,
+  failOpen: boolean | undefined,
+): Promise<boolean> {
+  if (!hardBlockEnabled) return true;
+  let limit = explicitLimit;
+  if (limit === undefined && guard && !(await hasLibraryCopyReservation(db, workspaceId, requestId, requestId))) {
+    limit = await resolveWorkerLibraryQuotaLimit(db, guard, workspaceId) ?? undefined;
+  }
+  return refreshLibraryCopyReservationLocked(db, workspaceId, requestId, sizeBytes, reservationTtlSec, limit, true, failOpen, requestId);
 }
 
 export interface LibraryUploadGate {
@@ -547,6 +567,7 @@ export function createLibraryQuotaGuard(deps: {
       await assertLibraryCapacity(executor ?? db, { workspaceId: ctx.workspaceId, plan, sizeBytes: requiredBytes, settings });
     },
     assertGeneration: (ctx, modality) => guard.assertCapacity(ctx, settings.generationEstimateBytes[modality]),
+    reserveGeneration: (ctx, jobId, modality) => guard.reserve(ctx, `generation:${jobId}`, settings.generationEstimateBytes[modality]),
     assertImport: (auth, executor) => guard.assertCapacity(gatewayCallContextFromAuth(auth), 1, executor),
     async reserve(ctx, requestId, requiredBytes) {
       if (!settings.hardBlockEnabled) return false;
@@ -597,6 +618,17 @@ export async function settleLibraryCopyReservation(
   `);
 }
 
+export async function settleLibraryQuotaReservation(
+  db: DbExecutor,
+  workspaceId: string,
+  requestId: string,
+  state: 'committed' | 'released',
+): Promise<void> {
+  if (typeof db.execute !== 'function') return;
+  await db.execute(sql`UPDATE library_quota_reservations SET state = ${state}, updated_at = now()
+    WHERE workspace_id = ${workspaceId} AND request_id = ${requestId} AND state = 'active'`);
+}
+
 export async function settleLibraryCopyReservationLocked(
   db: Database,
   workspaceId: string,
@@ -626,10 +658,12 @@ export async function refreshLibraryCopyReservation(
   quotaLimitBytes?: number,
   hardBlockEnabled = false,
   failOpen = true,
+  reservationRequestId?: string,
 ): Promise<boolean> {
   if (typeof db.execute !== 'function') return true;
+  const requestId = reservationRequestId ?? `project-upload:${sourceId}`;
   const lookup = await db.execute(sql`SELECT state, quota_limit_bytes FROM library_quota_reservations
-    WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
+    WHERE workspace_id = ${workspaceId} AND request_id = ${requestId} LIMIT 1`);
   const row = (lookup as unknown as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
   const effectiveLimit = quotaLimitBytes ?? row?.quota_limit_bytes ?? null;
   if (!row) {
@@ -659,7 +693,7 @@ export async function refreshLibraryCopyReservation(
       SELECT coalesce(sum(reserved_bytes), 0) AS held_bytes
       FROM library_quota_reservations
       WHERE workspace_id = ${workspaceId} AND state = 'active'
-        AND request_id <> ${`project-upload:${sourceId}`}
+        AND request_id <> ${requestId}
     )
     UPDATE library_quota_reservations
     SET reserved_bytes = ${sizeBytes},
@@ -667,7 +701,7 @@ export async function refreshLibraryCopyReservation(
         expires_at = now() + make_interval(secs => ${reservationTtlSec}::double precision),
         updated_at = now()
     WHERE workspace_id = ${workspaceId}
-      AND request_id = ${`project-upload:${sourceId}`}
+      AND request_id = ${requestId}
       AND state IN ('active', 'expired')
       AND (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${effectiveLimit}
     RETURNING id
@@ -679,7 +713,7 @@ export async function refreshLibraryCopyReservation(
   if (!updated) {
     await db.execute(sql`
       UPDATE library_quota_reservations SET state = 'released', updated_at = now()
-      WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} AND state IN ('active', 'expired')
+      WHERE workspace_id = ${workspaceId} AND request_id = ${requestId} AND state IN ('active', 'expired')
     `);
   }
   return updated;
@@ -694,12 +728,13 @@ export async function refreshLibraryCopyReservationLocked(
   quotaLimitBytes?: number,
   hardBlockEnabled = false,
   failOpen = true,
+  reservationRequestId?: string,
 ): Promise<boolean> {
   if (typeof db.transaction !== 'function') {
-    return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen);
+    return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen, reservationRequestId);
   }
   return db.transaction(async (tx) => {
-    if (typeof tx.execute !== 'function') return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen);
+    if (typeof tx.execute !== 'function') return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen, reservationRequestId);
     await lockWorkspaceLibraryQuota(tx, workspaceId);
     return refreshLibraryCopyReservation(
       tx,
@@ -710,6 +745,7 @@ export async function refreshLibraryCopyReservationLocked(
       quotaLimitBytes,
       hardBlockEnabled,
       failOpen,
+      reservationRequestId,
     );
   });
 }
