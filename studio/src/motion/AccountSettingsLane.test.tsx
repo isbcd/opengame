@@ -304,9 +304,9 @@ it('refreshes a stale Studio owner on logout conflict without signing out the cu
   const refresh = vi.fn();
   const unsubscribe = subscribePrivateAccountChanged(refresh);
   try {
-    await loadStudioOwner('app+a');
+    await loadStudioOwner('app-b');
     hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'current', appUserId: 'app-b' } });
-    const current = await signOutHostedAccount();
+    const current = await signOutHostedAccount({ account: { state: 'signed-in', appUserId: 'app+a' } });
     expect(current.appUserId).toBe('app-b');
     expect(refresh).toHaveBeenCalled();
     expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toEqual([

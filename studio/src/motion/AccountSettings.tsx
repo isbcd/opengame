@@ -668,9 +668,10 @@ subscribeRemoteAccountChange(change => {
   }
 });
 
-export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
-  const owner = studioSignoutOwner(hostedAccountSummary?.appUserId);
-  const pending = beginLaneLogout(hostedAccountSummary?.userId);
+export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null }): Promise<CloudAccountSummary> {
+  const account = options?.account ?? hostedAccountSummary;
+  const owner = studioSignoutOwner(account?.appUserId);
+  const pending = beginLaneLogout(account?.userId);
   const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', ...(headers && { headers }) });
   if (owner && response.status === 409) {
@@ -1026,7 +1027,7 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     try {
       if (name === 'logout' && await resolvePendingCloudDisklessMode()) {
         try {
-          await signOutHostedAccount({ skipProviderRefresh: inGenerator });
+          await signOutHostedAccount({ skipProviderRefresh: inGenerator, account: state.account });
         } catch {
           showToast(t('Could not sign out'), 'error');
         }
