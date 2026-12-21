@@ -25,6 +25,7 @@ import { GenerationWaitUpsellBar, resetGenerationWaitUpsellDismissal } from './G
 import { resolveTieredUpsellAudience, resolveUpsellAudience } from './InlineUpgradeStrip';
 import { MonetizationGateModal } from './MonetizationGateModal';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetizationGateBus';
+import { hasEntitlementImproved } from './monetizationGatePresentation';
 import {
   isReturningUpsellInCooldown,
   RETURNING_UPSELL_COOLDOWN_MS,
@@ -632,6 +633,54 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(host.querySelector('[data-testid="e22-returning-upsell-bar"]')).toBeNull();
       expect(isReturningUpsellInCooldown('user-wave2', Date.now() + 3 * 24 * 60 * 60 * 1000)).toBe(true);
       expect(isReturningUpsellInCooldown('user-wave2', Date.now() + RETURNING_UPSELL_COOLDOWN_MS + 1000)).toBe(false);
+    });
+  });
+
+  describe('MonetizationGatePresentation · hasEntitlementImproved plan-alias normalization', () => {
+    it('normalizes aliased plans, compares rank against requiredPlan, and fails closed on unknown or same-tier plans', () => {
+      const signedIn = (plan: string | undefined, balance?: string) => ({
+        state: 'signed-in' as const,
+        plan,
+        balance,
+        billingUnavailable: false,
+      });
+
+      // Lower-tier aliases must NOT unlock Pro/Max plan or resolution gates
+      for (const alias of ['Go Plus', 'go_plus', 'plus_monthly', 'go_monthly']) {
+        expect(hasEntitlementImproved('plan', 'free', null, null, signedIn(alias), { requiredPlan: 'pro' })).toBe(false);
+        expect(hasEntitlementImproved('resolution', 'free', null, null, signedIn(alias), { requiredPlan: 'pro' })).toBe(false);
+        expect(hasEntitlementImproved('balance', 'free', null, null, signedIn(alias), { reason: 'plan_not_included', requiredPlan: 'pro' })).toBe(false);
+      }
+      expect(hasEntitlementImproved('resolution', 'plus_monthly', null, null, signedIn('pro_yearly'), { requiredPlan: 'max' })).toBe(false);
+      expect(hasEntitlementImproved('plan', 'plus_monthly', null, null, signedIn('pro_yearly'), { requiredPlan: 'max' })).toBe(false);
+
+      // Genuine upgrades through aliased plan strings unlock matching gates
+      expect(hasEntitlementImproved('plan', 'free', null, null, signedIn('go_monthly'), { requiredPlan: 'go' })).toBe(true);
+      expect(hasEntitlementImproved('plan', 'free', null, null, signedIn('go_monthly'))).toBe(false);
+      expect(hasEntitlementImproved('plan', 'free', null, null, signedIn('Go Plus'))).toBe(true);
+      expect(hasEntitlementImproved('plan', 'go_monthly', null, null, signedIn('plus_monthly'), { requiredPlan: 'plus' })).toBe(true);
+      expect(hasEntitlementImproved('plan', 'Go Plus', null, null, signedIn('pro_yearly'), { requiredPlan: 'pro' })).toBe(true);
+      expect(hasEntitlementImproved('resolution', 'plus_monthly', null, null, signedIn('pro_yearly'), { requiredPlan: 'pro' })).toBe(true);
+      expect(hasEntitlementImproved('plan', 'pro_yearly', null, null, signedIn('go_max'), { requiredPlan: 'max' })).toBe(true);
+      expect(hasEntitlementImproved('resolution', 'pro_yearly', null, null, signedIn('go_max'), { requiredPlan: 'max' })).toBe(true);
+      expect(hasEntitlementImproved('resolution', 'pro', null, null, signedIn('ultra_yearly'), { requiredPlan: 'max' })).toBe(true);
+
+      // Same-tier alias swaps and downgrades must NOT count as improvements
+      expect(hasEntitlementImproved('plan', 'plus', null, null, signedIn('plus_monthly'), { requiredPlan: 'plus' })).toBe(false);
+      expect(hasEntitlementImproved('resolution', 'pro', null, null, signedIn('pro_yearly'), { requiredPlan: 'pro' })).toBe(false);
+      expect(hasEntitlementImproved('concurrency', 'plus', null, null, signedIn('Go Plus'))).toBe(false);
+      expect(hasEntitlementImproved('balance', 'plus', 5, null, signedIn('plus_monthly', '5'))).toBe(false);
+      expect(hasEntitlementImproved('plan', 'pro', null, null, signedIn('plus_monthly'), { requiredPlan: 'plus' })).toBe(false);
+
+      // Unknown / 'other' / undefined plans fail closed on plan/resolution/concurrency gates
+      for (const unknownPlan of [undefined, '', 'team', 'enterprise', 'custom_vip']) {
+        expect(hasEntitlementImproved('plan', 'free', null, null, signedIn(unknownPlan), { requiredPlan: 'pro' })).toBe(false);
+        expect(hasEntitlementImproved('resolution', 'plus', null, null, signedIn(unknownPlan), { requiredPlan: 'max' })).toBe(false);
+        expect(hasEntitlementImproved('concurrency', 'free', null, null, signedIn(unknownPlan))).toBe(false);
+        expect(hasEntitlementImproved('plan', unknownPlan, null, null, signedIn('pro_yearly'), { requiredPlan: 'pro' })).toBe(false);
+      }
+      // Balance top-up still recovers even for unknown/enterprise plan labels
+      expect(hasEntitlementImproved('balance', 'enterprise', 0, null, signedIn('enterprise', '10'))).toBe(true);
     });
   });
 });

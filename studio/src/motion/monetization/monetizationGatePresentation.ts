@@ -1,9 +1,23 @@
-import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { Translate } from '../../i18n/I18n';
 import { quotaShare } from '../BalanceEntry';
-import { evaluateEntitlementRefresh, readAccountPlan } from '../entitlementAttribution';
+import { readAccountPlan } from '../entitlementAttribution';
+import { normalizePlanTier, type NormalizedPlanTier } from '../yearEndFlagships';
 import type { MonetizationGateKind, MonetizationGateRequest } from './monetizationGateBus';
+
+const PLAN_TIER_RANK: Partial<Record<NormalizedPlanTier, number>> = {
+  free: 0,
+  go: 1,
+  plus: 2,
+  pro: 3,
+  max: 4,
+  ultra: 5,
+};
+
+function planTierRank(plan: string | undefined): number | undefined {
+  const tier = normalizePlanTier(plan);
+  return tier ? PLAN_TIER_RANK[tier] : undefined;
+}
 
 export function parseBalanceNumber(balance: string | null | undefined): number | null {
   if (typeof balance !== 'string' || balance.trim() === '') return null;
@@ -20,31 +34,24 @@ export function hasEntitlementImproved(
   options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
-  const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
-  const nextPlan = readAccountPlan(updated);
+  const prevRank = planTierRank(prevPlan);
+  const nextRank = planTierRank(readAccountPlan(updated));
+  const tierUpgraded = prevRank !== undefined && nextRank !== undefined && nextRank > prevRank;
   const effectiveKind: MonetizationGateKind =
     gateKind === 'balance' && options?.reason === 'plan_not_included' ? 'plan' : gateKind;
   switch (effectiveKind) {
-    case 'plan':
-      if (options?.requiredPlan === 'go') {
-        return planChanged && Boolean(nextPlan && nextPlan !== 'free');
-      }
-      if (options?.requiredPlan === 'max') {
-        return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
-      }
-      if (options?.requiredPlan === 'pro') {
-        return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
-      }
-      return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
-    case 'resolution':
-      if (options?.requiredPlan === 'max') {
-        return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
-      }
-      return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+    case 'plan': {
+      const requiredRank = options?.requiredPlan ? PLAN_TIER_RANK[options.requiredPlan] : PLAN_TIER_RANK.plus;
+      return tierUpgraded && requiredRank !== undefined && nextRank >= requiredRank;
+    }
+    case 'resolution': {
+      const requiredRank = options?.requiredPlan === 'max' ? PLAN_TIER_RANK.max : PLAN_TIER_RANK.pro;
+      return tierUpgraded && requiredRank !== undefined && nextRank >= requiredRank;
+    }
     case 'concurrency':
-      return planChanged;
+      return tierUpgraded;
     case 'balance': {
-      if (planChanged) return true;
+      if (tierUpgraded) return true;
       const nextBalance = parseBalanceNumber(updated.balance);
       if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
       const nextQuota = quotaShare(updated.quota);

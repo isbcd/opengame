@@ -1,23 +1,48 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../../../studio/src/icons/RemixIcons';
 import { getGameHost } from '../binding.ts';
-import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 import { gameAccount } from '../account/index.ts';
 import { useAccountSummary } from '../account/runtime.ts';
-import { newCampaignEntryId } from './campaignAttribution.ts';
+import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution.ts';
+import {
+  claimGameExportUpsellSlot,
+  createGameExportUpsellSlotId,
+  dismissGameExportUpsell,
+  isGameExportUpsellSlotOwner,
+  resolveGameExportUpsellTarget,
+  subscribeGameExportUpsell,
+  type GameExportUpsellTargetTier,
+} from './firstExportUpsellPolicy.ts';
 import { openBalanceGate } from './gates.ts';
-
-// Dismissal survives panel remounts without retaining a user identifier or writing browser storage.
-const dismissed = new WeakSet<AbortSignal>();
 
 export function deliverableUpsellStudioId(kind: string): 'game' | null {
   return kind === 'game-project' || kind === 'asset-3d' ? 'game' : null;
 }
 
+function upsellCopyForTier(targetTier: GameExportUpsellTargetTier): { title: string; cta: string } {
+  if (targetTier === 'pro') {
+    return {
+      title: 'Upgrade to Pro for 2K HD images, flagship models & priority queue',
+      cta: 'Upgrade Pro',
+    };
+  }
+  if (targetTier === 'max') {
+    return {
+      title: 'Upgrade to Max for 4K ultra-HD images & larger quota',
+      cta: 'Upgrade Max',
+    };
+  }
+  return {
+    title: 'Upgrade to Plus to unlock AI game art, SFX & music',
+    cta: 'Upgrade Plus',
+  };
+}
+
 export function FirstExportUpsellBar({
   studioId,
+  placementId,
   className,
 }: {
   studioId: 'game' | 'motion' | 'design';
@@ -26,33 +51,71 @@ export function FirstExportUpsellBar({
   className?: string;
 }) {
   const { t } = getGameHost().i18n.useI18n();
+  const campaign = useBlackFridayActive();
   const { account } = useAccountSummary();
   const store = gameAccount();
-  const [entryId] = useState(newCampaignEntryId);
   const lifetime = store.lifetime();
-  const [hidden, setHidden] = useState<AbortSignal>();
-  function dismiss() {
-    dismissed.add(lifetime);
-    setHidden(lifetime);
-  }
-  if (studioId !== 'game' || hidden === lifetime || dismissed.has(lifetime) || account?.state !== 'signed-in' || account.billingUnavailable ||
-      planMediaEntitlement(account.plan) !== 'not-included') return null;
+  const [entryId] = useState(newCampaignEntryId);
+  const [slotId] = useState(createGameExportUpsellSlotId);
+  const [slotAllowed, setSlotAllowed] = useState(false);
+
+  const targetTier = studioId === 'game' ? resolveGameExportUpsellTarget(account) : null;
+  const hasTierOffer = Boolean(targetTier);
+
+  useEffect(() => {
+    if (!hasTierOffer) {
+      setSlotAllowed(false);
+      return;
+    }
+    setSlotAllowed(claimGameExportUpsellSlot(lifetime, slotId));
+    return subscribeGameExportUpsell(lifetime, () => {
+      setSlotAllowed(isGameExportUpsellSlotOwner(lifetime, slotId));
+    });
+  }, [hasTierOffer, lifetime, slotId]);
+
+  if (!targetTier || !slotAllowed) return null;
+
+  const copy = upsellCopyForTier(targetTier);
+  const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
 
   return (
-    <div className={['om-control-row', className].filter(Boolean).join(' ')} role="status" data-testid="first-export-upsell-bar">
+    <div
+      className={['om-control-row', className].filter(Boolean).join(' ')}
+      role="status"
+      data-testid="first-export-upsell-bar"
+      data-target-plan={targetTier}
+      data-campaign={campaign ? 'year-end' : 'standard'}
+      data-placement-id={resolvedPlacementId}
+    >
       <div className="om-label">
-        <strong>{t('Upgrade to Plus to unlock AI game art, SFX & music')}</strong>
-        <span className="om-muted">{t('Includes 20 concurrent tasks and hosted multimodal models.')}</span>
+        <strong>{t(copy.title)}</strong>
+        {campaign && <span aria-hidden="true" lang="en">-60%</span>}
       </div>
       <div className="om-control-row">
-        <Button type="button" size="sm" variant="primary" onClick={() => openBalanceGate({
-          reason: 'plan_not_included', hookId: 'export_done_upsell', studioId, entryId,
-        })}>
-          <RemixIcon name="sparkling-line" size={13} />
-          {t('Upgrade to Plus')}
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() => openBalanceGate({
+            reason: 'plan_not_included',
+            requiredPlan: targetTier,
+            hookId: 'export_done_upsell',
+            studioId,
+            entryId,
+            placementId: resolvedPlacementId,
+          })}
+        >
+          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+          {t(copy.cta)}
         </Button>
-        <IconButton type="button" size="sm" variant="plain" aria-label={t('Dismiss')}
-          icon={<RemixIcon name="close-line" size={14} />} onClick={dismiss} />
+        <IconButton
+          type="button"
+          size="sm"
+          variant="plain"
+          aria-label={t('Dismiss')}
+          icon={<RemixIcon name="close-line" size={14} />}
+          onClick={() => dismissGameExportUpsell(lifetime)}
+        />
       </div>
     </div>
   );

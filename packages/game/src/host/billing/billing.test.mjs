@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { Window } from 'happy-dom';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { build } from 'vite';
 import { mount, ok, settle, signedIn, unsupported } from '../account/fixture.mjs';
 import { accountGatewayRequest } from '../account/index.ts';
 import { formatBalance, quotaShare } from './balance.ts';
 import { campaignPlansAttribution, rememberActiveTemplateAttribution } from './campaignAttribution.ts';
+import {
+  claimGameExportUpsellSlot,
+  createGameExportUpsellSlotId,
+  dismissGameExportUpsell,
+  GAME_EXPORT_UPSELL_COOLDOWN_MS,
+  isGameExportUpsellSlotOwner,
+  resolveGameExportUpsellTarget,
+} from './firstExportUpsellPolicy.ts';
 import { detectMonetizationGateFromError, openBalanceGate, openConcurrencyGate } from './gates.ts';
 import { openPlansDialogWith, readAccountPlan, routeUpgradeClick } from './upgrade.ts';
 
@@ -271,5 +286,157 @@ test('post-login gates use the first loaded summary even when recovery overtakes
     await settle();
     assert.equal(resume.mock.callCount(), 1);
     abort();
+  }
+});
+
+test('mounted Game E15 policy aligns tier ladder, 7-day cooldown, single-slot exclusion and dismissal', () => {
+  for (const plan of ['free', 'free_monthly', 'go', 'go_monthly', 'go-annual']) {
+    assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan }), 'plus');
+  }
+  for (const plan of ['plus', 'plus_monthly', 'Go Plus', 'go_plus']) {
+    assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan }), 'pro');
+  }
+  for (const plan of ['pro', 'pro_yearly', 'go_pro']) {
+    assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan }), 'max');
+  }
+  for (const plan of ['max', 'go_max', 'ultra', 'ultra_yearly', 'team', 'enterprise', 'unknown', '', undefined]) {
+    assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan }), null);
+  }
+  assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan: 'free', billingUnavailable: true }), null);
+  assert.equal(resolveGameExportUpsellTarget({ state: 'signed-out', plan: 'free' }), null);
+
+  const lifetimeA = new AbortController().signal;
+  const slot1 = createGameExportUpsellSlotId();
+  const slot2 = createGameExportUpsellSlotId();
+  const slot3 = createGameExportUpsellSlotId();
+  const t0 = 1_700_000_000_000;
+  // First card claims slot; concurrent sibling is excluded; re-render of owner stays allowed.
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, slot1, t0), true);
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, slot1, t0 + 100), true);
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, slot2, t0 + 100), false);
+  assert.equal(isGameExportUpsellSlotOwner(lifetimeA, slot1), true);
+  assert.equal(isGameExportUpsellSlotOwner(lifetimeA, slot2), false);
+  // Remount inside 7 days stays blocked; after 7 days a new mount may claim.
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, slot3, t0 + GAME_EXPORT_UPSELL_COOLDOWN_MS - 1), false);
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, slot3, t0 + GAME_EXPORT_UPSELL_COOLDOWN_MS), true);
+  assert.equal(isGameExportUpsellSlotOwner(lifetimeA, slot3), true);
+  // Permanent dismissal suppresses the current lifetime, while a fresh account lifetime starts clean.
+  dismissGameExportUpsell(lifetimeA);
+  assert.equal(isGameExportUpsellSlotOwner(lifetimeA, slot3), false);
+  assert.equal(claimGameExportUpsellSlot(lifetimeA, createGameExportUpsellSlotId(), t0 + GAME_EXPORT_UPSELL_COOLDOWN_MS * 2), false);
+  const lifetimeB = new AbortController().signal;
+  assert.equal(claimGameExportUpsellSlot(lifetimeB, createGameExportUpsellSlotId(), t0), true);
+});
+
+test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiered ladder and single-slot exclusion', async t => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const win = new Window({ url: 'https://app.invalid/studios/game' });
+  globalThis.window = win;
+  globalThis.document = win.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  t.after(() => {
+    win.close();
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  });
+
+  const outDir = mkdtempSync(resolve(import.meta.dirname, '.e15-test-'));
+  t.after(() => rmSync(outDir, { recursive: true, force: true }));
+  await build({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [{
+      name: 'e15-ui-standins',
+      enforce: 'pre',
+      resolveId(id) {
+        if (id === 'open-design-ui/button' || id === 'open-design-ui/icon-button' || id.endsWith('/RemixIcons')) {
+          return '\0' + id;
+        }
+        if (id === '../binding.ts' || id === '../account/index.ts' || id === '../account/runtime.ts'
+          || id === './campaignAttribution.ts' || id === './firstExportUpsellPolicy.ts' || id === './gates.ts') {
+          return { id: pathToFileURL(resolve(import.meta.dirname, id)).href, external: true };
+        }
+      },
+      load(id) {
+        if (id === '\0open-design-ui/button') {
+          return 'import { createElement } from "react"; export const Button = ({ children, ...props }) => createElement("button", props, children);';
+        }
+        if (id === '\0open-design-ui/icon-button') {
+          return 'import { createElement } from "react"; export const IconButton = ({ icon, ...props }) => createElement("button", props, icon);';
+        }
+        if (id.endsWith('/RemixIcons')) return 'export const RemixIcon = () => null;';
+      },
+    }],
+    build: {
+      outDir,
+      minify: false,
+      lib: { entry: resolve(import.meta.dirname, 'FirstExportUpsellBar.tsx'), formats: ['es'], fileName: 'entry' },
+      rollupOptions: {
+        external: [/^react($|\/)/, /^@opendesignai\//],
+      },
+    },
+  });
+  const { deliverableUpsellStudioId, FirstExportUpsellBar } = await import(pathToFileURL(resolve(outDir, 'entry.js')).href);
+  assert.equal(deliverableUpsellStudioId('game-project'), 'game');
+  assert.equal(deliverableUpsellStudioId('asset-3d'), 'game');
+  assert.equal(deliverableUpsellStudioId('design-project'), null);
+
+  const { state } = await mount(t, signedIn('ws-free'), { i18n: { useI18n: () => ({ t: key => key }) } });
+  const container = win.document.createElement('div');
+  win.document.body.append(container);
+  const root = createRoot(container);
+
+  try {
+    // Free user with 2 simultaneous cards -> single-slot mutual exclusion, approved single-line copy (no "20 concurrent").
+    await act(async () => {
+      root.render(createElement('div', null,
+        createElement(FirstExportUpsellBar, { key: 'a', studioId: 'game', placementId: 'cloud_web__artifact_ready__game__all__e15_deliverable' }),
+        createElement(FirstExportUpsellBar, { key: 'b', studioId: 'game' }),
+      ));
+    });
+    const freeBars = container.querySelectorAll('[data-testid="first-export-upsell-bar"]');
+    assert.equal(freeBars.length, 1);
+    assert.equal(freeBars[0].getAttribute('data-target-plan'), 'plus');
+    assert.match(freeBars[0].textContent, /Upgrade to Plus to unlock AI game art, SFX & music/);
+    assert.match(freeBars[0].textContent, /Upgrade Plus/);
+    assert.doesNotMatch(freeBars[0].textContent, /20 concurrent/i);
+
+    // Clicking CTA calls host.billing.openUpgrade with export_done_upsell.
+    const cta = freeBars[0].querySelector('button');
+    await act(async () => { cta.click(); });
+    await settle();
+    assert.equal(state.calls.at(-1)[0], 'upgrade');
+    assert.equal(state.calls.at(-1)[1].hookId, 'export_done_upsell');
+
+    // Dismiss permanently hides the bar in this lifetime.
+    const dismissBtn = freeBars[0].querySelector('button[aria-label="Dismiss"]');
+    await act(async () => { dismissBtn.click(); });
+    assert.equal(container.querySelectorAll('[data-testid="first-export-upsell-bar"]').length, 0);
+
+    // Switching workspace/account with Plus -> Pro ladder; Pro -> Max ladder; Max -> hidden.
+    state.summary = { available: true, plan: 'plus_monthly', balance: '10', mediaEntitlement: 'included' };
+    await act(async () => { state.change(signedIn('ws-plus')); await settle(); });
+    const plusBar = container.querySelector('[data-testid="first-export-upsell-bar"]');
+    assert.ok(plusBar);
+    assert.equal(plusBar.getAttribute('data-target-plan'), 'pro');
+    assert.match(plusBar.textContent, /Upgrade to Pro for 2K HD images, flagship models & priority queue/);
+    assert.match(plusBar.textContent, /Upgrade Pro/);
+
+    state.summary = { available: true, plan: 'pro_yearly', balance: '20', mediaEntitlement: 'included' };
+    await act(async () => { state.change(signedIn('ws-pro')); await settle(); });
+    const proBar = container.querySelector('[data-testid="first-export-upsell-bar"]');
+    assert.ok(proBar);
+    assert.equal(proBar.getAttribute('data-target-plan'), 'max');
+    assert.match(proBar.textContent, /Upgrade to Max for 4K ultra-HD images & larger quota/);
+    assert.match(proBar.textContent, /Upgrade Max/);
+
+    state.summary = { available: true, plan: 'max', balance: '50', mediaEntitlement: 'included' };
+    await act(async () => { state.change(signedIn('ws-max')); await settle(); });
+    assert.equal(container.querySelector('[data-testid="first-export-upsell-bar"]'), null);
+  } finally {
+    await act(async () => root.unmount());
   }
 });
