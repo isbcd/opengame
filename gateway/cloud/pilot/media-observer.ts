@@ -427,6 +427,17 @@ export function createPilotMediaTurnObserver(
           return;
         }
 
+        if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          // Non-retryable 4xx (e.g. 400 malformed task ID, 422 invalid request) is a per-task
+          // permanent error: stop watching this task without tripping turn or pod transient breakers.
+          warn(`AMR returned non-retryable HTTP ${status}; dropping media task`, {
+            status,
+            endpoint: task.endpoint,
+          });
+          tasks.delete(task.jobKey);
+          return;
+        }
+
         const failureNow = now();
         const retryAfterMs = errorRetryAfterOf(error);
         const podDeferUntil = coordinator.recordTransientFailure(failureNow, retryAfterMs);

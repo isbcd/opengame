@@ -491,7 +491,8 @@ export function mergeLiveMediaJob(
       nextStage = incomingRawStage;
       nextQueueReason = explicitQueueReason;
       nextRemoteCompletedAt = undefined;
-      applyProgress(nextStage !== existing.stage);
+      if (remoteTaskChanged) nextProgress = incomingProgress;
+      else applyProgress(nextStage !== existing.stage);
     } else if (incomingRawState === 'completed') {
       nextState = 'completed';
       nextStage = 'completed';
@@ -513,23 +514,29 @@ export function mergeLiveMediaJob(
         nextState = incomingRawState;
         nextStage = incomingRawStage;
         nextQueueReason = undefined;
-        applyProgress(true);
+        if (remoteTaskChanged) nextProgress = incomingProgress;
+        else applyProgress(true);
       } else if (remoteTaskChanged || incomingRank >= 3) {
-        const graceAnchor = nextAcceptedAt ?? nowMs;
         const resolved = resolvePlainQueuedStateAndStage(
-          incomingRawState,
-          incomingRawStage,
-          explicitQueueReason,
-          nowMs,
-          graceAnchor,
-          queueGraceMs,
+          incomingRawState, incomingRawStage, explicitQueueReason, nowMs, nextAcceptedAt ?? nowMs, queueGraceMs,
         );
         nextState = resolved.state;
         nextStage = resolved.stage;
         nextQueueReason = undefined;
         nextRemoteCompletedAt = undefined;
-        applyProgress(true);
+        if (remoteTaskChanged) nextProgress = incomingProgress;
+        else applyProgress(true);
       }
+    } else if (remoteTaskChanged) {
+      // A brand-new upstream task ID from an authoritative source (e.g. retried base/generating or 3D next step) starts fresh.
+      const resolved = resolvePlainQueuedStateAndStage(
+        incomingRawState, incomingRawStage, explicitQueueReason, nowMs, nextAcceptedAt ?? nowMs, queueGraceMs,
+      );
+      nextState = resolved.state;
+      nextStage = resolved.stage;
+      nextQueueReason = undefined;
+      nextRemoteCompletedAt = incomingRank >= 8 ? patch.remoteCompletedAt : undefined;
+      nextProgress = incomingProgress;
     } else if (applyPlainQueuedOrAdvance()) {
       // Handled plain queued grace check or higher-rank progression.
     } else if (incomingRank === existingRank) {
@@ -546,13 +553,6 @@ export function mergeLiveMediaJob(
       } else {
         applyProgress(false);
       }
-    } else if (remoteTaskChanged) {
-      // A brand-new upstream task ID from an authoritative source (e.g. 3D retry/next step) starts fresh.
-      nextState = incomingRawState;
-      nextStage = incomingRawStage;
-      nextQueueReason = undefined;
-      nextRemoteCompletedAt = undefined;
-      applyProgress(true);
     }
   }
 

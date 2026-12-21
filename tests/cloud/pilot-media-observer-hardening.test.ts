@@ -450,3 +450,129 @@ test('live-media-state: failure recovery into a new attempt clears stale progres
   );
   assert.equal(retriedWithProgress.job.progress, 12);
 });
+
+test('live-media-state: new remoteTaskId at the same rank resets progress instead of keeping prior attempt progress', () => {
+  const t0 = 1_700_000_000_000;
+  const firstAttempt = mergeLiveMediaJob(
+    'job-same-rank-retry',
+    undefined,
+    {
+      modality: 'video',
+      title: 'Title Reveal',
+      state: 'running',
+      stage: 'generating',
+      progress: 78,
+      remoteTaskId: 'amr_task_v1',
+      remoteEndpoint: 'videos',
+    },
+    { source: 'pilot_progress', nowMs: t0 },
+  );
+  assert.equal(firstAttempt.job.progress, 78);
+
+  // Authoritative replacement at the same rank with lower progress must reset 78 -> 5.
+  const secondAttempt = mergeLiveMediaJob(
+    'job-same-rank-retry',
+    firstAttempt.job,
+    {
+      state: 'running',
+      stage: 'generating',
+      progress: 5,
+      remoteTaskId: 'amr_task_v2',
+    },
+    { source: 'pilot_progress', nowMs: t0 + 1_000 },
+  );
+  assert.equal(secondAttempt.changed, true);
+  assert.equal(secondAttempt.job.remoteTaskId, 'amr_task_v2');
+  assert.equal(secondAttempt.job.stage, 'generating');
+  assert.equal(secondAttempt.job.progress, 5, 'New upstream task at same rank must not keep prior attempt progress');
+
+  // Authoritative replacement at the same rank with omitted progress clears prior progress to undefined.
+  const thirdAttempt = mergeLiveMediaJob(
+    'job-same-rank-retry',
+    secondAttempt.job,
+    {
+      state: 'running',
+      stage: 'generating',
+      remoteTaskId: 'amr_task_v3',
+    },
+    { source: 'pilot_progress', nowMs: t0 + 2_000 },
+  );
+  assert.equal(thirdAttempt.job.remoteTaskId, 'amr_task_v3');
+  assert.equal(thirdAttempt.job.progress, undefined, 'New upstream task without progress must clear prior percentage');
+
+  // Authoritative replacement starting fresh in plain queued resets state/stage through grace window and clears progress.
+  const freshQueuedAttempt = mergeLiveMediaJob(
+    'job-same-rank-retry',
+    { ...secondAttempt.job, progress: 64 },
+    {
+      state: 'queued',
+      stage: 'queued',
+      remoteTaskId: 'amr_task_v4',
+    },
+    { source: 'pilot_progress', nowMs: t0 + 3_000 },
+  );
+  assert.equal(freshQueuedAttempt.job.remoteTaskId, 'amr_task_v4');
+  assert.equal(freshQueuedAttempt.job.state, 'running');
+  assert.equal(freshQueuedAttempt.job.stage, 'submitting');
+  assert.equal(freshQueuedAttempt.job.progress, undefined);
+});
+
+test('PilotMediaTurnObserver: non-retryable 4xx (400/422) drops only the bad task and never increments shared transient breaker', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const coordinator = createPilotMediaPollCoordinator({ circuitThreshold: 2, cooldownBaseMs: 10_000 });
+  const polled: string[] = [];
+  const events: ObservedMediaJobEvent[] = [];
+  const warnings: string[] = [];
+
+  const observer = createPilotMediaTurnObserver({
+    coordinator,
+    random: () => 0.5,
+    warn: message => warnings.push(message),
+    onUpdates: batch => events.push(...batch),
+    observeTask: async ({ remoteTaskId }) => {
+      polled.push(remoteTaskId);
+      if (remoteTaskId === 'bad-400') {
+        throw new GatewayError('invalid_request', 'Invalid OpenDesign task ID', { status: 400 });
+      }
+      if (remoteTaskId === 'bad-422') {
+        throw new GatewayError('invalid_request', 'Unprocessable task query', { status: 422 });
+      }
+      return { remoteTaskId, status: 'succeeded', completedAtMs: Date.now() };
+    },
+  });
+
+  try {
+    observer.watch({ jobKey: 'j-400', remoteTaskId: 'bad-400', endpoint: 'audio' });
+    observer.watch({ jobKey: 'j-422', remoteTaskId: 'bad-422', endpoint: 'audio' });
+    observer.watch({ jobKey: 'j-ok', remoteTaskId: 'good-1', endpoint: 'audio' });
+
+    t.mock.timers.tick(1_000);
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Advance well past any retry backoff window to verify 400/422 tasks are never retried.
+    t.mock.timers.tick(20_000);
+    await flushMicrotasks();
+
+    assert.deepEqual(
+      polled.filter(id => id === 'bad-400'),
+      ['bad-400'],
+      'HTTP 400 task must be dropped immediately without retries',
+    );
+    assert.deepEqual(
+      polled.filter(id => id === 'bad-422'),
+      ['bad-422'],
+      'HTTP 422 task must be dropped immediately without retries',
+    );
+    assert.equal(observer.isDisabled(), false, 'Per-task 400/422 must not disable the turn observer');
+    assert.equal(observer.hasTasks(), false, 'Bad 4xx tasks and completed sibling should leave no watched tasks');
+    assert.equal(coordinator.getStats().consecutiveFailures, 0, 'HTTP 400/422 must not increment shared breaker failures');
+    assert.equal(coordinator.cooldownUntilMs(Date.now()), 0, 'HTTP 400/422 must not trigger shared pod cooldown');
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.remoteTaskId, 'good-1');
+    assert.equal(events[0]?.stage, 'remote_ready');
+    assert.equal(warnings.length, 2);
+  } finally {
+    observer.stop();
+  }
+});
