@@ -477,6 +477,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       async models() {
         return [];
       },
+      async catalog() {
+        return [];
+      },
       async estimate(_actor: WorkspaceActor, data: unknown) {
         const dur = Number((data as { durationSec?: number }).durationSec ?? 5);
         return BigInt(dur * 20);

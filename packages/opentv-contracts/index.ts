@@ -92,6 +92,7 @@ export interface TvCanvasGraphEdge {
 }
 
 export interface TvCanvasGraphDocument {
+  name?: string;
   nodes: TvCanvasGraphNode[];
   edges: TvCanvasGraphEdge[];
   aspectRatio?: string;

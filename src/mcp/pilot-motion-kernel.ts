@@ -48,6 +48,40 @@ const CLOUD_GAME_SKILLS = Object.freeze([
   },
 ]);
 
+const CLOUD_TV_SKILLS = Object.freeze([
+  {
+    id: 'tv',
+    kind: 'skill' as const,
+    studio: 'tv' as const,
+    title: 'OpenDesign TV Studio Production',
+    description:
+      'Multi-shot narrative AI video canvases in TV Studio: short dramas, anime/motion comics, 15s UGC ads, music MVs, drama adaptation, 3D blocking, and interactive branching stories.',
+    references: [
+      'references/short-and-comic-drama.md',
+      'references/casting-and-cinematography.md',
+      'references/commercial-mv-trailer.md',
+      'references/drama-adaptation.md',
+      'references/spatial-3d-blocking.md',
+      'references/interactive-drama.md',
+    ],
+  },
+]);
+
+async function tvSkillDetail(skill: (typeof CLOUD_TV_SKILLS)[number], referencePath?: string) {
+  const file = referencePath ?? 'SKILL.md';
+  if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
+    throw new ToolInputError('Expected a TV skill Markdown reference (e.g. references/short-and-comic-drama.md).', 'referencePath', 'invalid_format');
+  }
+  const url = new URL(`../../skills-v2/tv/${file}`, import.meta.url);
+  try {
+    const content = await readFile(url, 'utf8');
+    return { studio: 'tv', skill, ...(referencePath ? { referencePath } : {}), content };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new CloudError('NOT_FOUND', `TV skill file '${file}' not found`, { status: 404, applied: false });
+  }
+}
+
 // For sessions without a Prism skill package, serve the same game documents on demand.
 async function gameSkillDetail(skill: (typeof CLOUD_GAME_SKILLS)[number], referencePath?: string) {
   if (skill.id !== 'game') return { studio: 'game', skill };
@@ -372,31 +406,6 @@ async function listOrSearchMotionSkills(
   };
 }
 
-const CLOUD_TV_SKILLS = Object.freeze([
-  {
-    id: 'tv',
-    kind: 'skill' as const,
-    studio: 'tv' as const,
-    title: 'OpenDesign TV Studio',
-    description: 'Multi-shot narrative AI video canvases: short dramas, motion comics, commercials, music videos, and interactive stories.',
-  },
-]);
-
-async function tvSkillDetail(skill: (typeof CLOUD_TV_SKILLS)[number], referencePath?: string) {
-  const file = referencePath ?? 'SKILL.md';
-  if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
-    throw new ToolInputError('Expected a TV skill Markdown reference.', 'referencePath', 'invalid_format');
-  }
-  const url = new URL(`../../skills-v2/tv/${file}`, import.meta.url);
-  try {
-    const content = await readFile(url, 'utf8');
-    return { studio: 'tv', skill, ...(referencePath ? { referencePath } : {}), content };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    throw new CloudError('NOT_FOUND', `TV skill file '${file}' not found`, { status: 404, applied: false });
-  }
-}
-
 function filterTvTemplates(
   templates: readonly TvInternalTemplateItem[],
   options: { query?: string; category?: string },
@@ -559,10 +568,15 @@ export async function dispatchCloudCatalog(
 
     if (studio === 'tv') {
       if (action === 'get') {
-        if (!id) throw new ToolInputError('id is required for TV skill get.', 'id', 'missing');
-        const found = CLOUD_TV_SKILLS.find(item => item.id === id || (id === 'opentv' && item.id === 'tv'));
+        const targetId = id ?? 'tv';
+        const found = CLOUD_TV_SKILLS.find(
+          item => item.id === targetId || (item.id === 'tv' && (targetId === 'opentv' || targetId === 'openmotion-tv')),
+        );
         if (!found) {
-          throw new CloudError('NOT_FOUND', `TV skill '${id}' not found`, { status: 404, applied: false });
+          throw new CloudError('NOT_FOUND', `TV skill '${targetId}' not found. Use id="tv" (with optional referencePath).`, {
+            status: 404,
+            applied: false,
+          });
         }
         return tvSkillDetail(found, referencePath);
       }
@@ -608,7 +622,9 @@ export async function dispatchCloudCatalog(
       }
       const gameSkill = CLOUD_GAME_SKILLS.find(item => item.id === id);
       if (gameSkill) return gameSkillDetail(gameSkill, referencePath);
-      const tvSkill = CLOUD_TV_SKILLS.find(item => item.id === id || (id === 'opentv' && item.id === 'tv'));
+      const tvSkill = CLOUD_TV_SKILLS.find(
+        item => item.id === id || (item.id === 'tv' && (id === 'opentv' || id === 'openmotion-tv')),
+      );
       if (tvSkill) return tvSkillDetail(tvSkill, referencePath);
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Skill '${id}' not found`, { status: 404, applied: false });
