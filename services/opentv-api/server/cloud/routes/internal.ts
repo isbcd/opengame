@@ -31,6 +31,7 @@ import { digest } from '../auth/amr.ts';
 import { Denied, id as strictId } from '../pilot/access.ts';
 import {
   canonicalQuoteNodeScope,
+  computeTransitiveParents,
   fingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
@@ -566,7 +567,7 @@ const quotePreviewSchema = z.strictObject({
   batchId: idStr,
   stage: z.enum(['casting', 'keyframes', 'production', 'stitch', 'retake']).optional(),
   nodeId: quoteNodeIdStr.optional(),
-  nodeIds: z.array(quoteNodeIdStr).max(100).optional(),
+  nodeIds: z.array(quoteNodeIdStr).min(1).max(100).optional(),
 });
 
 const produceRequestSchema = z.strictObject({
@@ -581,7 +582,7 @@ const produceRequestSchema = z.strictObject({
   quoteId: z.string().trim().min(1).max(256),
   stage: z.enum(['casting', 'keyframes', 'production', 'stitch', 'retake']).optional(),
   nodeId: quoteNodeIdStr.optional(),
-  nodeIds: z.array(quoteNodeIdStr).max(100).optional(),
+  nodeIds: z.array(quoteNodeIdStr).min(1).max(100).optional(),
   targetNodeId: quoteNodeIdStr.optional(),
 });
 
@@ -958,6 +959,29 @@ export function internalSuperAgentRoutes(
           actionRequired: 'upload_local_mp4',
         },
         422,
+      );
+    }
+
+    // Fast idempotency check before fetching remote template catalogs or downloading zip bundles.
+    const replayLookup = await db.query<{ project_id: string; canvas_id: string; title: string; revision: string | null }>(
+      `SELECT r.project_id, r.canvas_id, r.title, c.revision::text AS revision
+       FROM tv_internal_canvas_requests r
+       LEFT JOIN tv_canvases c
+         ON c.workspace_id = r.workspace_id AND c.project_id = r.project_id AND c.canvas_id = r.canvas_id
+       WHERE r.workspace_id = $1 AND r.request_id = $2`,
+      [workspaceId, requestId],
+    );
+    if (replayLookup.rows.length > 0) {
+      const row = replayLookup.rows[0];
+      return c.json(
+        {
+          projectId: row.project_id,
+          canvasId: row.canvas_id,
+          name: row.title,
+          revision: String(row.revision ?? '1'),
+          embedPath: embedPathFor(row.project_id, row.canvas_id),
+        } satisfies TvSuperAgentCanvasSummary,
+        200,
       );
     }
 
@@ -1832,7 +1856,7 @@ export function internalSuperAgentRoutes(
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
       const confirmedNodeScope = quoteRow.node_id ?? undefined;
-      const hasExplicitScope = Boolean(input.nodeId || input.nodeIds?.length);
+      const hasExplicitScope = Boolean(input.nodeId || input.nodeIds !== undefined);
       const requestedNodeScope =
         !isRetake && hasExplicitScope
           ? canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds)
@@ -2002,15 +2026,14 @@ export function internalSuperAgentRoutes(
             [input.workspaceId, input.projectId, input.canvasId, quoteRow.execution_id, input.expectedRevision],
           );
           const selectedSet = new Set(selectedNodes.map(n => n.id));
+          const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
           const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
           for (const node of selectedNodes) {
             const jobId = randomUUID();
             const orderSeq = String(++seq);
             const stepBody = buildNodeBody(node);
-            const parents = graphEdges
-              .filter(e => e.target === node.id && selectedSet.has(e.source))
-              .map(e => e.source);
+            const parents = parentsByNode.get(node.id) ?? [];
             await client.query(
               `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
                VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -2053,15 +2076,14 @@ export function internalSuperAgentRoutes(
         if (undispatched.length > 0) {
           const nodeById = new Map(graphNodes.map(n => [n.id, n]));
           const selectedSet = new Set(undispatched.map(r => r.node_id));
+          const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
           const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
           for (const row of undispatched) {
             const node = nodeById.get(row.node_id) ?? { id: row.node_id, data: {} };
             const orderSeq = String(++seq);
             const stepBody = buildNodeBody(node);
-            const parents = graphEdges
-              .filter(e => e.target === row.node_id && selectedSet.has(e.source))
-              .map(e => e.source);
+            const parents = parentsByNode.get(row.node_id) ?? [];
             await client.query(
               `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', now())

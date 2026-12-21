@@ -13,6 +13,7 @@ const projectPatch = z.object({
   title: name.optional(),
   name: name.optional(),
   aspectRatio: aspectRatio.optional(),
+  canvasId: name.optional(),
 }).refine(input => Boolean(input.title || input.name || input.aspectRatio), {
   message: 'At least one of title, name, or aspectRatio is required',
 });
@@ -64,11 +65,12 @@ export function projects(db: Pool, fetchTemplates = fetch) {
             [workspaceId, projectId]);
       if (!rows.length) return c.notFound();
       if (patch.aspectRatio) {
+        // The tv_canvas_revision BEFORE UPDATE trigger automatically bumps revision when graph changes.
         await client.query(
           `UPDATE tv_canvases
            SET graph = jsonb_set(COALESCE(graph, '{}'::jsonb), '{aspectRatio}', to_jsonb($3::text), true)
-           WHERE workspace_id = $1 AND project_id = $2`,
-          [workspaceId, projectId, patch.aspectRatio],
+           WHERE workspace_id = $1 AND project_id = $2 AND ($4::text IS NULL OR canvas_id = $4)`,
+          [workspaceId, projectId, patch.aspectRatio, patch.canvasId ?? null],
         );
       }
       return c.json({

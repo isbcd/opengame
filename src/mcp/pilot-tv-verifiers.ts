@@ -801,9 +801,25 @@ export function runTvCanvasAudit(
         );
       if (isVoiceoverNode) {
         const spokenText = str(data.dialogueText) || str(data.dialogue) || str(data.text) || str(data.prompt);
-        const isChineseContext = hasChineseCanvasContext || HAN_CHAR_RE.test(spokenText);
+        const declaredLang = (str(data.language) || str(data.lang) || str(data.locale)).toLowerCase();
+        const voiceIdLower = str(data.voiceId).toLowerCase();
+        const labelText = str(data.label);
+        const hasHanInSpoken = HAN_CHAR_RE.test(spokenText);
+        const explicitNonChineseNode =
+          (Boolean(declaredLang) && !/^zh(?:[-_]|$)/i.test(declaredLang))
+          || /^(?:en|english|ja|jp|ko|fr|es|de)[-_]/i.test(voiceIdLower)
+          || /\benglish\b|英文|英语|日文|日语|韩文|韩语/i.test(labelText);
+        const explicitChineseNode =
+          /^zh(?:[-_]|$)/i.test(declaredLang)
+          || /^zh[-_]/i.test(voiceIdLower)
+          || (HAN_CHAR_RE.test(labelText) && !explicitNonChineseNode);
+        // Flag mixed Chinese+English lines on the same voiceover track, or an explicitly Chinese
+        // voiceover node written in English. Never false-flag intentionally English tracks on a bilingual canvas.
+        const isChineseVoiceoverTrack =
+          hasHanInSpoken
+          || (!explicitNonChineseNode && explicitChineseNode);
         if (
-          isChineseContext
+          isChineseVoiceoverTrack
           && spokenText
           && (
             ENGLISH_STAGE_DIRECTIVE_RE.test(spokenText)

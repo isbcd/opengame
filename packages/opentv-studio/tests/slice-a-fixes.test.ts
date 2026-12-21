@@ -117,6 +117,13 @@ describe('T1-03: Home composer file allowlist & RT-B2 SuperAgent handoff contrac
     assert.equal(isSupportedComposerFile({ name: 'payload.exe', type: 'image/png' }), false);
     assert.equal(isSupportedComposerFile({ name: 'script.sh', type: 'text/plain' }), false);
     assert.equal(isSupportedComposerFile({ name: 'unknown.xyz', type: '' }), false);
+    // Block XSS / markup vectors (svg, xml, html, extensionless text/html or image/svg+xml)
+    assert.equal(isSupportedComposerFile({ name: 'vector.svg', type: 'image/svg+xml' }), false);
+    assert.equal(isSupportedComposerFile({ name: 'feed.xml', type: 'application/xml' }), false);
+    assert.equal(isSupportedComposerFile({ name: 'page.html', type: 'text/html' }), false);
+    assert.equal(isSupportedComposerFile({ name: 'noext', type: 'text/html' }), false);
+    assert.equal(isSupportedComposerFile({ name: 'noext', type: 'image/svg+xml' }), false);
+    assert.equal(isSupportedComposerFile({ name: 'disguised.png', type: 'image/svg+xml' }), false);
 
     assert.equal(isSupportedComposerFile({ name: 'hero.png', type: 'image/png' }), true);
     assert.equal(isSupportedComposerFile({ name: 'clip.mp4', type: 'video/mp4' }), true);
@@ -145,12 +152,14 @@ describe('T1-03: Home composer file allowlist & RT-B2 SuperAgent handoff contrac
     assert.equal(mapExecutionModeForSuperAgent('auto'), 'auto');
 
     const homeMsg = buildSuperAgentMessage({
+      handoffId: 'hoff-1',
       prompt: 'Make a 15s cyber short drama',
       aspectRatio: '9:16',
       executionMode: mapExecutionModeForSuperAgent('canvas-only'),
       permissionMode: 'on-request',
     });
     assert.equal(homeMsg.type, 'opentv:super-agent');
+    assert.equal(homeMsg.handoffId, 'hoff-1');
     assert.equal(homeMsg.prompt, 'Make a 15s cyber short drama');
     assert.equal(homeMsg.aspectRatio, '9:16');
     assert.equal(homeMsg.executionMode, 'canvas');

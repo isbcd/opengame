@@ -23,15 +23,33 @@ type TvProjectSummary = {
   updatedAt?: string | number;
 };
 
+const TV_PROJECTS_CACHE_TTL_MS = 15_000;
+const tvProjectsCache = new Map<string, { expiresAt: number; items: SuperAgentResourceAttachment[] }>();
+
+export function clearTvReferenceProjectsCache(): void {
+  tvProjectsCache.clear();
+}
+
 /**
  * Fetches cloud OpenTV workspace projects for SuperAgent `@` / quick-open references.
  * Fails open to `[]` when OpenTV is not mounted or unavailable so other studios never break.
  */
-export async function fetchTvReferenceProjects(workspaceId?: string): Promise<SuperAgentResourceAttachment[]> {
+export async function fetchTvReferenceProjects(
+  workspaceId?: string,
+  options?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+): Promise<SuperAgentResourceAttachment[]> {
   try {
     const validWs = readValidTvWorkspaceId(workspaceId);
+    const cacheKey = options?.cacheKey ? `${options.cacheKey}:${validWs ?? 'default'}` : undefined;
+    if (cacheKey && !options?.bypassCache) {
+      const hit = tvProjectsCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.items;
+      }
+    }
     const res = await gameFetch(`${OPENTV_API_PREFIX}/projects`, {
       credentials: 'include',
+      ...(options?.signal ? { signal: options.signal } : {}),
       ...(validWs ? { headers: { [OPENTV_WORKSPACE_HEADER]: validWs } } : {}),
     });
     if (!res.ok) return [];
@@ -60,16 +78,23 @@ export async function fetchTvReferenceProjects(workspaceId?: string): Promise<Su
         ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
       });
     }
+    if (cacheKey) {
+      tvProjectsCache.set(cacheKey, { expiresAt: Date.now() + TV_PROJECTS_CACHE_TTL_MS, items: out });
+    }
     return out;
   } catch {
-    // fail-open: OpenTV may be unmounted or unavailable in this environment
+    // fail-open: OpenTV may be unmounted, aborted, or unavailable in this environment
     return [];
   }
 }
 
 // The mixed resource catalog includes public templates and applies a global result cap.
 // Read each project list before filtering so templates cannot crowd out workspace projects.
-async function loadReferenceProjects(cloud: boolean, workspaceId?: string) {
+async function loadReferenceProjects(
+  cloud: boolean,
+  workspaceId?: string,
+  tvOptions?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+) {
   const results = await Promise.allSettled([
     ...(embeddedEditors ? [designClient.listProjects({ trashed: false }).then(({ projects }) => projects
       .filter(project => !project.trashedAt)
@@ -84,7 +109,7 @@ async function loadReferenceProjects(cloud: boolean, workspaceId?: string) {
         updatedAt: project.openedAt ?? project.createdAt,
       }))),
     ] : []),
-    ...(cloud ? [fetchTvReferenceProjects(workspaceId)] : []),
+    ...(cloud ? [fetchTvReferenceProjects(workspaceId, tvOptions)] : []),
     gameApi.catalog().then(({ games }) => games
       .filter(game => game.source === 'mine')
       .map((game): SuperAgentResourceAttachment => ({
@@ -100,7 +125,15 @@ async function loadReferenceProjects(cloud: boolean, workspaceId?: string) {
 type CatalogKind = 'projects' | 'skills' | 'templates';
 export type ComposerSubmenuKind = CatalogKind | 'asset' | 'brand-kit';
 
-async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, guest: boolean, query: string, workspaceId?: string) {
+async function loadResources(
+  kind: CatalogKind,
+  locale: string,
+  cloud: boolean,
+  guest: boolean,
+  query: string,
+  workspaceId?: string,
+  tvOptions?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+) {
   if (guest && kind === 'projects') return { items: [], failed: false };
   if (embeddedEditors && cloud && kind === 'templates') {
     const lists = await Promise.allSettled([
@@ -116,7 +149,7 @@ async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, 
     const { skills } = await designClient.listSkills();
     return { items: skills.map(designSkillToAttachment), failed: false };
   }
-  if (kind === 'projects') return loadReferenceProjects(cloud, workspaceId);
+  if (kind === 'projects') return loadReferenceProjects(cloud, workspaceId, tvOptions);
   const kinds = kind === 'skills' ? ['workflow', 'skills'] : ['templates'];
   const results = await Promise.allSettled(kinds.map(category =>
     fetchWorkspaceResources({ kind: category, limit: 1000, locale }),
@@ -145,8 +178,14 @@ export function useComposerResources(kind: ComposerSubmenuKind, open: boolean, l
     setResult(null);
     if (!open || kind === 'asset' || kind === 'brand-kit') return;
     let cancelled = false;
+    const controller = new AbortController();
+    const tvCacheKey = `${owner}:${epoch}`;
     const load = () => {
-      void loadResources(kind, locale, cloud, guest, templateQuery, activeWorkspaceId).then(next => {
+      void loadResources(kind, locale, cloud, guest, templateQuery, activeWorkspaceId, {
+        signal: controller.signal,
+        cacheKey: tvCacheKey,
+        bypassCache: attempt > 0,
+      }).then(next => {
         if (!cancelled) setResult(next);
       }).catch(() => {
         if (!cancelled) setResult({ items: [], failed: true });
@@ -156,6 +195,7 @@ export function useComposerResources(kind: ComposerSubmenuKind, open: boolean, l
     if (!timer) load();
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [open, kind, locale, attempt, cloud, guest, epoch, owner, templateQuery, activeWorkspaceId]);

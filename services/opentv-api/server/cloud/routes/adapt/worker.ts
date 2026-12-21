@@ -73,12 +73,15 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       parsed?.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
         ? (parsed.error as Record<string, unknown>)
         : undefined;
+    const trimmedRaw = rawText.trimStart();
+    const isRawStructuredOrHtml =
+      trimmedRaw.startsWith('{') || trimmedRaw.startsWith('[') || trimmedRaw.startsWith('<');
     const rawDetail =
       (typeof nested?.message === 'string' && nested.message)
       || (typeof parsed?.message === 'string' && parsed.message)
       || (typeof parsed?.detail === 'string' && parsed.detail)
       || (typeof parsed?.error === 'string' && parsed.error)
-      || (!parsed && rawText ? rawText : '');
+      || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
     const detail = sanitizeFailureText(rawDetail);
     const suffix = detail ? ` (${detail})` : '';
     if (response.status === 402) {

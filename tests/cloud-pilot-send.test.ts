@@ -13,7 +13,12 @@ import {
   tightenMediaPolicyForTv,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
-import { parseTvSuperAgentLaunchMessage } from '../shared/tv-studio-host.ts';
+import {
+  isAllowedTvHandoffFile,
+  parseTvSuperAgentLaunchMessage,
+  tightenHandoffPermissionMode,
+} from '../shared/tv-studio-host.ts';
+import { isInsufficientBalanceToolFailure } from '../gateway/cloud/pilot/events.ts';
 import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
@@ -2288,4 +2293,146 @@ test('T1-03: parseTvSuperAgentLaunchMessage validates locked opentv:super-agent 
   // Rejects empty prompt without canvas/files or wrong type
   assert.equal(parseTvSuperAgentLaunchMessage({ type: 'opentv:super-agent', prompt: '   ' }), null);
   assert.equal(parseTvSuperAgentLaunchMessage({ type: 'other', prompt: 'hi' }), null);
+
+  // Hardening: handoff permissionMode is tighten-only, and host file validator blocks XSS/oversized/empty files
+  assert.equal(tightenHandoffPermissionMode('on-request', 'auto'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'on-request'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'auto'), 'auto');
+  assert.equal(isAllowedTvHandoffFile({ name: 'icon.svg', size: 120, type: 'image/svg+xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'doc.xml', size: 120, type: 'text/xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'noext', size: 120, type: 'text/html' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'empty.png', size: 0, type: 'image/png' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'huge.mp4', size: 60 * 1024 * 1024, type: 'video/mp4' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'ref.png', size: 2048, type: 'image/png' }).ok, true);
+});
+
+test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested details, neutral stage_produce, historical job_read, restart stopReason, and mid-turn auto media guard', async () => {
+  // 1. Underscore MCP server prefix + nested details key
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__open_design__opendesign_capability_run',
+      false,
+      { capabilityId: 'text-to-image' },
+      { ok: false, details: { legacyCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+  // 2. Historical job list after recharge or completed job must NOT trigger 402 breaker
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'list' },
+      { studio: 'tv', jobs: [{ id: 'old-1', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' }] },
+    ),
+    false,
+  );
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'done-1' },
+      { studio: 'tv', job: { id: 'done-1', state: 'completed', error: 'prior HTTP 402 resolved' } },
+    ),
+    false,
+  );
+  // Active failed job status with 402 DOES trigger
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__tv_studio__opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'fail-402' },
+      { studio: 'tv', job: { id: 'fail-402', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+
+  // 3. Restart recovery after persisted stopReason='tv_balance_circuit_break' must NOT replaceAndRetry
+  const restart = setup({ session: { game: undefined } });
+  const originalReqId = pilotInputRequestId(restart.turn.chat.id, 'req-restart-402');
+  restart.turn.chat.remote = {
+    session: { sessionId: 'sess-1', modelProvider: 'p', modelId: 'm', instructionsVersion: 1 },
+    activeInput: {
+      requestId: originalReqId,
+      sessionId: 'sess-1',
+      startedAt: Date.now() - 1000,
+      mediaPolicy: { version: 1, mode: 'ask' },
+      stopRequested: true,
+      stopReason: 'tv_balance_circuit_break',
+    },
+  };
+  restart.pilot.inputState = { requestId: originalReqId, state: 'cancelled', finalCursor: null, reason: null };
+  const restartOutcome = await runPilotTurn(
+    restart.turn,
+    { requestId: 'req-restart-402', text: 'Render video', mediaPolicy: { version: 1, mode: 'ask' } },
+    restart.deps,
+  );
+  assert.equal(restartOutcome.state, 'idle');
+  assert.equal(restart.pilot.sends.length, 0, 'persisted 402 circuit break must never replay via replaceAndRetry');
+
+  // 4. Neutral 'auto' turn that creates a TV project mid-turn and attempts unapproved direct paid media cancels immediately
+  const midTurnAuto = setup({ session: { game: undefined } });
+  const midTurnEmitted: unknown[] = [];
+  midTurnAuto.deps.onEvent = async ev => { midTurnEmitted.push(ev); };
+  midTurnAuto.deps.streamSettleMs = 50;
+  const midTurnUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-1',
+        type: 'assistant',
+        text: 'Creating TV project',
+        calls: [{ id: 'c1', name: 'opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r1', title: 'Drama' } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-2',
+        type: 'tool',
+        callId: 'c1',
+        name: 'opendesign_project_write',
+        outcome: 'ok',
+        text: JSON.stringify({ studio: 'tv', projectId: 'tv-auto-1', canvasId: 'cv-1' }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-3',
+        type: 'assistant',
+        text: 'Bypassing quote with direct paid media',
+        calls: [{ id: 'c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', dryRun: false } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+  ];
+  midTurnAuto.pilot.events = (async function* () {
+    for (const u of midTurnUpdates) yield u;
+  }) as unknown as typeof midTurnAuto.pilot.events;
+  let resolveMidCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const midCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveMidCancel = r; });
+  const origMidCancel = midTurnAuto.pilot.cancel.bind(midTurnAuto.pilot);
+  midTurnAuto.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origMidCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveMidCancel({ requestId: '', state: 'cancelled', finalCursor: 'm-3', reason: null });
+        return res;
+      },
+    };
+  };
+  midTurnAuto.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await midCancelPromise), requestId: rid });
+  const midOutcome = await runPilotTurn(
+    midTurnAuto.turn,
+    { requestId: 'req-mid-auto', text: 'Make a short drama', mediaPolicy: { version: 1, mode: 'auto' } },
+    midTurnAuto.deps,
+  );
+  assert.equal(midOutcome.state, 'idle');
+  assert.equal(midTurnAuto.pilot.cancellations.length, 1, 'direct paid media after mid-turn TV touch under auto must cancel');
+  assert.equal(midTurnAuto.turn.chat.remote?.hasTvProject, true);
+  assert.ok(midTurnEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('human confirmation')));
 });

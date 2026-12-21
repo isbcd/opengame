@@ -20,7 +20,12 @@ import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { buildTvCanvasArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import {
+  buildTvCanvasArtifactUrl,
+  isAllowedTvHandoffFile,
+  readValidTvWorkspaceId,
+  TV_HANDOFF_MAX_FILES,
+} from '../../../shared/tv-studio-host';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { uploadSuperAgentFile } from '../super-agent/superAgentClient';
@@ -200,6 +205,7 @@ export function RouteViewport({
     targetLabel?: string;
   } | null>(null);
   const remixSeedSeqRef = useRef(0);
+  const tvHandoffInFlightRef = useRef(false);
   const openGameStudioDetail = (gameId?: string, view?: 'templates' | 'news') => {
     const gameStudio = creativeStudios.find(
       (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
@@ -758,29 +764,53 @@ export function RouteViewport({
             active={tvStudioActive}
             subPath={page.tvPath ?? null}
             onSubPathChange={nextPath => navigatePage({ tvPath: nextPath }, true)}
-            onOpenSuperAgent={launch => {
-              void (async () => {
-                const prompt = launch.prompt.trim();
-                const files = launch.files ?? [];
-                const tvProjectId = launch.projectId?.trim() || undefined;
-                const tvCanvasId = launch.canvasId?.trim() || undefined;
-                const hasTvCanvas = Boolean(tvProjectId && tvCanvasId);
-                if (!prompt && files.length === 0 && !hasTvCanvas) return;
+            onOpenSuperAgent={async launch => {
+              const prompt = launch.prompt.trim();
+              const files = launch.files ?? [];
+              const tvProjectId = launch.projectId?.trim() || undefined;
+              const tvCanvasId = launch.canvasId?.trim() || undefined;
+              const hasTvCanvas = Boolean(tvProjectId && tvCanvasId);
+              if (!prompt && files.length === 0 && !hasTvCanvas) {
+                return { ok: false, error: t('Empty launch request') };
+              }
+              if (tvHandoffInFlightRef.current) {
+                return { ok: false, error: t('A previous handoff is still uploading') };
+              }
+              if (files.length > TV_HANDOFF_MAX_FILES) {
+                const msg = t('At most {count} files can be attached at once', { count: TV_HANDOFF_MAX_FILES });
+                showToast(msg, 'error');
+                return { ok: false, error: msg };
+              }
+              for (const file of files) {
+                const verdict = isAllowedTvHandoffFile(file);
+                if (!verdict.ok) {
+                  const detail =
+                    verdict.reason === 'too_large'
+                      ? t('File exceeds maximum size (50 MB)')
+                      : verdict.reason === 'empty'
+                        ? t('Uploaded file cannot be empty')
+                        : t('Unsupported file type');
+                  const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
+                  showToast(msg, 'error');
+                  return { ok: false, error: msg };
+                }
+              }
 
+              tvHandoffInFlightRef.current = true;
+              try {
                 const uploadedAttachments: SuperAgentResourceAttachment[] = [];
                 if (files.length > 0) {
-                  let uploadFailed = false;
                   for (const file of files) {
                     try {
                       uploadedAttachments.push(await uploadSuperAgentFile(file));
                     } catch (error) {
-                      uploadFailed = true;
                       const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
-                      showToast(t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail }), 'error');
+                      const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
+                      showToast(msg, 'error');
+                      // Stop immediately on the first upload failure and never drop staged files.
+                      return { ok: false, error: msg };
                     }
                   }
-                  // Never silently drop staged files and launch without the user's attachments.
-                  if (uploadFailed) return;
                 }
 
                 const title = prompt.slice(0, 48) || t('TV Studio');
@@ -837,7 +867,10 @@ export function RouteViewport({
                     : {}),
                 });
                 navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
-              })();
+                return { ok: true };
+              } finally {
+                tvHandoffInFlightRef.current = false;
+              }
             }}
           />
         </RouteSurface>

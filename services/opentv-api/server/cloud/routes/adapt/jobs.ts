@@ -91,8 +91,9 @@ export function readRecordedJobFailure(workspaceId: string, jobId: string): Adap
 
 export function sanitizeFailureText(raw: string): string {
   return raw
-    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[redacted-uri]')
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '[redacted-auth]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
     .replace(/\b(?:AMR_INTERNAL_TOKEN|DATABASE_URL|REDIS_URL|SESSION_SECRET|OPENTV_\w+)\b/g, '[redacted-config]')
     .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -178,15 +179,14 @@ export function classifyAdaptError(error: unknown): { code: string; message: str
   }
   return {
     code: 'ADAPT_JOB_FAILED',
-    message: sanitized
-      ? `Adaptation failed: ${sanitized} / 短剧改编执行失败`
-      : 'Adaptation job failed unexpectedly. Please retry later. / 短剧改编执行失败，请稍后重试。',
+    message: 'Adaptation job failed unexpectedly. Please retry later. / 短剧改编执行失败，请稍后重试。',
   };
 }
 
 export async function failed(db: Pool, ticket: Ticket, error?: unknown): Promise<AdaptJobFailure> {
   const { workspaceId: ws, jobId, runId, analysisId, kind } = ticket;
   const classified = classifyAdaptError(error);
+  const rawDetail = error instanceof Error ? sanitizeFailureText(error.message) : typeof error === 'string' ? sanitizeFailureText(error) : '';
   const failure: AdaptJobFailure = {
     jobId,
     kind,
@@ -201,35 +201,44 @@ export async function failed(db: Pool, ticket: Ticket, error?: unknown): Promise
     analysisId: analysisId ?? null,
     runId: runId ?? null,
     code: failure.code,
+    ...(rawDetail ? { detail: rawDetail } : {}),
   });
-  await transaction(db, async tx => {
-    const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
+  const finalStatus = await transaction(db, async tx => {
+    const { rows: [row] } = await tx.query<{ status: string }>(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
       RETURNING status`, [ws, jobId]);
-    if (!row) return;
+    if (!row) return undefined;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
       AND status='queued'`, [ws, runId, analysisId, row.status]);
-    if (row.status === 'failed') {
-      recordJobFailure(ws, jobId, failure);
-      if (analysisId) {
-        try {
+    return row.status;
+  });
+
+  // Update in-memory failure cache and best-effort diagnostic document strictly AFTER the job
+  // transition commits, preventing PostgreSQL 25P02 rollbacks and lock-order deadlocks with complete().
+  if (finalStatus === 'failed') {
+    recordJobFailure(ws, jobId, failure);
+    if (analysisId) {
+      try {
+        await transaction(db, async tx => {
           const state = await session(tx, ws, analysisId, runId, true);
-          if (state) {
+          if (!state) return;
+          const entries = Object.entries(state.doc.jobErrors ?? {}).slice(-(MAX_DOC_JOB_ERRORS - 1));
+          state.doc.jobErrors = { ...Object.fromEntries(entries), [jobId]: failure };
+          const runAlreadySucceeded = ['analyzed', 'drafted', 'ready'].includes(state.row.status);
+          if (!runAlreadySucceeded) {
             state.doc.lastError = failure;
-            const entries = Object.entries(state.doc.jobErrors ?? {}).slice(-(MAX_DOC_JOB_ERRORS - 1));
-            state.doc.jobErrors = { ...Object.fromEntries(entries), [jobId]: failure };
             if (runId) {
               state.doc.runs[runId] = { ...(state.doc.runs[runId] ?? {}), error: failure };
             }
-            await save(tx, ws, state.doc);
           }
-        } catch {
-          // fail-open: never roll back job failure state transition if diagnostic doc update fails
-        }
+          await save(tx, ws, state.doc);
+        });
+      } catch {
+        // fail-open: job failure state transition has already committed independently
       }
     }
-  });
+  }
   return failure;
 }
 

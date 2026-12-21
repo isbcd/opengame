@@ -9,10 +9,10 @@ import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
-import { quotes } from '../pilot/quotes.ts';
+import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
-import { execute, type Ticket } from './adapt/jobs.ts';
+import { classifyAdaptError, execute, failed as markAdaptFailed, readRecordedJobFailure, sanitizeFailureText, type Ticket } from './adapt/jobs.ts';
 import { initial, session as adaptSession } from './adapt/store.ts';
 import { services as adaptServices } from './adapt/worker.ts';
 import { stores } from './assets/media.ts';
@@ -764,5 +764,175 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.match(sseText, /event: reconnect/);
     assert.match(sseText, /"type":"reconnect"/);
     assert.match(sseText, /retry: 1000/);
+  });
+
+  it('hardening: batches GET /jobs adapt scans (no N+1), skips adapt scan on non-adapt GET /:id, sanitizes 503/URIs/401/truncated JSON, isolates PG adapt failure TX, and preserves quote reference & transitive dependencies', async () => {
+    // 1. sanitizeFailureText redacts postgres/redis/s3 URIs, Basic/Bearer/API keys, and generic fallback hides raw DB errors
+    const cleanText = sanitizeFailureText('connect postgres://user:pass@db.internal:5432/tv redis://:pw@cache:6379 s3://bucket/k Basic abc123 sk-secret123456789');
+    assert.doesNotMatch(cleanText, /postgres:|redis:|s3:|user:pass|abc123|sk-secret/);
+    const generic = classifyAdaptError(new Error('relation "tv_secret_table" does not exist at postgres://u:p@host/db'));
+    assert.equal(generic.code, 'ADAPT_JOB_FAILED');
+    assert.doesNotMatch(generic.message, /tv_secret_table|postgres/);
+
+    // 2. pilot/media.ts maps upstream 401 -> 503 MEDIA_UPSTREAM_AUTH_FAILED and drops truncated JSON fragments
+    const amrEnv = { AMR_API_INTERNAL_URL: 'https://amr.internal.test', AMR_INTERNAL_TOKEN: 'tok' };
+    const media401 = pilotMedia(amrEnv, async () =>
+      new Response(JSON.stringify({ message: 'bad internal token' }), { status: 401, headers: { 'content-type': 'application/json' } }),
+    );
+    await assert.rejects(
+      () => media401.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
+      (err: unknown) => err instanceof Denied && err.status === 503 && err.message === 'MEDIA_UPSTREAM_AUTH_FAILED',
+    );
+    const truncatedJson = '{"error":{"message":"' + 'x'.repeat(5000);
+    const mediaTrunc = pilotMedia(amrEnv, async () =>
+      new Response(truncatedJson, { status: 422, headers: { 'content-type': 'application/json' } }),
+    );
+    await assert.rejects(
+      () => mediaTrunc.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
+      (err: unknown) => err instanceof Denied && err.status === 422 && !String(err.detail ?? '').startsWith('{'),
+    );
+
+    // 3. canonicalQuoteNodeScope & parseQuoteNodeScope fail closed on nodeIds: [], non-array, malformed subset:
+    assert.throws(() => canonicalQuoteNodeScope(undefined, [], ['n1']), (err: unknown) => err instanceof Denied && err.status === 400);
+    assert.throws(() => canonicalQuoteNodeScope('subset:a,b', undefined, ['a', 'b']), (err: unknown) => err instanceof Denied && err.status === 400);
+    assert.throws(() => parseQuoteNodeScope('subset:'), (err: unknown) => err instanceof Denied && err.status === 400);
+    assert.throws(() => parseQuoteNodeScope('subset:a,,b'), (err: unknown) => err instanceof Denied && err.status === 400);
+
+    // 4. planQuotedSteps keeps unpriced reference/director/editor nodes intact and preserves transitive A -> B -> C order
+    const chainGraph = {
+      nodes: [
+        { id: 'txt-1', type: 'text' as const, position: { x: 0, y: 0 }, data: { nodeType: 'text' as const, status: 'idle' as const, label: 'Brief', prompt: 'Hero enters' } },
+        { id: 'ref-img', type: 'image' as const, position: { x: 0, y: 0 }, data: { nodeType: 'image' as const, status: 'idle' as const, label: 'Uploaded ref', outputUrl: 'https://cdn.example/ref.png' } },
+        { id: 'n-a', type: 'image' as const, position: { x: 0, y: 0 }, data: { nodeType: 'image' as const, status: 'idle' as const, label: 'A', model: 'nano-banana-3', prompt: 'Frame A' } },
+        { id: 'n-b', type: 'video' as const, position: { x: 0, y: 0 }, data: { nodeType: 'video' as const, status: 'idle' as const, label: 'B', model: 'happywan', prompt: 'Clip B', durationSec: 5 } },
+        { id: 'n-c', type: 'video' as const, position: { x: 0, y: 0 }, data: { nodeType: 'video' as const, status: 'idle' as const, label: 'C', model: 'happywan', prompt: 'Clip C', durationSec: 5 } },
+        { id: 'ed-1', type: 'editor' as const, position: { x: 0, y: 0 }, data: { nodeType: 'editor' as const, status: 'idle' as const, label: 'Timeline' } },
+      ],
+      edges: [
+        { id: 'e0', source: 'txt-1', target: 'n-a' },
+        { id: 'e1', source: 'ref-img', target: 'n-a' },
+        { id: 'e2', source: 'n-a', target: 'n-b' },
+        { id: 'e3', source: 'n-b', target: 'n-c' },
+        { id: 'e4', source: 'n-c', target: 'ed-1' },
+      ],
+    };
+    const fullSteps = planQuotedSteps(chainGraph, new Set(['n-a', 'n-b', 'n-c']));
+    assert.deepEqual(fullSteps.map(s => s.nodeId), ['n-a', 'n-b', 'n-c']);
+    assert.deepEqual(fullSteps[0].parents, []);
+    assert.deepEqual(fullSteps[1].parents, ['n-a']);
+    assert.deepEqual(fullSteps[2].parents, ['n-b']);
+
+    const subsetSteps = planQuotedSteps(chainGraph, new Set(['n-a', 'n-c']));
+    assert.deepEqual(subsetSteps.map(s => s.nodeId), ['n-a', 'n-c']);
+    assert.deepEqual(subsetSteps[1].parents, ['n-a'], 'subset {A, C} must retain transitive parent A via unquoted B');
+
+    // 5. adapt/jobs.ts failed() commits tv_jobs='failed' in TX1 before diagnostic doc TX2 (no 25P02 rollback)
+    let txCount = 0;
+    let tx1Committed = false;
+    let cacheWrittenBeforeTx1Commit = false;
+    let persistedJobStatus = 'running';
+    const splitTxClient = {
+      async query(sql: string) {
+        if (sql === 'BEGIN') {
+          txCount += 1;
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql === 'COMMIT') {
+          if (txCount === 1) tx1Committed = true;
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('UPDATE tv_jobs SET status=CASE')) {
+          if (readRecordedJobFailure('ws-1', 'job-tx-split')) cacheWrittenBeforeTx1Commit = true;
+          persistedJobStatus = 'failed';
+          return { rows: [{ status: 'failed' }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_dag_runs') || sql.includes('UPDATE tv_adapt_runs')) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_adapt_sources s JOIN tv_adapt_runs r')) {
+          assert.equal(tx1Committed, true, 'diagnostic doc lookup must run only after TX1 commits');
+          throw new Error('simulated PG error in TX2');
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const splitDb = {
+      query: splitTxClient.query.bind(splitTxClient),
+      connect: async () => splitTxClient,
+    } as unknown as Pool;
+    await markAdaptFailed(
+      splitDb,
+      { kind: 'adapt_analyze', workspaceId: 'ws-1', jobId: 'job-tx-split', sessionHash: 'h', analysisId: 'an-tx', runId: 'run-tx', input: {} },
+      new Error('upstream failed'),
+    );
+    assert.equal(persistedJobStatus, 'failed');
+    assert.equal(tx1Committed, true);
+    assert.equal(cacheWrittenBeforeTx1Commit, false, 'memory cache must not be written before TX1 commits');
+    assert.ok(readRecordedJobFailure('ws-1', 'job-tx-split'));
+
+    // 6. GET /generation/jobs uses at most 1 batched tv_adapt_sources query, GET /:id skips adapt scan for normal jobs, and 503 hides raw errors
+    let adaptSourceScans = 0;
+    const batchDoc = JSON.stringify({
+      version: 1,
+      analysis: { id: 'an-b', sourceTitle: 'S', sourceKind: 'story', aspectRatio: '9:16' },
+      media: {},
+      runs: {},
+      jobErrors: {
+        'job-adapt-1': { jobId: 'job-adapt-1', code: 'RATE_LIMITED', message: 'Rate limited', failedAt: '2026-01-01T00:00:00Z' },
+        'job-adapt-2': { jobId: 'job-adapt-2', code: 'ADAPT_JOB_TIMEOUT', message: 'Timed out', failedAt: '2026-01-01T00:00:00Z' },
+      },
+      updatedAt: '2026-01-01T00:00:00Z',
+    });
+    const genDb = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
+          return {
+            rows: [
+              { id: 'job-adapt-1', runId: 'r1', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed' },
+              { id: 'job-adapt-2', runId: 'r2', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed' },
+              { id: 'job-normal-1', runId: 'r3', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n1', status: 'failed' },
+              { id: 'job-normal-2', runId: 'r4', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n2', status: 'failed' },
+            ],
+            rowCount: 4,
+          };
+        }
+        if (sql.includes('FROM tv_adapt_sources')) {
+          adaptSourceScans += 1;
+          return { rows: [{ source_text: batchDoc }], rowCount: 1 };
+        }
+        if (sql.includes('LEFT JOIN tv_dag_runs r')) {
+          return { rows: [{ job_id: String(params[1]), run_id: 'r3', status: 'failed', project_id: 'proj-user' }], rowCount: 1 };
+        }
+        throw new Error('ECONNREFUSED postgres://secret:pass@db.internal:5432/tv');
+      },
+      async connect() {
+        throw new Error('ECONNREFUSED postgres://secret:pass@db.internal:5432/tv');
+      },
+    } as unknown as Pool;
+    const genApp = withActor(new Hono<CloudEnv>());
+    genApp.route('/generation', generation(genDb, {} as unknown as Transport));
+
+    const listRes = await genApp.request('/generation/jobs');
+    assert.equal(listRes.status, 200);
+    const listed = (await listRes.json()) as Array<{ id: string; errorCode?: string }>;
+    assert.equal(adaptSourceScans, 1, 'GET /jobs must batch adapt lookups into at most 1 query');
+    assert.equal(listed.find(j => j.id === 'job-adapt-1')?.errorCode, 'RATE_LIMITED');
+    assert.equal(listed.find(j => j.id === 'job-adapt-2')?.errorCode, 'ADAPT_JOB_TIMEOUT');
+    assert.equal(listed.find(j => j.id === 'job-normal-1')?.errorCode, 'JOB_EXECUTION_FAILED');
+
+    const nonAdaptSingle = await genApp.request('/generation/job-normal-1');
+    assert.equal(nonAdaptSingle.status, 200);
+    assert.equal(adaptSourceScans, 1, 'GET /:id must NOT scan tv_adapt_sources for non-adapt projects');
+
+    const fail503 = await genApp.request('/generation/projects/p1/canvases/c1/run', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ quoteId: 'q1' }),
+    });
+    assert.equal(fail503.status, 503);
+    const body503 = (await fail503.json()) as { message?: string };
+    assert.doesNotMatch(body503.message ?? '', /ECONNREFUSED|postgres|secret/);
   });
 });

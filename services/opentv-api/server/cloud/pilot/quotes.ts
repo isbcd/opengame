@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
@@ -16,7 +16,7 @@ export const batch = z.strictObject({
   expectedRevision: revision,
   batchId: id,
   nodeId: id.optional(),
-  nodeIds: z.array(id).max(100).optional(),
+  nodeIds: z.array(id).min(1).max(100).optional(),
 });
 type Batch = z.infer<typeof batch>;
 const retake = batch.extend({ requestId: id, targetNodeId: id });
@@ -33,15 +33,40 @@ export function hasPricedModel(node: { data?: Record<string, unknown> }): boolea
  * - Single node: raw `nodeId`
  * - Proper multi-node subset (`2 <= k < full`): `"subset:" + sortedUnique.join(",")`
  */
+const VALID_QUOTE_NODE_ID_RE = /^[\w-]{1,128}$/;
+
 export function canonicalQuoteNodeScope(
   nodeId: string | undefined,
   nodeIds: readonly string[] | undefined,
   allPricedIds: ReadonlySet<string> | readonly string[],
 ): string | undefined {
-  const trimmedNodeId = typeof nodeId === 'string' && nodeId.trim() ? nodeId.trim() : undefined;
-  const uniqueIds = nodeIds?.length
-    ? [...new Set(nodeIds.map((value) => value.trim()).filter(Boolean))].sort()
-    : [];
+  let trimmedNodeId: string | undefined;
+  if (nodeId !== undefined) {
+    if (typeof nodeId !== 'string' || !VALID_QUOTE_NODE_ID_RE.test(nodeId.trim())) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: nodeId must be a valid single node ID (1-128 word/hyphen characters).',
+      });
+    }
+    trimmedNodeId = nodeId.trim();
+  }
+  let uniqueIds: string[] = [];
+  if (nodeIds !== undefined) {
+    if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
+      });
+    }
+    const cleaned: string[] = [];
+    for (const value of nodeIds) {
+      if (typeof value !== 'string' || !VALID_QUOTE_NODE_ID_RE.test(value.trim())) {
+        throw new Denied(400, 'INVALID_BATCH', {
+          detail: 'INVALID_BATCH: Every entry in nodeIds must be a valid node ID (1-128 word/hyphen characters).',
+        });
+      }
+      cleaned.push(value.trim());
+    }
+    uniqueIds = [...new Set(cleaned)].sort();
+  }
   if (trimmedNodeId && uniqueIds.length > 0) {
     if (uniqueIds.length !== 1 || uniqueIds[0] !== trimmedNodeId) {
       throw new Denied(400, 'INVALID_BATCH', {
@@ -61,16 +86,134 @@ export function canonicalQuoteNodeScope(
 }
 
 export function parseQuoteNodeScope(scope: string | null | undefined): string[] | undefined {
-  if (!scope) return undefined;
+  if (scope === null || scope === undefined || scope === '') return undefined;
   if (scope.startsWith(SUBSET_SCOPE_PREFIX)) {
-    const ids = scope
-      .slice(SUBSET_SCOPE_PREFIX.length)
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-    return ids.length ? [...new Set(ids)].sort() : [];
+    const rawParts = scope.slice(SUBSET_SCOPE_PREFIX.length).split(',');
+    if (rawParts.length === 0 || rawParts.some((part) => !VALID_QUOTE_NODE_ID_RE.test(part.trim()))) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: Malformed subset node scope.',
+      });
+    }
+    return [...new Set(rawParts.map((part) => part.trim()))].sort();
+  }
+  if (!VALID_QUOTE_NODE_ID_RE.test(scope)) {
+    throw new Denied(400, 'INVALID_BATCH', {
+      detail: 'INVALID_BATCH: Malformed node scope.',
+    });
   }
   return [scope];
+}
+
+/**
+ * Computes direct-and-transitive upstream parent dependencies among `selectedIds` over the full
+ * original edge list. Intermediate unquoted or reference nodes (e.g. `A -> B -> C` where `B` is
+ * unquoted) bridge `A` to `C` instead of severing execution order.
+ */
+export function computeTransitiveParents(
+  edges: readonly Pick<CanvasEdge, 'source' | 'target'>[] | undefined,
+  selectedIds: ReadonlySet<string>,
+): Map<string, string[]> {
+  const incoming = new Map<string, string[]>();
+  for (const edge of edges ?? []) {
+    if (!edge?.source || !edge?.target) continue;
+    let list = incoming.get(edge.target);
+    if (!list) {
+      list = [];
+      incoming.set(edge.target, list);
+    }
+    list.push(edge.source);
+  }
+  const parentsByNode = new Map<string, string[]>();
+  for (const nodeId of selectedIds) {
+    const found = new Set<string>();
+    const visited = new Set<string>([nodeId]);
+    const queue = [...(incoming.get(nodeId) ?? [])];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      if (selectedIds.has(curr)) {
+        found.add(curr);
+      } else {
+        for (const prev of incoming.get(curr) ?? []) {
+          if (!visited.has(prev)) queue.push(prev);
+        }
+      }
+    }
+    parentsByNode.set(nodeId, [...found]);
+  }
+  return parentsByNode;
+}
+
+/**
+ * Plans execution steps for `quotedNodeIds` against the FULL original canvas graph so unpriced
+ * reference media / director / editor nodes remain intact for prompt & dependency resolution,
+ * and subset quotes preserve transitive `A -> B -> C` ordering.
+ */
+export function planQuotedSteps(
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  quotedNodeIds: ReadonlySet<string>,
+): Step[] {
+  if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
+    throw new InvalidGraph();
+  }
+  const nodeIds = new Set<string>();
+  const incoming = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (typeof node?.id !== 'string' || !node.id || nodeIds.has(node.id) || !node.data) {
+      throw new InvalidGraph();
+    }
+    nodeIds.add(node.id);
+    incoming.set(node.id, []);
+  }
+  for (const edge of graph.edges ?? []) {
+    if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) {
+      throw new InvalidGraph();
+    }
+    incoming.get(edge.target)!.push(edge.source);
+  }
+
+  // Verify the full graph is acyclic before computing transitive dependencies.
+  const perm = new Set<string>();
+  const temp = new Set<string>();
+  const checkAcyclic = (curr: string) => {
+    if (perm.has(curr)) return;
+    if (temp.has(curr)) throw new InvalidGraph();
+    temp.add(curr);
+    for (const prev of incoming.get(curr) ?? []) checkAcyclic(prev);
+    temp.delete(curr);
+    perm.add(curr);
+  };
+  for (const curr of nodeIds) checkAcyclic(curr);
+
+  const stepById = new Map<string, Step>();
+  for (const node of graph.nodes) {
+    if (!quotedNodeIds.has(node.id)) continue;
+    const [step] = planSteps(graph, node.id);
+    if (!step) throw new InvalidGraph();
+    stepById.set(node.id, step);
+  }
+  if (stepById.size === 0) throw new InvalidGraph();
+
+  const parentsByNode = computeTransitiveParents(graph.edges, quotedNodeIds);
+  const ordered: Step[] = [];
+  const emitted = new Set<string>();
+  const visiting = new Set<string>();
+  const emit = (curr: string) => {
+    if (emitted.has(curr)) return;
+    if (visiting.has(curr)) throw new InvalidGraph();
+    visiting.add(curr);
+    const parents = parentsByNode.get(curr) ?? [];
+    for (const parent of parents) emit(parent);
+    visiting.delete(curr);
+    emitted.add(curr);
+    const step = stepById.get(curr)!;
+    ordered.push({ ...step, parents });
+  };
+  for (const node of graph.nodes) {
+    if (stepById.has(node.id)) emit(node.id);
+  }
+  return ordered;
 }
 
 export function isNodeInQuoteScope(scope: string | null | undefined, targetNodeId: string): boolean {
@@ -380,26 +523,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const scopedIds = parseQuoteNodeScope(nodeScope);
-          let quotedSteps: Step[];
-          if (scopedIds && scopedIds.length === 1) {
-            quotedSteps = planSteps(parsedGraph, scopedIds[0]).filter(s => costs.has(s.nodeId));
-          } else {
-            const keptNodes = parsedGraph.nodes.filter(n => {
-              if (costs.has(n.id)) return true;
-              const data = (n.data ?? {}) as Record<string, unknown>;
-              const rawKind = String(n.type ?? data.nodeType ?? '').trim().toLowerCase();
-              return (rawKind === 'text' || rawKind === 'script') && !hasPricedModel({ data });
-            });
-            const keptIds = new Set(keptNodes.map(n => n.id));
-            const scopedGraph = {
-              nodes: keptNodes,
-              edges: (parsedGraph.edges ?? []).filter(e => keptIds.has(e.source) && keptIds.has(e.target)),
-            };
-            quotedSteps = planSteps(scopedGraph)
-              .filter(s => costs.has(s.nodeId))
-              .map(s => ({ ...s, parents: s.parents.filter(parentId => costs.has(parentId)) }));
-          }
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(costs.keys()));
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

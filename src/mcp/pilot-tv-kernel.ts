@@ -113,8 +113,8 @@ export interface PilotTvPort {
   ): Promise<TvSuperAgentCanvasSummary>;
   updateProjectMeta?(
     actor: PilotTvActor,
-    input: { projectId: string; title?: string; aspectRatio?: string; requestId?: string },
-  ): Promise<{ projectId: string; name?: string; aspectRatio?: string }>;
+    input: { projectId: string; title?: string; aspectRatio?: string; canvasId?: string; requestId?: string },
+  ): Promise<{ projectId: string; name?: string; aspectRatio?: string; revision?: string }>;
   authorCanvas(actor: PilotTvActor, input: TvInternalAuthorRequest): Promise<TvInternalAuthorResponse>;
   /** Read-only staged quote preview (NEVER queues jobs or spends credits). */
   previewQuote(actor: PilotTvActor, input: TvInternalQuotePreviewRequest): Promise<TvInternalQuoteCard>;
@@ -159,14 +159,24 @@ const TV_QUOTE_MAX_NODES = 100;
  * Returns `undefined` for full-canvas batch quotes (`scope === undefined`).
  */
 export function parseQuoteNodeScopeIds(scope: string | undefined): string[] | undefined {
-  if (!scope) return undefined;
+  if (scope === undefined || scope === '') return undefined;
   if (scope.startsWith(TV_QUOTE_SUBSET_PREFIX)) {
-    const ids = scope
-      .slice(TV_QUOTE_SUBSET_PREFIX.length)
-      .split(',')
-      .map(part => part.trim())
-      .filter(Boolean);
-    return ids.length > 0 ? ids : undefined;
+    const rawParts = scope.slice(TV_QUOTE_SUBSET_PREFIX.length).split(',');
+    if (rawParts.length === 0 || rawParts.some(part => !TV_NODE_ID_RE.test(part.trim()))) {
+      throw new ToolInputError(
+        'INVALID_BATCH: Malformed subset quote scope; every node ID must match 1-128 word/hyphen characters.',
+        'nodeIds',
+        'invalid_format',
+      );
+    }
+    return [...new Set(rawParts.map(part => part.trim()))].sort();
+  }
+  if (!TV_NODE_ID_RE.test(scope)) {
+    throw new ToolInputError(
+      'INVALID_BATCH: Malformed quote nodeId; must match 1-128 word/hyphen characters.',
+      'nodeId',
+      'invalid_format',
+    );
   }
   return [scope];
 }
@@ -183,10 +193,39 @@ export function canonicalQuoteNodeScope(
   nodeIds: readonly string[] | undefined,
   allPricedIds: readonly string[],
 ): string | undefined {
-  const trimmedNodeId = typeof nodeId === 'string' && nodeId.trim() ? nodeId.trim() : undefined;
-  const sortedUnique = Array.isArray(nodeIds)
-    ? [...new Set(nodeIds.map(value => (typeof value === 'string' ? value.trim() : '')).filter(Boolean))].sort()
-    : [];
+  let trimmedNodeId: string | undefined;
+  if (nodeId !== undefined) {
+    if (typeof nodeId !== 'string' || !TV_NODE_ID_RE.test(nodeId.trim())) {
+      throw new ToolInputError(
+        'INVALID_BATCH: nodeId must be a valid single node ID (1-128 word/hyphen characters).',
+        'nodeId',
+        'invalid_format',
+      );
+    }
+    trimmedNodeId = nodeId.trim();
+  }
+  let sortedUnique: string[] = [];
+  if (nodeIds !== undefined) {
+    if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
+      throw new ToolInputError(
+        'INVALID_BATCH: nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
+        'nodeIds',
+        'invalid_format',
+      );
+    }
+    const cleaned: string[] = [];
+    for (const value of nodeIds) {
+      if (typeof value !== 'string' || !TV_NODE_ID_RE.test(value.trim())) {
+        throw new ToolInputError(
+          'INVALID_BATCH: Every entry in nodeIds must be a valid node ID (1-128 word/hyphen characters).',
+          'nodeIds',
+          'invalid_format',
+        );
+      }
+      cleaned.push(value.trim());
+    }
+    sortedUnique = [...new Set(cleaned)].sort();
+  }
   if (trimmedNodeId && sortedUnique.length > 0) {
     if (sortedUnique.length !== 1 || sortedUnique[0] !== trimmedNodeId) {
       throw new ToolInputError(
@@ -231,7 +270,7 @@ export function computeTvQuoteFingerprint(input: {
   const graphText = typeof input.rawGraphText === 'string'
     ? input.rawGraphText
     : canonicalTvGraphJson(input.graph);
-  const effectiveNodeScope = input.nodeIds?.length
+  const effectiveNodeScope = input.nodeIds !== undefined
     ? canonicalQuoteNodeScope(
         input.nodeId,
         input.nodeIds,
@@ -511,17 +550,26 @@ function assertNoSocialUrlsInText(text: unknown, field: string, options: { video
   }
 }
 
-function collectNestedTextStrings(payload: unknown, out: Array<{ field: string; text: string }>): void {
-  if (!payload || typeof payload !== 'object') return;
+const MAX_NESTED_TEXT_SCAN_DEPTH = 16;
+
+function collectNestedTextStrings(
+  payload: unknown,
+  out: Array<{ field: string; text: string }>,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): void {
+  if (depth > MAX_NESTED_TEXT_SCAN_DEPTH || !payload || typeof payload !== 'object') return;
+  if (seen.has(payload)) return;
+  seen.add(payload);
   if (Array.isArray(payload)) {
-    for (const item of payload) collectNestedTextStrings(item, out);
+    for (const item of payload) collectNestedTextStrings(item, out, depth + 1, seen);
     return;
   }
   for (const [key, value] of Object.entries(payload as Record<string, unknown>)) {
     if (typeof value === 'string' && value.trim()) {
       out.push({ field: key, text: value.trim() });
     } else if (value && typeof value === 'object') {
-      collectNestedTextStrings(value, out);
+      collectNestedTextStrings(value, out, depth + 1, seen);
     }
   }
 }
@@ -781,10 +829,17 @@ export async function dispatchPilotTvTool(
           'invalid_enum',
         );
       }
+      const metaCanvasId =
+        typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim()
+          ? rawArgs.canvasId.trim()
+          : isPlainRecord(rawArgs.params) && typeof rawArgs.params.canvasId === 'string' && rawArgs.params.canvasId.trim()
+            ? rawArgs.params.canvasId.trim()
+            : undefined;
       const updated = await port.updateProjectMeta(actor, {
         projectId,
         ...(typeof rawArgs.title === 'string' ? { title: rawArgs.title } : {}),
         ...(rawAspectRatio ? { aspectRatio: rawAspectRatio } : {}),
+        ...(metaCanvasId ? { canvasId: metaCanvasId } : {}),
         ...(requestId ? { requestId } : {}),
       });
       return { workId: projectId, result: { studio: 'tv', ...updated } };
@@ -1077,7 +1132,15 @@ export async function dispatchPilotTvTool(
               : stage
                 ? `stage-${stage}`
                 : 'stage-default';
-        const nodeId = typeof params.nodeId === 'string' && params.nodeId.trim() ? params.nodeId.trim() : undefined;
+        const rawNodeIdInput = params.nodeId;
+        if (rawNodeIdInput !== undefined && (typeof rawNodeIdInput !== 'string' || !rawNodeIdInput.trim())) {
+          throw new ToolInputError(
+            'params.nodeId must be a non-empty valid node ID when provided.',
+            'nodeId',
+            'invalid_format',
+          );
+        }
+        const nodeId = typeof rawNodeIdInput === 'string' ? rawNodeIdInput.trim() : undefined;
         if (nodeId && !TV_NODE_ID_RE.test(nodeId)) {
           throw new ToolInputError(
             'params.nodeId must be a single valid node ID (1-128 word/hyphen characters); use params.nodeIds for multi-node subsets.',
@@ -1085,17 +1148,25 @@ export async function dispatchPilotTvTool(
             'invalid_format',
           );
         }
-        const rawNodeIds = Array.isArray(params.nodeIds)
-          ? params.nodeIds
-          : Array.isArray(batchObj?.nodeIds)
-            ? batchObj.nodeIds
-            : undefined;
+        const rawNodeIdsInput =
+          params.nodeIds !== undefined
+            ? params.nodeIds
+            : batchObj?.nodeIds !== undefined
+              ? batchObj.nodeIds
+              : undefined;
         let nodeIds: string[] | undefined;
-        if (rawNodeIds !== undefined) {
-          const cleaned = rawNodeIds
+        if (rawNodeIdsInput !== undefined) {
+          if (!Array.isArray(rawNodeIdsInput) || rawNodeIdsInput.length === 0) {
+            throw new ToolInputError(
+              'INVALID_BATCH: params.nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
+              'nodeIds',
+              'invalid_format',
+            );
+          }
+          const cleaned = rawNodeIdsInput
             .map(v => (typeof v === 'string' ? v.trim() : ''))
             .filter(Boolean);
-          if (cleaned.length !== rawNodeIds.length) {
+          if (cleaned.length !== rawNodeIdsInput.length) {
             throw new ToolInputError('params.nodeIds must contain non-empty node ID strings.', 'nodeIds', 'invalid_format');
           }
           if (cleaned.length > TV_QUOTE_MAX_NODES) {
@@ -1110,10 +1181,7 @@ export async function dispatchPilotTvTool(
               );
             }
           }
-          const sortedUnique = [...new Set(cleaned)].sort();
-          if (sortedUnique.length > 0) {
-            nodeIds = sortedUnique;
-          }
+          nodeIds = [...new Set(cleaned)].sort();
         }
         const isRetakeAction = subAction === 'retake' || stage === 'retake';
         if (!isRetakeAction && nodeId && nodeIds && !(nodeIds.length === 1 && nodeIds[0] === nodeId)) {
@@ -1697,6 +1765,7 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         workspaceId: actor.workspaceId,
         ...(input.title ? { title: input.title } : {}),
         ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+        ...(input.canvasId ? { canvasId: input.canvasId } : {}),
         ...(input.requestId ? { requestId: input.requestId } : {}),
       }),
     authorCanvas: (actor, input) =>

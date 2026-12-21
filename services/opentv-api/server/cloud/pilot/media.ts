@@ -24,8 +24,9 @@ const MAX_UPSTREAM_ERROR_BYTES = 4096;
 
 function sanitizeUpstreamText(raw: string): string {
   return raw
-    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[redacted-uri]')
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '[redacted-auth]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
     .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -47,7 +48,8 @@ function defaultClientStatusAndCode(status: number): { status: DeniedStatus; cod
     case 400:
       return { status: 400, code: 'MEDIA_REQUEST_INVALID', fallbackMessage: 'Media request parameters were rejected.' };
     case 401:
-      return { status: 401, code: 'MEDIA_UNAUTHORIZED', fallbackMessage: 'Media service authentication failed.' };
+      // Upstream 401 on an internal-token call is a backend/service auth failure, not an end-user OIDC expiry.
+      return { status: 503, code: 'MEDIA_UPSTREAM_AUTH_FAILED', fallbackMessage: 'Media service authentication is temporarily unavailable.' };
     case 402:
       return { status: 402, code: 'INSUFFICIENT_BALANCE', fallbackMessage: 'Insufficient workspace credits for media generation.' };
     case 403:
@@ -110,12 +112,15 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     nestedError?.code
     ?? parsed?.code
     ?? (typeof parsed?.error === 'string' ? parsed.error : undefined);
+  const trimmedRaw = rawText.trimStart();
+  const isRawStructuredOrHtml =
+    trimmedRaw.startsWith('{') || trimmedRaw.startsWith('[') || trimmedRaw.startsWith('<');
   const rawMessage =
     (typeof nestedError?.message === 'string' && nestedError.message)
     || (typeof parsed?.message === 'string' && parsed.message)
     || (typeof parsed?.detail === 'string' && parsed.detail)
     || (typeof parsed?.error === 'string' && parsed.error)
-    || (!parsed && rawText ? rawText : '');
+    || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
   const code = normalizeUpstreamCode(rawCode, defaults.code);
   const detail = sanitizeUpstreamText(rawMessage) || defaults.fallbackMessage;
   return new Denied(defaults.status, code, { detail });

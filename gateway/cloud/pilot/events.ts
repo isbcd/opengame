@@ -388,7 +388,25 @@ const INSUFFICIENT_BALANCE_CODE_RE = /^(?:insufficient_(?:balance|credits|funds)
 const INSUFFICIENT_BALANCE_TEXT_RE = /\binsufficient[_ ]balance\b|\binsufficient[_ ]credits\b|\binsufficient[_ ]funds\b|\bpayment[_ ]required\b|\bhttp\s*402\b|\bstatus(?:\s*code)?\s*[:=]?\s*402\b|余额不足/i;
 
 function normalizePilotToolName(name: string): string {
-  return name.trim().toLowerCase().replace(/^mcp__[^_]+__/, '');
+  return name.trim().toLowerCase().replace(/^mcp__(?:(?!__).)+__/, '');
+}
+
+function isTvScopedToolCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+  output?: unknown,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  if (
+    clean !== 'opendesign_project_write'
+    && clean !== 'opendesign_studio_action'
+    && clean !== 'opendesign_job_read'
+  ) {
+    return false;
+  }
+  const outRec = asRecord(output);
+  const studio = nonEmptyString(args?.studio) ?? nonEmptyString(outRec?.studio);
+  return studio === 'tv';
 }
 
 /** True when a settled tool call mutated a TV Studio project or canvas (`studio="tv"`). */
@@ -430,19 +448,32 @@ function hasInsufficientBalanceSignal(value: unknown, depth = 0): boolean {
   }
   if (typeof value === 'object') {
     const rec = value as Record<string, unknown>;
+    if (rec.state !== undefined) {
+      const normalizedState = normalizePilotMediaState(rec.state);
+      if (normalizedState !== undefined && normalizedState !== 'failed') {
+        return false;
+      }
+    }
     if (rec.status === 402 || rec.statusCode === 402 || rec.httpStatus === 402) return true;
-    for (const key of ['code', 'errorCode', 'legacyCode', 'category', 'errorCategory', 'error', 'message', 'detail', 'reason']) {
+    for (const key of ['code', 'errorCode', 'legacyCode', 'category', 'errorCategory', 'error', 'message', 'detail', 'details', 'reason']) {
       if (hasInsufficientBalanceSignal(rec[key], depth + 1)) return true;
     }
-    if (Array.isArray(rec.jobs) && rec.jobs.some(item => hasInsufficientBalanceSignal(item, depth + 1))) return true;
-    if (rec.job && hasInsufficientBalanceSignal(rec.job, depth + 1)) return true;
+    if (Array.isArray(rec.jobs) && rec.jobs.some(item => hasFailedJobWith402Signal(item, depth + 1))) return true;
+    if (rec.job && hasFailedJobWith402Signal(rec.job, depth + 1)) return true;
   }
   return false;
 }
 
+function hasFailedJobWith402Signal(rawJob: unknown, depth = 0): boolean {
+  const rec = asRecord(rawJob);
+  if (!rec) return false;
+  if (normalizePilotMediaState(rec.state) !== 'failed') return false;
+  return hasInsufficientBalanceSignal(rec, depth + 1);
+}
+
 /**
- * True when `opendesign_capability_run`, `generate_media`, or TV `stage_produce` failed with
- * `insufficient_balance` / HTTP 402.
+ * True when `opendesign_capability_run`, `generate_media`, `opendesign_job_read(action="status")`,
+ * or TV `stage_produce` failed with `insufficient_balance` / HTTP 402.
  */
 export function isInsufficientBalanceToolFailure(
   toolName: string,
@@ -453,15 +484,35 @@ export function isInsufficientBalanceToolFailure(
 ): boolean {
   const clean = normalizePilotToolName(toolName);
   const outRec = asRecord(output);
+  const isJobRead = clean === 'opendesign_job_read';
   const isWatchedTool =
     clean === 'opendesign_capability_run'
     || clean === 'generate_media'
-    || clean === 'opendesign_job_read'
+    || isJobRead
     || (clean === 'opendesign_studio_action'
       && ((nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase() === 'stage_produce'));
   if (!isWatchedTool) return false;
-  const failed = !ok || outRec?.ok === false || (Array.isArray(outRec?.jobs) && outRec.jobs.some(j => asRecord(j)?.state === 'failed'));
-  if (!failed && !hasInsufficientBalanceSignal(output)) return false;
+  if (isJobRead) {
+    const readAction = (nonEmptyString(args?.action) ?? '').toLowerCase();
+    // Listing historical workspace jobs must never re-trip the 402 breaker after the user recharges.
+    if (readAction === 'list' || (!readAction && Array.isArray(outRec?.jobs))) {
+      return false;
+    }
+    const callFailed = !ok || outRec?.ok === false;
+    const jobFailedWith402 =
+      (outRec?.job ? hasFailedJobWith402Signal(outRec.job) : false)
+      || (outRec?.state !== undefined ? hasFailedJobWith402Signal(outRec) : false);
+    if (!callFailed && !jobFailedWith402) return false;
+    return jobFailedWith402
+      || hasInsufficientBalanceSignal(output)
+      || (callFailed && typeof rawText === 'string' && INSUFFICIENT_BALANCE_TEXT_RE.test(rawText));
+  }
+  const hasFailedJob =
+    (Array.isArray(outRec?.jobs) && outRec.jobs.some(j => normalizePilotMediaState(asRecord(j)?.state) === 'failed'))
+    || (outRec?.job !== undefined && normalizePilotMediaState(asRecord(outRec.job)?.state) === 'failed')
+    || (outRec?.state !== undefined && normalizePilotMediaState(outRec.state) === 'failed');
+  const failed = !ok || outRec?.ok === false || hasFailedJob;
+  if (!failed) return false;
   return hasInsufficientBalanceSignal(output) || (typeof rawText === 'string' && INSUFFICIENT_BALANCE_TEXT_RE.test(rawText));
 }
 
@@ -806,10 +857,17 @@ export type PilotTranslatorContext = {
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
   /** Dynamically reports whether this conversation is a TV Studio conversation. */
   isTvConversation?: () => boolean;
+  /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
+  activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
   /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
   onTvProjectTouched?: () => Promise<void> | void;
   /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
   onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<void> | void;
+  /**
+   * Called when a neutral `'auto'` turn creates/mutates a TV project mid-turn and then attempts direct paid media
+   * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
+   */
+  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<void> | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -845,9 +903,12 @@ export function createPilotEventTranslator(
   const lastMediaProgressSig = new Map<string, string>();
   /** Dynamically discovered gameId when a turn creates or duplicates a game mid-turn. */
   let discoveredGameId: string | undefined;
+  const startedAsTvConversation = Boolean(context.isTvConversation?.());
   let touchedTvProject = false;
+  let touchedTvProjectMidTurnInAuto = false;
   let tvBalanceExhausted = false;
   let tvBalanceCircuitBroken = false;
+  let tvMidTurnAutoMediaBroken = false;
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
@@ -856,6 +917,27 @@ export function createPilotEventTranslator(
 
   const isTvConversation = (): boolean =>
     touchedTvProject || Boolean(context.isTvConversation?.());
+
+  const enforceMidTurnTvAutoMediaGuard = async (toolName: string, args?: Record<string, unknown>) => {
+    if (
+      !touchedTvProjectMidTurnInAuto
+      || tvMidTurnAutoMediaBroken
+      || tvBalanceCircuitBroken
+      || context.activeMediaPolicyMode !== 'auto'
+    ) {
+      return;
+    }
+    const clean = normalizePilotToolName(toolName);
+    const isDirectPaidMedia =
+      clean === 'generate_media'
+      || (clean === 'opendesign_capability_run' && args?.dryRun !== true);
+    if (!isDirectPaidMedia) return;
+    tvMidTurnAutoMediaBroken = true;
+    await context.onTvMidTurnAutoMediaGuard?.({
+      tool: toolName,
+      reason: 'direct_paid_media_after_mid_turn_tv_touch_under_auto',
+    });
+  };
 
   const enforcePost402TvGuard = async (toolName: string, args?: Record<string, unknown>) => {
     if (!tvBalanceExhausted || tvBalanceCircuitBroken || !isTvConversation()) return;
@@ -938,6 +1020,9 @@ export function createPilotEventTranslator(
       if (SHELL_PROGRESS_TOOLS.has(draftToolLower) || draftToolLower === 'generate_media') {
         await enforcePost402TvGuard(tool.name, callArgs.get(tool.callId));
       }
+      if (draftToolLower === 'generate_media') {
+        await enforceMidTurnTvAutoMediaGuard(tool.name, callArgs.get(tool.callId));
+      }
       if (PILOT_MEDIA_TOOLS.has(tool.name)) {
         const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
         if (updates.length > 0) {
@@ -963,6 +1048,7 @@ export function createPilotEventTranslator(
       callArgs.set(call.id, call.arguments);
       await startTool(call.id, call.name, undefined, call.arguments);
       await enforcePost402TvGuard(call.name, call.arguments);
+      await enforceMidTurnTvAutoMediaGuard(call.name, call.arguments);
       if (context.onMediaJobs) {
         const initial = initialMediaJobFromCallArgs(call.name, call.id, call.arguments);
         if (initial) {
@@ -999,14 +1085,22 @@ export function createPilotEventTranslator(
         mountedGames.add(createdId);
       }
     }
+    const tvScoped = isTvScopedToolCall(event.name, args, output);
     if (ok && isTvWriteToolCall(event.name, args, output)) {
       touchedTvProject = true;
+      if (!startedAsTvConversation && context.activeMediaPolicyMode === 'auto') {
+        touchedTvProjectMidTurnInAuto = true;
+      }
       await context.onTvProjectTouched?.();
     }
-    if (isTvConversation()) {
+    if (isTvConversation() || tvScoped) {
       if (isInsufficientBalanceToolFailure(event.name, ok, args, output, event.text)) {
+        if (tvScoped && !touchedTvProject) {
+          touchedTvProject = true;
+          await context.onTvProjectTouched?.();
+        }
         tvBalanceExhausted = true;
-      } else if (tvBalanceExhausted) {
+      } else if (tvBalanceExhausted && isTvConversation()) {
         await enforcePost402TvGuard(event.name, args);
       }
     }

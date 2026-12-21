@@ -4,6 +4,7 @@ export type SuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
 export type SuperAgentPermissionMode = 'on-request' | 'auto';
 
 export interface SuperAgentHandoffPayload {
+  handoffId?: string;
   prompt: string;
   projectId?: string;
   canvasId?: string;
@@ -16,6 +17,14 @@ export interface SuperAgentHandoffPayload {
 export type SuperAgentMessage = {
   type: 'opentv:super-agent';
 } & SuperAgentHandoffPayload;
+
+export interface SuperAgentHandoffResult {
+  handedOff: boolean;
+  ok: boolean;
+  error?: string;
+}
+
+const DEFAULT_HANDOFF_ACK_TIMEOUT_MS = 60_000;
 
 export function mapExecutionModeForSuperAgent(mode?: string): SuperAgentExecutionMode | undefined {
   if (!mode) return undefined;
@@ -30,6 +39,7 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
     type: 'opentv:super-agent',
     prompt: payload.prompt,
   };
+  if (payload.handoffId) msg.handoffId = payload.handoffId;
   if (payload.projectId) msg.projectId = payload.projectId;
   if (payload.canvasId) msg.canvasId = payload.canvasId;
   if (payload.files?.length) msg.files = payload.files;
@@ -45,4 +55,52 @@ export function postSuperAgentHandoff(payload: SuperAgentHandoffPayload): boolea
   }
   window.parent.postMessage(buildSuperAgentMessage(payload), window.location.origin);
   return true;
+}
+
+/**
+ * Posts an embedded `opentv:super-agent` handoff and waits for the host's
+ * `opentv:super-agent-ack` confirmation before callers clear staged prompt/files.
+ */
+export function requestSuperAgentHandoff(
+  payload: SuperAgentHandoffPayload,
+  timeoutMs = DEFAULT_HANDOFF_ACK_TIMEOUT_MS,
+): Promise<SuperAgentHandoffResult> {
+  if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) {
+    return Promise.resolve({ handedOff: false, ok: false });
+  }
+  const handoffId =
+    payload.handoffId
+    ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tv-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  return new Promise<SuperAgentHandoffResult>((resolve) => {
+    let settled = false;
+    const finish = (result: SuperAgentHandoffResult) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(result);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return;
+      const data = event.data as { type?: unknown; handoffId?: unknown; ok?: unknown; error?: unknown } | null;
+      if (!data || data.type !== 'opentv:super-agent-ack' || data.handoffId !== handoffId) return;
+      finish({
+        handedOff: true,
+        ok: data.ok === true,
+        ...(typeof data.error === 'string' && data.error.trim() ? { error: data.error.trim() } : {}),
+      });
+    };
+    const timer = window.setTimeout(() => {
+      finish({
+        handedOff: true,
+        ok: false,
+        error: 'Timed out waiting for Super Agent handoff confirmation. Please retry.',
+      });
+    }, timeoutMs);
+    window.addEventListener('message', onMessage);
+    window.parent.postMessage(buildSuperAgentMessage({ ...payload, handoffId }), window.location.origin);
+  });
 }

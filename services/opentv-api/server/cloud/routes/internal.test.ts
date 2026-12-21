@@ -1587,5 +1587,53 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     });
     assert.equal(missingTplRes.status, 404);
     assert.equal(((await missingTplRes.json()) as { error?: string }).error, 'TEMPLATE_NOT_FOUND');
+
+    // 7. Hardening: POST /quotes/preview rejects empty nodeIds: [] (fail-closed)
+    const emptySubsetRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-empty-subset',
+        nodeIds: [],
+      }),
+    });
+    assert.equal(emptySubsetRes.status, 400);
+
+    // 8. Hardening: POST /canvases checks idempotency BEFORE fetching remote template catalog
+    let templateFetchCount = 0;
+    const replayDb = {
+      async query(sql: string) {
+        if (sql.includes('FROM tv_internal_canvas_requests')) {
+          return { rows: [{ project_id: 'p-replayed', canvas_id: 'c-replayed', title: 'Existing', revision: '2' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        throw new Error('should not open transaction on fast replay hit');
+      },
+    } as unknown as Pool;
+    const replayApp = internalSuperAgentRoutes(replayDb, token, {
+      fetchTemplates: (async () => {
+        templateFetchCount += 1;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+    });
+    const replayRes = await replayApp.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-already-created',
+        workspaceId: 'ws-1',
+        name: 'Replay Test',
+        templateId: 'tpl-comic-changan-16x9',
+      }),
+    });
+    assert.equal(replayRes.status, 200);
+    assert.equal(templateFetchCount, 0, 'idempotent POST /canvases replay must skip remote template fetches');
   });
 });

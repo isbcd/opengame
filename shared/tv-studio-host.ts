@@ -108,10 +108,116 @@ export function isRemoteWebArtifact(
   return Boolean(artifact?.kind === 'web' && !isTvCanvasArtifact(artifact));
 }
 
+export const TV_HANDOFF_MAX_FILES = 30;
+export const TV_HANDOFF_MAX_FILE_BYTES = 50 * 1024 * 1024;
+
+const TV_HANDOFF_BLOCKED_EXTENSIONS = new Set([
+  'svg', 'svgz', 'xml', 'xhtml', 'htm', 'html', 'mhtml',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+  'exe', 'dll', 'bat', 'cmd', 'msi', 'com', 'scr', 'ps1', 'vbs', 'wsf',
+  'app', 'dmg', 'pkg', 'deb', 'rpm', 'sh', 'bash', 'zsh', 'bin', 'run',
+  'apk', 'ipa', 'so', 'dylib', 'jar', 'class', 'elf', 'sys', 'drv',
+]);
+
+const TV_HANDOFF_ALLOWED_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp',
+  'mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi',
+  'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac',
+  'txt', 'md', 'markdown', 'csv', 'fountain', 'srt', 'vtt', 'lrc', 'ass', 'ssa',
+  'pdf', 'doc', 'docx', 'rtf', 'json', 'yaml', 'yml',
+  'glb', 'gltf', 'obj', 'stl', '3mf',
+]);
+
+const TV_HANDOFF_BLOCKED_MIMES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'text/xml',
+  'application/xml',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/x-javascript',
+]);
+
+const TV_HANDOFF_SAFE_EXTENSIONLESS_TEXT_MIMES = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/vtt',
+  'text/srt',
+]);
+
+const TV_HANDOFF_SAFE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+]);
+
+function extractHandoffFileExtension(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? name;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return '';
+  return base.slice(dot + 1).toLowerCase();
+}
+
+export function isAllowedTvHandoffFile(file: { name: string; size?: number; type?: string }): {
+  ok: true;
+} | {
+  ok: false;
+  reason: 'empty' | 'too_large' | 'unsupported_type';
+} {
+  if (typeof file.size === 'number') {
+    if (!Number.isFinite(file.size) || file.size <= 0) return { ok: false, reason: 'empty' };
+    if (file.size > TV_HANDOFF_MAX_FILE_BYTES) return { ok: false, reason: 'too_large' };
+  }
+  const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (mime && (TV_HANDOFF_BLOCKED_MIMES.has(mime) || mime.includes('svg') || mime.includes('html') || mime.includes('xml') || mime.includes('javascript') || mime.includes('shell'))) {
+    return { ok: false, reason: 'unsupported_type' };
+  }
+  const ext = extractHandoffFileExtension(file.name || '');
+  if (ext) {
+    if (TV_HANDOFF_BLOCKED_EXTENSIONS.has(ext) || !TV_HANDOFF_ALLOWED_EXTENSIONS.has(ext)) {
+      return { ok: false, reason: 'unsupported_type' };
+    }
+    return { ok: true };
+  }
+  if (!mime) return { ok: false, reason: 'unsupported_type' };
+  if (
+    TV_HANDOFF_SAFE_IMAGE_MIMES.has(mime)
+    || mime.startsWith('video/')
+    || mime.startsWith('audio/')
+    || mime === 'application/pdf'
+    || mime === 'application/json'
+    || TV_HANDOFF_SAFE_EXTENSIONLESS_TEXT_MIMES.has(mime)
+  ) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'unsupported_type' };
+}
+
+/**
+ * Tighten-only permission mode merge for iframe handoffs:
+ * an embedded studio payload may tighten `'auto'` -> `'on-request'`,
+ * but MUST NEVER relax the host's `'on-request'` back to `'auto'`.
+ */
+export function tightenHandoffPermissionMode(
+  hostMode: TvSuperAgentPermissionMode,
+  handoffMode?: TvSuperAgentPermissionMode,
+): TvSuperAgentPermissionMode {
+  if (hostMode === 'on-request' || handoffMode === 'on-request') {
+    return 'on-request';
+  }
+  return 'auto';
+}
+
 export type TvSuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
 export type TvSuperAgentPermissionMode = 'on-request' | 'auto';
 
 export type TvSuperAgentLaunchPayload = {
+  handoffId?: string;
   prompt: string;
   projectId?: string;
   canvasId?: string;
@@ -145,6 +251,9 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
   const prompt = payload.prompt.trim();
 
+  const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
+    ? payload.handoffId.trim().slice(0, 128)
+    : undefined;
   const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
     ? payload.projectId.trim()
     : undefined;
@@ -171,6 +280,7 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   }
 
   return {
+    ...(handoffId ? { handoffId } : {}),
     prompt,
     ...(projectId ? { projectId } : {}),
     ...(canvasId ? { canvasId } : {}),

@@ -756,7 +756,7 @@ export async function dispatchCloudCatalog(
       const gameCard = await getGameTemplateCard(id).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameTemplateEvidenceView(gameCard, args.referencePath) };
       if (ports.pilotTv?.listTemplates) {
-        const tvListed = await ports.pilotTv.listTemplates(tvActorFromAuth(auth)).catch(() => {
+        const tvListed = await ports.pilotTv.listTemplates(tvActorFromAuth(auth), { query: id }).catch(() => {
           // fail-open: TV templates are optional during cross-studio template lookup
           return null;
         });

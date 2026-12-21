@@ -500,6 +500,21 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(cleanCnWithEnBgmReport.passed, true);
     assert.equal(cleanCnWithEnBgmReport.stats.errorCount, 0);
     assert.equal(cleanCnWithEnBgmReport.stats.warningCount, 0, JSON.stringify(cleanCnWithEnBgmReport.issues));
+
+    // Bilingual canvas: intentional English voiceover tracks must NOT trigger voiceover_language_mixed
+    const bilingualReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'scr-cn', type: 'script', data: { label: '双语剧本', text: '开场中文旁白，第二幕切换英文解说。' } },
+        { id: 'img-1', type: 'image', data: { label: '镜头一', aspectRatio: '9:16', prompt: 'Neon city skyline', model: 'nano-banana-3' } },
+        { id: 'aud-cn', type: 'audio', data: { label: '中文旁白', audioTrackKind: 'voiceover', dialogueText: '夜幕降临，城市苏醒。', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-lang', type: 'audio', data: { label: '旁白配音', language: 'en-US', audioTrackKind: 'voiceover', dialogueText: 'Welcome to the future of cinema.', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-label', type: 'audio', data: { label: '英文旁白', audioTrackKind: 'voiceover', dialogueText: 'Every frame tells a story.', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-plain', type: 'audio', data: { label: 'Narrator Scene 2', audioTrackKind: 'voiceover', dialogueText: 'The train leaves at midnight.', model: 'minimax-speech-2.6' } },
+      ],
+      edges: [{ id: 'e-bi', source: 'scr-cn', target: 'img-1' }],
+    });
+    assert.equal(bilingualReport.issues.filter(i => i.code === 'voiceover_language_mixed').length, 0, JSON.stringify(bilingualReport.issues));
   });
 
   it('interactive_audit passes a clean branching story with multiple reachable endings', () => {

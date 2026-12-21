@@ -1,3 +1,4 @@
+import type { AspectRatio } from '@shared/types';
 import type { NavigateFunction } from 'react-router';
 import { cloudScope } from '@/api/cloud';
 import { isApiMounted } from '@/api/transport';
@@ -8,8 +9,10 @@ import {
   buildSuperAgentMessage,
   mapExecutionModeForSuperAgent,
   postSuperAgentHandoff,
+  requestSuperAgentHandoff,
   type SuperAgentExecutionMode,
   type SuperAgentHandoffPayload,
+  type SuperAgentHandoffResult,
   type SuperAgentMessage,
   type SuperAgentPermissionMode,
 } from './superAgentHandoff';
@@ -18,11 +21,20 @@ export {
   buildSuperAgentMessage,
   mapExecutionModeForSuperAgent,
   postSuperAgentHandoff,
+  requestSuperAgentHandoff,
   type SuperAgentExecutionMode,
   type SuperAgentHandoffPayload,
+  type SuperAgentHandoffResult,
   type SuperAgentMessage,
   type SuperAgentPermissionMode,
 };
+
+function normalizeCloudAspectRatio(raw?: string): AspectRatio | undefined {
+  if (raw === '9:16' || raw === '16:9' || raw === '1:1' || raw === '4:3' || raw === '3:4') {
+    return raw;
+  }
+  return undefined;
+}
 
 export async function launchCloudPrompt(options: {
   prompt: string;
@@ -30,7 +42,12 @@ export async function launchCloudPrompt(options: {
   aspectRatio?: string;
   executionMode?: string;
   permissionMode?: SuperAgentPermissionMode;
-  createProject: (input: { name: string }) => Promise<{ id: string; activeCanvasId?: string; canvases?: Array<{ id: string }> } | null | undefined>;
+  createProject: (input: {
+    name: string;
+    aspectRatio?: AspectRatio;
+    initialPrompt?: string;
+    initialFiles?: File[];
+  }) => Promise<{ id: string; activeCanvasId?: string; canvases?: Array<{ id: string }> } | null | undefined>;
   navigate: NavigateFunction;
   setCreating: (busy: boolean) => void;
   onSuccess: () => void;
@@ -41,23 +58,39 @@ export async function launchCloudPrompt(options: {
   try {
     // Embedded cloud Home 0->1 hands off directly to the host SuperAgent without
     // pre-creating an empty TV project or passing projectId/canvasId.
-    const handedOff = postSuperAgentHandoff({
+    // Wait for host ACK so prompt & staged files are never cleared on upload/validation failure.
+    const handoff = await requestSuperAgentHandoff({
       prompt: options.prompt,
       files: options.files?.length ? options.files : undefined,
       aspectRatio: options.aspectRatio,
       executionMode: mapExecutionModeForSuperAgent(options.executionMode),
       permissionMode: options.permissionMode,
     });
-    if (handedOff) {
-      options.onSuccess();
+    if (handoff.handedOff) {
+      if (handoff.ok) {
+        options.onSuccess();
+      } else {
+        options.onError(handoff.error || options.fallbackError);
+      }
       return;
     }
 
-    const created = await options.createProject({ name: options.prompt.slice(0, 40) });
+    const aspectRatio = normalizeCloudAspectRatio(options.aspectRatio);
+    const created = await options.createProject({
+      name: options.prompt.slice(0, 40),
+      ...(aspectRatio ? { aspectRatio } : {}),
+      initialPrompt: options.prompt,
+      ...(options.files?.length ? { initialFiles: options.files } : {}),
+    });
     const cid = created?.activeCanvasId || created?.canvases?.[0]?.id;
     if (!created || !cid) return;
     const state = useAppStore.getState();
-    state.addNode('text', { data: { prompt: options.prompt } });
+    state.addNode('text', {
+      data: {
+        prompt: options.prompt,
+        ...(aspectRatio ? { aspectRatio } : {}),
+      },
+    });
     await state.saveActiveCanvas(true);
     void options.navigate(buildWorkspacePath(created.id, 'canvas', cid));
     const activeScope = cloudScope();
@@ -70,6 +103,7 @@ export async function launchCloudPrompt(options: {
           canvasId: cid,
           sessionId: crypto.randomUUID(),
           prompt: options.prompt,
+          ...(aspectRatio ? { aspectRatio } : {}),
         },
       });
     }

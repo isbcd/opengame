@@ -4,31 +4,52 @@ export const MAX_COMPOSER_FILES = 30;
 export const MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024;
 
 const COMPOSER_ALLOWED_EXTENSIONS = new Set([
-  // Images
-  'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp',
+  // Images (SVG intentionally excluded to prevent XSS)
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp',
   // Video
   'mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi',
   // Audio
   'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac',
-  // Scripts, subtitles, and creative docs
+  // Scripts, subtitles, and creative docs (XML/HTML intentionally excluded)
   'txt', 'md', 'markdown', 'csv', 'fountain', 'srt', 'vtt', 'lrc', 'ass', 'ssa',
-  'pdf', 'doc', 'docx', 'rtf', 'json', 'yaml', 'yml', 'xml',
+  'pdf', 'doc', 'docx', 'rtf', 'json', 'yaml', 'yml',
   // 3D assets
   'glb', 'gltf', 'obj', 'stl', '3mf',
 ]);
 
 const COMPOSER_BLOCKED_EXTENSIONS = new Set([
+  'svg', 'svgz', 'xml', 'xhtml', 'htm', 'html', 'mhtml',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
   'exe', 'dll', 'bat', 'cmd', 'msi', 'com', 'scr', 'ps1', 'vbs', 'wsf',
   'app', 'dmg', 'pkg', 'deb', 'rpm', 'sh', 'bash', 'zsh', 'bin', 'run',
   'apk', 'ipa', 'so', 'dylib', 'jar', 'class', 'elf', 'sys', 'drv',
 ]);
 
+const COMPOSER_BLOCKED_MIMES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'text/xml',
+  'application/xml',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/x-javascript',
+]);
+
+const COMPOSER_SAFE_IMAGE_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp',
+]);
+
+const COMPOSER_SAFE_TEXT_MIMES = new Set([
+  'text/plain', 'text/markdown', 'text/csv', 'text/vtt', 'text/srt',
+]);
+
 export const COMPOSER_FILE_ACCEPT = [
-  'image/*',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.bmp',
   'video/*',
   'audio/*',
   '.txt', '.md', '.markdown', '.csv', '.fountain', '.srt', '.vtt', '.lrc', '.ass', '.ssa',
-  '.pdf', '.doc', '.docx', '.rtf', '.json', '.yaml', '.yml', '.xml',
+  '.pdf', '.doc', '.docx', '.rtf', '.json', '.yaml', '.yml',
   '.glb', '.gltf', '.obj', '.stl', '.3mf',
 ].join(',');
 
@@ -40,17 +61,28 @@ function extractFileExtension(name: string): string {
 }
 
 export function isSupportedComposerFile(file: { name: string; type?: string }): boolean {
+  const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (
+    mime
+    && (COMPOSER_BLOCKED_MIMES.has(mime)
+      || mime.includes('svg')
+      || mime.includes('html')
+      || mime.includes('xml')
+      || mime.includes('javascript')
+      || mime.includes('shell'))
+  ) {
+    return false;
+  }
   const ext = extractFileExtension(file.name);
   if (ext && COMPOSER_BLOCKED_EXTENSIONS.has(ext)) return false;
   if (ext && COMPOSER_ALLOWED_EXTENSIONS.has(ext)) return true;
   if (ext) return false;
-  const mime = (file.type || '').trim().toLowerCase();
   if (!mime) return false;
-  if (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/')) {
+  if (COMPOSER_SAFE_IMAGE_MIMES.has(mime) || mime.startsWith('video/') || mime.startsWith('audio/')) {
     return true;
   }
   if (mime === 'application/pdf' || mime === 'application/json') return true;
-  if (mime.startsWith('text/') && !mime.includes('javascript') && !mime.includes('shell')) {
+  if (COMPOSER_SAFE_TEXT_MIMES.has(mime)) {
     return true;
   }
   return false;

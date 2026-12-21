@@ -56,7 +56,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvCanvasArtifact, tightenHandoffPermissionMode } from '../../../shared/tv-studio-host';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
@@ -1890,10 +1890,11 @@ export function SuperAgentWorkspace({
 
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
+      const effectivePermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
-        ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
+        permissionMode: effectivePermissionMode,
         initialArtifact: payload.initialArtifact,
       }).catch(() => { /* composer still holds draft + attachments */ });
     }
@@ -3900,7 +3901,7 @@ export function SuperAgentWorkspace({
         const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-        const effectiveHandoffPermissionMode = payload.permissionMode ?? permissionMode;
+        const effectiveHandoffPermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,
@@ -3941,7 +3942,7 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
-            ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
+            permissionMode: effectiveHandoffPermissionMode,
             interactionTrack: handoffTrack,
             supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}),

@@ -1712,8 +1712,61 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.match(recordedRequests[0].url, /\/api\/internal\/opentv\/templates\?workspaceId=ws-1&locale=zh-CN&query=drama$/);
     await httpPort.createProject(actor, { requestId: 'r-http-1', name: 'Drama', templateId: 'tpl-1' });
     assert.equal(recordedRequests[1].body?.templateId, 'tpl-1');
-    await httpPort.updateProjectMeta!(actor, { projectId: 'p1', title: 'New Title', aspectRatio: '9:16' });
+    await httpPort.updateProjectMeta!(actor, { projectId: 'p1', title: 'New Title', aspectRatio: '9:16', canvasId: 'c1' });
     assert.equal(recordedRequests[2].method, 'PATCH');
     assert.equal(recordedRequests[2].body?.aspectRatio, '9:16');
+    assert.equal(recordedRequests[2].body?.canvasId, 'c1');
+
+    // 7. Hardening: fail-closed on empty/non-array nodeIds, social URL boundary/delimiters, and cyclic payloads
+    const emptyNodeIdsRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: { dryRun: true, canvasId: 'canvas-1', expectedRevision: '3', batchId: 'b-empty', nodeIds: [] },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(emptyNodeIdsRes.isError, true);
+
+    const nonArrayNodeIdsRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: { dryRun: true, canvasId: 'canvas-1', expectedRevision: '3', batchId: 'b-str', nodeIds: 'img-char' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(nonArrayNodeIdsRes.isError, true);
+
+    for (const bypassPrompt of [
+      '请参考 //v.douyin.com/abc1234/ 拍一条短剧',
+      '视频链接:v.douyin.com/abc1234/',
+      'url=v.douyin.com/abc1234/',
+      '参考（v.douyin.com/abc1234/）',
+      '参考【youtu.be/dQw4w9WgXcQ】',
+    ]) {
+      const blocked = await dispatcher.dispatch(
+        'opendesign_project_write',
+        { action: 'create', studio: 'tv', requestId: `req-bypass-${bypassPrompt.length}`, prompt: bypassPrompt },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(blocked.isError, true, `must block social URL bypass: ${bypassPrompt}`);
+    }
+
+    for (const safePrompt of [
+      'Make a documentary about youtube.community creators',
+      'Brand story for tiktok.company design system',
+    ]) {
+      const allowed = await dispatcher.dispatch(
+        'opendesign_project_write',
+        { action: 'create', studio: 'tv', requestId: `req-safe-${safePrompt.length}`, prompt: safePrompt },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.notEqual(allowed.isError, true, `must NOT false-match lookalike domain: ${safePrompt}`);
+    }
   });
 });
