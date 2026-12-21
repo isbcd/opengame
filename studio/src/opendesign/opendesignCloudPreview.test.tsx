@@ -1224,4 +1224,130 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     // Bootstrap importmap script must precede the inlined module script.
     expect(srcDoc.indexOf('data-od-preview-module-map="1"')).toBeLessThan(srcDoc.indexOf('data-inlined="assets/app.js"'));
   });
+
+  it('defers iframe srcdoc until linked project stylesheets load and caches them across Code <-> Preview switches (no FOUC)', async () => {
+    const projectId = 'proj_fouc_css';
+    const workspaceId = 'ws_fouc';
+    const html = '<!doctype html><html><head><link rel="stylesheet" href="./assets/deck.css" /></head><body><main class="deck"><h1>LATTICE</h1></main></body></html>';
+    const deckCss = '.deck { background: #07131a; color: #f4f7f5; }';
+
+    let resolveCss!: (resp: Response) => void;
+    let cssFetchCount = 0;
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: html.length, blobSha256: '1'.repeat(64), contentType: 'text/html; charset=utf-8' },
+      { path: 'assets/deck.css', sizeBytes: deckCss.length, blobSha256: '2'.repeat(64), contentType: 'text/css; charset=utf-8' },
+    ];
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck FOUC Fixture', description: '', templateId: null,
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const filePath = url.searchParams.get('filePath');
+        if (filePath === 'index.html') {
+          return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        if (filePath === 'assets/deck.css') {
+          cssFetchCount += 1;
+          return await new Promise<Response>(resolve => {
+            resolveCss = resolve;
+          });
+        }
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+    await flushUi();
+    await flushUi();
+
+    // While assets/deck.css is still in flight, do not render unstyled raw HTML into an iframe.
+    expect(cssFetchCount).toBe(1);
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('[data-preview-loading="true"]')).not.toBeNull();
+
+    // Resolve stylesheet -> iframe mounts once with inlined CSS.
+    await act(async () => {
+      resolveCss(new Response(deckCss, { status: 200, headers: { 'Content-Type': 'text/css; charset=utf-8' } }));
+    });
+    await flushUi();
+    await flushUi();
+
+    const firstIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(firstIframe).not.toBeNull();
+    expect(firstIframe!.getAttribute('srcdoc')).toContain('.deck { background: #07131a; color: #f4f7f5; }');
+    expect(firstIframe!.getAttribute('srcdoc')).not.toContain('href="./assets/deck.css"');
+
+    // Switch to Code view and back to Preview -> instant synchronous cache hit, zero re-fetch, zero loading flash.
+    const codeTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('代码'));
+    const previewTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('预览'));
+    expect(codeTab).toBeTruthy();
+    expect(previewTab).toBeTruthy();
+
+    await act(async () => { codeTab!.click(); });
+    await flushUi();
+    expect(container.querySelector('textarea')?.value).toContain('LATTICE');
+
+    await act(async () => { previewTab!.click(); });
+    // Even before flushing extra ticks, cached CSS is immediately present on the restored iframe.
+    const restoredIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(restoredIframe).not.toBeNull();
+    expect(container.querySelector('[data-preview-loading="true"]')).toBeNull();
+    expect(restoredIframe!.getAttribute('srcdoc')).toContain('.deck { background: #07131a; color: #f4f7f5; }');
+    expect(cssFetchCount).toBe(1);
+  });
 });

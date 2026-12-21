@@ -1188,6 +1188,9 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   }, []);
   const loaded = usePreviewAssets(cloud, versionId, manifest, assets, syncMarkupBeforeAssetsCommit);
   const urls = loaded?.urls;
+  const waitingForAssets = assets.length > 0 && !loaded;
+  const previewScope = `${cloud.project.projectId}:${versionId ?? ''}:${path}:${interactivePreview ? 'interactive' : 'static'}`;
+  const lastReadyRef = useRef<{ scope: string; srcDoc: string } | null>(null);
 
   useEffect(() => () => {
     cleanupListenersRef.current?.();
@@ -1479,16 +1482,26 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     ? "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'"
     : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
   const srcDoc = useMemo(
-    () => (interactivePreview
-      ? buildInteractivePreviewSrcDoc(body, policy, {
-          dataFiles: loaded?.dataByPath,
-          jsByPath: loaded?.jsByPath,
-          paths,
-          entryPath: path,
-        })
-      : buildStaticPreviewSrcDoc(body, policy)),
-    [interactivePreview, body, policy, loaded?.dataByPath, loaded?.jsByPath, paths, path],
+    () => (waitingForAssets
+      ? undefined
+      : interactivePreview
+        ? buildInteractivePreviewSrcDoc(body, policy, {
+            dataFiles: loaded?.dataByPath,
+            jsByPath: loaded?.jsByPath,
+            paths,
+            entryPath: path,
+          })
+        : buildStaticPreviewSrcDoc(body, policy)),
+    [waitingForAssets, interactivePreview, body, policy, loaded?.dataByPath, loaded?.jsByPath, paths, path],
   );
+  if (srcDoc !== undefined) {
+    lastReadyRef.current = { scope: previewScope, srcDoc };
+  }
+  const effectiveSrcDoc = srcDoc ?? (lastReadyRef.current?.scope === previewScope ? lastReadyRef.current.srcDoc : undefined);
+
+  if (effectiveSrcDoc === undefined) {
+    return <div className={styles.previewLoading} data-preview-loading="true" role="status" aria-busy="true" />;
+  }
 
   return (
     <iframe
@@ -1498,7 +1511,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       data-preview-mode={interactivePreview ? 'interactive' : 'static'}
       sandbox={interactivePreview ? 'allow-scripts' : 'allow-same-origin'}
       referrerPolicy="no-referrer"
-      srcDoc={srcDoc}
+      srcDoc={effectiveSrcDoc}
       onLoad={event => {
         if (interactivePreview) return;
         const iframe = event.currentTarget;
