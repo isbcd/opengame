@@ -28,7 +28,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { SIGNUP_RESTRICTED, signupRestrictionMessage, signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -48,7 +48,6 @@ import {
 } from '../cloud-tracking.ts';
 import { validHostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
-import type { MediaJobSubmissionContext } from '../routes/models.ts';
 import {
   CatalogFilmstripAutoBakeDispatcher,
   InMemoryCatalogFilmstripBakeState,
@@ -107,18 +106,13 @@ import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { modelCapabilities } from '../../shared/model-capabilities.ts';
-import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
 import type { Model } from '../../shared/gateway.ts';
-import {
-  assertOpenDesignMediaRequestParameters,
-  generationOptions,
-  resolveGenerationParameters,
-  validateGenerationOptions,
-} from '../../shared/generation-options.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
+import { buildCloudBalanceLowGuidance, clearMediaBalanceCircuit, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import { runMediaGenerationPreflight } from '../services/media-preflight-guidance.ts';
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
 import type { StarsCache } from '../../shared/github-stars.ts';
@@ -180,9 +174,8 @@ import {
   PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
 import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
-import { intersectScopesWithRole } from '../auth/store.ts';
+import { intersectScopesWithRole, timingSafeStringEqual } from '../auth/store.ts';
 import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
-import { timingSafeStringEqual } from '../auth/store.ts';
 import { trackingTurnRuns, trackingWorks, workFeedback } from '../db/schema/tracking-v2.ts';
 import {
   exportContractEnumsDimension,
@@ -364,6 +357,7 @@ import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/requ
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
+import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
@@ -411,7 +405,7 @@ import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
-import { createModelRoutes, type MediaJobPort } from '../routes/models.ts';
+import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
 import { createOnboardingRoutes } from '../routes/onboarding.ts';
 import { renderCloudInstallGuide } from '../services/cloud-onboarding.ts';
 import { createProjectsRouter } from '../routes/projects.ts';
@@ -863,6 +857,7 @@ export interface CreateApiAppDeps {
   readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
+  readonly balanceCircuitRedis?: MediaBalanceCircuitRedis;
   readonly oidc?: OidcService;
   readonly amrIdentity?: AmrIdentityClient;
   readonly gateway?: PlatformModelGateway;
@@ -1110,6 +1105,7 @@ function createCloudMediaJobsPort(deps: {
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
   queuedCapPerWorkspace?: number;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }): MediaJobPort & {
   handleMediaAction(
     auth: AuthContext,
@@ -1130,6 +1126,26 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const actorUserId = auth.appUserId ?? auth.userId;
+    if (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis })) {
+      const guidance = buildCloudBalanceLowGuidance({
+        modality,
+        entrySurface: context?.entrySurface ?? (auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio'),
+        host: context?.hostContext?.mcp_client_name,
+      });
+      throw new CloudError('FORBIDDEN', guidance.message, {
+        status: 402,
+        applied: false,
+        retryable: false,
+        details: {
+          retryable: false,
+          reason: guidance.reason,
+          instruction: guidance.instruction,
+          topupUrl: guidance.topupUrl,
+          topupLink: guidance.topupLink,
+          topup: guidance.topup,
+        },
+      });
+    }
     const requestedMode =
       input.mode === 'text-to-image' || input.mode === 'text-to-video' || input.mode === 'text-to-audio' || input.mode === 'text-to-speech'
         ? input.mode
@@ -1345,26 +1361,24 @@ function createCloudMediaJobsPort(deps: {
     });
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
-    if (modality === 'image' && !rawRefs.length && !editTarget && !(Array.isArray(parameters.images) && parameters.images.length)) {
+    let signupGrantModelIds: string[] | undefined;
+    let activeGrantRule: SignupGrantModel | undefined;
+    if ((auth.entry === 'mcp' || grantOnly) && modality === 'image' && !rawRefs.length && !editTarget
+      && !(Array.isArray(parameters.images) && parameters.images.length)) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
       const grant = billing?.signupGrantUsage;
+      if (grant?.models?.length) signupGrantModelIds = grant.models.map((m) => m.modelId).filter((id): id is string => typeof id === 'string');
       const rule = signupGrantImageModel(grant, modelId);
       if (grant && rule) {
         const state = signupUsageState(grant);
         const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
           && billing.mediaEntitlement === 'not-included');
         if (state === 'active' && useSignupCredit) {
-          const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
-          const resolution = options?.fields.find(field => field.key === 'resolution');
-          const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
-          if (!eligible) {
-            throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
-              status: 403, applied: false, retryable: false,
-              details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
-            });
-          }
           grantOnly = true;
-          parameters = eligible;
+          activeGrantRule = rule;
         }
         if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
@@ -1374,51 +1388,6 @@ function createCloudMediaJobsPort(deps: {
         }
       }
     }
-    const hasInputRefs = resolvedRefs.length > 0;
-    if (modality === 'image' && hasInputRefs) {
-      const refCap =
-        modelForValidation.maxInputImages ??
-        (typeof modelForValidation.nativeOptions?.max_input_images === 'number'
-          ? modelForValidation.nativeOptions.max_input_images
-          : getAmrImageReferenceCap(modelId));
-      if (refCap === 0) {
-        throw new CloudError(
-          'INVALID_ARGUMENT',
-          `Model ${modelForValidation.id} does not accept reference images (max_input_images is 0).`,
-          { status: 400, applied: false },
-        );
-      }
-      if (typeof refCap === 'number' && refCap > 0 && resolvedRefs.length > refCap) {
-        throw new CloudError(
-          'INVALID_ARGUMENT',
-          `Model ${modelForValidation.id} accepts at most ${refCap} reference image${refCap === 1 ? '' : 's'} (got ${resolvedRefs.length}).`,
-          { status: 400, applied: false },
-        );
-      }
-    }
-    const isProfileDependentUnmatchedImage =
-      modality === 'image' &&
-      !matchedCatalogModel &&
-      (parameters.aspect_ratio !== undefined) !== (parameters.resolution !== undefined) &&
-      parameters.size === undefined &&
-      parameters.output === undefined &&
-      !/^(?:gpt-image-2\.6-|seedream-5\.(?:0(?:-(?:flash|pro))?|5)$)/.test(modelId);
-    try {
-      if (isProfileDependentUnmatchedImage) {
-        assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
-      } else {
-        const resolvedParams = resolveGenerationParameters(modelForValidation, parameters, resolvedRefs);
-        validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
-        assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
-      }
-    } catch (error) {
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        error instanceof Error ? error.message : 'Invalid generation parameters',
-        { status: 400, applied: false },
-      );
-    }
-
     const caller: V2Caller =
       auth.authMethod === 'pilot_turn'
         ? 'own_agent'
@@ -1436,6 +1405,18 @@ function createCloudMediaJobsPort(deps: {
       explicitStudio: input.studio,
       explicitWorkType: input.workType,
       resolvedProject: resolvedProjectAttribution,
+    });
+    parameters = runMediaGenerationPreflight({
+      modelForValidation, matchedCatalogModel, catalogModels, parameters, prompt, resolvedRefs,
+      requireSignupGrant: grantOnly, signupGrantModelIds,
+      signup: activeGrantRule && { rule: activeGrantRule, consoleUrl: deps.consoleUrl },
+      tracking: {
+        cloudTracking: deps.cloudTracking, actorUserId, externalWorkspaceId: auth.externalWorkspaceId ?? null,
+        workspaceType: auth.workspaceType ?? 'personal', email: auth.email ?? null, studio: v2Studio, workType: v2WorkType,
+        caller, clientApp, traceId: requestId, modality, modelId: telemetryModelId || modelId,
+        modelProvider: modelProvider || 'opendesign_gateway', capabilityId: capabilityId || undefined,
+        workId: trackingWorkId, chatId, turnId,
+      },
     });
 
     const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
@@ -3189,6 +3170,7 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
           error: message,
           message,
           applied: structuredError?.applied ?? false,
+          ...(structuredError?.retryable !== undefined ? { retryable: structuredError.retryable } : {}),
           ...(structuredError?.details ? { details: structuredError.details } : {}),
         },
         status,
@@ -3786,7 +3768,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, balanceCircuitRedis: deps.balanceCircuitRedis });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');
@@ -4126,6 +4108,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
+    amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     enforce: config.STUDIO_CSP_ENFORCE,
     embeddedAuth: embeddedAuthConfigured(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
@@ -5568,7 +5551,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',
-    createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
+    createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL, balanceCircuitRedis: deps.balanceCircuitRedis }),
   );
   app.route(
     '/motion-api/account',
@@ -5579,6 +5562,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       gateway,
       cache: authCache,
       upgradeHandoffEnabled: oneTapEnabled,
+      balanceCircuitRedis: deps.balanceCircuitRedis,
     }),
   );
 
@@ -6562,6 +6546,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   }
   // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
   set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
+  setMediaBalanceCircuitRedis(redisCmd);
   const rateLimiter = new RateLimiter(redisCmd);
   const authStore = createPgAuthStore(dbHandle.db);
   const authCache = createRedisAuthCache(redisCmd);
@@ -6606,6 +6591,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     rateLimiter,
     authStore,
     authCache,
+    balanceCircuitRedis: redisCmd,
     mcpSessionStore,
     pilotSkillBundleStore,
     publishApprovalStore: new RedisPublishApprovalStore(redisCmd),

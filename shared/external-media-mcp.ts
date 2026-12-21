@@ -2,13 +2,13 @@
 export const externalMediaTools = [
   {
     name: 'openmotion_media_use',
-    description: 'Inspect media providers and discover image, video and audio models. Use reference for provider guidance and models for model IDs and input schemas.',
+    description: 'Inspect media providers, signup-grant eligible models (action=inspect), and live image/video/audio models with supported aspect_ratio/resolution profiles and maxInputImages reference caps (action=models). Use reference for provider guidance.',
     actions: ['inspect', 'reference', 'models'],
     fields: ['provider', 'refresh', 'query', 'modality', 'mode', 'offset', 'limit'],
   },
   {
     name: 'openmotion_assets_use',
-    description: 'Generate media in workspace Assets with a model ID and a stable requestId. Poll status using the original jobId. Use get for metadata and read for the saved version’s file URL. Download from this server using the same bearer token.',
+    description: 'Generate media in workspace Assets with a live model ID from the media inspect/models tool (action=models) and a stable requestId. For images, passing aspect_ratio alone auto-fills default resolution and common pixel size strings (e.g. 1024x1024, 1920x1080) are normalized when supported; unsupported ratios or reference counts above maxInputImages fail fast with legal options and alternative models instead of silently cropping or dropping images. Check action=inspect for signup-grant eligible models. Poll status using the original jobId. Use get for metadata and read for the saved version’s file URL. Download from this server using the same bearer token.',
     actions: ['generate', 'jobs', 'status', 'get', 'read', 'cancel', 'retry_save', 'resume'],
     fields: ['requestId', 'assetId', 'versionId', 'parentVersionId', 'jobId', 'model', 'modality',
       'mode', 'audioKind', 'prompt', 'name', 'parameters', 'references', 'requireSignupGrant', 'offset', 'limit'],

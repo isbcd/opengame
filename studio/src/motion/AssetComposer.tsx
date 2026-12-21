@@ -269,9 +269,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   );
   const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
-  const maximumReferences = selected
-    ? Math.min(modelReferenceLimit(selected), featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity)
-    : 0;
+  const referenceModel = selected ?? lockedPreview;
+  const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
+  const maximumReferences = selected ? referenceLimit : 0;
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
@@ -414,7 +414,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : draft.references.map(r => ({
             assetId: r.reference.assetId,
             versionId: r.reference.versionId,
-            ...(maximumReferences > 1 ? { role: 'reference' as const } : {}),
+            ...(referenceLimit > 1 ? { role: 'reference' as const } : {}),
           })))
     : draft.references.map(r => r.reference);
   const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, submittedReferences);
