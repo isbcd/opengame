@@ -1424,9 +1424,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {bfBannerVisible && showHomeTopNav && desktopApp && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
-        {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
-          <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
-        </div>}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (
             <div
@@ -1487,6 +1484,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 />
               )}
               <div className="motion-workspace">
+                {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+                </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />

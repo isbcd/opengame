@@ -1,9 +1,6 @@
-import { currentProductId } from '../../../shared/product-identity';
-import { safeLocalStorage } from '../utils/safeStorage';
 import './signupGrant.css';
 import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -14,9 +11,7 @@ import { signupImageFamilies } from './signupImageFamilies';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
-const dismissedUntilKey = `${currentProductId()}:signup-grant-card-dismissed-until`;
 const delayMs = 2000;
-const dismissalMs = 7 * 24 * 60 * 60 * 1000;
 
 export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: boolean; oneTapSettled: boolean; page: Parameters<typeof reportEntitlementGateView>[0] }) {
   const { t } = useI18n();
@@ -30,13 +25,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
   }, [showCard, entryId, page]);
 
   useEffect(() => {
-    let dismissedUntil = 0;
-    try {
-      dismissedUntil = Number(safeLocalStorage()?.getItem(dismissedUntilKey));
-    } catch (error) {
-      console.debug('Card dismissal unavailable', error instanceof Error ? error.name : 'unknown');
-    }
-    if (!guest || dismissedUntil > Date.now()) return;
+    if (!guest) return;
     const timer = window.setTimeout(() => setVisible(true), delayMs);
     return () => window.clearTimeout(timer);
   }, [guest]);
@@ -45,19 +34,8 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
 
   const families = signupImageFamilies(offer);
 
-  const dismiss = () => {
-    try {
-      safeLocalStorage()?.setItem(dismissedUntilKey, String(Date.now() + dismissalMs));
-    } catch (error) {
-      console.debug('Card dismissal not persisted', error instanceof Error ? error.name : 'unknown');
-    }
-    setVisible(false);
-  };
-
   return (
     <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
-      <IconButton type="button" className={styles.dismiss} aria-label={t('Dismiss')} onClick={dismiss}
-        icon={<RemixIcon name="close-line" size={16} />} />
       <div className={styles.body}>
         <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
         {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
