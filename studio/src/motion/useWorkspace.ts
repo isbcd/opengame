@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
@@ -12,13 +12,14 @@ import { initializeWorkspaceHistory, WORKSPACE_LOCATION_CHANGED, workspaceHistor
 import { readWorkspacePage } from './workspacePageRouting';
 import {
   classifyAuthHttpError,
+  scopedDraftKey, HOME_DRAFT_STORAGE_KEY,
   clearAuthPendingDraft,
   notifyAuthRecovery,
   readAuthPendingDraft,
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, isVerifyingPrivateOwner, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
@@ -74,6 +75,7 @@ function hasProjectCatalog(value: unknown): value is ProjectCatalog {
 }
 
 export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
+  if (isVerifyingPrivateOwner()) throw new DOMException('Verifying the active workspace.', 'AbortError');
   const accountEpoch = getPrivateCacheEpoch();
   const { suppressAuthRecovery, ...fetchInit } = init ?? {};
   const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
@@ -208,6 +210,7 @@ export function useWorkspace(
   const refreshWorkspaceStatus = useRef<((delay: number) => void) | null>(null);
   const hadActiveAgentTurnRef = useRef(false);
   const knownCatalog = useRef<readonly SavedProject[] | null>(null);
+  const storageEpoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateStorageEpoch, () => 0);
   const acting = useRef(false);
   const pendingSession = useRef<{ key: string; id: string } | null>(null);
   // Once a project is known, resolving its session does not change the read scope.
@@ -470,10 +473,11 @@ export function useWorkspace(
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);
 
   const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
-    if (acting.current) return false;
+    if (acting.current || !isCurrentPrivateStorageEpoch(storageEpoch)) return false;
     acting.current = true; setBusy(true); setError('');
     try {
       await waitForSaves();
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
@@ -482,6 +486,7 @@ export function useWorkspace(
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
+        if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
         const target = route.existing;
         if ((target.projectId && target.projectId !== opened.projectId) || (target.sessionId && target.sessionId !== opened.sessionId)) {
           throw new Error('项目状态与当前页面不匹配，请重新打开对应项目。');
@@ -499,15 +504,18 @@ export function useWorkspace(
         return true;
       }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
-      if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
+      if (options?.instruction) { try { localStorage.removeItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY)); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));
       return true;
     } catch (err) {
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
@@ -522,7 +530,7 @@ export function useWorkspace(
       return false;
     }
     finally { acting.current = false; setBusy(false); }
-  }, [waitForSaves, effectiveProjectId, request, navigate]);
+  }, [storageEpoch, waitForSaves, effectiveProjectId, request, navigate]);
   const open = useCallback((kind: 'templates' | 'projects', id: string) => {
     const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
     return transition(
@@ -540,7 +548,7 @@ export function useWorkspace(
   }, [transition]);
   const home = useCallback(() => transition(), [transition]);
   const startSession = useCallback(async (instruction?: string, templateId?: string, mode: CreationMode = 'motion', requestId?: string) => {
-    if (acting.current) return false;
+    if (acting.current || !isCurrentPrivateStorageEpoch(storageEpoch)) return false;
     acting.current = true; setBusy(true); setError('');
     let createdId: string | undefined;
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
@@ -556,18 +564,21 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       if (!options.instruction && !templateId && mode === 'motion') {
         const target = newMotionTarget();
         if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       createdId = created.sessionId;
-      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
+      try { localStorage.removeItem(scopedDraftKey(HOME_DRAFT_STORAGE_KEY)); } catch {}
       clearAuthPendingDraft();
       const existing = created.session?.artifacts.find(item => item.id === created.session.activeArtifactId) ?? created.session?.artifacts[0];
       if (existing) { navigate(sessionHref(createdId, existing.projectId, true)); return true; }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       const next = await request<WorkspaceStatus>(`/sessions/${createdId}/artifacts`, {
         method: 'POST',
         ...jsonBody({
@@ -578,8 +589,10 @@ export function useWorkspace(
           ...(templateId ? { templateId, projectType: 'template' } : {}),
         }),
       });
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       navigate(sessionHref(createdId, next.projectId, true)); return true;
     } catch (err) {
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
@@ -597,7 +610,7 @@ export function useWorkspace(
       setError((err as Error).message); return false;
     }
     finally { acting.current = false; setBusy(false); }
-  }, [waitForSaves, request, navigate]);
+  }, [storageEpoch, waitForSaves, request, navigate]);
   const openSession = useCallback((id: string, artifactProjectId?: string) => transition(`/sessions/${encodeURIComponent(id)}/open`, artifactProjectId ? { projectId: artifactProjectId } : undefined, { session: true, revealArtifact: Boolean(artifactProjectId), existing: { sessionId: id, projectId: artifactProjectId } }), [transition]);
   const createArtifact = useCallback((id: string, templateId?: string, requestId?: string) => {
     const payload: { templateId?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
@@ -616,7 +629,7 @@ export function useWorkspace(
       suppressConflictError?: boolean;
     },
   ) => {
-    if (acting.current) return false;
+    if (acting.current || !isCurrentPrivateStorageEpoch(storageEpoch)) return false;
     acting.current = true; setBusy(true); setError('');
     const expectedTitle = kind === 'projects'
       ? options?.expectedTitle ?? projectsRef.current.find(item => item.id === id)?.title
@@ -624,10 +637,12 @@ export function useWorkspace(
     try {
       const body = expectedTitle !== undefined ? { title, expectedTitle } : { title };
       const updated = await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) });
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       if (hasProjectCatalog(updated)) updateCatalog(updated);
       else refreshWorkspaceCatalog.current?.(0);
       return true;
     } catch (err) {
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       const apiErr = err as MotionApiError;
       const isAgentActive = kind === 'projects' && (
         apiErr.code === 'PROJECT_AGENT_ACTIVE'
@@ -659,7 +674,7 @@ export function useWorkspace(
       return false;
     }
     finally { acting.current = false; setBusy(false); }
-  }, [updateCatalog]);
+  }, [storageEpoch, updateCatalog]);
   const rename = useCallback((
     id: string,
     title: string,

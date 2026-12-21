@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { observeStudioSavedAt } from '../utils/studioSaveState';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setPrivateSwrIdentity } from './swrCache';
+import { saveAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
 import { useWorkspace } from './useWorkspace';
 import { notifyProjectActivity } from './workspaceRefresh';
 import { I18nProvider, useI18n } from '../i18n/I18n';
@@ -874,4 +876,26 @@ it('preserves existing projects when a rename PATCH response omits the catalog p
   expect(ok).toBe(true);
   expect(Array.isArray(workspace.projects)).toBe(true);
   expect(workspace.projects.map(project => project.id)).toEqual([first]);
+});
+
+it.each(['create', 'startSession'] as const)('cancels delayed %s and stale rename callbacks on a workspace switch', async action => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
+  const barrier = Promise.withResolvers<void>();
+  try {
+    await mount(() => barrier.promise);
+    const old = workspace;
+    await act(async () => {
+      const pending = old[action]('Private A');
+      setPrivateSwrIdentity({ userId: 'b', workspaceId: 'w' });
+      saveAuthPendingDraft({ action: 'create_brief', instruction: 'Private B' });
+      barrier.resolve();
+      expect(await pending).toBe(false);
+      expect(await old.rename(first, 'Private title')).toBe(false);
+    });
+    expect(fetcher.mock.calls.filter(([, init]) => ['PATCH', 'POST'].includes(init?.method))).toEqual([]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(readAuthPendingDraft()?.instruction).toBe('Private B');
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
 });
