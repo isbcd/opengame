@@ -85,6 +85,30 @@ export const notifyRuntimesChanged = () => {
   }
 };
 
+// A page can mount several pickers. One listener pair keeps their refresh window in sync.
+let cloudSubscribers = 0;
+let lastCloudReturn = -Infinity;
+function refreshOnCloudReturn() {
+  if (document.visibilityState !== 'visible') return;
+  const now = performance.now();
+  if (now - lastCloudReturn < RUNTIMES_FRESH_MS) return;
+  lastCloudReturn = now;
+  notifyRuntimesChanged();
+}
+
+function observeCloudReturns() {
+  if (++cloudSubscribers === 1) {
+    window.addEventListener('focus', refreshOnCloudReturn);
+    document.addEventListener('visibilitychange', refreshOnCloudReturn);
+  }
+  return () => {
+    if (--cloudSubscribers !== 0) return;
+    window.removeEventListener('focus', refreshOnCloudReturn);
+    document.removeEventListener('visibilitychange', refreshOnCloudReturn);
+    lastCloudReturn = -Infinity;
+  };
+}
+
 export const consumePendingRuntimesView = () => {
   const value = pendingRuntimesView;
   pendingRuntimesView = false;
@@ -184,6 +208,10 @@ export function useAgentRuntimes() {
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [cloudGuest, revision]);
+
+  useEffect(() => {
+    if (data?.deploymentMode === 'cloud') return observeCloudReturns();
+  }, [data?.deploymentMode]);
 
   useEffect(() => {
     ensureModuleRuntimesInvalidation();

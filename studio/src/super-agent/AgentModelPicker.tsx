@@ -896,14 +896,14 @@ export function AgentModelPicker({
           )}
         </div>
 
-        {!campaign && !isUltra && locked.length ? (
+        {!isUltra && locked.length ? (
           <Button variant="plain" className="om-sa-model-yearend-bar" onClick={() => openGate(locked[0].minPlan)}>
             <RemixIcon name="flashlight-fill" size={11} />
             <span className="om-sa-model-yearend-copy">{t('Upgrade plan for this model')}</span>
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </Button>
         ) : null}
-        {campaign && !isUltra && (() => {
+        {campaign && !isUltra && !locked.length && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const pricingHref = (persistAuthContext = false) => pickerPricingHref({
             locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,

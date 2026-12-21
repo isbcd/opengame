@@ -185,7 +185,7 @@ it('shows the account email once, under the name only when the account has a dif
   expect(await identity({ name: 'Ada', email: 'ada@example.test' })).toEqual(['Ada', 'ada@example.test']);
 });
 
-it('refreshes Go on checkout return and updates providers only after the plan changes', async () => {
+it.each(['0.00', '4.00'])('announces a checkout plan change with a resulting balance of %s', async balance => {
   const page = await open({ state: 'signed-in', plan: 'go', balance: '0.00' }, 'en', 'subscription');
   const original = hooks.account;
   hooks.request.mockImplementation(async (route: string) => route === 'settings/account/subscription' ? { opened: true } : hooks.account);
@@ -194,11 +194,14 @@ it('refreshes Go on checkout return and updates providers only after the plan ch
   expect(hooks.request).not.toHaveBeenCalled();
   await act(async () => button(page, 'Upgrade to Plus')!.click());
   expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'settings_subscription', entryId: expect.any(String) });
-  hooks.account = { ...original as AccountSummary, plan: 'plus', balance: '4.00' };
+  const announce = vi.fn();
+  window.addEventListener('motion:account-changed', announce, { once: true });
+  hooks.account = { ...original as AccountSummary, plan: 'plus', balance };
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  expect(announce).toHaveBeenCalledTimes(1);
   const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'settings/account?refresh=true').length;
   expect(billingReads()).toBe(1);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();

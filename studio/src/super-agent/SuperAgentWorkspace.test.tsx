@@ -32,7 +32,6 @@ import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from
 import { clearSuperAgentCache, peekCachedSuperAgentChat } from './superAgentClient';
 import { designClient } from '../design/designClient';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
-import { notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setFollowUpBehavior } from '../utils/superAgentPreferences';
@@ -3154,7 +3153,7 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
 
-it('keeps the last cloud pick through an upgrade and saves the newly unlocked pick', async () => {
+it.each(['focus', 'visibilitychange'])('updates the open cloud picker on %s and saves the newly unlocked pick', async event => {
   let preview = true;
   const { saved, triggerName } = await renderCloudModelPicker('provider/b', { preview: () => preview });
   await vi.waitFor(() => expect(triggerName()).toBe('Model B'));
@@ -3162,8 +3161,7 @@ it('keeps the last cloud pick through an upgrade and saves the newly unlocked pi
   await open();
   await vi.waitFor(() => expect(document.querySelector('[data-locked] strong')?.textContent).toBe('Model C'));
   preview = false;
-  await act(async () => notifyRuntimesChanged());
-  if (!document.querySelector('.om-sa-model-list')) await open();
+  await act(async () => { (event === 'focus' ? window : document).dispatchEvent(new Event(event)); });
   const matches = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')].filter(el => el.textContent?.includes('Model C'));
   await vi.waitFor(() => expect(matches().map(el => el.closest('[data-locked]'))).toEqual([null]));
   expect(saved).not.toHaveBeenCalled();

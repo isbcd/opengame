@@ -6,6 +6,7 @@ import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { AgentSettings } from '../motion/AgentSettings';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
@@ -101,6 +102,7 @@ function makeRuntimesPayload(online = true) {
 function installCloudFetchMock(options?: {
   deferFirstRuntimes?: boolean;
   runtimesOnline?: boolean;
+  preview?: () => boolean;
 }) {
   let runtimeCalls = 0;
   let resolveFirstRuntimes: ((response: Response) => void) | null = null;
@@ -115,7 +117,14 @@ function installCloudFetchMock(options?: {
           rejectFirstRuntimes = reject;
         });
       }
-      return Response.json(makeRuntimesPayload(options?.runtimesOnline ?? true));
+      const payload = makeRuntimesPayload(options?.runtimesOnline ?? true);
+      if (options?.preview) {
+        const agent = options.preview()
+          ? { ...PILOT_AGENT, previewModels: [{ provider: 'provider', id: 'b', label: 'Model B', minPlan: 'go' }] }
+          : { ...PILOT_AGENT, models: [...PILOT_AGENT.models, { id: 'provider/b', label: 'Model B', default: false }] };
+        payload.runtimes[0].agents = [agent];
+      }
+      return Response.json(payload);
     }
     if (url.startsWith('/cloud-api/account/summary')) {
       return Response.json({
@@ -464,4 +473,44 @@ it('does not trigger a duplicate GET or hook state reset when passive refresh({ 
   });
   expect(mock.runtimeCalls()).toBe(2);
   expect(latestState).toEqual({ loading: false, error: false, hasData: true });
+});
+
+it('refreshes the open picker after upgrade even inside the focus throttle window', async () => {
+  let preview = true;
+  const mock = installCloudFetchMock({ preview: () => preview });
+  await act(async () => renderWorkspace({ active: true }));
+  const open = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  await open();
+  const locked = () => document.querySelector<HTMLButtonElement>('[data-locked] [role="option"]');
+  expect(locked()?.textContent).toContain('Model B');
+  await act(async () => locked()!.click());
+  const recover = getMonetizationGateSnapshot()?.onRecovered;
+  closeMonetizationGate();
+  expect(recover).toBeTypeOf('function');
+  await open();
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  const reads = mock.runtimeCalls();
+  preview = false;
+  await act(async () => { await recover!(); });
+  expect(mock.runtimeCalls()).toBe(reads + 1);
+  expect(locked()).toBeNull();
+  expect(document.querySelector('.om-sa-model-list')?.textContent).toContain('Model B');
+});
+
+it('shares throttled foreground reads across subscribers and ignores hidden tabs', async () => {
+  vi.useFakeTimers();
+  const mock = installCloudFetchMock();
+  const Subscriber = () => { useAgentRuntimes(); return null; };
+  await act(async () => root.render(<><Subscriber /><Subscriber /></>));
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const change = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await change();
+  expect(mock.runtimeCalls()).toBe(1);
+  visible.mockReturnValue('visible');
+  await change();
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(mock.runtimeCalls()).toBe(2);
+  vi.advanceTimersByTime(5000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(mock.runtimeCalls()).toBe(3);
 });

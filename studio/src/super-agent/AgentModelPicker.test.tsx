@@ -247,7 +247,7 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
       expect(rows).toHaveLength(2);
       expect(rows[0].textContent).toContain('Alpha');
       expect(rows[1].textContent?.toLowerCase()).toContain(locked);
-      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('Year-End')).toBe(active);
+      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent).toContain('Upgrade plan for this model');
       await act(async () => rows[1].click());
       expect(track).toHaveBeenCalledWith(expect.objectContaining({
         area: 'entitlement_gate', hook_id: 'model_switcher_gate', element: onGuestPick ? 'sign_in' : 'upgrade',
