@@ -145,7 +145,7 @@ button.om-game-chip:hover, .om-game-chip[aria-expanded="true"] { background: var
 @media (prefers-reduced-motion: reduce) {
   .om-game-waiting svg,
   .om-game-status-line[data-tone="building"] svg[data-remix-icon="loader-4-line"],
-  .om-game-status-line[data-tone="building"] svg[data-odui-icon="loader-4-line"] { animation: none !important; }
+  .om-game-status-line[data-tone="building"] svg[data-odui-icon="loader-4-line"] { animation: none; }
 }
 .om-game-dock-toggle { position: absolute; top: calc(-1 * var(--motion-space-16)); inset-inline-end: var(--motion-space-12); z-index: 1; border-radius: var(--motion-radius-full); background: var(--motion-panel) !important; border: 1px solid var(--motion-border-subtle); }
 

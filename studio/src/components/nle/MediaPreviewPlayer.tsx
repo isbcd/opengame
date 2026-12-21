@@ -80,7 +80,7 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
           <span className="flex items-center gap-[inherit]">
             <SpeedMenu playbackRate={rate} setPlaybackRate={setRate} disabled={failed} />
             <Tooltip label={t(loop ? "Disable loop playback" : "Enable loop playback")}><IconButton variant="plain" type="button" aria-label={t(loop ? "Disable loop playback" : "Enable loop playback")} aria-pressed={loop} onClick={() => setLoop(!loop)} disabled={failed}
-              className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-hover" icon={<RiRepeatLine size={16} />} /></Tooltip>
+              className="flex size-7 items-center justify-center rounded-md hover:bg-hover" icon={<RiRepeatLine size={16} />} /></Tooltip>
           </span>
         </div>
       </div>

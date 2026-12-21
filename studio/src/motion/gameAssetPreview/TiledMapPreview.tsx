@@ -32,7 +32,7 @@ export function TiledMapPreview({ path, url, resolveFileUrl, title, active = tru
     holder.current.replaceChildren(canvas);
   }, [canvas, fit, path, title]);
   if (!active) return null;
-  if (error) return <div className="om-empty min-h-48" role="status"><p className="break-words">{error instanceof TiledFileError ? t(mapFileHint, { path: error.message }) : t(mapFormatHint)}</p><Button size="sm" type="button" variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>;
+  if (error) return <div className="om-empty min-h-48" role="status"><p className="wrap-break-word">{error instanceof TiledFileError ? t(mapFileHint, { path: error.message }) : t(mapFormatHint)}</p><Button size="sm" type="button" variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>;
   if (!canvas) return <Skeleton className="w-full h-full" />;
   return <div className="om-game-preview-inspector">
     <div ref={holder} className="om-inspector-stage om-inspector-map motion-asset-stage" />

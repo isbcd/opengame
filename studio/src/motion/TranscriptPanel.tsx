@@ -228,7 +228,7 @@ function TranscriptContent({ projectId, onAddToTimeline }: { projectId: string; 
       </div>
     </>}
     <div className="flex shrink-0 items-center border-t border-border px-2 py-1.5">
-      <Popover open={brief} onOpenChange={open => { setBrief(open); if (open) setBriefVisited(true); }} side="top" align="start" aria-label={t('Translate or create versions')} keepMounted={briefVisited} className="flex max-h-[min(740px,85dvh)] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0" trigger={<Button variant="ghost" size="xs" className="min-w-0 max-w-full" disabled={disabled || dirty}><RiGlobalLine size={14} /><span className="truncate">{t('Translate or create versions')}</span><RiArrowRightSLine size={14} /></Button>}>
+      <Popover open={brief} onOpenChange={open => { setBrief(open); if (open) setBriefVisited(true); }} side="top" align="start" aria-label={t('Translate or create versions')} keepMounted={briefVisited} className="flex max-h-[min(740px,85dvh)] w-110 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0" trigger={<Button variant="ghost" size="xs" className="min-w-0 max-w-full" disabled={disabled || dirty}><RiGlobalLine size={14} /><span className="truncate">{t('Translate or create versions')}</span><RiArrowRightSLine size={14} /></Button>}>
         <TranscriptWorkflowBrief key={projectId} projectId={projectId} transcript={doc} sourcePaths={sources.map(s => s.path)} />
       </Popover>
     </div>
