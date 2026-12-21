@@ -209,6 +209,16 @@ test('with PostgreSQL, hard-block library copies reject a missing hold when capa
   }
 });
 
+test('with PostgreSQL, unknown missing-hold limits follow fail-open policy', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, randomUUID(), 100 * MIB, 1_800, undefined, true, true), true);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
 test('with PostgreSQL, expired holds are rejected after another hold fills the persisted limit', { skip: !connectionString }, async () => {
   const { handle, workspaceId } = await setup();
   const { db } = handle;

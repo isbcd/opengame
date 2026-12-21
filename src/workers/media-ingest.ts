@@ -30,7 +30,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
-import { lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
+import { enforceLibraryQuotaAtCommit, lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, refreshLibraryCopyReservationLocked, settleLibraryCopyReservation, settleLibraryCopyReservationLocked } from '../services/library-quota-ledger.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
@@ -112,9 +112,7 @@ import {
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
-
 export { TerminalMediaImportError } from './media-import-failure.ts';
-
 export const DEFAULT_MAX_REDIRECTS = 3;
 export const DEFAULT_FETCH_IDLE_TIMEOUT_MS = 60_000;
 export const DEFAULT_FETCH_TOTAL_TIMEOUT_MS = 300_000;
@@ -131,7 +129,6 @@ const BLOB_GC_RETRY_DELAY_MS = 150;
 const ASSET_READ_MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 const ASSET_READ_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const ASSET_READ_MAX_EDGE = 1024;
-
 function parsePositiveIntEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -139,16 +136,13 @@ function parsePositiveIntEnv(name: string, fallback: number, min: number, max: n
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
 }
-
 export class AsyncSemaphore {
   readonly limit: number;
   private active = 0;
   private readonly queue: Array<() => void> = [];
-
   constructor(limit: number) {
     this.limit = limit;
   }
-
   async run<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active >= this.limit) {
       await new Promise<void>((resolve) => this.queue.push(resolve));
@@ -163,14 +157,12 @@ export class AsyncSemaphore {
     }
   }
 }
-
 const lightFfmpegSemaphore = new AsyncSemaphore(
   parsePositiveIntEnv('MEDIA_LIGHT_FFMPEG_CONCURRENCY', 3, 1, 16),
 );
 const proxyFfmpegSemaphore = new AsyncSemaphore(
   parsePositiveIntEnv('MEDIA_PROXY_CONCURRENCY', 2, 1, 8),
 );
-
 async function computeFileSha256(filePath: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(filePath)) {
@@ -178,7 +170,6 @@ async function computeFileSha256(filePath: string): Promise<string> {
   }
   return hash.digest('hex');
 }
-
 export function computeSpriteTileDimensions(
   width?: number,
   height?: number,
@@ -465,7 +456,7 @@ export interface MediaIngestDeps {
   readonly allowDohFakeIpFallback?: boolean;
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
-  readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean; readonly libraryQuotaLimitBytes?: number;
+  readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean; readonly libraryQuotaLimitBytes?: number; readonly libraryQuotaFailOpen?: boolean;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -1249,7 +1240,14 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
-  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else if (!await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled) && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 }); }
+  if (params.purpose === 'project_asset' && params.uploadId) {
+    const refreshed = modality === 'font'
+      ? (await settleLibraryCopyReservationLocked(deps.db, params.workspaceId, params.uploadId), true)
+      : await refreshLibraryCopyReservationLocked(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
+    if (!refreshed && deps.libraryQuotaHardBlockEnabled) {
+      throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+    }
+  }
   const blobKey = workspaceBlobKey(params.workspaceId, sha256);
   // Optional companion font license blob (e.g. uploaded alongside font/project asset).
   let licenseSha256: string | null = null;
@@ -1652,6 +1650,8 @@ async function promoteFileToLibraryOrProject(
             status: 400,
           });
         }
+
+        await enforceLibraryQuotaAtCommit(tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
 
         let assetId = params.targetAssetId;
         if (assetId) {
@@ -3955,7 +3955,7 @@ export async function handleLibraryCopyJob(
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
       await lockWorkspaceLibraryQuota(tx, payload.workspaceId);
-      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
       if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {

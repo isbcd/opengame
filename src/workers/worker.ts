@@ -355,7 +355,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,
               allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
-              libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
+              libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED, libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
               isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
             },
             name,

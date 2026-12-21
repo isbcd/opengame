@@ -573,6 +573,25 @@ export async function settleLibraryCopyReservation(
   `);
 }
 
+export async function settleLibraryCopyReservationLocked(
+  db: Database,
+  workspaceId: string,
+  sourceId: string,
+): Promise<void> {
+  if (typeof db.transaction !== 'function') {
+    await settleLibraryCopyReservation(db, workspaceId, sourceId, 'released');
+    return;
+  }
+  await db.transaction(async (tx) => {
+    if (typeof tx.execute !== 'function') {
+      await settleLibraryCopyReservation(db, workspaceId, sourceId, 'released');
+      return;
+    }
+    await lockWorkspaceLibraryQuota(tx, workspaceId);
+    await settleLibraryCopyReservation(tx, workspaceId, sourceId, 'released');
+  });
+}
+
 /** Revalidates a project-media hold after probing and extends it across queue delay. */
 export async function refreshLibraryCopyReservation(
   db: DbExecutor,
@@ -582,15 +601,15 @@ export async function refreshLibraryCopyReservation(
   reservationTtlSec = DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec,
   quotaLimitBytes?: number,
   hardBlockEnabled = false,
+  failOpen = true,
 ): Promise<boolean> {
   if (typeof db.execute !== 'function') return true;
-  const fallbackQuotaLimitBytes = quotaLimitBytes ?? quotaForPlan('free', DEFAULT_LIBRARY_QUOTA_SETTINGS, workspaceId);
   const lookup = await db.execute(sql`SELECT state, quota_limit_bytes FROM library_quota_reservations
     WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
   const row = (lookup as unknown as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
-  const effectiveLimit = quotaLimitBytes ?? row?.quota_limit_bytes ?? fallbackQuotaLimitBytes;
+  const effectiveLimit = quotaLimitBytes ?? row?.quota_limit_bytes ?? null;
   if (!row) {
-    if (!hardBlockEnabled) return true;
+    if (!hardBlockEnabled || effectiveLimit === null) return failOpen;
     const capacity = await db.execute(sql`
       WITH usage AS (
         SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes
@@ -639,4 +658,59 @@ export async function refreshLibraryCopyReservation(
     `);
   }
   return updated;
+}
+
+export async function refreshLibraryCopyReservationLocked(
+  db: Database,
+  workspaceId: string,
+  sourceId: string,
+  sizeBytes: number,
+  reservationTtlSec?: number,
+  quotaLimitBytes?: number,
+  hardBlockEnabled = false,
+  failOpen = true,
+): Promise<boolean> {
+  if (typeof db.transaction !== 'function') {
+    return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen);
+  }
+  return db.transaction(async (tx) => {
+    if (typeof tx.execute !== 'function') return refreshLibraryCopyReservation(db, workspaceId, sourceId, sizeBytes, reservationTtlSec, quotaLimitBytes, hardBlockEnabled, failOpen);
+    await lockWorkspaceLibraryQuota(tx, workspaceId);
+    return refreshLibraryCopyReservation(
+      tx,
+      workspaceId,
+      sourceId,
+      sizeBytes,
+      reservationTtlSec,
+      quotaLimitBytes,
+      hardBlockEnabled,
+      failOpen,
+    );
+  });
+}
+
+export async function enforceLibraryQuotaAtCommit(
+  tx: DbExecutor,
+  workspaceId: string,
+  requestId: string,
+  sizeBytes: number,
+  reservationTtlSec?: number,
+  quotaLimitBytes?: number,
+  hardBlockEnabled = false,
+  failOpen = true,
+): Promise<void> {
+  await lockWorkspaceLibraryQuota(tx, workspaceId);
+  const allowed = await refreshLibraryCopyReservation(
+    tx,
+    workspaceId,
+    requestId,
+    sizeBytes,
+    reservationTtlSec,
+    quotaLimitBytes,
+    hardBlockEnabled,
+    failOpen,
+  );
+  if (!allowed && hardBlockEnabled) {
+    throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
+  }
 }
