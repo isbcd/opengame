@@ -22,6 +22,7 @@ RUN mkdir -p /app/card-defaults && for card in templates/games/*/game.json; do \
       mkdir -p "/app/card-defaults/$(dirname "$card")" && mv "$card" "/app/card-defaults/$card"; \
     done
 ARG APP_PRODUCT
+ARG VITE_ROUTER_ORIGIN
 ARG STUDIO_SOURCEMAP=false
 ARG SENTRY_DEBUG_IDS=
 RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \

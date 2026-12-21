@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import * as platformHost from '../utils/platformHost';
@@ -98,6 +99,9 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
       container = null;
     }
     setCloudFeatureOverridesForTest(null);
+    document.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -107,11 +111,28 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     expect(el.querySelector('a[data-external-product="happywan"]')).toBeNull();
   });
 
+  it.each([
+    ['en', 'https://router.example', 'https://router.example/?od_locale=en'],
+    ['zh-CN', 'https://router.example', 'https://router.example/zh/?od_locale=zh'],
+    ['en', undefined, null],
+    ['zh-CN', '', null],
+  ] as const)('resolves the merged Explore Router entry for %s with origin %s', (locale, origin, expected) => {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+      origin: 'https://test.example', pagePrefix: '/studio', apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/build',
+    }));
+    resetPublicBaseCache();
+    vi.stubEnv('VITE_ROUTER_ORIGIN', origin);
+    const link = renderTopNav(locale).querySelector<HTMLAnchorElement>('[data-testid="topbar-router-link"]');
+    if (expected === null) expect(link).toBeNull();
+    else expect(link?.href).toBe(expected);
+  });
+
   it('renders localized Router link in top-right actions and keeps search trigger on the left', () => {
     const enEl = renderTopNav('en');
     const enRouter = enEl.querySelector('[data-testid="topbar-router-link"]') as HTMLAnchorElement;
     expect(enRouter).not.toBeNull();
-    expect(enRouter.getAttribute('href')).toBe('https://open-design.ai/router/');
+    expect(enRouter.getAttribute('href')).toBe('https://router.open-design.ai/?od_locale=en');
     expect(enEl.querySelector('.om-home-topnav-actions .motion-github-link')).toBeNull();
     expect(enEl.querySelector('.om-home-topnav-actions .motion-community-link')).toBeNull();
 
@@ -125,7 +146,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     const zhEl = renderTopNav('zh-CN');
     const zhRouter = zhEl.querySelector('[data-testid="topbar-router-link"]') as HTMLAnchorElement;
     expect(zhRouter).not.toBeNull();
-    expect(zhRouter.getAttribute('href')).toBe('https://open-design.ai/zh/router/');
+    expect(zhRouter.getAttribute('href')).toBe('https://router.open-design.ai/zh/?od_locale=zh');
   });
 
   it('tracks Router click and uses openExternalUrl on desktop', () => {
@@ -145,7 +166,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
       element: 'nav_item',
       nav_target: 'router',
     }));
-    expect(openExternalSpy).toHaveBeenCalledWith('https://open-design.ai/router/');
+    expect(openExternalSpy).toHaveBeenCalledWith('https://router.open-design.ai/?od_locale=en');
   });
 
   it.each([true, false])('omits OpenAds from Explore navigation when openAds is %s', openAds => {

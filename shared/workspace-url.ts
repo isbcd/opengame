@@ -41,12 +41,12 @@ export function copyPresentationParams(target: URLSearchParams, current: URLSear
     const value = current.get(key);
     if (value !== null) target.set(key, value);
   }
+  const tracking = current.get('tracking_context');
+  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !target.has('tracking_context')) target.set('tracking_context', tracking);
 }
 export function preservePresentation(target: string, search: string) {
   const url = new URL(target, 'http://workspace.local'), current = new URLSearchParams(search);
   copyPresentationParams(url.searchParams, current);
-  const tracking = current.get('tracking_context');
-  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !url.searchParams.has('tracking_context')) url.searchParams.set('tracking_context', tracking);
   return url.pathname + url.search + url.hash;
 }
 
